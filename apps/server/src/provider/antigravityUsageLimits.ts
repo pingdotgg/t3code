@@ -165,6 +165,9 @@ function antigravityUsageOutputToLimits(
         });
 }
 
+/** The failure code of a quota refusal that did not say when the quota resets. */
+export const ANTIGRAVITY_QUOTA_WITHOUT_RESET = "QUOTA_EXHAUSTED";
+
 // Google can refuse a turn while the window that ran out still shows about 1% left.
 const SPENT_PERCENT = 98;
 

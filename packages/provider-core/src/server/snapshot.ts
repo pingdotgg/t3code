@@ -1,3 +1,4 @@
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderUsageLimitsUpdate } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
@@ -28,8 +29,14 @@ export interface ManagedServerProvider {
   readonly refreshUsage?: (options?: {
     readonly fresh?: boolean;
   }) => Effect.Effect<void, ServerSettingsError>;
-  /** When the account's own limits let `model` run again, for a refusal that gave no reset time. */
-  readonly usageLimitResetAt?: (model: string | null) => Effect.Effect<string | null>;
+  /**
+   * When the account's own limits let `model` run again, for a usage limit that gave no reset
+   * time. Null for a temporary rate limit. It can take as long as a usage read.
+   */
+  readonly usageLimitResetAt?: (
+    failure: OrchestrationV2ProviderFailure,
+    model: string | null,
+  ) => Effect.Effect<string | null>;
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /**
    * Merge windows by ID and set any authLabel; an update with no window leaves the snapshot

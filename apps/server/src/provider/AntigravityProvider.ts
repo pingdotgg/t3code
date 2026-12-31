@@ -53,7 +53,10 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
-import { antigravityLimitResetAt } from "./antigravityUsageLimits.ts";
+import {
+  ANTIGRAVITY_QUOTA_WITHOUT_RESET,
+  antigravityLimitResetAt,
+} from "./antigravityUsageLimits.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -897,8 +900,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         const { draft } = yield* SubscriptionRef.get(metadata);
         if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
       }),
-      usageLimitResetAt: Effect.fn("AntigravityProvider.usageLimitResetAt")(function* (model) {
-        if (usesCredentials || !(yield* usageAccess)) return null;
+      usageLimitResetAt: Effect.fn("AntigravityProvider.usageLimitResetAt")(function* (
+        { code },
+        model,
+      ) {
+        if (code !== ANTIGRAVITY_QUOTA_WITHOUT_RESET || usesCredentials || !(yield* usageAccess))
+          return null;
         const published = Effect.gen(function* () {
           const { draft } = yield* SubscriptionRef.get(metadata);
           const now = yield* Clock.currentTimeMillis;
@@ -909,11 +916,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         const known = yield* published;
         if (known !== null) return known;
         // An older reading misses what this turn used, so this read skips the interval.
-        yield* refreshUsage().pipe(
-          Effect.andThen(FiberHandle.awaitEmpty(usageRead)),
-          Effect.timeout("10 seconds"),
-          Effect.ignore,
-        );
+        yield* refreshUsage().pipe(Effect.andThen(FiberHandle.awaitEmpty(usageRead)));
         return yield* published;
       }),
     } satisfies ManagedServerProvider,

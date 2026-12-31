@@ -1055,7 +1055,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
       yield* harness.initialize;
       yield* published;
-      const resetAt = harness.provider.snapshot.usageLimitResetAt!;
+      const resetAt = (model: string, code = "QUOTA_EXHAUSTED") =>
+        harness.provider.snapshot.usageLimitResetAt!(
+          { class: "usage_limit", message: "Limited.", code, retryable: true },
+          model,
+        );
 
       // A nearly full week is not a spent one: the refusal has some other cause.
       expect(yield* resetAt("gemini-4-neon")).toBeNull();
@@ -1064,6 +1068,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* Ref.set(usage, limits(98.76, 95, 100));
       expect(yield* resetAt("gemini-4-neon")).toBe(fiveHour);
       expect(yield* resetAt("claude-opus-5-5")).toBe(weekly);
+      // A temporary rate limit passes long before a spent window resets.
+      expect(yield* resetAt("claude-opus-5-5", "RESOURCE_EXHAUSTED")).toBeNull();
       // "Default" uses the pool of the model it stands for.
       yield* harness.provider.onSessionStarted(
         {

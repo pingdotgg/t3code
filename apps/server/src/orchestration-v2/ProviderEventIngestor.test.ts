@@ -25,6 +25,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -148,63 +149,62 @@ describe("ProviderEventIngestor plan updates", () => {
 });
 
 describe("ProviderEventIngestor usage limits", () => {
-  it.effect("takes a missing reset time from the account's own limits", () => {
-    const driver = ProviderDriverKind.make("antigravity");
-    const accountResetAt = "2026-12-31T14:05:12.000Z";
-    const reportedResetAt = "2026-12-31T12:00:00.000Z";
-    const instance = {
-      snapshot: {
-        getSnapshot: Effect.succeed({ auth: { status: "authenticated" } }),
-        usageLimitResetAt: (model: string | null) =>
-          Effect.succeed(model === "test" ? accountResetAt : null),
-      },
-    } as unknown as ProviderInstance;
-    const registry = Layer.effect(
-      ProviderInstanceRegistry.ProviderInstanceRegistry,
-      Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
-        ProviderInstanceRegistry.ProviderInstanceRegistry.of({
-          ...empty,
-          getInstance: () => Effect.succeed(instance),
-        }),
-      ),
-    ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
-    const recordedReset = Effect.fnUntraced(function* (
-      failure: Partial<OrchestrationV2ProviderFailure>,
-    ) {
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const events = yield* ingestor.normalize({
-        providerSessionId: ProviderSessionId.make("provider-session:ingest-limit"),
-        providerInstanceId: instanceId,
-        threadId,
-        event: {
-          type: "turn.terminal",
-          driver,
-          providerThreadId: ProviderThreadId.make("provider-thread:ingest-limit"),
-          providerTurnId: ProviderTurnId.make("provider-turn:ingest-limit"),
-          runOrdinal: 1,
-          failureItemOrdinal: 1,
-          status: "failed",
-          threadDisposition: "reusable",
-          failure: {
-            class: "usage_limit",
-            message: "Limited.",
-            code: null,
-            retryable: true,
-            ...failure,
-          },
+  it.effect("records a refusal at once and adds the account's reset time when it is read", () =>
+    Effect.gen(function* () {
+      const read = yield* Deferred.make<string>();
+      const instance = {
+        snapshot: {
+          getSnapshot: Effect.succeed({ auth: { status: "authenticated" } }),
+          usageLimitResetAt: (_failure: OrchestrationV2ProviderFailure, model: string | null) =>
+            model === "test" ? Deferred.await(read) : Effect.succeed(null),
         },
-      });
-      const item = events.find((event) => event.type === "turn-item.updated")?.payload;
-      assert(item?.type === "error");
-      return item.failure.resetAt ?? null;
-    });
-    return Effect.gen(function* () {
-      yield* createThread;
-      assert.equal(yield* recordedReset({}), accountResetAt);
-      assert.equal(yield* recordedReset({ resetAt: reportedResetAt }), reportedResetAt);
-      assert.isNull(yield* recordedReset({ class: "provider_error" }));
-    }).pipe(Effect.provide(layerWith(registry)));
-  });
+      } as unknown as ProviderInstance;
+      const registry = Layer.effect(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+        Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+          ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+            ...empty,
+            getInstance: () => Effect.succeed(instance),
+          }),
+        ),
+      ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+      yield* Effect.gen(function* () {
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const stored = yield* ingestor.ingestNormalized({
+          providerSessionId: ProviderSessionId.make("provider-session:ingest-limit"),
+          providerInstanceId: instanceId,
+          threadId,
+          event: {
+            type: "turn.terminal",
+            driver: ProviderDriverKind.make("antigravity"),
+            providerThreadId: ProviderThreadId.make("provider-thread:ingest-limit"),
+            providerTurnId: ProviderTurnId.make("provider-turn:ingest-limit"),
+            runOrdinal: 1,
+            failureItemOrdinal: 1,
+            status: "failed",
+            threadDisposition: "reusable",
+            failure: { class: "usage_limit", message: "Limited.", code: null, retryable: true },
+          },
+        });
+        const refused = stored.at(-1);
+        assert(refused?.event.type === "turn-item.updated");
+        assert(refused.event.payload.type === "error");
+        assert.isUndefined(refused.event.payload.failure.resetAt);
+
+        const resetAt = "2026-12-31T14:05:12.000Z";
+        yield* Deferred.succeed(read, resetAt);
+        const [updated] = yield* eventSink
+          .stream({ threadId, afterSequence: refused.sequence, eventType: "turn-item.updated" })
+          .pipe(Stream.take(1), Stream.runCollect);
+        assert(updated?.event.type === "turn-item.updated");
+        assert(updated.event.payload.type === "error");
+        assert.equal(updated.event.payload.id, refused.event.payload.id);
+        assert.equal(updated.event.payload.failure.resetAt, resetAt);
+      }).pipe(Effect.provide(layerWith(registry)));
+    }),
+  );
 });
 
 describe("ProviderEventIngestor progress writes", () => {

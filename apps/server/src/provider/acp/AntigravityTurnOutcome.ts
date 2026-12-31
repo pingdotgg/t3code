@@ -17,6 +17,7 @@ import {
   sumAntigravityUsageEntries,
   type AntigravityStepUsageEntry,
 } from "../Drivers/antigravityUsageReader.ts";
+import { ANTIGRAVITY_QUOTA_WITHOUT_RESET } from "../antigravityUsageLimits.ts";
 import { antigravityIsCompactInput, antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
@@ -353,13 +354,15 @@ function turnFailure(
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
+    const resetAt = resetAtFrom(text, now);
     return reusable(
       makeProviderFailure({
         class: "usage_limit",
         message: "You have reached your Antigravity quota for this period.",
-        code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
+        // Temporary rate limits share the API status, and only spent quota has a window to look up.
+        code: (resetAt && apiError?.[3]) || ANTIGRAVITY_QUOTA_WITHOUT_RESET,
         retryable: true,
-        resetAt: resetAtFrom(text, now) ?? null,
+        resetAt: resetAt ?? null,
       }),
     );
   }

@@ -2451,7 +2451,7 @@ export const layer: Layer.Layer<
             for (const { event: stored } of storedEvents) {
               if (stored.type === "turn-item.updated" && stored.payload.type === "error") {
                 const cooldown = "modelCooldown" in event ? event.modelCooldown : undefined;
-                // The ingestor fills a missing reset from the hub or account limits for this model.
+                // The ingestor fills a missing reset from the hub's routes for this model.
                 const hubReset =
                   event.type === "turn.terminal" &&
                   event.status === "failed" &&
