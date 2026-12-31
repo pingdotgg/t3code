@@ -2896,54 +2896,69 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           exit: testCase.exit,
           status: "exited",
         });
-        const { harness, thread } = yield* openResumed([
-          ...promptSeq(),
-          execStart(),
-          ...steerSeq(STEER_ID, "follow up"),
-          ...shell.slice(0, 2),
-          ev("shell.created", {
-            info: {
-              id: "sh_1",
-              status: "running",
-              command: "touch a",
-              cwd: WORK,
-              shell: "/bin/zsh",
-              file: "/tmp/sh_1.out",
-              metadata: { sessionID: SESSION, callID: "call-shell" },
-              time: { started: 1 },
-            },
-          }),
-          ev("session.tool.progress", {
-            ...toolOf(SESSION, "call-shell"),
-            metadata: { shellID: "sh_1" },
-          }),
-          ...req("session.background", { sessionID: SESSION }),
-          ...(testCase.exitOrder === "before-report" ? [exitedEvent] : []),
-          ev("session.inbox.enqueued", {
-            inboxID: "msg_shell_report",
-            sessionID: SESSION,
-            item: {
-              type: "synthetic",
-              payload: {
-                text: `(no output, exit code ${testCase.exit})`,
-                description: "touch a",
-                metadata: {
-                  source: "shell",
-                  shellID: "sh_1",
-                  state: testCase.reportState,
-                },
+        const gate =
+          testCase.exitOrder === "after-success"
+            ? makeProviderReplayGate(["late-exit"])
+            : undefined;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...steerSeq(STEER_ID, "follow up"),
+            ...shell.slice(0, 2),
+            ev("shell.created", {
+              info: {
+                id: "sh_1",
+                status: "running",
+                command: "touch a",
+                cwd: WORK,
+                shell: "/bin/zsh",
+                file: "/tmp/sh_1.out",
+                metadata: { sessionID: SESSION, callID: "call-shell" },
+                time: { started: 1 },
               },
-              delivery: "steer",
-            },
-          }),
-          ...(testCase.exitOrder === "after-report" ? [exitedEvent] : []),
-          ...shell.slice(2),
-          ...shellOut("", 0),
-          ...(testCase.exitOrder === "after-success" ? [exitedEvent] : []),
-          delivered(STEER_ID),
-          delivered("msg_shell_report"),
-          execOk(),
-        ]);
+            }),
+            ev("session.tool.progress", {
+              ...toolOf(SESSION, "call-shell"),
+              metadata: { shellID: "sh_1" },
+            }),
+            ...req("session.background", { sessionID: SESSION }),
+            ...(testCase.exitOrder === "before-report" ? [exitedEvent] : []),
+            ev("session.inbox.enqueued", {
+              inboxID: "msg_shell_report",
+              sessionID: SESSION,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `(no output, exit code ${testCase.exit})`,
+                  description: "touch a",
+                  metadata: {
+                    source: "shell",
+                    shellID: "sh_1",
+                    state: testCase.reportState,
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            ...(testCase.exitOrder === "after-report" ? [exitedEvent] : []),
+            ...shell.slice(2),
+            ...shellOut("", 0),
+            delivered(STEER_ID),
+            delivered("msg_shell_report"),
+            execOk(),
+            ...(testCase.exitOrder === "after-success"
+              ? [
+                  ev(
+                    "shell.exited",
+                    { id: "sh_1", exit: testCase.exit, status: "exited" },
+                    "late-exit",
+                  ),
+                ]
+              : []),
+          ],
+          gate === undefined ? undefined : { replayGate: gate },
+        );
         const turn = yield* thread.startTurn("hi");
         yield* turn.steer("follow up");
         assert.equal((yield* turn.awaitTerminal()).status, "completed", testCase.label);
@@ -2952,12 +2967,37 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [],
           testCase.label,
         );
-        const lastCommand = harness
-          .eventsOf("turn_item.updated")
-          .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []))
-          .at(-1);
-        assert.equal(lastCommand?.status, testCase.expectedStatus, testCase.label);
-        assert.equal(lastCommand?.exitCode, testCase.expectedExit, testCase.label);
+        const commandItems = () =>
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []));
+        if (gate !== undefined) {
+          const initial = commandItems().at(-1);
+          assert.equal(initial?.status, "completed", testCase.label);
+          gate.release("late-exit");
+          const late = yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.sessionScoped === true &&
+              e.turnItem.type === "command_execution" &&
+              e.turnItem.id === initial?.id,
+          );
+          assert.equal(late.turnItem.status, testCase.expectedStatus, testCase.label);
+          assert.equal(
+            late.turnItem.type === "command_execution" ? late.turnItem.exitCode : undefined,
+            testCase.expectedExit,
+            testCase.label,
+          );
+          assert.deepEqual(
+            thread.currentProviderThread().pendingBackgroundTasks ?? [],
+            [],
+            testCase.label,
+          );
+        } else {
+          const lastCommand = commandItems().at(-1);
+          assert.equal(lastCommand?.status, testCase.expectedStatus, testCase.label);
+          assert.equal(lastCommand?.exitCode, testCase.expectedExit, testCase.label);
+        }
       }
     }),
   );

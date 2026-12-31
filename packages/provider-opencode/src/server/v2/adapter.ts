@@ -1733,6 +1733,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly nativeTaskId?: string;
         readonly metadata: unknown;
         readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }>;
+        readonly sessionScoped?: boolean;
       },
     ) {
       const tool = turn.tools.get(id);
@@ -1869,7 +1870,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : undefined,
         },
       );
-      yield* emit({ type: "turn_item.updated", driver, turnItem });
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        ...(result?.sessionScoped === true ? { sessionScoped: true } : {}),
+        turnItem,
+      });
       if (status === "running" || mcpServerName === undefined) return;
       // A script that returns the reference already renders through its own item.
       const returnedPage =
@@ -2525,6 +2531,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         output,
         nativeTaskId: id,
         metadata: { shellID: id, exit },
+        ...(target === undefined ? {} : { sessionScoped: true }),
       });
       shell.turn.tools.delete(shell.toolId);
       shell.published = true;
