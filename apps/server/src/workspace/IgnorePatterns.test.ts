@@ -50,6 +50,17 @@ describe("parseIgnoreFile", () => {
     expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
+  it("keeps literal runs separate across optional folders, wildcards and multibyte names", () => {
+    const rules = "**/生成-files/**/part-?.ts\n!**/生成-files/**/part-[0-9].ts";
+    expect(decide(rules, "生成-files/part-7.ts")).toBe("included");
+    expect(decide(rules, "src/生成-files/深/part-x.ts")).toBe("ignored");
+    expect(decide(rules, "src/生成-files/part-ø.ts")).toBeUndefined();
+    expect(decide(rules, "src/not生成-files/part-7.ts")).toBeUndefined();
+    expect(decide(rules, "src/生成-files/other-7.ts")).toBeUndefined();
+    expect(decide("**/a\\*b/*.js", "a*b/app.js")).toBe("ignored");
+    expect(decide("**/??", "dir/ø")).toBe("ignored");
+  });
+
   it("matches Git's ASCII named classes inside bracket expressions", () => {
     expect(decide("run-[[:digit:]].log", "out/run-7.log")).toBe("ignored");
     expect(decide("run-[[:digit:]].log", "out/run-٧.log")).toBeUndefined();
