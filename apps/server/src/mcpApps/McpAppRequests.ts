@@ -1,4 +1,4 @@
-import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderSessionId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   McpAppRequestError,
   type McpAppCallToolInput,
@@ -9,7 +9,10 @@ import {
   type McpAppToolInfoInput,
   type McpAppUpdateModelContextInput,
 } from "@t3tools/contracts/mcpApps";
-import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
 import { mcpAppToolCallableByApp, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
@@ -22,10 +25,20 @@ import * as Schema from "effect/Schema";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 
-/** Reports stopped sessions without starting them; app views must not spend provider turns. */
+interface ResolveOptions {
+  /** Reopens a session released while idle. Off, a stopped session is only reported. */
+  readonly reopen: boolean;
+}
+
+/**
+ * An app's own tool call or resource read can reopen its session, never start a turn. That includes
+ * calls it makes while loading or polling, and each one restarts the idle timer. T3 showing an app
+ * only reports a stopped session.
+ */
 export class McpAppRequests extends Context.Service<
   McpAppRequests,
   {
@@ -34,9 +47,11 @@ export class McpAppRequests extends Context.Service<
     ) => Effect.Effect<McpAppCallToolResult, McpAppRequestError>;
     readonly toolInfo: (
       input: McpAppToolInfoInput,
+      options: ResolveOptions,
     ) => Effect.Effect<McpAppToolInfo, McpAppRequestError>;
     readonly readResource: (
       input: McpAppReadResourceInput,
+      options: ResolveOptions,
     ) => Effect.Effect<McpAppReadResourceResult, McpAppRequestError>;
     readonly updateModelContext: (
       input: McpAppUpdateModelContextInput,
@@ -60,6 +75,7 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
+  const runtimePolicies = yield* RuntimePolicy.RuntimePolicyV2;
 
   const fail = (threadId: ThreadId, reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ threadId, reason, ...(cause === undefined ? {} : { cause }) });
@@ -85,10 +101,68 @@ const make = Effect.gen(function* () {
     return { app, providerThreadId: item.providerThreadId };
   });
 
-  const resolve = Effect.fn("McpAppRequests.resolve")(function* (input: {
-    readonly threadId: ThreadId;
-    readonly itemId: TurnItemId;
+  const isCurrentAgent = (
+    thread: OrchestrationV2AppThread,
+    providerThread: OrchestrationV2ProviderThread,
+  ) =>
+    thread.deletedAt === null &&
+    thread.archivedAt === null &&
+    providerThread.id === thread.activeProviderThreadId &&
+    providerThread.providerInstanceId === thread.modelSelection.instanceId;
+
+  /**
+   * Undefined when nothing needs to start, or when the app's provider thread is no longer the
+   * thread's current agent. A running process returns first: resolving the policy can run Git.
+   */
+  const openForApp = Effect.fn("McpAppRequests.openForApp")(function* (input: {
+    readonly thread: OrchestrationV2AppThread;
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerSessionId: ProviderSessionId;
+    readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
   }) {
+    const { thread, providerThread, providerSessionId, runtime } = input;
+    if (runtime !== undefined && (yield* runtime.mcpApps?.isOpen ?? Effect.succeed(true))) {
+      return undefined;
+    }
+    if (!isCurrentAgent(thread, providerThread)) return undefined;
+    const { modelSelection } = thread;
+    const runtimePolicy = yield* runtimePolicies.resolve({ thread, modelSelection });
+    const target = { threadId: thread.id, modelSelection, runtimePolicy };
+    let session = runtime;
+    let resumed = providerThread;
+    if (session === undefined) {
+      const { providerSessions: saved } = yield* threadManagement.getThreadRecords(thread.id, [
+        "providerSessions",
+      ]);
+      const released = saved.find(({ id }) => id === providerSessionId);
+      const itemIdentityVersion = providerThread.nativeMetadata?.itemIdentityVersion;
+      session = yield* providerSessions.open({
+        ...target,
+        providerSessionId,
+        expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
+        ...(released === undefined ? {} : { resumeFromSession: released }),
+        ...(providerThread.nativeThreadRef?.nativeId == null
+          ? {}
+          : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+        ...(itemIdentityVersion === undefined
+          ? {}
+          : { initialProviderItemIdentityVersion: itemIdentityVersion }),
+      });
+      resumed = yield* session.resumeThread({ ...target, providerThread });
+    }
+    // An archive or agent change that committed before this session attached did not detach it.
+    const { thread: current } = yield* threadManagement.getThreadRecords(thread.id, []);
+    if (!isCurrentAgent(current, providerThread)) return undefined;
+    if (session.mcpApps?.open !== undefined) {
+      yield* session.mcpApps.open({ ...target, appThread: thread, providerThread: resumed });
+    }
+    return { session, providerThread: resumed };
+  });
+
+  const resolve = Effect.fn("McpAppRequests.resolve")(function* (
+    input: { readonly threadId: ThreadId; readonly itemId: TurnItemId },
+    { reopen }: ResolveOptions,
+  ) {
     const { app, providerThreadId } = yield* resolveApp(input);
     const projection = yield* threadManagement
       .getThreadRecords(input.threadId, ["providerThreads"])
@@ -104,10 +178,19 @@ const make = Effect.gen(function* () {
         .get(providerThread.providerSessionId)
         .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause))),
     );
-    if (runtime === undefined) return yield* fail(input.threadId, "session-stopped");
-    const mcpApps: ProviderAdapter.ProviderAdapterMcpApps | undefined = runtime.mcpApps;
+    const opened = reopen
+      ? yield* openForApp({
+          thread: projection.thread,
+          providerThread,
+          providerSessionId: providerThread.providerSessionId,
+          runtime,
+        }).pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)))
+      : undefined;
+    const session = opened?.session ?? runtime;
+    if (session === undefined) return yield* fail(input.threadId, "session-stopped");
+    const mcpApps: ProviderAdapter.ProviderAdapterMcpApps | undefined = session.mcpApps;
     if (mcpApps === undefined) return yield* fail(input.threadId, "provider-unsupported");
-    return { app, providerThread, mcpApps };
+    return { app, providerThread: opened?.providerThread ?? providerThread, mcpApps };
   });
 
   const findTool = Effect.fn("McpAppRequests.findTool")(function* (
@@ -121,8 +204,11 @@ const make = Effect.gen(function* () {
     return tools.find((tool) => tool.name === name);
   });
 
-  const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
-    const resolved = yield* resolve(input);
+  const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (
+    input: McpAppToolInfoInput,
+    options: ResolveOptions,
+  ) {
+    const resolved = yield* resolve(input, options);
     const tool = yield* findTool(input.threadId, resolved, input.name);
     const title = tool === undefined ? undefined : toolTitle(tool);
     return {
@@ -131,10 +217,10 @@ const make = Effect.gen(function* () {
       ...(title === undefined ? {} : { title }),
       ...(tool === undefined ? {} : { tool }),
     } satisfies McpAppToolInfo;
-  });
+  }, Effect.scoped);
 
   const callTool = Effect.fn("McpAppRequests.callTool")(function* (input: McpAppCallToolInput) {
-    const resolved = yield* resolve(input);
+    const resolved = yield* resolve(input, { reopen: true });
     // Enforce hidden-tool restrictions server-side; client checks cannot enforce the spec.
     const tool = yield* findTool(input.threadId, resolved, input.name);
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
@@ -148,12 +234,13 @@ const make = Effect.gen(function* () {
         arguments: input.arguments,
       })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
-  });
+  }, Effect.scoped);
 
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (
     input: McpAppReadResourceInput,
+    options: ResolveOptions,
   ) {
-    const resolved = yield* resolve(input);
+    const resolved = yield* resolve(input, options);
     return yield* resolved.mcpApps
       .readResource({
         providerThread: resolved.providerThread,
@@ -161,7 +248,7 @@ const make = Effect.gen(function* () {
         uri: input.uri,
       })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
-  });
+  }, Effect.scoped);
 
   const descendsFrom = Effect.fn("McpAppRequests.descendsFrom")(function* (
     threadId: ThreadId,
