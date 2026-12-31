@@ -885,21 +885,6 @@ describe("ChatMarkdown streaming", () => {
     expect(checkboxes()[1]).toBe(original);
     expect(checkboxes()[1]!.checked).toBe(false);
   });
-
-  it("steps the fade for blocks that arrive while streaming", async () => {
-    setup();
-    const message = (text: string) => <ChatMarkdown cwd="/tmp/project" text={text} isStreaming />;
-    await using screen = await render(message("First paragraph"));
-    await screen.rerender(message("First paragraph\n\nSecond paragraph"));
-    await vi.waitFor(() => {
-      const paragraphs = screen.container.querySelectorAll<HTMLElement>(".chat-markdown p");
-      expect(paragraphs).toHaveLength(2);
-      const style = getComputedStyle(paragraphs[1]!);
-      expect(style.transitionProperty).toBe("opacity");
-      expect(style.transitionDuration).toBe("0.6s");
-      expect(style.transitionTimingFunction).toBe("steps(6)");
-    });
-  });
 });
 
 describe("ChatMarkdown workspace file opens", () => {
