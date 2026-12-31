@@ -1147,7 +1147,7 @@ async function importPickedAttachments(
     current.length -
     (target.moved ? 0 : input.readExistingCount());
   const fileLimit = readFileLimit(target.environmentId);
-  // Android keeps no copy past the picker's limit, even if the draft's new server takes more.
+  // The importer keeps no copy past the picker's limit, even if the draft's new server takes more.
   const maxFileBytes =
     fileLimit !== null && options.includeVideos
       ? Math.min(fileLimit, options.maxVideoBytes)

@@ -45,13 +45,14 @@ extension HybridT3UIKit {
   func importAttachmentFiles(fileURLs: [String], options: AttachmentPickerOptions) throws
     -> any Promise<AttachmentPickResult>
   {
+    let maxFileBytes = options.maxVideoBytes
     let picks = fileURLs.compactMap(URL.init(string:)).filter(\.isFileURL).map { url in
       // A pasted document was staged for this import alone, so it moves; it also stays a file
       // when it is a picture the composer could not load as an image.
       let isPastedDocument = ComposerPasteStaging.isDocument(url)
       return PendingPick(name: url.lastPathComponent, isDocument: isPastedDocument) { destination in
         guard isPastedDocument else {
-          return try FileManager.default.copyItem(at: url, to: destination)
+          return try AttachmentPicker.copyFile(url, to: destination, maxBytes: maxFileBytes)
         }
         defer { try? FileManager.default.removeItem(at: url) }
         try FileManager.default.moveItem(at: url, to: destination)
@@ -70,6 +71,11 @@ private struct PendingPick: Sendable {
   let copy: @Sendable (_ destination: URL) async throws -> Void
 }
 
+/// A file left where it was; JS rejects the pick by this size.
+private struct OversizedFile: Error {
+  let size: Int
+}
+
 private enum AttachmentPicker {
   /// Keeps the presented picker's delegate alive until it reports.
   @MainActor static var delegate: AnyObject?
@@ -80,6 +86,7 @@ private enum AttachmentPicker {
   @MainActor
   static func presentPhotos(_ options: AttachmentPickerOptions) async -> [PendingPick] {
     guard let presenter = presenterViewController() else { return [] }
+    let maxFileBytes = options.maxVideoBytes
     var configuration = PHPickerConfiguration()
     configuration.selectionLimit = max(1, Int(options.selectionLimit))
     configuration.filter = options.includeVideos ? .any(of: [.images, .videos]) : .images
@@ -89,7 +96,7 @@ private enum AttachmentPicker {
       let picker = PHPickerViewController(configuration: configuration)
       let handler = PhotoPickerDelegate { results in
         delegate = nil
-        continuation.resume(returning: results.map(photoPick))
+        continuation.resume(returning: results.map { photoPick($0, maxFileBytes: maxFileBytes) })
       }
       delegate = handler
       picker.delegate = handler
@@ -136,7 +143,7 @@ private enum AttachmentPicker {
     }
   }
 
-  private static func photoPick(_ result: PHPickerResult) -> PendingPick {
+  private static func photoPick(_ result: PHPickerResult, maxFileBytes: Double) -> PendingPick {
     let provider = result.itemProvider
     let isVideo = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
     let typeIdentifier =
@@ -157,7 +164,7 @@ private enum AttachmentPicker {
             return
           }
           do {
-            try FileManager.default.copyItem(at: url, to: destination)
+            try copyFile(url, to: destination, maxBytes: maxFileBytes)
             continuation.resume()
           } catch {
             continuation.resume(throwing: error)
@@ -165,6 +172,14 @@ private enum AttachmentPicker {
         }
       }
     }
+  }
+
+  /// Images have no limit here: a large one is shrunk to fit.
+  static func copyFile(_ source: URL, to destination: URL, maxBytes: Double) throws {
+    let size = fileSize(source)
+    let isImage = UTType(filenameExtension: destination.pathExtension)?.conforms(to: .image) == true
+    if !isImage, maxBytes > 0, Double(size) > maxBytes { throw OversizedFile(size: size) }
+    try FileManager.default.copyItem(at: source, to: destination)
   }
 
   /// Copies each pick under Caches/t3code/composer-attachments, fitting images to the options.
@@ -186,6 +201,15 @@ private enum AttachmentPicker {
           try describe(
             destination, name: pick.name, id: id, directory: directory, options: options,
             fromDocuments: fromDocuments || pick.isDocument))
+      } catch let oversized as OversizedFile {
+        let type = UTType(filenameExtension: destination.pathExtension)
+        attachments.append(
+          PickedAttachment(
+            path: relativePath(destination), name: pick.name,
+            mimeType: type?.preferredMIMEType ?? "application/octet-stream",
+            sizeBytes: Double(oversized.size),
+            kind: type?.conforms(to: .movie) == true ? "video" : "file",
+            width: 0, height: 0, thumbnailPath: ""))
       } catch {
         try? FileManager.default.removeItem(at: destination)
         failedNames.append(pick.name)

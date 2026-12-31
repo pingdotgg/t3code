@@ -485,7 +485,7 @@ it("refuses a video over the camera's limit after its draft moved to a larger se
     readExistingCount: () => 0,
   });
   moveDraftAttachments("camera-from", "camera-to", capped("camera-large", 1_000));
-  // Android reports the size but keeps no file.
+  // The importer reports the size but keeps no file.
   captured.resolve({
     attachments: [
       {
