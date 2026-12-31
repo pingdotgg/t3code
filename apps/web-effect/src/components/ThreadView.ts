@@ -198,6 +198,7 @@ import {
   FocusOnEnter,
   DismissDetailsPopover,
   HighlightFindMatches,
+  KeepReadingPosition,
   LockSelectionDuringTimelineDrag,
   RevealCitation,
   TIMELINE_SELECTION_DRAG_LOCK_CLASS,
@@ -4991,6 +4992,16 @@ const ThreadViewBase = Html.component({
                     runtimeErrorBanner(h, m, meta?.runtimeError ?? null, model, h.props.threadId),
                     h.div
                       .attr("data-thread-timeline", h.props.threadId)
+                      .onMount(
+                        KeepReadingPosition({
+                          enabled:
+                            model.followRelease !== "following" &&
+                            model.anchor === null &&
+                            !findActive &&
+                            (model.citationReveal === null ||
+                              model.citationReveal.state === "shown"),
+                        }),
+                      )
                       .class(
                         // apps/web's lane padding, less the scrollbar gutter both edges keep.
                         "scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto ps-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-start)-var(--chat-timeline-gutter,0px))] pe-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-end)-var(--chat-timeline-gutter,0px))]",

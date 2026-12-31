@@ -134,6 +134,7 @@ import {
 } from "./chips.ts";
 import "./promptEditor.css";
 import { wslImagePasteReader, wslPastedImage } from "../../../lib/wslImagePaste.ts";
+import { preserveReadingPosition } from "../../../lib/preserveReadingPosition.ts";
 
 installMarkdownMathRanges(markdownMathRanges);
 
@@ -1486,6 +1487,8 @@ export function createPromptEditor(
     },
     onSelectionUpdate: ({ editor: updated, transaction }) => report(updated, transaction),
   });
+  // apps/web: the visible text, or the caret, stays put while the composer's width changes.
+  const stopPreservingReadingPosition = preserveReadingPosition(editor.view.dom);
 
   const replaceChips = (replacements: ReturnType<typeof skillChipReplacements>) => {
     const transaction = editor.state.tr.setMeta("addToHistory", false);
@@ -1872,6 +1875,7 @@ export function createPromptEditor(
       destroyed = true;
       host.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
       saveHistory();
+      stopPreservingReadingPosition();
       editor.destroy();
     },
   };
