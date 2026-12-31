@@ -2839,6 +2839,120 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("settles a command that ends while a steer moves it to the background", () =>
+    Effect.gen(function* () {
+      const cases = [
+        {
+          label: "exited then report before tool.success (exit 0)",
+          exitOrder: "before-report" as const,
+          exit: 0,
+          reportState: "completed",
+          expectedStatus: "completed" as const,
+          expectedExit: 0 as number | undefined,
+        },
+        {
+          label: "exited then report before tool.success (exit 7 outranks completed report)",
+          exitOrder: "before-report" as const,
+          exit: 7,
+          reportState: "completed",
+          expectedStatus: "failed" as const,
+          expectedExit: 7 as number | undefined,
+        },
+        {
+          label: "report before tool.success without prior shell.exited",
+          exitOrder: "none" as const,
+          exit: 1,
+          reportState: "error",
+          expectedStatus: "failed" as const,
+          expectedExit: undefined as number | undefined,
+        },
+        {
+          label: "report before shell.exited before tool.success",
+          exitOrder: "after-report" as const,
+          exit: 7,
+          reportState: "completed",
+          expectedStatus: "failed" as const,
+          expectedExit: 7 as number | undefined,
+        },
+      ];
+      for (const testCase of cases) {
+        const shell = toolOk(
+          "call-shell",
+          "shell",
+          { command: "touch a" },
+          [{ type: "text", text: "Moved to the background" }],
+          { shellID: "sh_1", status: "running" },
+        );
+        const exitedEvent = ev("shell.exited", {
+          id: "sh_1",
+          exit: testCase.exit,
+          status: "exited",
+        });
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...steerSeq(STEER_ID, "follow up"),
+          ...shell.slice(0, 2),
+          ev("shell.created", {
+            info: {
+              id: "sh_1",
+              status: "running",
+              command: "touch a",
+              cwd: WORK,
+              shell: "/bin/zsh",
+              file: "/tmp/sh_1.out",
+              metadata: { sessionID: SESSION, callID: "call-shell" },
+              time: { started: 1 },
+            },
+          }),
+          ev("session.tool.progress", {
+            ...toolOf(SESSION, "call-shell"),
+            metadata: { shellID: "sh_1" },
+          }),
+          ...req("session.background", { sessionID: SESSION }),
+          ...(testCase.exitOrder === "before-report" ? [exitedEvent] : []),
+          ev("session.inbox.enqueued", {
+            inboxID: "msg_shell_report",
+            sessionID: SESSION,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: `(no output, exit code ${testCase.exit})`,
+                description: "touch a",
+                metadata: {
+                  source: "shell",
+                  shellID: "sh_1",
+                  state: testCase.reportState,
+                },
+              },
+              delivery: "steer",
+            },
+          }),
+          ...(testCase.exitOrder === "after-report" ? [exitedEvent] : []),
+          ...shell.slice(2),
+          ...shellOut("", 0),
+          delivered(STEER_ID),
+          delivered("msg_shell_report"),
+          execOk(),
+        ]);
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.steer("follow up");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed", testCase.label);
+        assert.deepEqual(
+          thread.currentProviderThread().pendingBackgroundTasks ?? [],
+          [],
+          testCase.label,
+        );
+        const lastCommand = harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []))
+          .at(-1);
+        assert.equal(lastCommand?.status, testCase.expectedStatus, testCase.label);
+        assert.equal(lastCommand?.exitCode, testCase.expectedExit, testCase.label);
+      }
+    }),
+  );
+
   it.effect("keeps waiting on a command that a steer moved while the connection was lost", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed(

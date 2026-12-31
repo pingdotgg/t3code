@@ -275,6 +275,12 @@ interface SubagentCall {
   stopped: boolean;
 }
 
+interface EndedShell {
+  readonly status: "completed" | "failed" | "interrupted";
+  readonly exit?: number;
+  readonly directory: string;
+}
+
 interface Wake {
   readonly messageId: MessageId | undefined;
   readonly events: Array<OpenCode2Client.OpenCode2StreamEvent>;
@@ -289,14 +295,7 @@ interface Wake {
   readonly needsUserAction: Set<string>;
   readonly shellDirectories: Map<string, string>;
   /** Held shell launches whose end report arrived first; the report already cleared their status. */
-  readonly ended: Map<
-    string,
-    {
-      readonly status: "completed" | "failed" | "interrupted";
-      readonly exit?: number;
-      readonly directory: string;
-    }
-  >;
+  readonly ended: Map<string, EndedShell>;
 }
 
 interface OpenBlock {
@@ -1278,6 +1277,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     const shellInfo = new Map<string, Shell.Info & { readonly directory?: string | undefined }>();
+    /** Shells whose completion report arrived before `session.tool.success`. */
+    const endedShells = new Map<string, EndedShell>();
     const shells = new Map<
       string,
       {
@@ -1322,6 +1323,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const wake = heldLaunch(state, taskId);
       return wake === undefined ||
         wake.ended.has(taskId) ||
+        endedShells.has(taskId) ||
         (shellInfo.get(taskId)?.status ?? "running") !== "running" ||
         // An end report held with the launch replays after it.
         wake.events.some(
@@ -3878,7 +3880,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             event.data.metadata?.["timeout"] !== true
           ) {
             const known = shellInfo.get(shellId);
-            const ended = replaying?.ended.get(shellId);
+            const ended = replaying?.ended.get(shellId) ?? endedShells.get(shellId);
             const recovered = shells.get(shellId);
             const startedIn = known?.directory ?? replaying?.shellDirectories.get(shellId);
             shells.set(shellId, {
@@ -3917,11 +3919,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ended?.exit ?? known?.exit,
             );
             if (tracked.running) yield* emitShellOutputDelta(shellId, delta, true);
-            if (ended !== undefined) shells.delete(shellId);
+            if (!tracked.running) {
+              shells.delete(shellId);
+              shellInfo.delete(shellId);
+              endedShells.delete(shellId);
+            }
             yield* syncRosterAncestors(state);
             return;
           }
-          if (shellId !== undefined) shellInfo.delete(shellId);
+          if (shellId !== undefined) {
+            shellInfo.delete(shellId);
+            endedShells.delete(shellId);
+          }
           const output = textOf(event.data.content);
           yield* emitTool(state, turn, event.data.id, "completed", {
             output,
@@ -4206,7 +4215,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const known = shellInfo.get(id);
           const exit = known?.exit;
           // A known exit outranks the report, which says "completed" for a timeout.
-          heldLaunch(state, id)?.ended.set(id, {
+          const settled: EndedShell = {
             directory: known?.directory ?? state.directory,
             status:
               known !== undefined && known.status !== "running"
@@ -4221,7 +4230,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     ? "interrupted"
                     : "completed",
             ...(exit === undefined ? {} : { exit }),
-          });
+          };
+          const held = heldLaunch(state, id);
+          if (held !== undefined) {
+            held.ended.set(id, settled);
+          } else {
+            endedShells.set(id, settled);
+            if (endedShells.size > 128) endedShells.delete(endedShells.keys().next().value!);
+          }
         }
         if (id !== undefined && shell?.stopping !== true) {
           if (shell?.running === true && shell.state === state) {
@@ -4568,6 +4584,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             status: event.type === "shell.deleted" ? "killed" : event.data.status,
             exit: "exit" in event.data ? event.data.exit : undefined,
           });
+        if (event.type === "shell.exited") {
+          const ended = endedShells.get(event.data.id);
+          if (ended !== undefined) {
+            endedShells.set(event.data.id, {
+              directory: ended.directory,
+              status:
+                event.data.status === "killed"
+                  ? "interrupted"
+                  : event.data.exit === 0
+                    ? "completed"
+                    : "failed",
+              ...(event.data.exit === undefined ? {} : { exit: event.data.exit }),
+            });
+          }
+        }
         const shell = shells.get(event.data.id);
         if (shell === undefined || !shell.running || shell.stopping === true) return;
         if (event.type === "shell.exited")
