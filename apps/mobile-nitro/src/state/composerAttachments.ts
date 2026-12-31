@@ -724,6 +724,22 @@ function readFileLimit(environmentId: EnvironmentId, copyLimit = Infinity): numb
   return Platform.OS === "android" && limit !== null ? Math.min(limit, copyLimit) : limit;
 }
 
+/** Where an import lands once its server's route is known. The draft can move during the wait. */
+async function awaitImportTarget<T extends { readonly environmentId: EnvironmentId }>(
+  readTarget: () => T | null,
+  attachments: ReadonlyArray<PickedAttachment>,
+): Promise<T | null> {
+  let target = readTarget();
+  while (target !== null) {
+    const waitingFor = target.environmentId;
+    const limit = serverEnvironment.fileUploadLimitAtom(waitingFor);
+    await awaitFileUploadLimit(appAtomRegistry, limit, attachments);
+    target = readTarget();
+    if (target?.environmentId === waitingFor) break;
+  }
+  return target;
+}
+
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
 
 export async function addVoiceRecording(input: {
@@ -887,7 +903,7 @@ async function importPastedImages(
     if (readTarget()) fail(mNow(msg("Try again.")));
     return;
   }
-  const target = readTarget();
+  const target = await awaitImportTarget(readTarget, result.attachments);
   if (target === null) return discardAttachmentFiles(result.attachments);
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
@@ -902,14 +918,13 @@ async function importPastedImages(
     problems.push(mNow(unreadable));
   }
   for (const name of failedFiles) problems.push(mNow(msg`Could not read '${{ name }}'.`));
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
-  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const fileLimit = readFileLimit(target.environmentId);
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
     const name = pastedFileName(picked.name) ?? picked.name;
-    const limit = kind === "image" ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : (maxUploadBytes ?? 0);
+    const limit = kind === "image" ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : fileLimit;
     const problem =
-      kind === "file" && maxUploadBytes === undefined
+      limit === null
         ? mNow(msg("This server does not support file attachments."))
         : picked.sizeBytes > limit
           ? fileAttachmentTooLargeMessage(name, limit, mNow)
@@ -1137,14 +1152,7 @@ async function importPickedAttachments(
     );
     return;
   }
-  let target = readTarget();
-  while (target !== null) {
-    const waitingFor = target.environmentId;
-    const limit = serverEnvironment.fileUploadLimitAtom(waitingFor);
-    await awaitFileUploadLimit(appAtomRegistry, limit, result.attachments);
-    target = readTarget();
-    if (target?.environmentId === waitingFor) break;
-  }
+  const target = await awaitImportTarget(readTarget, result.attachments);
   if (target === null) return discardAttachmentFiles(result.attachments);
   const fileLimit = readFileLimit(target.environmentId, importLimit);
   const current = readDraftAttachments(target.key);
@@ -1229,14 +1237,7 @@ async function importSharedAttachments(
       warnings: [...warnings, mNow(msg("Could not import shared content."))],
     };
   }
-  let target = readTarget();
-  while (target !== null) {
-    const waitingFor = target.environmentId;
-    const limit = serverEnvironment.fileUploadLimitAtom(waitingFor);
-    await awaitFileUploadLimit(appAtomRegistry, limit, result.attachments);
-    target = readTarget();
-    if (target?.environmentId === waitingFor) break;
-  }
+  const target = await awaitImportTarget(readTarget, result.attachments);
   if (target === null) {
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };

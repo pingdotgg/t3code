@@ -89,11 +89,10 @@ export function useComposerAttachmentActions(props: {
     operation: ComposerDraftOperationHandle,
     prepared: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
-    picked = false,
   ): Promise<{ readonly rejected: number; readonly problems: ReadonlyArray<string> }> => {
     // A new task can change machines without changing its draft key.
-    const files = picked ? prepared.filter((item) => item.type === "file") : [];
-    // The picker already waited for this server's route before it copied.
+    const files = prepared.filter((item) => item.type === "file");
+    // A large copy starts only after this server's route is known or was waited for.
     let waitedFor: EnvironmentId | undefined = props.serverConfig?.environment.environmentId;
     let selected: ReturnType<typeof selectIncomingShareAttachments> | undefined;
     while (files.length > 0 && !operation.signal.aborted) {
@@ -201,7 +200,7 @@ export function useComposerAttachmentActions(props: {
       report(
         m(msg("Could not attach photo or video")),
         result.error,
-        await append(key, operation, result.attachments, insertion, true),
+        await append(key, operation, result.attachments, insertion),
       );
     });
   };
@@ -227,7 +226,7 @@ export function useComposerAttachmentActions(props: {
       report(
         m(msg("Could not attach file")),
         result.error,
-        await append(key, operation, result.files, insertion, true),
+        await append(key, operation, result.files, insertion),
       );
     });
   };
