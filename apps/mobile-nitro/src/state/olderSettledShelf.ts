@@ -91,8 +91,8 @@ export function useOlderSettledShelf(input: {
     isListed,
     /** Older settled threads in scope that are not local; add it to the local Settled rows. */
     unloadedCount,
-    /** Scoped threads left out of the count, so an empty list is not a project without threads. */
-    hasUnreachable: hasUnreachableOlderSettled(shelf, scopes),
+    /** Whether the count leaves threads out. It walks the counts, so only an empty list asks. */
+    hasUnreachable: () => hasUnreachableOlderSettled(shelf, scopes),
     loading: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "pending"),
     failed: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "failed"),
     retry,

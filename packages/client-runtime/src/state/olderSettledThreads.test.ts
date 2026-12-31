@@ -503,20 +503,21 @@ describe("createOlderSettledThreadAtoms", () => {
             threads: [],
           }),
           unreachable: hasUnreachableOlderSettled(shelf, [scope]),
+          unscoped: hasUnreachableOlderSettled(shelf, [{ environmentId, projectIds: null }]),
         };
       };
 
       // A start keeps the cached total while its first connection comes up.
       setShell({ snapshot, status: "cached" });
-      expect(unloaded()).toEqual({ count: 30, unreachable: false });
+      expect(unloaded()).toEqual({ count: 30, unreachable: false, unscoped: false });
       setConnection({ phase: "connecting", attempt: 1 });
       setShell({ snapshot, status: "synchronizing" });
-      expect(unloaded()).toEqual({ count: 30, unreachable: false });
+      expect(unloaded()).toEqual({ count: 30, unreachable: false, unscoped: false });
 
       const lastFailure = new ConnectionTransientError({ reason: "network", detail: "offline" });
       setConnection({ phase: "backoff", attempt: 1, lastFailure });
       setShell({ snapshot, status: "cached" });
-      expect(unloaded()).toEqual({ count: 0, unreachable: true });
+      expect(unloaded()).toEqual({ count: 0, unreachable: true, unscoped: true });
       // A retry neither brings the count back nor rebuilds the shelf.
       const failed = registry.get(shelfAtom);
       setConnection({ phase: "connecting", attempt: 2, lastFailure });
@@ -529,11 +530,11 @@ describe("createOlderSettledThreadAtoms", () => {
       setConnection({ phase: "connected", attempt: 1 });
       expect(registry.get(shelfAtom)).toBe(failed);
       setShell({ snapshot, status: "live", generation: 1 });
-      expect(unloaded()).toEqual({ count: 30, unreachable: false });
+      expect(unloaded()).toEqual({ count: 30, unreachable: false, unscoped: false });
       // Losing a live session later is not this case: its generation stays.
       setConnection({ phase: "backoff", attempt: 1, lastFailure });
       setShell({ snapshot, status: "cached", generation: 1 });
-      expect(unloaded()).toEqual({ count: 30, unreachable: false });
+      expect(unloaded()).toEqual({ count: 30, unreachable: false, unscoped: false });
     }),
   );
 });

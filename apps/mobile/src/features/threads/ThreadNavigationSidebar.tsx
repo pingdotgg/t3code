@@ -842,6 +842,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
     !catalogState.hasConnectingEnvironment;
+  // Threads the list cannot show, so its empty state must not say there are none.
+  const hasUnreachable = threadListItems.length === 0 && olderSettledShelf.hasUnreachable();
   const listEmpty = (
     <View>
       <Text
@@ -862,10 +864,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   ? gt`Couldn't search thread messages`
                   : gt`No matching threads`
               : selectedProjectScope !== null
-                ? olderSettledShelf.hasUnreachable
+                ? hasUnreachable
                   ? gt`No active threads in ${{ project: selectedProjectScope.title }}`
                   : gt`No threads in ${{ project: selectedProjectScope.title }}`
-                : gt`No threads yet`}
+                : hasUnreachable
+                  ? gt`No active threads`
+                  : gt`No threads yet`}
       </Text>
       {showAddEnvironment ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>

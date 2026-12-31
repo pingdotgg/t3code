@@ -514,10 +514,16 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       let changed = previous.size !== entries.length;
       for (const [environmentId, pagesKey] of entries) {
         const counted = get(olderSettledAtom(environmentId as EnvironmentId));
-        const unreachable = get(unreachableAtom(environmentId as EnvironmentId));
+        const pages = get(pagesAtom(pagesKey));
+        // Only a host with older threads and none left to page can be unreachable, so others do
+        // not follow their connection.
+        const unreachable =
+          counted !== null &&
+          counted.counts.size > 0 &&
+          pages.frontier === null &&
+          get(unreachableAtom(environmentId as EnvironmentId));
         const older = unreachable ? null : counted;
         const unreachableOlder = unreachable ? counted : null;
-        const pages = get(pagesAtom(pagesKey));
         const prior = previous.get(environmentId as EnvironmentId);
         changed ||=
           prior?.older !== older ||

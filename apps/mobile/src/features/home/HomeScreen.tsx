@@ -625,11 +625,13 @@ export function HomeScreen(props: HomeScreenProps) {
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  // Threads the list cannot show, so its empty state must not say there are none.
+  const hasUnreachable = threadListItems.length === 0 && olderSettledShelf.hasUnreachable();
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
-    olderSettledShelf.hasUnreachable ||
+    hasUnreachable ||
     (boringSidebarEnabled &&
       (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         scopedProjectGroup !== null ||
@@ -1106,7 +1108,7 @@ export function HomeScreen(props: HomeScreenProps) {
     ) : scopedProjectGroup !== null ? (
       <EmptyState
         title={
-          olderSettledShelf.hasUnreachable
+          hasUnreachable
             ? gt`No active threads in ${{ project: scopedProjectGroup.title }}`
             : gt`No threads in ${{ name: scopedProjectGroup.title }}`
         }
@@ -1115,13 +1117,17 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : selectedEnvironmentLabel ? (
       <EmptyState
-        title={gt`No threads in ${{ name: selectedEnvironmentLabel }}`}
+        title={
+          hasUnreachable
+            ? gt`No active threads`
+            : gt`No threads in ${{ name: selectedEnvironmentLabel }}`
+        }
         detail={gt`Choose another environment or create a new task.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : (
       <EmptyState
-        title={gt`No threads yet`}
+        title={hasUnreachable ? gt`No active threads` : gt`No threads yet`}
         detail={gt`Create a task to start a new coding session.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
