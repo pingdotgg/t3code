@@ -42,19 +42,16 @@ export function PullRequestRowGlyph({
   className?: string;
 }) {
   return (
-    <span className={cn("flex w-4 shrink-0 flex-col items-center gap-0.5", className)}>
-      <span className="relative inline-flex">
+    <span className={cn("flex shrink-0 flex-col items-center gap-0.5", className)}>
+      <span className="inline-flex items-center gap-0.5">
         <PullRequestStateGlyph state={state} isDraft={isDraft} />
-        {/* Offset the wrapper to keep the badge-sized tooltip trigger anchored. */}
-        <span className="absolute -right-1 -bottom-1 inline-flex">
-          <PullRequestConflictGlyph
-            state={state}
-            isDraft={isDraft}
-            {...(mergeability === undefined ? {} : { mergeability })}
-            {...(baseBranch === undefined ? {} : { baseBranch })}
-            className="size-3 fill-background [stroke-width:2.5]"
-          />
-        </span>
+        <PullRequestConflictGlyph
+          state={state}
+          isDraft={isDraft}
+          {...(mergeability === undefined ? {} : { mergeability })}
+          {...(baseBranch === undefined ? {} : { baseBranch })}
+          className="size-3 fill-background [stroke-width:2.5]"
+        />
       </span>
       {below ? <span className="inline-flex text-2xs">{below}</span> : null}
     </span>
