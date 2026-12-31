@@ -124,11 +124,12 @@ function useDerivedAssetUrlState(
   });
 }
 
+/** {@link useImageAssetUrlState}'s URL, or null while it is first minted or once it is refused. */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): string | null {
-  const state = useAssetUrlState(environmentId, resource);
+  const state = useImageAssetUrlState(environmentId, resource);
   return state._tag === "Success" ? state.url : null;
 }
 
