@@ -188,8 +188,11 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
     readonly readPolicies: (input: {
       readonly cwd: string;
       readonly number: number;
-      /** Azure holds builds back on a draft, which reads the same as a build about to start. */
-      readonly isDraft: boolean;
+      /**
+       * Azure holds builds back on a draft, which reads the same as a build about to start. Waited
+       * for only once the policies are in, so the pull request can be read at the same time.
+       */
+      readonly isDraft: Effect.Effect<boolean, AzureDevOpsPullRequestCliError>;
     }) => Effect.Effect<AzureDevOpsPolicies, AzureDevOpsPullRequestCliError>;
 
     readonly listThreads: (input: {
@@ -579,7 +582,8 @@ export const make = Effect.gen(function* () {
         ],
       });
       if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
-      const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
+      const isDraft = yield* input.isDraft;
+      const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft });
       if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
       checks.push(...page.success.checks);
       for (const strategy of page.success.forbiddenMergeStrategies) {
@@ -616,7 +620,11 @@ export const make = Effect.gen(function* () {
             args: ["repos", "pr", "show", ...detectArgs, "--id", String(input.number)],
           }),
           // Unread policies leave the plain rebase, which Azure refuses where it is forbidden.
-          readPolicies({ cwd: input.cwd, number: input.number, isDraft: false }).pipe(
+          readPolicies({
+            cwd: input.cwd,
+            number: input.number,
+            isDraft: Effect.succeed(false),
+          }).pipe(
             Effect.map((policies) => policies.forbiddenMergeStrategies),
             Effect.orElseSucceed(() => new Set<AzureDevOpsMergeStrategy>()),
           ),
