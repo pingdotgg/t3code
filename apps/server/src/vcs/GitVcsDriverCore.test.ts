@@ -949,6 +949,10 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       }
       if (name === ".early-adopted") yield* git(folder, ["switch", "-c", "mine"]);
       if (file) yield* writeTextFile(folder, file, "keep\n");
+      if (name === ".early-sparse") {
+        yield* git(folder, ["sparse-checkout", "set", "--no-cone", "/absent"]);
+        assert.equal(yield* git(folder, ["ls-files", "-v"]), "S README.md");
+      }
       if (name.startsWith(".early-hidden-")) {
         yield* git(folder, ["update-index", name.replace(".early-hidden", "-"), "README.md"]);
       }
@@ -970,7 +974,7 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     yield* git(cwd, ["config", "status.showStash", "true"]);
     yield* writeTextFile(cwd, "stashed.txt", "stashed\n");
     yield* git(cwd, ["stash", "push", "--include-untracked"]);
-    const abandoned = yield* leftover(".early-abandoned", 2);
+    const abandoned = [yield* leftover(".early-abandoned", 2), yield* leftover(".early-sparse", 2)];
     const paused = yield* leftover(".early-paused", 2, "README.md");
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
     const assumed = yield* leftover(".early-hidden-assume-unchanged", 2, "README.md");
@@ -1013,7 +1017,7 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       `topic ${NodePath.basename(worktree.path)}\n`,
     );
     yield* Fiber.join(used.fiber);
-    assert.isFalse(NodeFS.existsSync(abandoned));
+    assert.deepEqual(abandoned.filter(NodeFS.existsSync), []);
     assert.deepEqual(
       kept.filter((folder) => !NodeFS.existsSync(folder)),
       [],

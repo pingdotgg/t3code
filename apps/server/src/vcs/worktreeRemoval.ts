@@ -409,10 +409,16 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     const listing = ["ls-files", "--stage", ...(hidden ? ["-v"] : []), "-z"];
     const index = yield* gitOutput(worktreePath, listing, boundEnv);
     for (const tagged of index.split("\0")) {
-      // -v tags an assume-unchanged file in lower case and a skip-worktree one with S.
-      if (hidden && /^[a-zS] /.test(tagged))
-        return yield* refuse(`'${worktreePath}' contains files whose changes Git does not report`);
       const entry = hidden ? tagged.slice(2) : tagged;
+      // -v tags an assume-unchanged file in lower case and a skip-worktree one with S. A sparse
+      // checkout flags every file it leaves out, so a skip-worktree file counts only when on disk.
+      if (
+        hidden &&
+        (/^[a-z] /.test(tagged) ||
+          (tagged.startsWith("S ") &&
+            (yield* present(path.join(worktreePath, entry.slice(entry.indexOf("\t") + 1))))))
+      )
+        return yield* refuse(`'${worktreePath}' contains files whose changes Git does not report`);
       if (!entry.startsWith("160000 ")) continue;
       const submodule = entry.slice(entry.indexOf("\t") + 1);
       if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
