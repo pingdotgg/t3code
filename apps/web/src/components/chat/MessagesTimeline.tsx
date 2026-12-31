@@ -1492,19 +1492,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scheduleMinimapRefresh();
     if (layoutResizedRef.current) pinEndOnResize();
   });
-  // The thread whose live follow a details block paused, until follow resumes.
-  const pausedFollowRef = useRef<string | null>(null);
+  // Threads whose live follow a details block paused, until follow resumes.
+  const pausedFollowThreadsRef = useRef(new Set<string>());
   const pausedFollowTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const resumePausedFollow = useStableCallback(() => {
-    if (pausedFollowRef.current !== listIdentityKey) return;
+    if (!pausedFollowThreadsRef.current.has(listIdentityKey)) return;
     if (!resolveTimelineIsAtEnd(listRef.current?.getState())) return;
-    pausedFollowRef.current = null;
+    pausedFollowThreadsRef.current.delete(listIdentityKey);
     onResumeFollow?.();
   });
   const holdDetailsRow = useStableCallback((rowId: string) => {
     // An anchored new turn is not following the end yet.
-    if (pausedFollowRef.current === listIdentityKey || (liveFollowEnabled && !anchoredEndSpace)) {
-      pausedFollowRef.current = listIdentityKey;
+    if (
+      !anchoredEndSpace &&
+      (pausedFollowThreadsRef.current.has(listIdentityKey) || liveFollowEnabled)
+    ) {
+      pausedFollowThreadsRef.current.add(listIdentityKey);
       viewportRef.current?.navigate({ releasesFollow: true });
       clearTimeout(pausedFollowTimerRef.current);
       // Two frames in, the panel is laid out and its animation runs, however long the render took.
