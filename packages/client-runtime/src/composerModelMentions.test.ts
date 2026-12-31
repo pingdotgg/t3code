@@ -159,14 +159,34 @@ describe("modelMentionLinkPattern", () => {
     ["model:codex/team’-v2 answer", undefined],
     ["model:codex/team”和", undefined],
     ["“model:codex/team-v2”", undefined],
+    ["(model:codex/team)和", "model:codex/team"],
+    ["[model:codex/team](https://example.com)", "model:codex/team"],
+    ["(see model:codex/team’s.)和", "model:codex/team"],
+    ["(model:codex/team-v2)和", undefined],
+    ["model:codex/team(fast)和", undefined],
   ])("links the known model in %s", (text, expected) => {
-    expect(link(text, ["model:codex/team"])).toBe(expected);
+    const known = "model:codex/team";
+    expect(composerModelMentionSources(text).includes(known)).toBe(expected === known);
+    expect(link(text, [known])).toBe(expected);
+  });
+
+  it("keeps a slug's balanced brackets and leaves out the ones around it", () => {
+    const sources = ["model:codex/team", "model:codex/team[1m]"];
+    expect(link("[model:codex/team[1m]]和", sources)).toBe("model:codex/team[1m]");
+  });
+
+  it("opens with a fixed-width lookbehind, or apps/mobile's renderer drops every text link", () => {
+    const [, first] = /\(\?<[=!](.*?)\)/u.exec(modelMentionLinkPattern(["model:codex/team"])) ?? [];
+    expect(first).toBeDefined();
+    expect(first).not.toMatch(/[*+{]/u);
   });
 
   it("links a saved model whose name ends in a curly quote or ’s before the shorter one", () => {
     const sources = ["model:codex/team", "model:codex/team’s", "model:codex/team”"];
     expect(link("model:codex/team’s please", sources)).toBe("model:codex/team’s");
     expect(link("model:codex/team” please", sources)).toBe("model:codex/team”");
+    expect(link("(“model:codex/team”)和", sources)).toBe("model:codex/team");
+    expect(link("(‘model:codex/team’s)和", sources)).toBe("model:codex/team");
   });
 });
 

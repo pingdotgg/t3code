@@ -106,12 +106,13 @@ describe("renderTablePng", () => {
     expect(pixels.hasInk(new DOMRect(done.left, done.top, 20, done.height))).toBe(false);
   });
 
-  it("inlines stylesheet SVG fill and stroke while keeping url() gradients and defs", async () => {
+  it("inlines stylesheet SVG fill, stroke and rotation while keeping url() gradients and defs", async () => {
     const style = document.createElement("style");
     style.textContent = [
       ".t-svg-fill { fill: rgb(217, 119, 87); stroke: rgb(217, 119, 87); }",
       ".t-svg-fill .t-detail { fill: rgb(255, 255, 255); stroke: none; }",
       ".t-svg-stroke { fill: none; stroke: rgb(80, 220, 120); stroke-width: 4; }",
+      ".t-svg-open { rotate: 90deg; }",
     ].join("\n");
     document.head.append(style);
     using _cleanup = { [Symbol.dispose]: () => style.remove() };
@@ -120,6 +121,7 @@ describe("renderTablePng", () => {
         <td style="padding: 8px"><svg id="pkg" fill="none" class="t-svg-fill" width="24" height="24" viewBox="0 0 24 24"><defs><linearGradient id="t-grad"><stop offset="0%" stop-color="rgb(40, 120, 255)"/><stop offset="100%" stop-color="rgb(40, 120, 255)"/></linearGradient></defs><rect x="0" y="0" width="8" height="24"/><rect class="t-detail" x="8" y="0" width="8" height="24"/><rect fill="url(#t-grad)" x="16" y="0" width="8" height="24"/></svg></td>
         <td style="padding: 8px"><svg id="use-svg" class="t-svg-fill" width="24" height="24" viewBox="0 0 24 24"><defs><rect id="t-u" width="24" height="24"/></defs><use href="#t-u" fill="rgb(80, 160, 255)"/></svg></td>
         <td style="padding: 8px"><svg id="line-svg" class="t-svg-stroke" width="24" height="24" viewBox="0 0 24 24"><line x1="0" y1="12" x2="24" y2="12"/></svg></td>
+        <td style="padding: 8px"><svg id="open-svg" class="t-svg-open" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="12" fill="rgb(255, 0, 0)"/></svg></td>
       </tr>`,
     );
     const { table } = mounted;
@@ -132,6 +134,10 @@ describe("renderTablePng", () => {
     expect(pixels.at(pkg.left + 20, pkg.top + 12)).toEqual([40, 120, 255]);
     expect(pixels.at(useSvg.left + 12, useSvg.top + 12)).toEqual([80, 160, 255]);
     expect(pixels.at(lineSvg.left + 12, lineSvg.top + 12)).toEqual([80, 220, 120]);
+    // A quarter turn moves the top half to the right.
+    const openSvg = document.getElementById("open-svg")!.getBoundingClientRect();
+    expect(pixels.at(openSvg.left + 18, openSvg.top + 18)).toEqual([255, 0, 0]);
+    expect(pixels.at(openSvg.left + 6, openSvg.top + 6)).toEqual([...BACKDROP]);
   });
 
   it("preserves color-scheme and custom properties on external sprite icons", async () => {

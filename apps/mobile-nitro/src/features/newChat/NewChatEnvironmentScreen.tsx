@@ -21,11 +21,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  ConnectionDiagnosisDetails,
-  reconnectEnvironment,
-  setEnvironmentPinned,
-} from "../settings/EnvironmentRows.tsx";
+import { ConnectionDiagnosisDetails } from "../settings/ConnectionDiagnosisDetails.tsx";
+import { reconnectEnvironment, setEnvironmentPinned } from "../settings/environmentActions.ts";
 import {
   connectionDiagnosis,
   connectionState,
