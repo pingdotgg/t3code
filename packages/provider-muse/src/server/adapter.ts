@@ -1031,19 +1031,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 }
               : {}),
           });
-          const base = baseItem(turn, `failure:${turn.nativeId}`, completedAt);
-          yield* emit({
-            type: "turn_item.updated",
-            driver: MUSE_PROVIDER,
-            turnItem: {
-              ...base,
-              type: "error",
-              status: "failed",
-              title: usageLimited ? "Usage limit reached" : null,
-              completedAt,
-              failure,
-            },
-          });
+          // The orchestrator stores the failure row from this event; an item here would show it twice.
           yield* emit({
             type: "turn.terminal",
             driver: MUSE_PROVIDER,
@@ -1052,7 +1040,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure,
-            failureItemOrdinal: base.ordinal,
+            failureItemOrdinal: baseItem(turn, `failure:${turn.nativeId}`, completedAt).ordinal,
             threadDisposition: disposition,
           });
         } else {

@@ -165,7 +165,7 @@ import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "..
 import { Skeleton } from "../ui/skeleton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -2253,7 +2253,12 @@ function ScheduledTaskEditorForm({
                     return;
                   setDraft((current) => ({
                     ...current,
-                    modelSelection: createModelSelection(instanceId, model),
+                    modelSelection: pickModelSelection(
+                      activeSelection,
+                      instanceId,
+                      model,
+                      instanceEntries,
+                    ),
                   }));
                 }}
               />
