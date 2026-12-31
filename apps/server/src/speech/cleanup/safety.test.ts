@@ -41,6 +41,36 @@ it.each<[text: string, states: number[]]>([
   expect(survivors(text, states)).toBe(text);
 });
 
+it.each<[text: string, states: number[]]>([
+  ["Don't merge it, sorry, close it.", [0, 11, 12, 13, 0, 0]],
+  ["I don't think we should merge it, sorry, rebase it.", [0, 0, 0, 0, 0, 11, 12, 13, 0, 0]],
+  ["Let's not merge it, sorry, close it.", [0, 0, 11, 12, 13, 0, 0]],
+  ["There's no need to rebase it, sorry, squash it.", [0, 0, 0, 0, 11, 12, 13, 0, 0]],
+])("keeps the verb a negation governs: %s", (text, states) => {
+  expect(survivors(text, states)).toBe(text);
+});
+
+it.each<[text: string, states: number[], expected: string]>([
+  ["Don't call Sam, sorry, Priya.", [0, 0, 11, 13, 0], "Don't call Priya."],
+  [
+    "The page doesn't load so check the server, sorry, check the proxy.",
+    [0, 0, 0, 0, 0, 11, 12, 12, 13, 0, 0, 0],
+    "The page doesn't load so check the proxy.",
+  ],
+  [
+    "Don't forget to update the docs, sorry, update the tests.",
+    [0, 0, 0, 11, 12, 12, 13, 0, 0, 0],
+    "Don't forget to update the tests.",
+  ],
+  [
+    "The button is not really red, sorry, blue.",
+    [0, 0, 0, 0, 0, 11, 13, 0],
+    "The button is not really blue.",
+  ],
+])("still corrects when the negation governs another verb: %s", (text, states, expected) => {
+  expect(survivors(text, states)).toBe(expected);
+});
+
 it("replaces a corrected value next to a custom word", () => {
   const text = "Use model alpha, sorry, model beta.";
   const states = [0, 11, 12, 13, 0, 0];

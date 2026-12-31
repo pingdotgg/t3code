@@ -508,6 +508,71 @@ function negatedWords(words: ReadonlyArray<string>): boolean[] {
   });
 }
 
+const VERB_NEGATION =
+  /^(?:(?:do|does|did|wo|would|ca|could|should|must|sha|might|need)n't|cannot|never)$/;
+const VERB_LEAD = new Set([
+  "to",
+  "should",
+  "can",
+  "could",
+  "would",
+  "will",
+  "must",
+  "do",
+  "does",
+  "did",
+  "let's",
+  "lets",
+]);
+// Words between a negation and the verb it governs. "forget" is absent on purpose:
+// "don't forget to" is a positive instruction.
+const NEGATION_LINK = new Set([
+  ...VERB_LEAD,
+  "want",
+  "wants",
+  "need",
+  "needs",
+  "have",
+  "has",
+  "going",
+  "try",
+  "able",
+  "think",
+  "i",
+  "we",
+  "you",
+  "they",
+  "just",
+  "ever",
+  "even",
+  "really",
+]);
+
+/**
+ * Whether the deletion after `prevKept` starts with the verb a negation governs, so the next
+ * verb would inherit it: "Don't merge it, sorry, close it" must not become "Don't close it".
+ * Only the words between the negation and the verb are read, so "It's not red, sorry, blue"
+ * and "It doesn't load so check A, sorry, check B" are still corrected.
+ */
+function deletesNegatedVerb(
+  words: ReadonlyArray<string>,
+  actions: ReadonlyArray<Action>,
+  prevKept: number,
+): boolean {
+  let leadsToVerb = false;
+  for (let i = prevKept; i >= 0 && i > prevKept - 8; i -= 1) {
+    if (actions[i] !== "keep") continue;
+    if (endsTerminal(words[i]!)) return false;
+    const word = apostrophe(words[i]!);
+    if (VERB_NEGATION.test(word)) return true;
+    if (isNegation(word))
+      return leadsToVerb || (word === "not" && i > 0 && VERB_LEAD.has(apostrophe(words[i - 1]!)));
+    if (!NEGATION_LINK.has(word)) return false;
+    leadsToVerb ||= VERB_LEAD.has(word);
+  }
+  return false;
+}
+
 const opensOrHoldsQuote = (word: string) => containsAny(word, '"“”`') || startsWithAny(word, "'‘");
 
 /** Positions in `start..end` covered by a stacked or suffix exact repeat of `words[end..]`. */
@@ -627,7 +692,9 @@ export function enforce(
       start === 0 || states[start - 1]! < CORRECTION_START || actions[start - 1] !== "keep";
     const repeated = repeatedMask(words, actions, start, end);
     let veto =
-      clauseFinalActually(words, actions, start, end) || clauseBoundaryRepeat(words, start, end);
+      clauseFinalActually(words, actions, start, end) ||
+      clauseBoundaryRepeat(words, start, end) ||
+      (kind === "correction" && deletesNegatedVerb(words, actions, prevKept));
     for (let i = start; i < end && !veto; i += 1) {
       veto =
         ((quotative(words, i) || grammaticalVerbLike(words, i)) && actions[i] !== "keep") ||
