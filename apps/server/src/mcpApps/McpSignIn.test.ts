@@ -56,7 +56,7 @@ const input = { threadId, providerThreadId, server: McpServerName.make("logs") }
 
 const makeSessionAdapter = (options: {
   readonly mcpSignIn?: ProviderAdapter.ProviderAdapterMcpSignIn;
-  readonly onRelease?: () => void;
+  readonly onRelease?: (providerSessionId: ProviderSessionId) => void;
 }): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId: claude,
   driver,
@@ -65,7 +65,9 @@ const makeSessionAdapter = (options: {
   openSession: (openInput) =>
     Effect.gen(function* () {
       if (options.onRelease !== undefined) {
-        yield* Effect.addFinalizer(() => Effect.sync(options.onRelease!));
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => options.onRelease!(openInput.providerSessionId)),
+        );
       }
       const unsupported = () => Effect.die("unused in McpSignIn.test");
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -240,8 +242,8 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
-    /** Another thread's idle session of its own was offered `logs` at this address. */
-    readonly otherSessionAt?: string;
+    /** Other threads, each with an idle session of its own offered `logs` at one address. */
+    readonly otherSessionsAt?: ReadonlyArray<string>;
     /** How a live session connects the server again, for the signing thread or the other one. */
     readonly reconnect?: (own: boolean) => Effect.Effect<void, ProviderMcpSignInError>;
   },
@@ -254,23 +256,28 @@ const withHarness = <A, E>(
       readonly released: () => number;
       /** Provider threads whose live session connected the server again. */
       readonly reconnected: Array<string>;
-      /** The other session's server was checked for a T3 sign-in after one was made. */
-      readonly otherChecked: Deferred.Deferred<void>;
-      readonly bothReleased: Deferred.Deferred<void>;
+      readonly releasedSessions: Array<ProviderSessionId>;
+      /** The last of the other sessions was released. They are handled in order. */
+      readonly lastReleased: Deferred.Deferred<void>;
       readonly bothReconnected: Deferred.Deferred<void>;
     };
   }) => Effect.Effect<A, E>,
 ) => {
-  let releasedCount = 0;
   let startCount = 0;
   let holdsToken = options.routed === true;
+  const otherSessions = (options.otherSessionsAt ?? []).map((url, index) => ({
+    url,
+    threadId: index === 0 ? otherThreadId : ThreadId.make(`${otherThreadId}-${index}`),
+    providerThreadId: ProviderThreadId.make(`provider-thread-b-${index}`),
+    providerSessionId: ProviderSessionId.make(`provider-session-b-${index}`),
+  }));
   const calls = {
     t3Completed: [] as Array<string>,
     native: [] as Array<string>,
-    released: () => releasedCount,
+    released: () => calls.releasedSessions.length,
     reconnected: [] as Array<string>,
-    otherChecked: Deferred.makeUnsafe<void>(),
-    bothReleased: Deferred.makeUnsafe<void>(),
+    releasedSessions: [] as Array<ProviderSessionId>,
+    lastReleased: Deferred.makeUnsafe<void>(),
     bothReconnected: Deferred.makeUnsafe<void>(),
   };
   const mcpSignIn: ProviderAdapter.ProviderAdapterMcpSignIn = {
@@ -313,9 +320,11 @@ const withHarness = <A, E>(
     ProviderAdapterRegistry.layerFromAdapters([
       makeSessionAdapter({
         mcpSignIn,
-        onRelease: () => {
-          releasedCount += 1;
-          if (releasedCount === 2) Deferred.doneUnsafe(calls.bothReleased, Effect.void);
+        onRelease: (id) => {
+          calls.releasedSessions.push(id);
+          if (id === otherSessions.at(-1)?.providerSessionId) {
+            Deferred.doneUnsafe(calls.lastReleased, Effect.void);
+          }
         },
       }),
     ]),
@@ -353,9 +362,6 @@ const withHarness = <A, E>(
       holdsToken: (server) =>
         Effect.sync(() => {
           if (server.transport.type !== "http") return false;
-          if (calls.t3Completed.length > 0 && server.transport.url === options.otherSessionAt) {
-            Deferred.doneUnsafe(calls.otherChecked, Effect.void);
-          }
           return holdsToken && server.transport.url === "https://logs.example/mcp";
         }),
       signOut: () => Effect.void,
@@ -431,16 +437,15 @@ const withHarness = <A, E>(
         ),
       });
     }
-    if (options.otherSessionAt !== undefined) {
-      const otherSessionId = ProviderSessionId.make("provider-session-b");
+    for (const other of otherSessions) {
       yield* seedThread({
-        id: otherThreadId,
-        providerThreadId: ProviderThreadId.make("provider-thread-b"),
-        providerSessionId: otherSessionId,
+        id: other.threadId,
+        providerThreadId: other.providerThreadId,
+        providerSessionId: other.providerSessionId,
       });
       yield* providerSessions.open({
-        threadId: otherThreadId,
-        providerSessionId: otherSessionId,
+        threadId: other.threadId,
+        providerSessionId: other.providerSessionId,
         modelSelection,
         runtimePolicy: {
           cwd: process.cwd(),
@@ -451,15 +456,15 @@ const withHarness = <A, E>(
       yield* gateway.route({
         enabled: true,
         providerInstanceId: claude,
-        threadId: otherThreadId,
-        credentialId: "cred-b",
+        threadId: other.threadId,
+        credentialId: `cred-${other.threadId}`,
         endpoint: "http://127.0.0.1/mcp",
         authorizationHeader: "Bearer test",
         tools: agentTools(
           [
             {
               name: McpServerName.make("logs"),
-              transport: { type: "http", url: options.otherSessionAt, headers: [] },
+              transport: { type: "http", url: other.url, headers: [] },
             },
           ],
           [],
@@ -529,28 +534,26 @@ it.effect("signs a gateway server in through T3, then reopens the idle agent thr
 );
 
 it.effect("reopens other threads' idle sessions the T3 sign-in also serves", () =>
-  Effect.gen(function* () {
-    for (const [otherSessionAt, released] of [
-      ["https://logs.example/mcp", 2],
-      // Same name at another address: this sign-in isn't for that server.
-      ["https://project.example/mcp", 1],
-    ] as const) {
-      yield* withHarness({ enabled: true, otherSessionAt }, ({ service, calls }) =>
-        Effect.gen(function* () {
-          yield* service.start(input);
-          yield* service.complete({ ...input, callbackUrl });
-          // The other thread connects in the background.
-          yield* Deferred.await(released === 2 ? calls.bothReleased : calls.otherChecked);
-          assert.strictEqual(calls.released(), released);
-        }),
-      );
-    }
-  }),
+  withHarness(
+    {
+      enabled: true,
+      // The first has the same name at another address: this sign-in isn't for that server.
+      otherSessionsAt: ["https://project.example/mcp", "https://logs.example/mcp"],
+    },
+    ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        // The others connect in the background, in order.
+        yield* Deferred.await(calls.lastReleased);
+        assert.deepStrictEqual(calls.releasedSessions, [providerSessionId, "provider-session-b-1"]);
+      }),
+  ),
 );
 
 it.effect("another thread's session never holds up or loses a T3 sign-in", () =>
   Effect.gen(function* () {
-    const options = { enabled: true, routed: true, otherSessionAt: "https://logs.example/mcp" };
+    const options = { enabled: true, routed: true, otherSessionsAt: ["https://logs.example/mcp"] };
     // The other session never answers.
     yield* withHarness(
       { ...options, reconnect: (own) => (own ? Effect.void : Effect.never) },
@@ -576,7 +579,7 @@ it.effect("another thread's session never holds up or loses a T3 sign-in", () =>
           const error = yield* Effect.flip(service.complete({ ...input, callbackUrl }));
           assert.strictEqual(error.detail, "No reconnect.");
           yield* Deferred.await(calls.bothReconnected);
-          assert.deepStrictEqual(calls.reconnected, [providerThreadId, "provider-thread-b"]);
+          assert.deepStrictEqual(calls.reconnected, [providerThreadId, "provider-thread-b-0"]);
         }),
     );
   }),
@@ -584,7 +587,7 @@ it.effect("another thread's session never holds up or loses a T3 sign-in", () =>
 
 it.effect("a sign-in the agent holds itself leaves other threads' failures and sessions", () =>
   withHarness(
-    { enabled: true, t3CantSignIn: true, otherSessionAt: "https://logs.example/mcp" },
+    { enabled: true, t3CantSignIn: true, otherSessionsAt: ["https://logs.example/mcp"] },
     ({ service, mcpSessions, calls }) =>
       Effect.gen(function* () {
         const logs = logsAt("https://logs.example/mcp");
