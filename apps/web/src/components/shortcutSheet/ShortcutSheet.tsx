@@ -2,10 +2,9 @@ import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { KeyboardIcon, SearchIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
-import { cn } from "../../lib/utils";
 import {
   commandLabel,
   groupKeybindingRows,
@@ -15,7 +14,6 @@ import {
 } from "../settings/KeybindingsSettings.logic";
 import { CommandFooter } from "../ui/command";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { DIALOG_BACKDROP_CLASS, DIALOG_SURFACE_CLASS } from "../ui/dialog-styles";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import {
@@ -50,8 +48,6 @@ const JUMP_LABELS = {
 };
 
 const JUMP_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
-
-const SHEET_CLASS = "max-h-full w-full max-w-7xl overflow-hidden";
 
 function ShortcutKeys(props: { readonly shortcut: KeybindingShortcut; readonly range: boolean }) {
   const parts = formatShortcutKeyParts(props.shortcut);
@@ -168,16 +164,6 @@ function ShortcutColumns(props: { readonly input: ShortcutSheetInput; readonly q
   );
 }
 
-function SheetHeader({ title, children }: { title: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 pt-4 pb-4">
-      <KeyboardIcon aria-hidden className="size-4 text-muted-foreground" />
-      <div className="min-w-0 flex-1">{title}</div>
-      {children}
-    </div>
-  );
-}
-
 /** Ctrl+wheel zooms the page, and Ctrl is what holds the sheet open on Windows and Linux. */
 function scrollInsteadOfZoom(node: HTMLElement | null) {
   if (!node) return;
@@ -198,55 +184,50 @@ function scrollInsteadOfZoom(node: HTMLElement | null) {
   return () => node.removeEventListener("wheel", onWheel);
 }
 
-function HeldSheet({ input }: { readonly input: ShortcutSheetInput }) {
-  const gt = useGT();
+function SheetFooter({ mode }: { readonly mode: "held" | "kept" | "pinned" }) {
+  const modifier = <Kbd>{isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}</Kbd>;
+  if (mode === "pinned")
+    return (
+      <span>
+        <T>
+          Next time, tap <Var>{modifier}</Var>, then press it again and hold.
+        </T>
+      </span>
+    );
   return (
-    <div
-      ref={scrollInsteadOfZoom}
-      className="fixed inset-0 z-[130] flex items-center justify-center p-4 [-webkit-app-region:no-drag]"
-      // Keeps focus where it was. The gesture closes the sheet on any press.
-      onPointerDown={(event) => event.preventDefault()}
-    >
-      <div aria-hidden className={cn(DIALOG_BACKDROP_CLASS, "-z-1")} />
-      <div
-        role="region"
-        aria-label={gt`Keyboard shortcuts`}
-        data-testid="shortcut-sheet"
-        className={cn(
-          DIALOG_SURFACE_CLASS,
-          SHEET_CLASS,
-          "relative flex min-h-0 flex-col text-popover-foreground",
-        )}
-      >
-        <SheetHeader
-          title={<p className="font-semibold text-xl leading-snug">{gt`Keyboard shortcuts`}</p>}
-        />
-        <ShortcutColumns input={input} query="" />
-        <CommandFooter>
-          <KbdGroup>
-            <Kbd>{isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}</Kbd>
-            <span>
-              <T>Release to close</T>
-            </span>
-          </KbdGroup>
-        </CommandFooter>
-      </div>
-    </div>
+    <KbdGroup>
+      {mode === "held" ? modifier : <Kbd>Esc</Kbd>}
+      <span>{mode === "held" ? <T>Release to search</T> : <T>Close</T>}</span>
+    </KbdGroup>
   );
 }
 
-function PinnedSheet({ input }: { readonly input: ShortcutSheetInput }) {
+function SheetContent({ input }: { readonly input: ShortcutSheetInput }) {
   const gt = useGT();
+  const mode = useShortcutSheetStore((state) => state.mode);
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Focus moves when the modifier is let go, a window event outside React.
+  useEffect(() => {
+    if (mode !== "held") searchRef.current?.focus();
+  }, [mode]);
   return (
-    <>
-      <SheetHeader title={<DialogTitle>{gt`Keyboard shortcuts`}</DialogTitle>}>
+    <div
+      ref={scrollInsteadOfZoom}
+      data-shortcut-sheet={mode}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 pt-4 pb-4">
+        <KeyboardIcon aria-hidden className="size-4 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <DialogTitle>{gt`Keyboard shortcuts`}</DialogTitle>
+        </div>
         <InputGroup className="me-8 w-72 max-sm:order-last max-sm:me-0 max-sm:w-full">
           <InputGroupAddon>
             <SearchIcon aria-hidden className="size-3.5" />
           </InputGroupAddon>
           <InputGroupInput
-            autoFocus
+            ref={searchRef}
             type="text"
             role="searchbox"
             size="sm"
@@ -256,42 +237,36 @@ function PinnedSheet({ input }: { readonly input: ShortcutSheetInput }) {
             aria-label={gt`Search keybindings`}
           />
         </InputGroup>
-      </SheetHeader>
+      </div>
       <ShortcutColumns input={input} query={query} />
       <CommandFooter className="max-sm:hidden">
-        <span>
-          <T>
-            Next time, tap{" "}
-            <Var>
-              <Kbd>{isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}</Kbd>
-            </Var>
-            , then press it again and hold.
-          </T>
-        </span>
+        <SheetFooter mode={mode} />
       </CommandFooter>
-    </>
+    </div>
   );
 }
 
 export function ShortcutSheet({ input }: { readonly input: ShortcutSheetInput }) {
   const { open, mode } = useShortcutSheetStore();
+  // Removed at once, without the closing animation, for the shortcut that ended the hold.
+  if (!open && mode === "held") return null;
   return (
-    <>
-      {open && mode === "held" ? <HeldSheet input={input} /> : null}
-      <Dialog
-        open={open && mode === "pinned"}
-        onOpenChange={(next) => {
-          if (!next) closeShortcutSheet();
-        }}
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) closeShortcutSheet();
+      }}
+    >
+      <DialogPopup
+        // While the modifier is down, focus stays put, so the key that completes a shortcut
+        // reaches the place it was meant for.
+        initialFocus={mode === "held" ? false : undefined}
+        // A fixed height, so the search field stays put while the list shrinks.
+        className="h-[min(54rem,calc(100dvh-2rem))] max-h-full w-full max-w-7xl overflow-hidden"
+        data-testid="shortcut-sheet-dialog"
       >
-        <DialogPopup
-          // A fixed height, so the search field stays put while the list shrinks.
-          className={cn(SHEET_CLASS, "h-[min(54rem,calc(100dvh-2rem))]")}
-          data-testid="shortcut-sheet-dialog"
-        >
-          <PinnedSheet input={input} />
-        </DialogPopup>
-      </Dialog>
-    </>
+        <SheetContent input={input} />
+      </DialogPopup>
+    </Dialog>
   );
 }

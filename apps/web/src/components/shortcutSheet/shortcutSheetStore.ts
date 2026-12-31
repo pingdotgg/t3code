@@ -108,8 +108,8 @@ function readSheetInput(router: AnyRouter): ShortcutSheetInput {
 
 interface ShortcutSheetState {
   readonly open: boolean;
-  /** Held: shown while the modifier is down, without focus. Pinned: a dialog with a filter. */
-  readonly mode: "held" | "pinned";
+  /** Held: the modifier is still down and focus stays behind the sheet. Kept: it was let go. */
+  readonly mode: "held" | "kept" | "pinned";
   /** Read once, when the sheet opens: the dialog moves focus. */
   readonly input: ShortcutSheetInput | null;
 }
@@ -127,6 +127,11 @@ export function closeShortcutSheet(): void {
 // Closed popups can stay mounted, so only open ones count. Settings and Usage are pages.
 const MODAL_SELECTOR =
   ':is([data-slot="dialog-popup"],[data-slot="media-dialog-popup"],[data-slot="alert-dialog-popup"],[data-slot="sheet-popup"])[data-open]:not([data-app-modal])';
+
+/** Moves focus to the search field, now that letting go ended the hold. */
+export function keepShortcutSheet(): void {
+  useShortcutSheetStore.setState({ mode: "kept" });
+}
 
 export function holdShortcutSheet(router: AnyRouter): boolean {
   if (

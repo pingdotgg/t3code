@@ -11,13 +11,19 @@ describe("createDoubleHoldGesture", () => {
   });
 
   function setup() {
-    let open = false;
+    let state: "closed" | "held" | "kept" = "closed";
     let now = 1000;
     const gesture = createDoubleHoldGesture({
       modifier: "ctrlKey",
-      onHold: () => (open = true),
+      onHold: () => {
+        state = "held";
+        return true;
+      },
       onRelease: () => {
-        open = false;
+        state = "kept";
+      },
+      onCancel: () => {
+        state = "closed";
       },
     });
     const event = (key: string) => ({
@@ -31,7 +37,7 @@ describe("createDoubleHoldGesture", () => {
       shiftKey: false,
     });
     return {
-      isOpen: () => open,
+      state: () => state,
       wait: (ms: number) => {
         now += ms;
         vi.advanceTimersByTime(ms);
@@ -41,26 +47,39 @@ describe("createDoubleHoldGesture", () => {
     };
   }
 
-  it("opens on tap then hold, and closes on release", () => {
+  it("opens on tap then hold, stays on release, and closes when a shortcut is pressed", () => {
     const keys = setup();
-    keys.down("Control");
+    const tapThenPress = () => {
+      keys.down("Control");
+      keys.up("Control");
+      keys.down("Control");
+    };
+    tapThenPress();
+    keys.wait(300);
+    expect(keys.state()).toBe("closed");
+    keys.wait(150);
+    expect(keys.state()).toBe("held");
     keys.up("Control");
-    keys.down("Control");
-    keys.wait(250);
-    expect(keys.isOpen()).toBe(true);
+    expect(keys.state()).toBe("kept");
+
+    keys.wait(1000);
+    tapThenPress();
+    keys.wait(450);
+    keys.down("b");
+    expect(keys.state()).toBe("closed");
     keys.up("Control");
-    expect(keys.isOpen()).toBe(false);
+    expect(keys.state()).toBe("closed");
   });
 
   it("stays closed for a single hold and for shortcuts pressed in a row", () => {
     const keys = setup();
     keys.down("Control");
     keys.wait(1000);
-    expect(keys.isOpen()).toBe(false);
+    expect(keys.state()).toBe("closed");
     keys.down("c");
     keys.up("Control");
     keys.down("Control");
     keys.wait(1000);
-    expect(keys.isOpen()).toBe(false);
+    expect(keys.state()).toBe("closed");
   });
 });

@@ -2,7 +2,8 @@ import { normalizeModifierKey } from "../../shortcutModifierState";
 
 const TAP_MS = 300;
 const BETWEEN_PRESSES_MS = 400;
-const HOLD_MS = 200;
+// Long enough that pausing before the C of Ctrl+C does not open the sheet.
+const HOLD_MS = 400;
 
 type GestureKeyEvent = Pick<
   KeyboardEvent,
@@ -17,7 +18,10 @@ export function createDoubleHoldGesture(input: {
   readonly modifier: "metaKey" | "ctrlKey";
   /** Returns false when nothing was shown, so the rest of the press is left alone. */
   readonly onHold: () => boolean;
+  /** The modifier was let go. */
   readonly onRelease: () => void;
+  /** Another key, a click or a lost window ended the hold. */
+  readonly onCancel: () => void;
 }) {
   const otherModifier = input.modifier === "metaKey" ? "ctrlKey" : "metaKey";
   let pressed: { readonly code: string; readonly at: number } | null = null;
@@ -25,14 +29,16 @@ export function createDoubleHoldGesture(input: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let holding = false;
 
-  const reset = () => {
+  const end = (released: boolean) => {
     clearTimeout(timer);
     pressed = null;
     tappedAt = Number.NEGATIVE_INFINITY;
     if (!holding) return;
     holding = false;
-    input.onRelease();
+    if (released) input.onRelease();
+    else input.onCancel();
   };
+  const reset = () => end(false);
 
   return {
     keyDown: (event: GestureKeyEvent) => {
@@ -58,9 +64,11 @@ export function createDoubleHoldGesture(input: {
     keyUp: (event: GestureKeyEvent) => {
       if (normalizeModifierKey(event.key) !== input.modifier) return;
       const tapped = !holding && pressed !== null && event.timeStamp - pressed.at <= TAP_MS;
-      reset();
+      end(true);
       if (tapped) tappedAt = event.timeStamp;
     },
+    /** Ends the hold as if the modifier was let go. */
+    release: () => end(true),
     reset,
   };
 }

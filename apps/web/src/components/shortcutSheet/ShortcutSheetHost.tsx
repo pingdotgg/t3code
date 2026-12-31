@@ -1,10 +1,16 @@
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { useRouter } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect } from "react";
+import { flushSync } from "react-dom";
 
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { createDoubleHoldGesture } from "./doubleHoldGesture";
-import { closeShortcutSheet, holdShortcutSheet, useShortcutSheetStore } from "./shortcutSheetStore";
+import {
+  closeShortcutSheet,
+  holdShortcutSheet,
+  keepShortcutSheet,
+  useShortcutSheetStore,
+} from "./shortcutSheetStore";
 
 const LazyShortcutSheet = lazy(() =>
   import("./ShortcutSheet").then((module) => ({ default: module.ShortcutSheet })),
@@ -45,7 +51,13 @@ export function ShortcutSheetHost() {
       onRelease: () => {
         releaseKeys?.();
         releaseKeys = null;
-        if (useShortcutSheetStore.getState().mode === "held") closeShortcutSheet();
+        keepShortcutSheet();
+      },
+      onCancel: () => {
+        releaseKeys?.();
+        releaseKeys = null;
+        // Many shortcuts do nothing while a dialog is open, so it is gone before the next listener.
+        flushSync(closeShortcutSheet);
       },
     });
     const onKeyDown = (event: KeyboardEvent) => {
@@ -53,14 +65,21 @@ export function ShortcutSheetHost() {
       if (event.key === "Escape" && releaseKeys !== null) return;
       gesture.keyDown(event);
     };
+    const onPointerDown = (event: PointerEvent) => {
+      // A click in the sheet, such as on its search field, is not a click away from it.
+      const inSheet =
+        event.target instanceof Element && event.target.closest("[data-shortcut-sheet]") !== null;
+      if (inSheet) gesture.release();
+      else gesture.reset();
+    };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", gesture.keyUp, true);
-    window.addEventListener("pointerdown", gesture.reset, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("blur", gesture.reset);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", gesture.keyUp, true);
-      window.removeEventListener("pointerdown", gesture.reset, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("blur", gesture.reset);
       gesture.reset();
       closeShortcutSheet();
