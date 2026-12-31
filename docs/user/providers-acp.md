@@ -19,7 +19,7 @@ Open the agent's account section in **Settings → Providers** and click **Sign 
 
 - **Browser sign-in**: Opens the auth URL on your device while the agent runs on the server.
 - **Terminal sign-in**: Runs in an in-app terminal on the server (or uses a response field on mobile).
-- **API keys**: Add required variables in the instance's **Environment variables**.
+- **API keys**: Add required variables in the instance's **Environment variables** and mark keys **Sensitive**.
 
 Credentials stay in the agent's own store; changing a shared login stops running threads for that agent on the server while keeping history.
 
