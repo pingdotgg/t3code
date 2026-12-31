@@ -560,12 +560,19 @@ function repeatedMask(
 /** What an object opens with: "restart it", "open the file" */
 const OBJECT =
   /^(?:an?|her|him|his|it|its|me|my|our|that|the|their|them|these|this|those|us|you|your)$/;
+/** "This week" and "the next time" say when, so "production this week" has no verb. */
+const TIME_OR_MANNER =
+  /^(?:an?|my|our|that|the (?:first|last|next|same|whole)|this|this (?:coming|whole)|your) (?:afternoon|day|evening|hour|month|morning|night|quarter|sprint|time|way|week|weekend|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)$/;
 const FUNCTION_WORD =
   /^(?:about|after|an?|and|any|as|at|before|by|every|for|from|he|her|his|i|in|into|it|its|my|of|on|onto|or|our|she|some|that|the|their|these|they|this|those|to|until|we|with|you|your)$/;
 const ADVERB = /^(?:also|even|ever|just|maybe|only|please|then|.+[^p]ly)$/;
 /** What can stand between a "don't" and its verb: nothing, "want to", "think we should" */
 const LEADS_TO_VERB =
   /^(?:(?:(?:able|afford|allowed|can|could|go(?:ing|t)|ha(?:d|s|ve)|he|i|intend(?:ed)?|it|like|meant?|need(?:ed|s)?|plan(?:ned|ning|s)?|ready|reason|she|should|supposed|sure|they|think|to|try(?:ing)?|want(?:ed|s)?|we|would|you) )*(?:can|could|gonna|should|to|wanna|would) )?$/;
+
+/** What a "don't" is followed by when its instruction still lacks a word: "want to", "let Sam" */
+const UNFINISHED =
+  /^(?:let (?:(?:my|our|the|your) )?\S+|(?:.* )?(?:an?|and|at|can|could|for|from|gonna|he|i|into|my|of|or|our|she|should|the|their|they|think|to|wanna|want|we|with|would|your))?$/;
 
 /** "is not", "isn't" and "it's not" deny a value: "It's not Monday, sorry, Tuesday" */
 const BE = /^(?:am|are|be|been|is|was|were|(?!let's).+'(?:m|re|s))$/;
@@ -579,19 +586,6 @@ function carriesNegation(
   start: number,
   end: number,
 ): boolean {
-  // The bound keeps a long line without punctuation linear.
-  const clause: string[] = [];
-  for (let i = Math.max(0, start - 24); i < start; i += 1) {
-    if (actions[i] !== "keep") continue;
-    const word = apostrophe(words[i]!);
-    if (!ADVERB.test(word)) clause.push(word);
-    // The comma in "Don't, um, call Sam" belongs to the "um". In "No, um, call Sam" it ends an answer.
-    const pauses = words[i]!.endsWith(",") && word !== "no" && actions[i + 1] !== "keep";
-    if (endsTerminal(words[i]!) || (endsWithAny(words[i]!, ",;:") && !(pauses && i + 1 < start)))
-      clause.length = 0;
-  }
-  const not = clause.findLastIndex((word) => isNegation(word) && word !== "without");
-  if (not < 0) return false;
   // "Just text him" has its verb after the adverb.
   const skip = (from: number) => {
     let i = from;
@@ -599,9 +593,38 @@ function carriesNegation(
       i += 1;
     return i;
   };
+  const at = (i: number) => apostrophe(words[i] ?? "");
+  const isNot = (word: string) => isNegation(word) && word !== "without";
+  // "Don't stop, uh, open the log" starts a new instruction, "don't let Sam, uh, open it" does not.
+  const startsInstruction = (from: number) => {
+    let i = from;
+    while (i < start && actions[i] !== "keep") i += 1;
+    i = skip(i);
+    return (
+      /^[a-z'’]+$/.test(words[i] ?? "") &&
+      !FUNCTION_WORD.test(at(i)) &&
+      !UNFINISHED.test(clause.slice(clause.findLastIndex(isNot) + 1).join(" "))
+    );
+  };
+  // The bound keeps a long line without punctuation linear.
+  const clause: string[] = [];
+  for (let i = Math.max(0, start - 24); i < start; i += 1) {
+    if (actions[i] !== "keep") continue;
+    const word = apostrophe(words[i]!);
+    if (!ADVERB.test(word)) clause.push(word);
+    // The comma in "Don't, um, call Sam" belongs to the "um". In "No, um, call Sam" it ends an answer.
+    const pauses =
+      words[i]!.endsWith(",") &&
+      word !== "no" &&
+      i + 1 < start &&
+      actions[i + 1] !== "keep" &&
+      !startsInstruction(i + 1);
+    if (endsTerminal(words[i]!) || (endsWithAny(words[i]!, ",;:") && !pauses)) clause.length = 0;
+  }
+  const not = clause.findLastIndex(isNot);
+  if (not < 0) return false;
   const to = skip(end);
   const after = skip(to + 1);
-  const at = (i: number) => apostrophe(words[i] ?? "");
   const [first, next] = [at(start), at(to)];
   // "She's not in Berlin, sorry, in Paris"
   if (FUNCTION_WORD.test(first) && FUNCTION_WORD.test(next)) return false;
@@ -621,7 +644,15 @@ function carriesNegation(
     instructs &&
     !FUNCTION_WORD.test(next) &&
     actions.slice(start, end).includes("correction") &&
-    OBJECT.test(at(after));
+    OBJECT.test(at(after)) &&
+    ![2, 3].some((n) =>
+      TIME_OR_MANNER.test(
+        words
+          .slice(after, after + n)
+          .map(apostrophe)
+          .join(" "),
+      ),
+    );
   return (
     (losesVerb || addsVerb || clause.slice(not).includes(next)) &&
     // "Don't um open", "don't open the, open the file" and "can't ren, rename" lose nothing.

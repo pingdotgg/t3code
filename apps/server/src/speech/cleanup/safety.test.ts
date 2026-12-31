@@ -37,6 +37,16 @@ it.each<[text: string, states: number[], expected: string]>([
   ],
   ["There are no errors, sorry, warnings.", [0, 0, 0, 11, 13, 0], "There are no warnings."],
   ["It's not Monday, sorry, Tuesday.", [0, 0, 11, 13, 0], "It's not Tuesday."],
+  [
+    "Don't use staging, sorry, production this week.",
+    [0, 0, 11, 13, 0, 0, 0],
+    "Don't use production this week.",
+  ],
+  [
+    "Don't stop, uh, open the log, sorry, open the config.",
+    [0, 0, 3, 11, 12, 12, 13, 0, 0, 0],
+    "Don't stop, open the config.",
+  ],
   ["Don't give John, sorry, her the key.", [0, 0, 11, 13, 0, 0, 0], "Don't give her the key."],
   ["Don't open the, open the file.", [0, 8, 10, 0, 0, 0], "Don't open the file."],
   ["I can't ren, rename the meeting.", [0, 0, 7, 0, 0, 0], "I can't rename the meeting."],
