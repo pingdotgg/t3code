@@ -10,6 +10,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-react";
 import {
   hasUnseenCompletion,
+  resolveThreadListRowStatus,
   resolveThreadListStatus,
   shouldRecedeThreadListRow,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -239,6 +240,7 @@ describe("resolveThreadStatusPill", () => {
       ],
     };
     expect(isSidebarThreadWorking(watching)).toBe(false);
+    expect(resolveThreadListRowStatus(watching)).toBe("failed");
     expect(resolveThreadStatusPill({ thread: watching })).toMatchObject({ label: "Failed" });
     // A run blocked on another thread is still waiting, as its sidebar row says.
     const blocked = {
@@ -248,13 +250,24 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
-    // Opening the thread clears a failure, but a usage limit still holds, as its sidebar row says.
+    // Opening the thread clears a failure, unless holding background work or a usage limit remains.
     const opened = { ...failed, lastVisitedAt: "2026-03-09T10:06:00.000Z" };
+    expect(resolveThreadListRowStatus(opened)).toBe("ready");
     expect(resolveThreadStatusPill({ thread: opened })).toBeNull();
-    const limited = {
+    const openedWatching = { ...watching, lastVisitedAt: "2026-03-09T10:06:00.000Z" };
+    expect(resolveThreadListRowStatus(openedWatching)).toBe("waiting");
+    expect(resolveThreadStatusPill({ thread: openedWatching })).toMatchObject({ label: "Waiting" });
+    const openedDevServer = {
       ...opened,
+      pendingBackgroundTasks: [{ taskId: "dev", kind: "command" as const }],
+    };
+    expect(resolveThreadListRowStatus(openedDevServer)).toBe("ready");
+    expect(resolveThreadStatusPill({ thread: openedDevServer })).toBeNull();
+    const limited = {
+      ...openedWatching,
       runtime: { ...failed.runtime, lastErrorClass: "usage_limit" as const },
     };
+    expect(resolveThreadListRowStatus(limited)).toBe("limited");
     expect(resolveThreadListStatus(limited)).toBe("limited");
     expect(mSource(resolveThreadStatusPill({ thread: limited })?.label)).toBe("Limited");
   });

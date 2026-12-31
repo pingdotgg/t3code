@@ -601,6 +601,38 @@ describe("v2 thread shell lists", () => {
     }
   });
 
+  // regression: #69731
+  it("shows waiting on an opened failed thread while background work still holds completion", () => {
+    const failedAt = DateTime.makeUnsafe("2026-12-07T11:30:00.000Z");
+    const make = (
+      pendingBackgroundTasks: ReadonlyArray<
+        NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
+      >,
+      lastVisitedAt: string | null,
+    ) =>
+      presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        status: "failed",
+        latestRunId: RunId.make("failed-run"),
+        latestRunCompletedAt: failedAt,
+        lastError: "Provider turn failed.",
+        pendingBackgroundTasks,
+        lastVisitedAt: lastVisitedAt === null ? null : DateTime.makeUnsafe(lastVisitedAt),
+      });
+
+    const subagent = [{ taskId: "sub-1", kind: "subagent" as const }];
+    const devServer = [{ taskId: "dev", kind: "command" as const }];
+
+    // Unseen failures stay failed even while a subagent still runs.
+    expect(resolveThreadListRowStatus(make(subagent, null))).toBe("failed");
+    expect(resolveThreadListRowStatus(make(subagent, "2026-12-07T11:00:00.000Z"))).toBe("failed");
+
+    // Once opened, holding background work shows waiting while non-holding work settles to ready.
+    expect(resolveThreadListRowStatus(make(subagent, "2026-12-07T12:00:00.000Z"))).toBe("waiting");
+    expect(resolveThreadListRowStatus(make([], "2026-12-07T12:00:00.000Z"))).toBe("ready");
+    expect(resolveThreadListRowStatus(make(devServer, "2026-12-07T12:00:00.000Z"))).toBe("ready");
+  });
+
   it("asks for input while the agent waits on work only the user can finish", () => {
     const waiting = (task: { readonly needsUserAction?: true }) =>
       presentThreadShell(environmentId, {
