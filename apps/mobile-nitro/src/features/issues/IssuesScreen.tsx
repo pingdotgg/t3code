@@ -10,18 +10,22 @@ import {
   issueProjectChoiceKey,
   issueProjectChoices,
   type IssueProjectFilter,
+  issueRowSelector,
+  issueSelectionOf,
 } from "@t3tools/client-runtime/issue-list";
 import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
-import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
+import { issueDetailUrl, type MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   IssueInvolvement,
   IssueListInput,
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts/issue";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 import {
   createContext,
@@ -65,6 +69,7 @@ import {
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
+import { issueTarget } from "./issueAccess.ts";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews.ts";
@@ -82,6 +87,8 @@ type Rows = {
   message: { readonly icon: string; readonly title: string; readonly detail: string };
   more: { readonly loading: boolean; readonly failure: string | null };
 };
+
+const NO_ISSUE_DETAIL = Atom.make(AsyncResult.initial<never>()).pipe(Atom.keepAlive);
 
 const STATES: ReadonlyArray<{ value: IssueListState; label: string | Msg }> = [
   { value: "open", label: msg({ context: "issue state" })`Open` },
@@ -607,14 +614,29 @@ export function IssuesScreen() {
   const selectedSplitDetail = useSelectedSplitDetail(
     route.name === "IssueList" ? "IssuesTab" : "PullRequests",
   );
-  const selectedIssueKey =
-    splitRole === "sidebar" &&
-    selectedSplitDetail?.name === "Issue" &&
-    typeof selectedSplitDetail.params.environmentId === "string" &&
-    typeof selectedSplitDetail.params.scope === "string" &&
-    typeof selectedSplitDetail.params.issueKey === "string"
-      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.scope}:${selectedSplitDetail.params.issueKey}`
+  const selectedIssue =
+    splitRole === "sidebar" && selectedSplitDetail?.name === "Issue"
+      ? issueSelectionOf(selectedSplitDetail.params)
       : null;
+  // A link names no URL; the detail the pane beside this list already holds does.
+  const resolvedIssueUrl = useAtomValue(
+    selectedIssue !== null && selectedIssue.url === undefined
+      ? issues.detail(
+          issueTarget({
+            ...selectedIssue,
+            environmentId: EnvironmentId.make(selectedIssue.environmentId),
+            projectId: ProjectId.make(selectedIssue.projectId),
+            issueKey: selectedIssue.key,
+          }),
+        )
+      : NO_ISSUE_DETAIL,
+    issueDetailUrl,
+  );
+  const isSelectedIssue = issueRowSelector(
+    selectedIssue !== null && resolvedIssueUrl !== null
+      ? { ...selectedIssue, url: resolvedIssueUrl }
+      : selectedIssue,
+  );
 
   // The native List owns its rows outside React.
   useEffect(() => {
@@ -629,10 +651,7 @@ export function IssuesScreen() {
         ? model.entries.map((entry) => ({
             type: "issue" as const,
             key: rowKey(entry),
-            data: {
-              entry,
-              selected: selectedIssueKey === `${entry.environmentId}:${entry.scope}:${entry.key}`,
-            },
+            data: { entry, selected: isSelectedIssue(entry) },
           }))
         : model.loadingFirst
           ? FORGE_LIST_SKELETON_ROWS

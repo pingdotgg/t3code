@@ -12,7 +12,7 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
-import { selectedIssueKey } from "../../issues/issueParams";
+import { selectedIssueInState } from "../../issues/issueParams";
 import { selectedPullRequestKey } from "../../pull-requests/pullRequestSelection";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
@@ -36,7 +36,7 @@ export function AndroidWorkspaceSidebar() {
   const { fabSize } = useAndroidControlSizing();
   const { revealPrimarySidebar, startNewTask } = useAdaptiveWorkspaceLayout();
   const selectedPullRequest = useNavigationState(selectedPullRequestKey);
-  const selectedIssue = useNavigationState(selectedIssueKey);
+  const selectedIssue = useNavigationState(selectedIssueInState);
   // Settings and the one-page tabs cover the sidebar.
   const coveredByPage =
     (useAndroidWorkspaceRoot()?.settingsOpen ?? false) || !workspaceUsesColumns(selectedTab);
@@ -60,7 +60,7 @@ export function AndroidWorkspaceSidebar() {
               <WorkspaceTabsContext value={context}>
                 <IssuesScreen
                   sidebar
-                  selectedIssueKey={selectedIssue}
+                  selectedIssue={selectedIssue}
                   renderFrame={(filters, list) => (
                     <View className="flex-1 bg-header">
                       <ListSearchToolbar

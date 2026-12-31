@@ -11,7 +11,9 @@ import {
   createIssuePageRereader,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
+  issueRowSelector,
 } from "@t3tools/client-runtime/issue-list";
+import { issueDetailUrl } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -45,6 +47,7 @@ import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useProjects } from "../../state/entities";
 import { issueEnvironment, useIssueList } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
+import { useEnvironmentQuerySelector } from "../../state/query";
 import { environmentPresentations } from "../../state/presentation";
 import { appReturningAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -57,7 +60,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
+import { issueParamsKey, issueTarget, parseSelectedIssue } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
 import { issueListFiltersAtom, issueProjectFilterAtom, issueSearchQuery } from "./issueListFilters";
@@ -113,7 +116,7 @@ const rowKey = (item: EnvironmentIssueEntry) =>
 export function IssuesScreen(
   props: {
     readonly sidebar?: boolean;
-    readonly selectedIssueKey?: string | null;
+    readonly selectedIssue?: string | null;
     /** Places the list under a header of the caller's (the Android toolbar). */
     readonly renderFrame?: (filters: PullRequestFilterMenu | null, list: ReactNode) => ReactNode;
   } = {},
@@ -283,7 +286,20 @@ export function IssuesScreen(
 
   const paneRole = usePaneRole();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
-  const selectedKey = props.selectedIssueKey ?? primaryColumn?.selectedIssueKey;
+  const selectedKey = props.selectedIssue ?? primaryColumn?.selectedIssue;
+  const selectedIssue = parseSelectedIssue(selectedKey);
+  // A link names no URL; the detail the pane beside this list already holds does.
+  const resolvedIssueUrl = useEnvironmentQuerySelector(
+    selectedIssue !== null && selectedIssue.url === undefined
+      ? issueEnvironment.detail(issueTarget({ ...selectedIssue, issueKey: selectedIssue.key }))
+      : null,
+    issueDetailUrl,
+  );
+  const isSelectedIssue = issueRowSelector(
+    selectedIssue !== null && resolvedIssueUrl !== null
+      ? { ...selectedIssue, url: resolvedIssueUrl }
+      : selectedIssue,
+  );
   const selectDetail = useSelectWorkspaceDetail();
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();
@@ -407,7 +423,7 @@ export function IssuesScreen(
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={selectedKey}
+        extraData={`${selectedKey}:${resolvedIssueUrl}`}
         keyExtractor={rowKey}
         estimatedItemSize={84}
         drawDistance={1_000}
@@ -448,7 +464,7 @@ export function IssuesScreen(
           <IssueListRow
             item={item}
             onSelect={selectIssue}
-            selected={isSelectedIssueRow(selectedKey, item)}
+            selected={isSelectedIssue(item)}
             sidebar={sidebar}
           />
         )}

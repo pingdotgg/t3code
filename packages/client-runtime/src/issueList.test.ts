@@ -14,6 +14,8 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  issueRowSelector,
+  issueSelectionOf,
   rereadIssuePage,
 } from "./issueList.ts";
 
@@ -300,5 +302,65 @@ describe("groupIssues", () => {
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
     expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
+  });
+});
+
+describe("issueRowSelector", () => {
+  const web = "web" as ProjectId;
+  const row = (overrides: Partial<IssueListEntry> = {}) => ({
+    ...entry({ key: "17", ...overrides }),
+    environmentId,
+  });
+  const open = (params: object) => issueRowSelector(issueSelectionOf(params));
+  const link = {
+    environmentId,
+    projectId: api,
+    tracker: "github",
+    scope: "Acme/API",
+    issueKey: "17",
+  };
+
+  it("marks the open issue's own row, whichever host a link without one means", () => {
+    expect(open(link)(row())).toBe(true);
+    expect(open({ ...link, host: "GitHub.com" })(row())).toBe(true);
+    expect(open({ ...link, host: "github.example.test" })(row())).toBe(false);
+    expect(open(link)(row({ tracker: "gitlab" as IssueTrackerKind }))).toBe(false);
+    expect(open(link)({ ...row(), environmentId: "env-2" as EnvironmentId })).toBe(false);
+  });
+
+  it("marks one row when two servers on one hostname hold the same scope and key", () => {
+    const gitlab = {
+      tracker: "gitlab" as IssueTrackerKind,
+      host: "gitlab.example.test",
+      url: "https://gitlab.example.test/acme/api/-/issues/17",
+    };
+    const first = row(gitlab);
+    const second = row({
+      ...gitlab,
+      projectId: web,
+      url: "https://gitlab.example.test:8443/acme/api/-/issues/17",
+    });
+    const isOpen = open({
+      ...link,
+      projectId: web,
+      tracker: "gitlab",
+      host: second.host,
+      initialSummary: second,
+    });
+    expect([first, second].filter(isOpen)).toEqual([second]);
+  });
+
+  it("leaves another project's row unmarked until the issue's URL is known", () => {
+    const listed = row({ projectId: web });
+    expect(open(link)(listed)).toBe(false);
+    expect(open({ ...link, host: "github.com" })(listed)).toBe(false);
+  });
+
+  it("marks a shared scope's row listed under another project once the URL matches", () => {
+    const listed = row({ projectId: web });
+    expect(open({ ...link, url: `${listed.url}#issuecomment-4` })(listed)).toBe(true);
+    expect(open({ ...link, url: "https://github.example.test/acme/api/issues/17" })(listed)).toBe(
+      false,
+    );
   });
 });

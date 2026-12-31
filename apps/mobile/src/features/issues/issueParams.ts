@@ -1,4 +1,5 @@
 import type { NavigationState } from "@react-navigation/native";
+import { type IssueSelection, issueSelectionOf } from "@t3tools/client-runtime/issue-list";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind, type IssueListEntry, type IssueRef } from "@t3tools/contracts/issue";
 
@@ -45,16 +46,6 @@ export function issueParamsKey(
   ].join("\u0000");
 }
 
-/** Whether a list row is the selected issue. A key without a host names the issue on its public host. */
-export function isSelectedIssueRow(
-  selectedKey: string | null | undefined,
-  row: Readonly<Record<"environmentId" | "projectId" | "host" | "scope" | "key", string>>,
-) {
-  return [row.host, ""].some(
-    (host) => selectedKey === issueParamsKey({ ...row, issueKey: row.key, host }),
-  );
-}
-
 /** The selected issue's key from a route's params, when they name one. */
 export function selectedIssueKeyOf(params: object | undefined) {
   const value = params as Partial<Record<keyof IssueParams, unknown>> | undefined;
@@ -72,14 +63,27 @@ export function selectedIssueKeyOf(params: object | undefined) {
     : null;
 }
 
+/**
+ * The open issue as one string, which props and navigation selectors compare by value.
+ * `parseSelectedIssue` reads it back.
+ */
+export function selectedIssueOf(params: object | undefined) {
+  const selection = issueSelectionOf(params);
+  return selection === null ? null : JSON.stringify(selection);
+}
+
+export function parseSelectedIssue(selected: string | null | undefined) {
+  return selected ? (JSON.parse(selected) as IssueSelection) : null;
+}
+
 /** The issue the detail pane shows, for marking its row in the Android sidebar. */
-export function selectedIssueKey(state: Pick<NavigationState, "routes" | "index">) {
+export function selectedIssueInState(state: Pick<NavigationState, "routes" | "index">) {
   for (let index = state.index; index >= 0; index--) {
     const route = state.routes[index];
     if (!route) continue;
     if (route.name === "Home" || !route.name.startsWith("Issue")) return null;
-    const key = selectedIssueKeyOf(route.params);
-    if (key !== null || route.name === "Issue") return key;
+    const selected = selectedIssueOf(route.params);
+    if (selected !== null || route.name === "Issue") return selected;
   }
   return null;
 }

@@ -9,9 +9,10 @@ import {
   issueTrackerKey,
   createIssuePageRereader,
   type HeldIssuePage,
+  issueRowSelector,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
-import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
+import { issueDetailUrl, issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import { leftOutEnvironmentIds } from "@t3tools/client-runtime/state/workspace";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -128,6 +129,7 @@ import { issueEnvironment, useIssueList } from "~/state/issues";
 import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
+import { useEnvironmentQuerySelector } from "~/state/query";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 
@@ -460,21 +462,33 @@ export function IssuesPage() {
     capableEnvironments[0]?.environmentId ??
     null;
 
-  const panelListEntry =
-    renderedSurface?.kind === "issue"
-      ? (groups
-          .flatMap((group) => group.rows)
-          .find(
-            (row) =>
-              row.environmentId === panelEnvironmentId &&
-              issueEntryKey(row) ===
-                issueEntryKey({
-                  ...renderedSurface,
-                  host: renderedSurface.host ?? row.host,
-                  projectId: renderedSurface.projectId as ProjectId,
-                }),
-          ) ?? null)
+  const panelIssue =
+    renderedSurface?.kind === "issue" && panelEnvironmentId !== null
+      ? { ...renderedSurface, environmentId: panelEnvironmentId }
       : null;
+  // A link names no URL; the detail the panel beside this list already holds does.
+  const resolvedIssueUrl = useEnvironmentQuerySelector(
+    panelIssue !== null && panelIssue.url === undefined
+      ? issueEnvironment.detail({
+          environmentId: panelIssue.environmentId,
+          input: issuePanelReference({
+            projectId: panelIssue.projectId as ProjectId,
+            tracker: panelIssue.tracker as IssueTrackerKind,
+            host: panelIssue.host,
+            scope: panelIssue.scope,
+            key: panelIssue.key,
+          }),
+        })
+      : null,
+    issueDetailUrl,
+  );
+  const isPanelIssue = issueRowSelector(
+    panelIssue !== null && resolvedIssueUrl !== null
+      ? { ...panelIssue, url: resolvedIssueUrl }
+      : panelIssue,
+  );
+  const panelListEntry =
+    panelIssue === null ? null : (groups.flatMap((group) => group.rows).find(isPanelIssue) ?? null);
 
   const selectSurfaceInUrl = (surface: RightPanelSurface | null) =>
     updateSearch(

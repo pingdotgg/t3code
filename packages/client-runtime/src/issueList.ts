@@ -446,3 +446,72 @@ export function issueSearchQuery(typed: string): string {
   const trimmed = typed.trim();
   return trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200).trim();
 }
+
+/** The issue open beside a list. `url` is the issue on its tracker, once a row or its detail gave one. */
+export interface IssueSelection {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly tracker: string;
+  readonly host?: string | undefined;
+  readonly scope: string;
+  readonly key: string;
+  readonly url?: string | undefined;
+}
+
+/** The open issue from a route's params, when they name one. */
+export function issueSelectionOf(params: object | null | undefined): IssueSelection | null {
+  const value = params as Readonly<Record<string, unknown>> | null | undefined;
+  if (
+    typeof value?.environmentId !== "string" ||
+    typeof value.projectId !== "string" ||
+    typeof value.tracker !== "string" ||
+    typeof value.scope !== "string" ||
+    typeof value.issueKey !== "string"
+  ) {
+    return null;
+  }
+  const row = value.initialSummary as { readonly url?: unknown } | null | undefined;
+  const url = typeof row?.url === "string" ? row.url : value.url;
+  return {
+    environmentId: value.environmentId,
+    projectId: value.projectId,
+    tracker: value.tracker,
+    ...(typeof value.host === "string" ? { host: value.host } : {}),
+    scope: value.scope,
+    key: value.issueKey,
+    ...(typeof url === "string" ? { url } : {}),
+  };
+}
+
+function withoutFragment(url: string): string {
+  const at = url.indexOf("#");
+  return at === -1 ? url : url.slice(0, at);
+}
+
+/**
+ * Whether a list row is the open issue. A scope several projects share is listed under one of
+ * them, so the open issue's row can name another project. Such a row matches only on the issue's
+ * URL: rows carry a bare hostname, which two servers on different ports and two accounts of one
+ * tracker share. A selection without a host names whichever host its project reads.
+ */
+export function issueRowSelector(
+  selection: IssueSelection | null,
+): (
+  row: Pick<
+    EnvironmentIssueEntry,
+    "environmentId" | "projectId" | "tracker" | "host" | "scope" | "key" | "url"
+  >,
+) => boolean {
+  if (selection === null) return () => false;
+  const scope = selection.scope.toLowerCase();
+  const host = selection.host?.toLowerCase();
+  const url = selection.url === undefined ? null : withoutFragment(selection.url);
+  return (row) =>
+    row.key === selection.key &&
+    row.environmentId === selection.environmentId &&
+    row.tracker === selection.tracker &&
+    row.scope.toLowerCase() === scope &&
+    (row.projectId === selection.projectId
+      ? host === undefined || row.host.toLowerCase() === host
+      : url !== null && withoutFragment(row.url) === url);
+}

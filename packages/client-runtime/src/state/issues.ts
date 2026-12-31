@@ -149,6 +149,13 @@ export function finishIssueCommentPost(
   }
 }
 
+/** The loaded issue's URL, for a list beside it to subscribe to and nothing else of the detail. */
+export function issueDetailUrl(
+  result: AsyncResult.AsyncResult<Pick<IssueDetail, "url">, unknown>,
+): string | null {
+  return AsyncResult.getOrElse(result, () => null)?.url ?? null;
+}
+
 /** One row's identity across list pages and detail reads; hosts compare case-insensitively. */
 export function issueEntryKey(
   entry: Pick<IssueListEntry, "projectId" | "host" | "scope" | "key">,
