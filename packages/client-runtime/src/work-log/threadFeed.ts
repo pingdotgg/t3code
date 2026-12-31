@@ -1980,7 +1980,9 @@ function deriveThreadFeedRunFolds(
       : duration
         ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
-    const cancelledAt = cancelledRunById.get(runId)?.completedAt;
+    // A wake folded into this run ends it.
+    const lastRunId = group.wakeSegments.at(-1)?.runId ?? runId;
+    const cancelledAt = cancelledRunById.get(lastRunId)?.completedAt;
     // The top row keeps the whole turn's time. Work after a steer folds under
     // its own row below that steer, keyed apart so each segment opens alone.
     const segments = [

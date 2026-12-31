@@ -1616,7 +1616,9 @@ function deriveTurnFolds(input: {
     );
     const lastTurnEntry =
       group.entries.findLast((entry) => !lateSubagentIds.has(entry.id)) ?? lastEntry;
-    const cancelledAt = cancelledRunById.get(runId)?.completedAt;
+    // A wake folded into this turn ends it.
+    const lastRunId = group.wakeSegments.at(-1)?.runId ?? runId;
+    const cancelledAt = cancelledRunById.get(lastRunId)?.completedAt;
     const stoppedAt =
       stoppedAtByRunId.get(runId) ?? (cancelledAt ? DateTime.formatIso(cancelledAt) : null);
     const lastWorkEnd = timelineEntryEnd(lastTurnEntry);
