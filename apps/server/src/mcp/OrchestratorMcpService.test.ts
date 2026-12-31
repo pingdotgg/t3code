@@ -2750,61 +2750,82 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
-  it.effect("re-probes a signed-out provider before reporting it unable to run a child task", () =>
-    Effect.gen(function* () {
-      const piInstanceId = ProviderInstanceId.make("pi");
-      const pi = providerSnapshot({
-        instanceId: piInstanceId,
-        driver: ProviderDriverKind.make("pi"),
-        model: "pi-model",
-      });
-      const codex = providerSnapshot({
-        instanceId: codexInstanceId,
-        driver: ProviderDriverKind.make("codex"),
-        model: "gpt-5.4",
-      });
-      let providers: ReadonlyArray<ServerProvider> = [
-        codex,
-        { ...pi, status: "warning", auth: { status: "unauthenticated" } },
-      ];
-      const refreshedInstances: Array<ProviderInstanceId> = [];
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const capabilities = yield* service.capabilities(scope);
-        const entry = capabilities.providers.find(
-          (provider) => provider.providerInstanceId === piInstanceId,
-        );
-        assert.equal(entry?.canRunChildTask, true);
-        assert.deepEqual(refreshedInstances, [piInstanceId]);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorMcp({
-            settings: {
-              providerInstances: {
-                [piInstanceId]: { driver: ProviderDriverKind.make("pi"), enabled: true },
+  it.effect.each([
+    { checked: "an hour ago", minutes: 60, firstCallWaits: true },
+    { checked: "a minute ago", minutes: 1, firstCallWaits: false },
+  ])(
+    "re-probes a provider found signed out $checked; a thread's first call waits: $firstCallWaits",
+    ({ minutes, firstCallWaits }) =>
+      Effect.gen(function* () {
+        const piInstanceId = ProviderInstanceId.make("pi");
+        const pi = providerSnapshot({
+          instanceId: piInstanceId,
+          driver: ProviderDriverKind.make("pi"),
+          model: "pi-model",
+        });
+        const codex = providerSnapshot({
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          model: "gpt-5.4",
+        });
+        let providers: ReadonlyArray<ServerProvider> = [
+          codex,
+          {
+            ...pi,
+            status: "warning",
+            auth: { status: "unauthenticated" },
+            checkedAt: DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { minutes })),
+          },
+        ];
+        const refreshedInstances: Array<ProviderInstanceId> = [];
+        const signedIn = yield* Deferred.make<void>();
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const canRunPi = service
+            .capabilities(scope)
+            .pipe(
+              Effect.map(
+                ({ providers }) =>
+                  providers.find((provider) => provider.providerInstanceId === piInstanceId)
+                    ?.canRunChildTask,
+              ),
+            );
+          // The probe cannot finish yet, so this answer came from the last check.
+          if (!firstCallWaits) assert.equal(yield* canRunPi, false);
+          yield* Deferred.succeed(signedIn, undefined);
+          assert.equal(yield* canRunPi, true);
+          assert.include(refreshedInstances, piInstanceId);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              settings: {
+                providerInstances: {
+                  [piInstanceId]: { driver: ProviderDriverKind.make("pi"), enabled: true },
+                },
               },
-            },
-            wrapProviderRegistry: (real) =>
-              ProviderRegistry.ProviderRegistry.of({
-                ...real,
-                getProviders: Effect.sync(() => providers),
-                refreshInstance: (instanceId) =>
-                  Effect.sync(() => {
-                    refreshedInstances.push(instanceId);
-                    providers = [codex, pi];
-                    return providers;
-                  }),
-              }),
-            adapterInstanceIds: [codexInstanceId, piInstanceId],
-            wrapThreads: (real) =>
-              ThreadManagementService.ThreadManagementService.of({
-                ...real,
-                getThreadRecords: () => Effect.succeed(parentProjection([])),
-              }),
-          }),
-        ),
-      );
-    }),
+              wrapProviderRegistry: (real) =>
+                ProviderRegistry.ProviderRegistry.of({
+                  ...real,
+                  getProviders: Effect.sync(() => providers),
+                  refreshInstance: (instanceId) =>
+                    Deferred.await(signedIn).pipe(
+                      Effect.map(() => {
+                        refreshedInstances.push(instanceId);
+                        providers = [codex, pi];
+                        return providers;
+                      }),
+                    ),
+                }),
+              adapterInstanceIds: [codexInstanceId, piInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadRecords: () => Effect.succeed(parentProjection([])),
+                }),
+            }),
+          ),
+        );
+      }),
   );
 
   // docs/user/multi-repo-projects.md: each repository branches from the thread's base branch.
