@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -40,11 +41,18 @@ const SKILL_SIGIL = /\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z]/u;
 /**
  * Another thread's message or a scheduled prompt, unless it opens the conversation: that one is
  * the task. Commands and leading skill mentions get no sender note and must reach the provider as
- * sent.
+ * sent. Below Full access Codex can ask before t3_thread_read, which would leave an unattended
+ * scheduled run waiting for a person before it knows its task.
  */
-function isReferencedMessage(message: PromptMessage, opensConversation: boolean) {
+function isReferencedMessage(
+  message: PromptMessage,
+  opensConversation: boolean,
+  runtimeMode: RuntimeMode | undefined,
+) {
   const automated =
-    (message.scheduledTaskId !== undefined && !SKILL_SIGIL.test(message.text)) ||
+    (message.scheduledTaskId !== undefined &&
+      runtimeMode === "full-access" &&
+      !SKILL_SIGIL.test(message.text)) ||
     (message.createdBy === "agent" &&
       (message.senderThreadId !== undefined || message.linkedSender !== undefined));
   return (
@@ -60,6 +68,7 @@ export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
   session: ProviderAdapterSessionRuntime,
   opensConversation: boolean,
+  runtimeMode: RuntimeMode | undefined,
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
@@ -70,7 +79,7 @@ export function withMessageReferences<Message extends PromptMessage>(
         delegatedCompletionText(message.delegatedCompletion.taskIds),
     };
   }
-  if (!isReferencedMessage(message, opensConversation)) return message;
+  if (!isReferencedMessage(message, opensConversation, runtimeMode)) return message;
   const text = threadMessageReference(message);
   return text.length < message.text.length ? { ...message, text } : message;
 }
