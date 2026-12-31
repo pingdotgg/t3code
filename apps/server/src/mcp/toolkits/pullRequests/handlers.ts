@@ -1484,6 +1484,8 @@ const make = Effect.gen(function* () {
             : [
                 `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one${nextCursor === null ? "" : ", and follow nextCursor for more"}.`,
               ]),
+          ...listed.errors.map((error) => error.message),
+          ...(failure === undefined ? [] : ["PRs may be missing from this list."]),
           ...(listed.ended ?? []).map(({ host, repository }) =>
             endedNote({
               name: repository,
