@@ -671,6 +671,16 @@ export function isUseSelectionForFindShortcut(
   );
 }
 
+/** The system copy chord, which is not a configurable command. */
+export const COPY_SHORTCUT: KeybindingShortcut = {
+  key: "c",
+  modKey: true,
+  metaKey: false,
+  ctrlKey: false,
+  shiftKey: false,
+  altKey: false,
+};
+
 /** Mod+G steps an open find bar to the next match and Mod+Shift+G to the previous one. */
 export function findStepFromShortcut(
   event: ShortcutEventLike,
@@ -691,7 +701,10 @@ export function findBarStepFromKey(
   input: HTMLInputElement | null,
 ): 1 | -1 | null {
   if (event.isComposing || event.keyCode === 229) return null;
-  if (event.key === "Enter" && event.target === input) return event.shiftKey ? -1 : 1;
+  if (event.key === "Enter" && event.target === input) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return null;
+    return event.shiftKey ? -1 : 1;
+  }
   return findStepFromShortcut(event);
 }
 
