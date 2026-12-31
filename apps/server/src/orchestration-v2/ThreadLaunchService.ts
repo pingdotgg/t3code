@@ -43,7 +43,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -73,14 +72,12 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
@@ -384,8 +381,6 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const taskFolders = yield* TaskFolders.TaskFolders;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
@@ -696,21 +691,6 @@ const make = Effect.gen(function* () {
       : null;
   });
 
-  const worktreeIsShared = Effect.fn("ThreadLaunchService.worktreeIsShared")(function* (
-    root: string,
-    owner: ThreadId,
-  ) {
-    const realPath = (target: string) =>
-      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
-    const checkoutRoot = yield* realPath(root);
-    const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
-    for (const binding of bindings) {
-      if (binding.threadId === owner) continue;
-      if (isWithinRoot(path, yield* realPath(binding.worktreePath), checkoutRoot)) return true;
-    }
-    return false;
-  });
-
   const prepareInBackground = Effect.fn("ThreadLaunchService.prepareInBackground")(function* (
     input: PreparationInput,
     threadId: ThreadId,
@@ -733,7 +713,8 @@ const make = Effect.gen(function* () {
     let createdWorktreePath: string | null = null;
     let createdBranch: string | null = null;
     let createdTaskFolder: string | null = null;
-    let launchRepositories: ReadonlySet<string> | undefined;
+    let linkedProjectPath: string | undefined;
+    let createdBranches: GitVcsDriver.CreatedBranches = new Map();
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
     let workspaceReleased = false;
@@ -1018,7 +999,12 @@ const make = Effect.gen(function* () {
                     baseRefName,
                     path: null,
                   },
-                  { progress, preparedCheckout },
+                  {
+                    progress,
+                    createdBranches,
+                    preparedCheckout,
+                    checkUnused: (path) => taskFolders.checkUnused(path, threadId),
+                  },
                 )
                 .pipe(
                   Effect.catchIf(
@@ -1059,16 +1045,11 @@ const make = Effect.gen(function* () {
                 .pipe(
                   Effect.map((created) => {
                     // A repository added later can check out a branch the user already had.
-                    launchRepositories = new Set([
-                      created.taskFolder.projectRoot,
-                      ...created.taskFolder.repositories.map((entry) => entry.repositoryPath),
-                    ]);
+                    createdBranches = created.createdBranchIn;
+                    linkedProjectPath = created.linkedProjectPath;
                     leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                       created.skippedRepositories,
                     );
-                    if (created.existingBranchIn?.size) {
-                      launchRepositories = launchRepositories.difference(created.existingBranchIn);
-                    }
                     return {
                       path: created.taskFolder.projectPath,
                       refName: created.branch,
@@ -1386,6 +1367,11 @@ const make = Effect.gen(function* () {
             const removedPath = createdWorktreePath;
             const removedBranch = createdBranch;
             const removedTaskFolder = createdTaskFolder;
+            const projectOwner =
+              workspaceRecorded && linkedProjectPath !== undefined && removedBranch !== null
+                ? { path: linkedProjectPath, branch: removedBranch, threadIds: new Set([threadId]) }
+                : undefined;
+            const checkUnused = taskFolders.checkUnused(removedTaskFolder ?? removedPath, threadId);
             const remove = Effect.suspend(
               (): Effect.Effect<void, GitCommandError | TaskFolderError> =>
                 removedTaskFolder === null
@@ -1394,6 +1380,7 @@ const make = Effect.gen(function* () {
                         cwd: project.workspaceRoot,
                         path: removedPath,
                         force: true,
+                        checkUnused: () => checkUnused,
                       })
                       .pipe(
                         Effect.andThen(
@@ -1403,7 +1390,7 @@ const make = Effect.gen(function* () {
                                 .deleteLocalBranch({
                                   cwd: project.workspaceRoot,
                                   refName: removedBranch,
-                                  force: true,
+                                  createdBranches,
                                 })
                                 .pipe(Effect.ignoreCause({ log: true })),
                         ),
@@ -1411,11 +1398,13 @@ const make = Effect.gen(function* () {
                   : taskFolders
                       .remove({
                         root: removedTaskFolder,
+                        projectOwner,
+                        checkUnused,
                         force: true,
                         forget: true,
                         projectCommands: projectCommandsNow,
                         deleteBranch: removedBranch ?? undefined,
-                        deleteBranchIn: launchRepositories,
+                        deleteBranchIn: createdBranches,
                       })
                       .pipe(
                         Effect.flatMap(({ kept }) =>
@@ -1432,7 +1421,7 @@ const make = Effect.gen(function* () {
             );
             yield* Effect.gen(function* () {
               // An explicit launch can bind a repository inside a task folder during setup.
-              if (yield* worktreeIsShared(removedTaskFolder ?? removedPath, threadId)) return;
+              if ((yield* checkUnused) !== null) return;
               // Keep the binding if removal fails so a retry can find the checkout.
               yield* remove;
               yield* threads

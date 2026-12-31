@@ -19,7 +19,7 @@ import {
   type WorktreeCleanupRules,
   type StorageCleanupReport,
 } from "@t3tools/contracts/settings";
-import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import { TaskFolderError, type TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -418,7 +418,9 @@ const make = Effect.gen(function* () {
   // before it fails, so one lookup settles those first. Untraced: it runs for every thread.
   const realPathIfPresent = Effect.fnUntraced(function* (target: string) {
     if (!(yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true)))) return null;
-    return yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    return yield* fs
+      .realPath(target)
+      .pipe(Effect.catchIf(TaskFolders.leadsNowhere, () => Effect.succeed(target)));
   });
   // pnpm imports packages by clone or reflink when its store shares a device
   // with the worktree. Those files have one link but share blocks with the
@@ -694,7 +696,7 @@ const make = Effect.gen(function* () {
   const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (
     worktreePaths: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
-    cachedRealPaths?: Map<string, string>,
+    canonical: (target: string) => Effect.Effect<string>,
   ) {
     const worktreeKeys = worktreePaths.map(pathKey);
     const contains = (projectPath: string) => {
@@ -708,12 +710,7 @@ const make = Effect.gen(function* () {
       if (contains(projectPath)) return true;
       // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
       if (isWslSharePath(project.workspaceRoot)) continue;
-      let realPath = cachedRealPaths?.get(projectPath);
-      if (realPath === undefined) {
-        realPath = yield* fs.realPath(projectPath).pipe(Effect.orElseSucceed(() => projectPath));
-        cachedRealPaths?.set(projectPath, realPath);
-      }
-      if (contains(realPath)) return true;
+      if (contains(yield* canonical(projectPath))) return true;
     }
     return false;
   });
@@ -741,7 +738,7 @@ const make = Effect.gen(function* () {
         const resolved = path.resolve(row.worktreePath);
         referenced.add(pathKey(resolved));
         if (isWslSharePath(row.worktreePath)) return;
-        const realPath = yield* realPathIfPresent(resolved);
+        const realPath = yield* realPathIfPresent(resolved).pipe(Effect.orElseSucceed(() => null));
         if (realPath !== null) referenced.add(pathKey(realPath));
       }),
       { concurrency: 8, discard: true },
@@ -1882,14 +1879,35 @@ const make = Effect.gen(function* () {
     // Keys are only compared, never opened, so they take pathKey's Windows case folding.
     const canonicalPaths = new Map<string, string>();
     const missingPaths = new Set<string>();
+    const linkedPaths = new Set<string>();
+    const unreadablePaths = new Set<string>();
+    let nameOf = TaskFolders.makeFolderNames(fs, path, isWindows);
     const canonical = Effect.fnUntraced(function* (target: string) {
-      if (isWslSharePath(target)) return pathKey(target);
+      if (TaskFolders.isNetworkWorktreePath(path, target)) return pathKey(target);
       const resolved = path.resolve(target);
       const cached = canonicalPaths.get(resolved);
       if (cached !== undefined) return cached;
-      const realPath = yield* realPathIfPresent(resolved);
-      if (realPath === null) missingPaths.add(resolved);
+      let realPath = yield* realPathIfPresent(resolved).pipe(
+        Effect.tapError(() => Effect.sync(() => unreadablePaths.add(resolved))),
+        Effect.orElseSucceed(() => resolved),
+      );
+      if (realPath === null) {
+        missingPaths.add(resolved);
+        // Once Git removes a checkout, its parent can still resolve the owner's layout link.
+        if (linkedPaths.has(resolved)) {
+          realPath = yield* fs.realPath(path.dirname(resolved)).pipe(
+            Effect.map((parent) => path.join(parent, path.basename(resolved))),
+            Effect.orElseSucceed(() => resolved),
+          );
+        }
+      }
+      if (realPath !== null)
+        realPath = yield* nameOf(realPath).pipe(
+          Effect.tapError(() => Effect.sync(() => unreadablePaths.add(resolved))),
+          Effect.orElseSucceed(() => realPath),
+        );
       const key = pathKey(realPath ?? resolved);
+      if (key !== pathKey(resolved)) linkedPaths.add(resolved);
       canonicalPaths.set(resolved, key);
       return key;
     });
@@ -1927,8 +1945,6 @@ const make = Effect.gen(function* () {
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
-    // Pre-lease screening caches project realPaths per sweep; under-lease checks always resolve afresh.
-    const projectRealPaths = new Map<string, string>();
     const resolveDefaultBranch = Effect.fnUntraced(function* (
       repositoryCwd: string,
       remote: string,
@@ -2081,8 +2097,9 @@ const make = Effect.gen(function* () {
         // Terminals, sessions and project folders anywhere in a task folder protect all of it.
         const guardedPath = taskFolder?.root ?? worktreePath;
         if (missingPaths.has(guardedPath)) return;
-        const guardedPaths =
+        const folderPaths =
           taskFolder === null ? worktreePaths : [guardedPath, yield* canonical(guardedPath)];
+        const guardedPaths = taskFolder === null ? worktreePaths : [...folderPaths, worktreeKey];
         const exists = yield* fs.exists(guardedPath).pipe(
           // A stored path under a regular file cannot exist, but access() fails with ENOTDIR.
           Effect.catchIf(
@@ -2093,22 +2110,33 @@ const make = Effect.gen(function* () {
             () => Effect.succeed(false),
           ),
         );
-        // Threads bound to another checkout or a subdirectory inside the removed folder share it.
-        // A key is resolved again on first use: its folder may since have become a link into this one.
-        // Untraced, and reads the cache directly: it visits every thread for every folder on disk.
-        const threadsElsewhereInFolder = Effect.fnUntraced(function* (keys: ReadonlyArray<string>) {
+        // Untraced and cached: this visits every thread for every folder on disk.
+        const threadsElsewhereInFolder = Effect.fnUntraced(function* (
+          bindings: ReadonlyArray<{ readonly worktreePath: string | null }>,
+          keys: ReadonlyArray<string>,
+        ) {
           const guardedKeys = [...new Set(guardedPaths.map(pathKey))];
           let count = 0;
-          for (const key of keys) {
+          for (const [index, key] of keys.entries()) {
             if (key === worktreeKey) continue;
+            const stored = bindings[index]!.worktreePath!;
             const latestKey = canonicalPaths.get(key) ?? (yield* canonical(key));
-            if (occupiesKey(guardedKeys, key, latestKey)) count++;
+            // A link in the folder can lead outside it, or its old destination back into it.
+            if (
+              occupiesKey(guardedKeys, key, latestKey) ||
+              (stored !== key && guardedKeys.some((root) => insideKey(root, pathKey(stored)))) ||
+              (taskFolder !== null &&
+                (yield* TaskFolders.usesWorktreePath(path, guardedPath, stored, canonical).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fs),
+                )))
+            )
+              count++;
           }
           return count;
         });
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
+        const elsewhere = yield* threadsElsewhereInFolder(liveThreads, liveKeys);
         if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
           return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
@@ -2177,15 +2205,26 @@ const make = Effect.gen(function* () {
         // Re-read this path's threads and sessions so new activity cancels removal. Screening before
         // the lease reuses the sweep's snapshot; the check under the lease reads everything again.
         const blockedSinceCheck = Effect.fnUntraced(function* (fresh: boolean) {
+          // A link can be redirected while teardown or Git is running.
+          if (fresh) {
+            canonicalPaths.clear();
+            unreadablePaths.clear();
+            nameOf = TaskFolders.makeFolderNames(fs, path, isWindows);
+            // First, so this folder goes by the name it had at the start.
+            for (const guarded of guardedPaths.toReversed()) yield* canonical(guarded);
+          }
           const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
-          if (
-            yield* containsProjectRoot(
-              guardedPaths,
-              [project, ...latestProjects],
-              fresh ? undefined : projectRealPaths,
-            )
-          )
+          if (yield* containsProjectRoot(guardedPaths, [project, ...latestProjects], canonical))
             return "contains a project checkout";
+          // A project's path can pass through the folder and leave it again.
+          for (const { workspaceRoot } of fresh ? latestProjects : []) {
+            if (
+              yield* TaskFolders.usesWorktreePath(path, guardedPath, workspaceRoot, canonical).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+              )
+            )
+              return "contains a project checkout";
+          }
           const bindings = fresh
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
             : [];
@@ -2193,7 +2232,7 @@ const make = Effect.gen(function* () {
             canonical(binding.worktreePath),
           );
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
-          const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
+          const latestElsewhere = yield* threadsElsewhereInFolder(bindings, bindingKeys);
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
           const latestThreadIds = fresh
@@ -2283,7 +2322,11 @@ const make = Effect.gen(function* () {
             )
               return waitForStop("provider session is still open");
           }
-          return null;
+          // A folder that cannot be read may be this one.
+          const [unreadable] = unreadablePaths;
+          return fresh && unreadable !== undefined
+            ? `could not check whether the folder is in use: ${unreadable} cannot be read`
+            : null;
         });
         const settingsChangedSinceCheck = Effect.gen(function* () {
           const currentSettings = yield* settingsService.getSettings;
@@ -2438,8 +2481,6 @@ const make = Effect.gen(function* () {
           yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
-              const blockedSinceLease = yield* blockedSinceCheck(true);
-              if (blockedSinceLease !== null) return keep(blockedSinceLease);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
               const checkoutBytes = new Map<string, number | null>();
               const adminDirs = new Map<string, string>();
@@ -2449,7 +2490,31 @@ const make = Effect.gen(function* () {
                 force: false,
                 forget: deleted,
                 resumeBranch: deleted ? undefined : thread.branch,
+                branch: thread.branch ?? undefined,
+                projectOwner:
+                  group.length > 0 &&
+                  thread.branch !== null &&
+                  worktreePath === taskFolder.projectPath &&
+                  !folderPaths.some(
+                    (root) => pathKey(root) === worktreeKey || inside(root, worktreeKey),
+                  )
+                    ? {
+                        threadIds: new Set(group.map((member) => member.id)),
+                        branch: thread.branch,
+                        path: worktreeKey,
+                      }
+                    : undefined,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
+                checkUnused: blockedSinceCheck(true).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new TaskFolderError({
+                        operation: "remove",
+                        detail: "Could not check whether the task folder is in use.",
+                        cause,
+                      }),
+                  ),
+                ),
                 inspect: (checkout, phase) =>
                   worktreeAdminDir(checkout.worktreePath).pipe(
                     Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
@@ -2512,6 +2577,7 @@ const make = Effect.gen(function* () {
                 entries.push({
                   ...entry,
                   path: keptCheckout.path,
+                  outcome: keptCheckout.failed ? "failed" : "kept",
                   reason: sentence(keptCheckout.reason),
                 });
                 const adminDir = adminDirs.get(keptCheckout.path);
@@ -2542,13 +2608,7 @@ const make = Effect.gen(function* () {
         if (dirtyReason !== undefined) return keep(dirtyReason);
         const pathReason = yield* worktreePathReason(worktreePath);
         if (pathReason !== null) return keep(pathReason);
-        if (
-          yield* containsProjectRoot(
-            worktreePaths,
-            [project, ...snapshot.projects],
-            projectRealPaths,
-          )
-        )
+        if (yield* containsProjectRoot(worktreePaths, [project, ...snapshot.projects], canonical))
           return keep("contains a project checkout");
         // Moving a project breaks its worktrees' Git link, which would read as a changed branch.
         if (!eligible) {

@@ -27,6 +27,8 @@ export class TaskFolderStore extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<TaskFolder>, TaskFolderError>;
     readonly put: (taskFolder: TaskFolder) => Effect.Effect<void, TaskFolderError>;
     readonly remove: (root: string) => Effect.Effect<void, TaskFolderError>;
+    /** The branch of the thread that worked at `projectPath`, a deleted one included. */
+    readonly threadBranch: (projectPath: string) => Effect.Effect<string | null, TaskFolderError>;
   }
 >()("t3/workspace/TaskFolderStore") {}
 
@@ -192,6 +194,18 @@ const make = Effect.gen(function* () {
     remove: Effect.fn("TaskFolderStore.remove")(function* (root) {
       yield* sql`DELETE FROM task_folders WHERE root = ${root}`.pipe(Effect.mapError(failed));
     }, writing),
+    threadBranch: Effect.fn("TaskFolderStore.threadBranch")(function* (projectPath) {
+      const rows = yield* sql<{ readonly branch: string }>`
+        SELECT json_extract(payload_json, '$.branch') AS branch
+        FROM orchestration_v2_projection_threads
+        WHERE CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.worktreePath') = ${projectPath}
+            AND json_extract(payload_json, '$.branch') IS NOT NULL END
+        ORDER BY updated_at DESC
+        LIMIT 1
+      `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed));
+      return rows[0]?.branch ?? null;
+    }),
   });
 });
 

@@ -188,8 +188,6 @@ export interface CreateWorktreeProgress {
    * For new-branch calls on Git supporting add --reason, cancellation before the claim removes what it made.
    */
   readonly onWorktreeClaimed?: (path: string) => Effect.Effect<void, never>;
-  /** Runs uninterruptibly once this call has made the new branch, before the checkout starts. */
-  readonly onBranchCreated?: () => Effect.Effect<void, never>;
   readonly onCheckoutProgress?: (input: {
     percent: number;
     completed: number;
@@ -206,7 +204,13 @@ export interface CreateWorktreeProgress {
   }) => Effect.Effect<void, never>;
 }
 
+/** The repositories an operation made its branch in, with the commit it was made at. */
+export type CreatedBranches = Map<string, string>;
+
 export interface CreateWorktreeOptions {
+  /** Gains this call's `cwd` once its new branch exists, and loses it if a failure deletes it. */
+  readonly createdBranches?: CreatedBranches;
+  readonly checkUnused?: (path: string) => Effect.Effect<string | null>;
   readonly progress?: CreateWorktreeProgress;
   /** Null or omitted defers to the checkout's t3.json. */
   readonly submodules?: WorktreeSubmodules | null;
@@ -250,7 +254,8 @@ export interface GitCommitOptions {
 export interface GitDeleteLocalBranchInput {
   readonly cwd: string;
   readonly refName: string;
-  readonly force?: boolean;
+  /** Only a branch listed here and still at its commit is deleted, which takes it off the list. */
+  readonly createdBranches: CreatedBranches;
 }
 
 export interface GitPushResult {
@@ -644,7 +649,10 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
+      input: VcsRemoveWorktreeInput & {
+        readonly allowUntracked?: boolean;
+        readonly checkUnused?: CreateWorktreeOptions["checkUnused"];
+      },
     ) => Effect.Effect<void, GitCommandError>;
     /**
      * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
