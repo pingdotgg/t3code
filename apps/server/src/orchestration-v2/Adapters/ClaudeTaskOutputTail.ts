@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 
 /** The SDK withholds stdout until tool results; tail task_started files for live output.
  * The private Claude layout can change; failures omit live output and retain the final result. */
@@ -12,6 +13,8 @@ const CLAUDE_TASK_OUTPUT_POLL_MS = 250;
 /** Bound discovery when Claude never writes the file. */
 const MAX_LOCATE_ATTEMPTS = 40;
 const FALLBACK_ROOTS_TIMEOUT_MS = 2_000;
+/** Each folder checked alone costs an event loop turn, and there is one folder per checkout. */
+const PROJECT_SCAN_CONCURRENCY = 64;
 /** Skip ahead of fast writers; only the tail is displayed. */
 const MAX_READ_BYTES = 256 * 1024;
 
@@ -41,38 +44,33 @@ export function claudeTaskOutputRoot(
   return path.resolve(cwd ?? ".", base, `claude-${uid}`);
 }
 
-const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (input: {
-  readonly roots: ReadonlyArray<string>;
-  readonly sessionId: string;
-  readonly taskId: string;
-}) {
+const fileExists = Effect.fnUntraced(function* (file: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false));
+});
+
+/** Searches every project folder under `root` for the one that holds `output`. */
+const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (root: string, output: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  for (const root of input.roots) {
-    const projects = yield* fileSystem.readDirectoryEntries(root).pipe(
-      Effect.map(directoryCandidateNames),
-      Effect.orElseSucceed(() => []),
-    );
-    for (const project of projects) {
-      const candidate = path.join(
-        root,
-        project,
-        input.sessionId,
-        "tasks",
-        `${input.taskId}.output`,
-      );
-      if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
-        return Option.some(candidate);
-      }
-    }
-  }
-  return Option.none<string>();
+  const projects = yield* fileSystem.readDirectoryEntries(root).pipe(
+    Effect.map(directoryCandidateNames),
+    Effect.orElseSucceed(() => []),
+  );
+  const [projectDir] = yield* Effect.filter(
+    projects.map((project) => path.join(root, project)),
+    (candidate) => fileExists(path.join(candidate, output)),
+    { concurrency: PROJECT_SCAN_CONCURRENCY },
+  );
+  return projectDir;
 });
 
 /** Complete stop on tool result or turn end, then await the effect; it performs a final read before returning. */
 export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(function* (input: {
   readonly root: string;
-  /** Read only when the file is not under `root`; Claude creates it before announcing the task. */
+  /** The folder to look in first; set to where the file was when a search finds it elsewhere. */
+  readonly projectDir: Ref.Ref<string>;
+  /** Read only when the file is not under `root`. */
   readonly fallbackRoots: Effect.Effect<ReadonlyArray<string>>;
   readonly sessionId: string;
   readonly taskId: string;
@@ -80,6 +78,7 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   readonly onChunk: (chunk: string) => Effect.Effect<void>;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const pause = Deferred.await(input.stop).pipe(
     Effect.as(true),
     Effect.timeoutOrElse({
@@ -87,25 +86,36 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
       orElse: () => Effect.succeed(false),
     }),
   );
-  const { sessionId, taskId } = input;
-  let roots: ReadonlyArray<string> = [input.root];
-  let file = yield* locate({ roots, sessionId, taskId });
-  if (Option.isNone(file)) {
-    // Not raced with stop: the final read needs these roots. Bounded, since settling a command waits.
-    const fallbackRoots = yield* input.fallbackRoots.pipe(
-      Effect.timeoutOrElse({
-        duration: FALLBACK_ROOTS_TIMEOUT_MS,
-        orElse: () => Effect.succeed([]),
-      }),
-    );
-    roots = [...new Set([input.root, ...fallbackRoots])];
+  const output = path.join(input.sessionId, "tasks", `${input.taskId}.output`);
+  let filePath = path.join(yield* Ref.get(input.projectDir), output);
+  let found = yield* fileExists(filePath);
+  if (!found) {
+    // One search is enough: Claude creates the file before it announces the task.
+    let projectDir = yield* locate(input.root, output);
+    if (projectDir === undefined) {
+      // Not raced with stop: the final read needs these roots. Bounded, since settling a command waits.
+      const fallbackRoots = yield* input.fallbackRoots.pipe(
+        Effect.timeoutOrElse({
+          duration: FALLBACK_ROOTS_TIMEOUT_MS,
+          orElse: () => Effect.succeed([]),
+        }),
+      );
+      for (const root of new Set(fallbackRoots)) {
+        if (root !== input.root) projectDir ??= yield* locate(root, output);
+      }
+    }
+    if (projectDir !== undefined) {
+      yield* Ref.set(input.projectDir, projectDir);
+      filePath = path.join(projectDir, output);
+      found = true;
+    }
   }
-  for (let attempt = 0; Option.isNone(file); attempt += 1) {
-    file = yield* locate({ roots, sessionId, taskId });
-    if (Option.isSome(file)) break;
-    if (attempt + 1 >= MAX_LOCATE_ATTEMPTS || (yield* pause)) return;
+  for (let attempt = 1; !found; attempt += 1) {
+    if (attempt >= MAX_LOCATE_ATTEMPTS) return;
+    const stopped = yield* pause;
+    found = yield* fileExists(filePath);
+    if (stopped && !found) return;
   }
-  const filePath = file.value;
   let decoder = new TextDecoder("utf-8", { fatal: false });
   let offset = 0;
   let last = yield* Deferred.isDone(input.stop);
