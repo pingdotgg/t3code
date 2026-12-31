@@ -134,6 +134,20 @@ for (const channel of CHANNELS) {
   write(channel.appleTouch, drawIcon(180, channel.colors, { radius: 0 }));
 }
 
+// The layered macOS icon: `icon.json` holds the Pine tile and macOS cuts the shape, so each part is
+// drawn alone on the full tile.
+for (const [name, path] of [
+  ["1-body", recolor(bodyPath, WHITE)],
+  ["2-cap", recolor(capPath, YOLK)],
+] as const) {
+  write(
+    `${paths.productionMacIconComposer}/Assets/${name}.svg`,
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-74.2 -52.2 276.5 276.5">${path}</svg>\n`,
+    ),
+  );
+}
+
 for (const { sourceRelativePath, targetRelativePath } of DEVELOPMENT_PUBLIC_ICON_OVERRIDES) {
   NodeFS.copyFileSync(
     NodePath.join(REPO_ROOT, sourceRelativePath),

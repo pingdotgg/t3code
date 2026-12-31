@@ -2,6 +2,7 @@ export const BRAND_ASSET_PATHS = {
   developmentUniversalIconPng: "assets/dev/blueprint-universal-1024.png",
 
   productionMacIconPng: "assets/prod/black-macos-1024.png",
+  productionMacIconComposer: "assets/brand/mac/Dum-E.icon",
   productionLinuxIconPng: "assets/prod/black-universal-1024.png",
   productionWindowsIconIco: "assets/prod/black-windows.ico",
   productionWebFaviconIco: "assets/prod/black-web-favicon.ico",

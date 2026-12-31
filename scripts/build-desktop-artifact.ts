@@ -133,6 +133,8 @@ export const readWorkspaceConfig = Effect.fn("readWorkspaceConfig")(function* ()
 
 interface DesktopBuildIconAssets {
   readonly macIconPng: string;
+  /** The layered macOS 26 icon. Only production has one. */
+  readonly macIconComposer?: string;
   readonly linuxIconPng: string;
   readonly windowsIconIco: string;
 }
@@ -1111,6 +1113,11 @@ export const DESKTOP_EXTRA_RESOURCES = [
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
   },
+] as const;
+// `actool` takes the icon's name from its file name: assets/brand/mac/Dum-E.icon.
+const MAC_ICON_NAME = "Dum-E";
+const MAC_ICON_CATALOG_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/Assets.car", to: "Assets.car" },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
   {
@@ -2420,6 +2427,65 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
   yield* generateMacIconSet(sourcePng, iconIcnsPath, tmpRoot, path, verbose);
 });
 
+/**
+ * Compiles the layered icon and reports whether it did. electron-builder can take the `.icon` itself,
+ * but then replaces the flat icon older macOS uses with one it generates.
+ */
+const stageMacIconCatalog = Effect.fn("build-desktop-artifact.stageMacIconCatalog")(function* (
+  stageResourcesDir: string,
+  iconComposer: string | undefined,
+  verbose: boolean,
+) {
+  if (iconComposer === undefined) return false;
+  const hasActool = yield* desktopBuildProbeSucceeds(
+    ChildProcess.make("xcrun", ["--find", "actool"]),
+    "actool",
+  );
+  if (!hasActool) {
+    yield* Effect.log(
+      "[desktop-artifact] Xcode is not installed, so this build has the flat Mac icon only.",
+    );
+    return false;
+  }
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const outputDir = yield* fs.makeTempDirectoryScoped({ prefix: "dume-icon-catalog-" });
+  yield* runCommand(
+    ChildProcess.make("xcrun", [
+      "actool",
+      iconComposer,
+      "--compile",
+      outputDir,
+      "--output-format",
+      "human-readable-text",
+      "--errors",
+      "--warnings",
+      "--notices",
+      "--output-partial-info-plist",
+      path.join(outputDir, "partial-info.plist"),
+      "--app-icon",
+      MAC_ICON_NAME,
+      "--enable-on-demand-resources",
+      "NO",
+      "--development-region",
+      "en",
+      "--target-device",
+      "mac",
+      "--minimum-deployment-target",
+      "26.0",
+      "--platform",
+      "macosx",
+    ]),
+    { label: "actool layered Mac icon", verbose },
+  );
+  yield* fs.copyFile(
+    path.join(outputDir, "Assets.car"),
+    path.join(stageResourcesDir, "Assets.car"),
+  );
+  return true;
+});
+
 export const stageDesktopDmgBackground = Effect.fn("stageDesktopDmgBackground")(function* (
   stageResourcesDir: string,
   channel: "latest" | "nightly",
@@ -2633,6 +2699,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
 
   return {
     macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
+    macIconComposer: BRAND_ASSET_PATHS.productionMacIconComposer,
     linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
@@ -2675,6 +2742,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
   officeUnpack: readonly string[] = [],
+  macIconCatalog = false,
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
@@ -2712,6 +2780,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(platform === "mac" && macIconCatalog ? MAC_ICON_CATALOG_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
@@ -2744,6 +2813,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
+        ...(macIconCatalog ? { CFBundleIconName: MAC_ICON_NAME } : {}),
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
@@ -4008,6 +4078,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.verbose,
   );
 
+  const macIconCatalog =
+    options.platform === "mac" &&
+    (yield* stageMacIconCatalog(
+      stageResourcesDir,
+      iconAssets.macIconComposer && path.join(repoRoot, iconAssets.macIconComposer),
+      options.verbose,
+    ));
+
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
@@ -4100,6 +4178,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       options.platform === "mac" ? yield* macOfficeUnpackPatterns(repoRoot, stageAppDir) : [],
+      macIconCatalog,
     ),
     dependencies: stageDependencies,
     devDependencies: {
