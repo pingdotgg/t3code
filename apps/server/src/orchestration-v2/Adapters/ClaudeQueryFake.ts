@@ -389,6 +389,25 @@ export const ClaudeSdkFrames = {
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
     }),
 
+  permissionDenied: (
+    toolName: string,
+    toolUseId: string,
+    reason: string,
+    agentId?: string,
+  ): SDKMessage =>
+    asFrame({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: toolName,
+      tool_use_id: toolUseId,
+      agent_id: agentId,
+      decision_reason_type: "classifier",
+      decision_reason: reason,
+      message: `Permission for this action was denied. Reason: ${reason}`,
+      uuid: nextFrameUuid(),
+      session_id: DEFAULT_SESSION_ID,
+    }),
+
   commandLifecycle: (
     commandUuid: string,
     state: string,
@@ -507,6 +526,8 @@ export interface FakeClaudeQueryOptions {
   readonly onStopTask?: QueryHook<string>;
   readonly onBackgroundTasks?: QueryHook<string, boolean>;
   readonly onForkSession?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["forkSession"];
+  readonly hasListeningServer?: ClaudeAdapter.ClaudeAgentSdkQuerySession["hasListeningServer"];
+  readonly usesOAuthToken?: ClaudeAdapter.ClaudeAgentSdkQuerySession["usesOAuthToken"];
   readonly mcp?: Partial<
     Pick<
       ClaudeAdapter.ClaudeAgentSdkQuerySession,
@@ -941,6 +962,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         callMcpTool:
           options.mcp?.callMcpTool ?? (() => Effect.die("ClaudeQueryFake: unexpected callMcpTool")),
         listPermissionRules: options.mcp?.listPermissionRules ?? Effect.succeed([]),
+        ...(options.usesOAuthToken && { usesOAuthToken: options.usesOAuthToken }),
         ...(options.mcp?.unavailableMcpServers === undefined
           ? {}
           : { unavailableMcpServers: options.mcp.unavailableMcpServers }),
@@ -956,6 +978,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             : finish;
         }),
         exited: Deferred.await(exited),
+        hasListeningServer: options.hasListeningServer ?? Effect.succeed(false),
       };
       return querySession;
     }),

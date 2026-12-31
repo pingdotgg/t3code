@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { compactBranchLabel } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -6,8 +7,10 @@ import {
   resolveQuickAction,
   vcsActionLabelText,
 } from "@t3tools/client-runtime/state/vcs";
-import { AuthSourceControlWriteScope, type VcsStatusResult } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -19,15 +22,9 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs.ts";
 import type { HeaderMenu } from "../../ui/NavigationBar.tsx";
-import { alert, hideToast, showToast } from "../../ui/uikit.ts";
+import { alert, showToast } from "../../ui/uikit.ts";
 import { openExistingPullRequest } from "../thread/git/threadGit.ts";
-import {
-  compactBranchLabel,
-  compactStatus,
-  quickActionIcon,
-} from "../thread/git/useThreadGitMenu.ts";
-
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
+import { compactStatus, quickActionIcon } from "../thread/git/useThreadGitMenu.ts";
 
 const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
   Atom.withLabel("nitro:draft-git:no-status"),
@@ -132,15 +129,13 @@ export function useDraftGitMenu(
       return;
     }
     const { title, description } = result.value.toast;
-    clearTimeout(toastTimer);
-    showToast({
+    const dismiss = showToast({
       message: description ? `${title}\n${description}` : title,
       actionTitle: "",
       onAction: () => {},
-      onDismiss: () => clearTimeout(toastTimer),
+      onDismiss: () => {},
     });
-    // oxlint-disable-next-line react/globals -- one toast shows app-wide, so its hide timer is module state; this runs in the menu action handler, not during render
-    toastTimer = setTimeout(hideToast, 5_000);
+    setTimeout(dismiss, 5_000);
   };
 
   const afterFirstMessage = m(msg("Available after the first message"));

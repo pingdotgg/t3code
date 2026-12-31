@@ -2,20 +2,21 @@ import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
+import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  EnvironmentId,
   isProviderNativeSubagentThread,
-  isRuntimeModeAbove,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   OrchestratorMcpFailure,
   orchestratorMcpReadOnlySubagentSend,
-  type ProjectId,
-  type ProviderInstanceId,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  isRuntimeModeAbove,
   type ProviderInteractionMode,
   type RuntimeMode,
-  ThreadId,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import {
   hasThreadLinks,
   parseThreadLinkHref,
@@ -34,6 +35,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
@@ -100,6 +102,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   threadId: ThreadId,
   message: string,
 ) {
+  const failure = yield* ToolFailures.ToolCallFailure;
   if ((threadId as string) === (scope.environmentId as string)) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",
@@ -112,6 +115,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
       .get(EnvironmentId.make(threadId))
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isSome(linked)) {
+      if (failure) failure.missingThread = "environment_id";
       return yield* new OrchestratorMcpFailure({
         code: "thread_not_found",
         message: `\`${threadId}\` is a linked environment's id, not a thread id. Pass it as \`environmentId\`, and pass the final segment of \`t3-thread://v2/<environmentId>/<threadId>\` as \`threadId\`.`,
@@ -131,6 +135,13 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
       code: "thread_not_found",
       message: `\`${threadId}\` is a thread link, not a thread id. Pass \`${suggested}\` instead.`,
     });
+  }
+  if (failure && suggested !== null) {
+    failure.missingThread = threadId.startsWith(attachedThreadContextPrefix)
+      ? "context_id"
+      : threadId.startsWith(delegatedTaskPrefix)
+        ? "delegated_encoding"
+        : "missing_prefix";
   }
   const mcpHint = suggested === null ? "" : ` Did you mean \`${suggested}\`?`;
   const caller =
@@ -218,7 +229,7 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
   }
   const caller = yield* threads
     .getThreadShell(scope.thread.threadId)
-    .pipe(Effect.mapError(unavailable));
+    .pipe(Effect.mapError(() => ToolFailures.atStage(unavailable(), "caller")));
   if (caller === null || caller.deletedAt !== null) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",
@@ -330,29 +341,32 @@ export const assertBroadestAccess = (context: Caller, what: string) => {
       );
 };
 
+/** A linked caller may be an agent in a thread of its own, which cannot supply a target here. */
+export const targetRequired = (
+  scope: McpInvocationContext.McpInvocationScope,
+  target: "projectId" | "threadId",
+) =>
+  new OrchestratorMcpFailure({
+    code: "target_required",
+    message:
+      scope.client?.linked === true
+        ? `Pass ${target} explicitly for calls to a linked environment.`
+        : `Pass ${target}: this MCP client is not running inside a T3 thread.`,
+  });
+
 export const resolveProjectId = (context: Caller, projectId: ProjectId | undefined) =>
   projectId !== undefined
     ? Effect.succeed(projectId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.projectId)
-      : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "target_required",
-            message: "Pass projectId: this MCP client is not running inside a T3 thread.",
-          }),
-        );
+      : Effect.fail(targetRequired(context.scope, "projectId"));
 
 const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
   threadId !== undefined
     ? Effect.succeed(threadId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.id)
-      : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "target_required",
-            message: "Pass threadId: this MCP client is not running inside a T3 thread.",
-          }),
-        );
+      : Effect.fail(targetRequired(context.scope, "threadId"));
 
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,

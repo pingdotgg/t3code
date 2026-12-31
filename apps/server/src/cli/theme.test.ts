@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the filesystem boundary.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -8,12 +7,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
+import { check } from "proper-lockfile";
 
 import { runCliWith } from "../binCli.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
+import { updateSettingsFile } from "./theme.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // Windows chmod cannot force these directory or file permission failures.
@@ -32,7 +34,10 @@ const runCli = (args: ReadonlyArray<string>) =>
     ),
   );
 
-const makeBaseDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-theme-cli-"));
+const makeBaseDir = FileSystem.FileSystem.pipe(
+  Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3code-theme-cli-" })),
+  Effect.provide(NodeServices.layer),
+);
 
 const settingsPathFor = (baseDir: string) => NodePath.join(baseDir, "userdata", "settings.json");
 
@@ -57,7 +62,7 @@ const writeSettings = (baseDir: string, settings: Record<string, unknown>) => {
 describe("t3 theme", () => {
   it.effect("preserves settings it does not recognise", () =>
     Effect.gen(function* () {
-      const baseDir = makeBaseDir();
+      const baseDir = yield* makeBaseDir;
       writeSettings(baseDir, {
         enableProviderUpdateChecks: false,
         somethingFromANewerBuild: { nested: true },
@@ -74,7 +79,7 @@ describe("t3 theme", () => {
 
   it.effect("publishes a .json theme file under its filename and sets it", () =>
     Effect.gen(function* () {
-      const baseDir = makeBaseDir();
+      const baseDir = yield* makeBaseDir;
       const themeFile = NodePath.join(baseDir, "nightfall.json");
       NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
 
@@ -92,7 +97,7 @@ describe("t3 theme", () => {
 
   it.effect("names the clear command for the same home when no theme is given", () =>
     Effect.gen(function* () {
-      const baseDir = makeBaseDir();
+      const baseDir = yield* makeBaseDir;
 
       const failure = yield* runCli(["theme", "set", "  ", "--base-dir", baseDir]).pipe(
         Effect.flip,
@@ -105,7 +110,7 @@ describe("t3 theme", () => {
 
   it.effect("rejects a file that is not a theme and sets nothing", () =>
     Effect.gen(function* () {
-      const baseDir = makeBaseDir();
+      const baseDir = yield* makeBaseDir;
       const themeFile = NodePath.join(baseDir, "junk.json");
       NodeFS.writeFileSync(themeFile, JUNK_THEME_JSON);
 
@@ -121,7 +126,7 @@ describe("t3 theme", () => {
 
   it.effect("rejects a theme whose CSS loads remote files and sets nothing", () =>
     Effect.gen(function* () {
-      const baseDir = makeBaseDir();
+      const baseDir = yield* makeBaseDir;
       const themeFile = NodePath.join(baseDir, "remote-css.json");
       NodeFS.writeFileSync(
         themeFile,
@@ -147,9 +152,73 @@ describe("t3 theme", () => {
     }),
   );
 
+  it.effect("keeps an update that lands while the new settings are being written", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* makeBaseDir;
+      writeSettings(baseDir, { existing: true });
+      let interrupted = false;
+      const racingFs = FileSystem.FileSystem.of({
+        ...fs,
+        makeTempDirectory: (options) =>
+          Effect.suspend(() => {
+            if (!interrupted) {
+              interrupted = true;
+              writeSettings(baseDir, { existing: true, environmentName: "Alpha" });
+            }
+            return fs.makeTempDirectory(options);
+          }),
+      });
+
+      yield* updateSettingsFile(settingsPathFor(baseDir), (settings) => ({
+        ...settings,
+        defaultTheme: "ocean",
+      })).pipe(Effect.provideService(FileSystem.FileSystem, racingFs));
+
+      assert.deepEqual(readSettings(baseDir), {
+        existing: true,
+        environmentName: "Alpha",
+        defaultTheme: "ocean",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("holds one lock through the rename for every path to the same settings file", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* makeBaseDir;
+      writeSettings(baseDir, { existing: true });
+      const settingsPath = settingsPathFor(baseDir);
+      const lockfilePath = NodePath.join(baseDir, "userdata", ".settings.json.lock");
+      const linkedDir = NodePath.join(baseDir, "linked");
+      NodeFS.symlinkSync(
+        NodePath.dirname(settingsPath),
+        linkedDir,
+        windowsHost ? "junction" : "dir",
+      );
+      const heldAtRename: boolean[] = [];
+      const observedFs = FileSystem.FileSystem.of({
+        ...fs,
+        rename: (from, to) =>
+          Effect.promise(() => check(settingsPath, { realpath: false, lockfilePath })).pipe(
+            Effect.tap((held) => Effect.sync(() => heldAtRename.push(held))),
+            Effect.andThen(fs.rename(from, to)),
+          ),
+      });
+
+      for (const path of [settingsPath, NodePath.join(linkedDir, "settings.json")]) {
+        yield* updateSettingsFile(path, (settings) => settings).pipe(
+          Effect.provideService(FileSystem.FileSystem, observedFs),
+        );
+        assert.isFalse(NodeFS.existsSync(lockfilePath));
+      }
+      assert.deepEqual(heldAtRename, [true, true]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.skipIf(windowsHost)("restores the previous theme when a re-publish fails to set", () =>
     Effect.gen(function* () {
-      const baseDir = makeBaseDir();
+      const baseDir = yield* makeBaseDir;
       writeSettings(baseDir, {});
       const userdataDir = NodePath.dirname(settingsPathFor(baseDir));
       const themesDir = NodePath.join(userdataDir, "themes");

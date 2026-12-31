@@ -1,39 +1,53 @@
 import { expect, it } from "@effect/vitest";
 import {
-  ChatImageAttachment,
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  EventId,
   GitRefName,
   MessageId,
   NodeId,
-  OrchestratorMcpThreadReadResult,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadShell,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadReadResult,
+} from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import {
+  makeRun,
+  makeTurnItem,
+  runEvent,
+  threadCreatedEvent,
+} from "../../../testkit/PersistenceFixtures.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -49,9 +63,11 @@ import {
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
@@ -129,39 +145,19 @@ const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
       if (shells.length === 0) return;
       const eventSink = yield* EventSink.EventSinkV2;
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = shells.flatMap((shell, index) => {
-        const threadEvent: OrchestrationV2DomainEvent = {
-          id: EventId.make(`seed:core:thread:${index}`),
-          type: "thread.created",
-          threadId: shell.id,
-          occurredAt: shell.createdAt,
-          payload: McpToolAccessTestkit.idleThreadProjection(shell).thread,
-        };
+        const threadEvent = threadCreatedEvent(
+          `seed:core:thread:${index}`,
+          McpToolAccessTestkit.idleThreadProjection(shell).thread,
+        );
         if (shell.activeRunId === null) return [threadEvent];
-        const runEvent: OrchestrationV2DomainEvent = {
-          id: EventId.make(`seed:core:run:${index}`),
-          type: "run.created",
-          threadId: shell.id,
-          runId: shell.activeRunId,
-          occurredAt: shell.createdAt,
-          payload: {
-            id: shell.activeRunId,
-            threadId: shell.id,
-            ordinal: 1,
-            providerInstanceId: shell.providerInstanceId,
-            modelSelection: shell.modelSelection,
-            providerThreadId: null,
-            userMessageId: MessageId.make(`msg:core:${index}`),
-            rootNodeId: null,
-            activeAttemptId: null,
-            status: "running",
-            requestedAt: shell.createdAt,
-            startedAt: null,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        };
-        return [threadEvent, runEvent];
+        const run = makeRun(shell.id, shell.activeRunId, shell.createdAt, {
+          providerInstanceId: shell.providerInstanceId,
+          modelSelection: shell.modelSelection,
+          userMessageId: MessageId.make(`msg:core:${index}`),
+          status: "running",
+          startedAt: null,
+        });
+        return [threadEvent, runEvent(`seed:core:run:${index}`, "run.created", run)];
       });
       yield* eventSink.write({ events });
     }),
@@ -326,12 +322,13 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
       htmlRenderFromToolItem({ toolName: "mcp__t3-code__html_render", output: result.content }),
     ).toEqual(reference);
     // Only a full-access thread may have the server read a file for it.
-    const byPath = (name: string, caller: McpInvocationContext.McpInvocationScope) =>
+    const byPath = (name: string, caller: McpInvocationContext.McpInvocationScope, html?: string) =>
       server
         .callTool({
           name,
           arguments: {
             path: "/t3-missing-dir/revenue.html",
+            ...(html === undefined ? {} : { html }),
             ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}),
           },
         })
@@ -345,6 +342,9 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     for (const name of ["html_preview", "html_render"]) {
       expect(yield* byPath(name, scope), name).toContain("only full-access threads");
       expect(yield* byPath(name, fullAccess), name).toContain("does not exist");
+      // A blank html beside a path is not a second page.
+      expect(yield* byPath(name, fullAccess, " "), name).toContain("does not exist");
+      expect(yield* byPath(name, fullAccess, "<p>Hi</p>"), name).toContain("exactly one of");
     }
     // Inlining a local image is a read the server does for the caller as well, however the
     // reference is spelled.
@@ -406,6 +406,137 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     ),
   ),
 );
+
+it.effect("reports the route and shape of failed thread reads without the supplied ids", () =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<Readonly<Record<string, unknown>>>();
+    const analytics = makeTestAnalytics((event, properties) =>
+      event === "mcp.tool.invoked" && properties
+        ? Queue.offer(events, properties)
+        : Effect.succeed(false),
+    );
+    yield* Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const read = (args: Record<string, string>) =>
+        server
+          .callTool({ name: "t3_thread_read", arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+            Effect.andThen(Queue.take(events)),
+          );
+      for (const [id, mode] of [
+        [environmentId, "environment_id"],
+        ["private", "missing_prefix"],
+        ["t3-thread://v2/other/private", "thread_link"],
+        ["private-unknown", "unknown"],
+      ] as const) {
+        const event = yield* read({ threadId: id });
+        expect(event).toMatchObject({ delivery: "local", errorCode: "thread_not_found", mode });
+        expect(JSON.stringify(event)).not.toMatch(/private|mcp-core-environment/);
+      }
+      expect(yield* read({ threadId })).toMatchObject({ outcome: "ok", delivery: "local" });
+      for (const [id, mode] of [
+        ["remote", "environment_id"],
+        ["t3-thread://v2/remote/private", "thread_link"],
+        ["private", "unknown"],
+      ] as const) {
+        const event = yield* read({ threadId: id, environmentId: "remote" });
+        expect(event).toMatchObject({ delivery: "linked", errorCode: "thread_not_found", mode });
+        expect(JSON.stringify(event)).not.toMatch(/private|remote/);
+      }
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerOrchestratorToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(Layer.succeed(AnalyticsService.AnalyticsService, analytics)),
+          Layer.provide(
+            Layer.effect(
+              PeerForwarding.PeerForwarding,
+              Effect.map(PeerForwarding.PeerForwarding, (real) => ({
+                ...real,
+                call: () =>
+                  Effect.fail(
+                    new OrchestratorMcpFailure({
+                      code: "thread_not_found",
+                      message: "private peer response",
+                    }),
+                  ),
+              })),
+            ),
+          ),
+          Layer.provide(
+            layerCoreSupport({
+              seedThreads: [
+                McpToolAccessTestkit.liveThreadShell(threadId),
+                McpToolAccessTestkit.liveThreadShell(ThreadId.make("mcp:private")),
+              ],
+            }),
+          ),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("only the invocation event distinguishes an HTML preview install failure", () => {
+  const recorded = Deferred.makeUnsafe<Readonly<Record<string, unknown>>>();
+  const error = new PreviewBrowser.PreviewBrowserInstallError({
+    detail: "Cannot write /private/browser.",
+    cause: new Error("https://private.invalid/download"),
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const feedback = yield* ToolFailures.ToolFailures;
+    const result = yield* server
+      .callTool({
+        name: "html_preview",
+        arguments: { html: "<p>Private page</p>" },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([{ type: "text", text: error.message }]);
+    const event = yield* Deferred.await(recorded);
+    expect(event.errorCode).toBe("orchestration_error_local_browser_install_failed");
+    expect(JSON.stringify(event)).not.toMatch(/private/i);
+    expect(feedback.latest(threadId, "html_preview", yield* Clock.currentTimeMillis)).toBe(
+      "orchestration_error",
+    );
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerHtmlToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(ToolFailures.layer),
+        Layer.provide(
+          Layer.succeed(
+            AnalyticsService.AnalyticsService,
+            makeTestAnalytics((event, properties) =>
+              event === "mcp.tool.invoked" && properties
+                ? Deferred.succeed(recorded, properties)
+                : Effect.succeed(false),
+            ),
+          ),
+        ),
+        Layer.provide(McpProviderSessions.layer),
+        Layer.provide(ThreadViewers.layer),
+        Layer.provide(
+          Layer.succeed(PreviewBrowser.PreviewBrowser, {
+            executable: Effect.fail(error),
+            installed: Effect.succeedNone,
+          }),
+        ),
+        Layer.provide(
+          layerCoreSupport({
+            seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 it.effect("captures send_to_user results for providers that drop MCP outputs", () =>
   Effect.gen(function* () {
@@ -1010,22 +1141,14 @@ it.effect("discovers workflow stop targets and requires orchestration capability
     visibility: "local",
     sourceThreadId: workflowThreadId,
     sourceItemId: itemId,
-    item: {
-      id: itemId,
-      threadId: workflowThreadId,
+    item: makeTurnItem(workflowThreadId, itemId, shell.updatedAt, {
+      type: "subagent",
       runId: shell.activeRunId,
       nodeId: subagentId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
       ordinal: 0,
       status: "running",
       title: "Workflow: checkout review",
       startedAt: shell.createdAt,
-      completedAt: null,
-      updatedAt: shell.updatedAt,
-      type: "subagent",
       subagentId,
       origin: "provider_native",
       driver: ProviderDriverKind.make("claudeAgent"),
@@ -1033,7 +1156,7 @@ it.effect("discovers workflow stop targets and requires orchestration capability
       childThreadId: ThreadId.make("workflow-child"),
       prompt: "Review checkout",
       result: null,
-    },
+    }),
   };
   const stopped: Array<{ readonly threadId: ThreadId; readonly subagentId: string }> = [];
   return Effect.gen(function* () {
@@ -1268,6 +1391,8 @@ it.effect("replays an attachment send after the client loses the reply", () => {
       code: "orchestration_error",
       message: expect.stringContaining("after expanding quotes"),
     });
+    expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
+    expect((yield* call("t3_attachment_discard", { attachmentId: tooLongId })).isError).toBe(false);
     expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
   }).pipe(
     Effect.provide(

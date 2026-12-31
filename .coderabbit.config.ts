@@ -75,20 +75,9 @@ const DOC_RULES = [
   },
   {
     files: "docs/internals/11_mobile-layout.md",
-    applyTo: "apps/mobile/src/**/*.{ts,tsx}",
-    instructions: "Hold mobile layout and pane changes to docs/internals/11_mobile-layout.md.",
-  },
-  {
-    files: "docs/internals/12_mobile-navigation.md",
-    applyTo: "apps/mobile/{src,modules}/**/*.{ts,tsx,swift,kt}",
+    applyTo: "apps/mobile/{src,modules,scripts}/**/*.{ts,tsx,mts,swift,kt}",
     instructions:
-      "Hold mobile navigation, native header, and media presentation changes to docs/internals/12_mobile-navigation.md.",
-  },
-  {
-    files: "docs/internals/13_mobile-development.md",
-    applyTo: "apps/mobile/{src/lib,modules,scripts}/**/*.{ts,tsx,mts}",
-    instructions:
-      "Hold mobile HMR, native module, and React Compiler changes to docs/internals/13_mobile-development.md.",
+      "Check layout, navigation, native media and runtime changes against docs/internals/11_mobile-layout.md.",
   },
   {
     files: "docs/internals/14_i18n.md",
@@ -107,7 +96,7 @@ const DOC_RULES = [
   {
     files: "docs/internals/16_performance-regressions.md",
     applyTo:
-      "{apps/server/src/orchestration-v2,apps/server/integration,apps/mobile/src}/**/*.{ts,tsx}",
+      "{apps/server/src/orchestration-v2,apps/server/benchmarks,apps/mobile/src}/**/*.{ts,tsx}",
     instructions:
       "Hold wire payload, indexing, and mobile animation changes to docs/internals/16_performance-regressions.md.",
   },

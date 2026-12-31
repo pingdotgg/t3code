@@ -1,6 +1,6 @@
 import { deriveProjectIdentity } from "../../projectIdentity";
 import { textDirection } from "~/textDirection";
-import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts";
+import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
 import { SearchIcon } from "lucide-react";
 import { createElement, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -155,8 +155,13 @@ function LucideIconPane({
           autoComplete="off"
           onChange={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            // Edit group embeds the picker in a form, which Enter would submit.
+            if (event.key === "Enter") {
+              event.preventDefault();
               return;
+            }
+            if (event.key !== "Escape") return;
             if (!query && !event.repeat) return;
             event.stopPropagation();
             setQuery("");
