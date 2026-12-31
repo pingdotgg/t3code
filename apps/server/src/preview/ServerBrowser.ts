@@ -334,6 +334,7 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      readonly sessionId?: string;
       readonly paused?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
@@ -379,7 +380,9 @@ interface SentFrame {
 }
 
 interface ViewerState {
-  readonly id: string;
+  id: string;
+  /** The signed-in client, which stays the same when its viewer reconnects. */
+  readonly sessionId: string | undefined;
   readonly canOperate: boolean;
   readonly pressedKeys: Map<string, { key: string; code: string }>;
   readonly pressedButtons: Map<"left" | "middle" | "right", { x: number; y: number }>;
@@ -573,6 +576,8 @@ const UNWATCHED_PAINT_MS = 2 * 60 * 1000;
 const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
+/** Longer than the 10 seconds a disconnected viewer waits at most before it tries again. */
+const HELD_CONTROL_MS = 15_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
@@ -687,6 +692,11 @@ const make = Effect.gen(function* () {
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
   >();
   const closedSessions = new Set<string>();
+  /** Who controlled a page that went away. The next page stays theirs until they reconnect. */
+  const heldControl = new Map<
+    string,
+    { readonly viewerId: string; readonly sessionId: string | undefined }
+  >();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
@@ -1218,6 +1228,9 @@ const make = Effect.gen(function* () {
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
     tab.closing = true;
+    const controller = tab.viewers.values().find(({ id }) => id === tab.control.controller);
+    if (controller && !closeSession && sessionOpen(tab))
+      heldControl.set(key, { viewerId: controller.id, sessionId: controller.sessionId });
     tab.onViewerActive?.();
     clearAbortedNavigation(tab);
     // A desktop page outlives the connection unless its session closed with it.
@@ -1672,6 +1685,16 @@ const make = Effect.gen(function* () {
     }
     page.on("close", () => dropTab(tab, true));
     page.on("crash", () => reopenCrashedTab(tab));
+    const held = heldControl.get(key);
+    if (held) {
+      void control.take(held.viewerId).catch(Function.constVoid);
+      setTimeout(() => {
+        if (tabs.get(key) !== tab || heldControl.get(key) !== held) return;
+        heldControl.delete(key);
+        void control.disconnect(held.viewerId).catch(Function.constVoid);
+        broadcastControl(tab);
+      }, HELD_CONTROL_MS);
+    }
     tabs.set(key, tab);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
@@ -3669,6 +3692,7 @@ const make = Effect.gen(function* () {
       }
       const key = tabKey(event.threadId, event.tabId);
       const tab = tabs.get(key);
+      if (event.type === "closed") heldControl.delete(key);
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
       if (!tab) return;
       if (event.type === "closed") {
@@ -4173,6 +4197,7 @@ const make = Effect.gen(function* () {
     };
     const viewer: ViewerState = {
       id: NodeCrypto.randomUUID(),
+      sessionId: input.sessionId,
       canOperate: input.canOperate,
       pressedKeys: new Map(),
       pressedButtons: new Map(),
@@ -4241,6 +4266,16 @@ const make = Effect.gen(function* () {
     };
     yield* Effect.acquireRelease(
       Effect.sync(() => {
+        const key = tabKey(tab.threadId, tab.tabId);
+        const held = heldControl.get(key);
+        if (
+          held?.viewerId === tab.control.controller &&
+          held?.sessionId === viewer.sessionId &&
+          viewer.canOperate
+        ) {
+          viewer.id = held.viewerId;
+          heldControl.delete(key);
+        }
         tab.viewers.add(viewer);
         syncPainting(tab);
         if (!viewer.paused) tab.onViewerActive?.();

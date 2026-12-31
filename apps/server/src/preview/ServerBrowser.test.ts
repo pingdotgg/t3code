@@ -1267,6 +1267,34 @@ it.effect.each([
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a person keeps control of an agent's tab when its page crashes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const attach = (sessionId: string) =>
+        browser.attachViewer({ ...viewerInput(tabId, true), sessionId });
+      const act = broker.invoke<void>({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "1" },
+      });
+      const refused = { reason: "humanControl" };
+      yield* (yield* attach("person")).input({ type: "takeControl" });
+      contexts[0]!.page.emit("crash");
+      expect(yield* act.pipe(Effect.flip)).toMatchObject(refused);
+
+      yield* (yield* attach("someone-else")).input({ type: "takeControl" });
+      const returned = yield* attach("person");
+      expect(yield* act.pipe(Effect.flip)).toMatchObject(refused);
+
+      yield* returned.input({ type: "releaseControl" });
+      expect(Exit.isSuccess(yield* act.pipe(Effect.exit))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
   Effect.scoped(
     Effect.gen(function* () {
