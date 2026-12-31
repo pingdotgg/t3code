@@ -436,7 +436,11 @@ export const layer = Layer.effect(
               HttpClientRequest.bearerToken(Redacted.make(key)),
             ),
           ).pipe(Effect.mapError(unavailable));
-          if (response.status !== 200) return yield* unavailable();
+          if (response.status !== 200)
+            return yield* new SpeechSynthesisError({
+              provider,
+              reason: synthesisErrorReason(response.status),
+            });
           const catalog = yield* decodeXaiSynthesisCatalog(
             new TextDecoder().decode(yield* readSynthesisBody(response, provider, 1024 * 1024)),
           ).pipe(Effect.mapError(unavailable));
