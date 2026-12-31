@@ -318,24 +318,28 @@ describe("workEntriesViewedImages", () => {
   );
 
   it.each([
-    ["completed", [{ path: "/repo/shot.png", pending: false }]],
     ["stopped", []],
-  ] as const)("shows the image a file-read approval names when it is %s", (status, images) => {
-    expect(
-      workEntriesViewedImages([
-        {
-          id: "approval",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          label: "Approval requested",
-          tone: "tool",
-          itemType: "approval_request",
-          requestKind: "file-read",
-          detail: "/repo/shot.png",
-          toolLifecycleStatus: status,
-        },
-      ]),
-    ).toEqual(images);
-  });
+    ["inProgress", [{ path: "/repo/shot.png", pending: true }]],
+    ["completed", [{ path: "/repo/shot.png", pending: false }]],
+  ] as const)(
+    "takes an approved image from its %s Read, not from the approval",
+    (status, images) => {
+      const approval: WorkLogPresentationEntry = {
+        id: "approval",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        label: "Approval requested",
+        tone: "tool",
+        itemType: "approval_request",
+        requestKind: "file-read",
+        detail: "/repo/shot.png",
+        toolLifecycleStatus: "completed",
+      };
+      expect(workEntryViewedImagePath(approval)).toBeNull();
+      expect(workEntriesViewedImages([approval, read("read", "/repo/shot.png", status)])).toEqual(
+        images,
+      );
+    },
+  );
 });
 
 describe("summarizeToolGroup read counts", () => {

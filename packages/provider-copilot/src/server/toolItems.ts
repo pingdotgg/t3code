@@ -4,6 +4,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 import type { CopilotEventOf, CopilotTodo } from "./sdk.ts";
 
@@ -238,6 +239,7 @@ export function copilotToolItem(
     };
   }
   const readPath = start.toolName === "view" ? nonBlank(args.path) : undefined;
+  const viewedImagePath = viewedImagePreviewPath(readPath);
   return {
     ...base,
     title: readPath === undefined ? (start.toolTitle ?? null) : formatReadToolLabel(readPath),
@@ -245,6 +247,7 @@ export function copilotToolItem(
     toolName: readPath === undefined ? start.toolName : "Read",
     input: start.arguments ?? {},
     ...(complete === undefined ? {} : { output: text }),
+    ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
   };
 }
 

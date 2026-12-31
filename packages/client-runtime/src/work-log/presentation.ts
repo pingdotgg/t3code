@@ -691,6 +691,8 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   // A read that failed, was declined or was stopped names a file the agent never opened.
   const status = entry.toolLifecycleStatus;
   if (status === "failed" || status === "declined" || status === "stopped") return null;
+  // An approval names the file it asks for; only the read itself shows that it was opened.
+  if (entry.itemType === "approval_request") return null;
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
     (toolGroupAction(entry) === "read" ? viewedImagePreviewPath(entry.detail) : undefined) ??
