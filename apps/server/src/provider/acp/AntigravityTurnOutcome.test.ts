@@ -755,10 +755,11 @@ describe("watchAntigravityPromptOutcome", () => {
         const runStatusTurns = (
           sessionId: string,
           turns: ReadonlyArray<ReadonlyArray<readonly [number, number, Uint8Array]>>,
+          turnOptions: ReadonlyArray<{ readonly hasBackgroundWork?: boolean } | undefined> = [],
         ) =>
           Effect.gen(function* () {
             let index = 0;
-            return yield* Effect.forEach(turns, (steps) =>
+            return yield* Effect.forEach(turns, (steps, turnIndex) =>
               Effect.gen(function* () {
                 const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
                 const database = new NodeSqlite.DatabaseSync(
@@ -775,7 +776,7 @@ describe("watchAntigravityPromptOutcome", () => {
                 } finally {
                   database.close();
                 }
-                return failureOf(yield* check({ stopReason: "end_turn" }));
+                return failureOf(yield* check({ stopReason: "end_turn" }, turnOptions[turnIndex]));
               }),
             );
           });
@@ -840,6 +841,36 @@ describe("watchAntigravityPromptOutcome", () => {
         assert.equal(established[1]?.threadDisposition, "reusable");
         assert.equal(established[2]?.threadDisposition, "broken");
         assert.equal(established[2]?.failure.code, "NETWORK_ERROR");
+
+        const backgroundWork = yield* runStatusTurns(
+          "b6c0ade5-1f7a-42c3-d5e6-9b012345678a",
+          [
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 3, reply],
+            ],
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 7, reply],
+              [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+            ],
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 7, reply],
+              [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+            ],
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 7, reply],
+              [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+            ],
+          ],
+          [undefined, undefined, { hasBackgroundWork: true }, undefined],
+        );
+        assert.equal(backgroundWork[1]?.threadDisposition, "reusable");
+        assert.equal(backgroundWork[2]?.threadDisposition, "reusable");
+        assert.equal(backgroundWork[2]?.failure.code, "NETWORK_ERROR");
+        assert.equal(backgroundWork[3]?.threadDisposition, "broken");
 
         for (const [error, sessionId] of [
           [REQUEST_EOF_ERROR, "b7d1cef6-2a8b-43d4-e6f7-0c123456789a"],

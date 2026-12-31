@@ -408,6 +408,7 @@ function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
   now: DateTime.Utc | undefined,
+  options?: { readonly retired?: boolean; readonly hasBackgroundWork?: boolean },
 ):
   | {
       readonly failure: OrchestrationV2ProviderFailure;
@@ -478,7 +479,8 @@ function turnFailure(
       !streamIdleTimeout &&
       STREAM_READING_EOF.test(text) &&
       step?.reachedModel !== true &&
-      step?.repeatedPreModelStreamEof === true
+      step?.repeatedPreModelStreamEof === true &&
+      options?.hasBackgroundWork !== true
     ) {
       return {
         failure: makeProviderFailure({
@@ -558,7 +560,7 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: { readonly retired?: boolean; readonly hasBackgroundWork?: boolean },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
 
 interface PromptBaseline {
@@ -702,8 +704,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
 ) {
-  const typedOnly: PromptOutcomeCheck = (result) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
+  const typedOnly: PromptOutcomeCheck = (result, options) =>
+    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now, options)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
@@ -773,7 +775,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now);
+    const failure = turnFailure(result.stopReason, step, now, options);
     if (failure !== undefined) return failure;
     // The prompt finished but session/prompt never answered.
     if (retired) return step?.promptFinished === true ? ("completed" as const) : undefined;

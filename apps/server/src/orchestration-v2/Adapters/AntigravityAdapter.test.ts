@@ -4465,6 +4465,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         3,
         "Error 400, Message: Request contains an invalid argument., Status: INVALID_ARGUMENT, Details: []",
       );
+      const streamUnexpectedEof = "API error (attempt 1): stream reading error: unexpected EOF";
       let followUps = 0;
       const agy = yield* openRunningCommand(
         { WaitMsBeforeAsync: 500 },
@@ -4474,9 +4475,20 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           beforeFirstPromptEnds: Deferred.await(failPrompt).pipe(Effect.andThen(providerError)),
           onFollowUpPrompt: ({ send }) => {
             followUps += 1;
-            return (
-              followUps === 1 ? providerError : send(u.msg("The command is still running."))
-            ).pipe(Effect.as(END_TURN));
+            if (followUps === 1) return providerError.pipe(Effect.as(END_TURN));
+            if (followUps === 2) {
+              return Effect.gen(function* () {
+                yield* profile.appendStep(15, 3, "Recovered reply.");
+                yield* send(u.msg("The command is still running."));
+                return END_TURN;
+              });
+            }
+            return Effect.gen(function* () {
+              yield* profile.appendStep(14, 3, "continue");
+              yield* profile.appendStep(15, 7, "aborted planner");
+              yield* profile.appendStep(17, 7, streamUnexpectedEof);
+              return END_TURN;
+            });
           },
         },
       );
@@ -4530,14 +4542,32 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       // The command now belongs to an earlier turn than the one that fails.
       const turn2 = yield* agy.thread.startTurn("turn 2");
       assert.equal((yield* turn2.awaitTerminal()).status, "failed");
-      yield* agy.thread.startTurn("turn 3");
+      const turn3 = yield* agy.thread.startTurn("turn 3");
       yield* agy.harness.awaitEventOf(
         "turn_item.updated",
         (e) =>
           e.turnItem.type === "assistant_message" &&
           e.turnItem.text === "The command is still running.",
       );
+      yield* TestClock.adjust("31 minutes");
+      assert.equal((yield* turn3.awaitTerminal()).status, "completed");
       assert.equal(agy.spawnCount(), spawned, "a restart would end the command");
+
+      const turn4 = yield* agy.thread.startTurn("turn 4");
+      const failed4 = yield* turn4.awaitTerminal();
+      assert.equal(failed4.status, "failed");
+      assert.equal(failed4.failure?.code, "NETWORK_ERROR");
+      assert.equal(failed4.threadDisposition, "reusable");
+      assert.equal(agy.spawnCount(), spawned);
+      assert.equal(commandStatuses().at(-1), "running");
+
+      const turn5 = yield* agy.thread.startTurn("turn 5");
+      const failed5 = yield* turn5.awaitTerminal();
+      assert.equal(failed5.status, "failed");
+      assert.equal(failed5.failure?.code, "NETWORK_ERROR");
+      assert.equal(failed5.threadDisposition, "reusable");
+      assert.equal(agy.spawnCount(), spawned);
+      assert.equal(commandStatuses().at(-1), "running");
 
       yield* agy.send(u.cmdDone(agy.command));
       yield* agy.harness.awaitEventOf(
@@ -4547,6 +4577,17 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           e.turnItem.status === "completed",
       );
       assert.notInclude(commandStatuses(), "failed");
+      const continuation = agy.offers.at(-1);
+      if (continuation?.onRunEndedWithoutStarting !== undefined) {
+        yield* continuation.onRunEndedWithoutStarting();
+      }
+
+      const terminal = yield* agy.thread
+        .startTurn("turn 6")
+        .pipe(Effect.flatMap((turn) => turn.awaitTerminal()));
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.code, "NETWORK_ERROR");
+      assert.equal(terminal.threadDisposition, "broken");
     }).pipe(Effect.provide(layerSession)),
   );
 

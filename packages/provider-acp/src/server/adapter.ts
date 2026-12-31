@@ -483,7 +483,7 @@ interface AcpPromptOutcomeFailure {
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: { readonly retired?: boolean; readonly hasBackgroundWork?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
 export interface AcpApprovalPresentation {
@@ -12694,14 +12694,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   if (context.finalized || followsAgentWorkState || superseded()) return;
                   yield* cancelUnsettledReplyVerification(context);
-                  // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
-                  const outcome =
-                    settle.checkPromptOutcome === undefined ||
+                  const checkPromptOutcome =
                     context.interrupted ||
                     result.stopReason === "error" ||
                     result.stopReason === "cancelled"
                       ? undefined
-                      : yield* settle.checkPromptOutcome(result);
+                      : settle.checkPromptOutcome;
+                  const hasBackgroundWork =
+                    checkPromptOutcome !== undefined &&
+                    (context.tools.values().some(isDetachableOpenPromptCommand) ||
+                      (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId, {
+                        commandsOnly: true,
+                      })) ||
+                      hasSurvivingBackgroundWork(context) ||
+                      (yield* pendingBackgroundWork({ forNewSession: true })));
+                  // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
+                  const outcome =
+                    checkPromptOutcome === undefined
+                      ? undefined
+                      : yield* checkPromptOutcome(result, { hasBackgroundWork });
                   const hiddenFailure =
                     outcome === "completed" ||
                     (outcome?.blankReply === true &&
