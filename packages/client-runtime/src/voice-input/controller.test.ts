@@ -313,6 +313,37 @@ describe("environment voice input", () => {
     ]);
   });
 
+  it("keeps a stale transcript retryable while its draft is unavailable", async () => {
+    const draftReady = deferred<void>();
+    const harness = createHarness({
+      waitForDraft: () => draftReady.promise,
+    });
+
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    harness.setDraft(draft({ ownerKey: "environment:other" }));
+    draftReady.resolve();
+    await stopping;
+    expect(harness.controller.currentState).toMatchObject({
+      errorCode: "draft-changed",
+      hasRetainedRetry: true,
+    });
+
+    harness.setDraft(null);
+    await harness.controller.start();
+    expect(harness.controller.currentState).toMatchObject({
+      errorCode: "draft-unavailable",
+      hasRetainedRetry: true,
+    });
+
+    harness.setDraft(draft());
+    await harness.controller.start();
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello new text", selection: { start: 14, end: 14 } },
+    ]);
+  });
+
   it("starts a new recording instead of retrying an empty stale transcript", async () => {
     const harness = createHarness({
       getTranscriber: () => ({ prepare: async () => preparedTranscription(async () => "  ") }),
@@ -321,7 +352,8 @@ describe("environment voice input", () => {
     await harness.controller.start();
     harness.setDraft(draft({ ownerKey: "environment:other" }));
     await harness.controller.stop();
-    expect(harness.controller.currentState.errorCode).toBe("draft-changed");
+    expect(harness.controller.currentState.errorCode).toBe("no-speech");
+    expect(harness.controller.currentState.hasRetainedRetry).toBeUndefined();
 
     harness.setDraft(draft());
     await harness.controller.start();

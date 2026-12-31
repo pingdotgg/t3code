@@ -67,6 +67,8 @@ export type VoiceInputState = {
   readonly i18nMessage?: MarkedText;
   readonly errorAction: "retry" | "settings" | null;
   readonly errorCode?: VoiceInputErrorCode;
+  /** True when retrying starts from a retained recording or transcript instead of the microphone. */
+  readonly hasRetainedRetry?: boolean;
 };
 
 export type VoiceInputFailure = ReturnType<typeof messageFromError> & {
@@ -801,14 +803,16 @@ export class VoiceInputController {
         transcription.locale,
       );
       if (result.kind === "stale") {
-        if (transcript.trim().length > 0) {
-          this.retryRecording = {
-            uri: recordingUri,
-            ownerKey: capturedDraft.ownerKey,
-            transcription,
-            transcript,
-          };
+        if (transcript.trim().length === 0) {
+          this.setError(msg("No speech was detected."), "retry", "no-speech");
+          return;
         }
+        this.retryRecording = {
+          uri: recordingUri,
+          ownerKey: capturedDraft.ownerKey,
+          transcription,
+          transcript,
+        };
         this.setError(
           msg("The draft changed while voice input was running. The transcript was not added."),
           "retry",
@@ -933,8 +937,10 @@ export class VoiceInputController {
     if ((state.phase === "idle" || state.phase === "error") && this.sessionToken) {
       this.sessionToken.abandoned = true;
     }
-    this.state = state;
-    this.dependencies.onStateChange(state);
+    const { hasRetainedRetry: _ignored, ...nextState } = state;
+    this.state =
+      this.retryRecording === null ? nextState : { ...nextState, hasRetainedRetry: true };
+    this.dependencies.onStateChange(this.state);
   }
 }
 
