@@ -734,8 +734,11 @@ const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 
 const threadNeedsFamilyAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
-  return Atom.make((get) =>
-    hasSettledDelegatedChild(get(environmentThreadDetails.threadOutlineAtom(ref))?.projection),
+  return Atom.make(
+    (get) =>
+      hasSettledDelegatedChild(get(environmentThreadDetails.threadOutlineAtom(ref))?.projection) ||
+      // The subagents of turns that are not loaded are known only from their shells.
+      get(environmentThreadDetails.historyAtom(ref)).hasMoreHistory,
   ).pipe(Atom.withLabel(`web-thread-subagents-needs-family:${key}`));
 });
 
@@ -751,7 +754,8 @@ const threadSubagentFamilySettledAtomFamily = Atom.family((key: string) => {
 
 /**
  * Whether `ref`'s descendant shells are backed by a settled family read, so a settled delegated
- * child missing from them was archived or deleted. Mounts the family only while such a child exists.
+ * child missing from them was archived or deleted. Mounts the family only while such a child exists
+ * or older turns, which may have started some, are not loaded.
  */
 export function useSubagentChildShellsComplete(ref: ScopedThreadRef | null): boolean {
   const key = ref === null ? null : threadKey(ref);
