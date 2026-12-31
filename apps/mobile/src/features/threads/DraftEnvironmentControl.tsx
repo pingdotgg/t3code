@@ -1,7 +1,6 @@
 import { T, useGT, Var } from "gt-react-native";
 import { Pressable } from "react-native";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -10,7 +9,9 @@ import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 
 export function DraftEnvironmentControl(props: {
   readonly label: string;
-  readonly connectionState: EnvironmentConnectionPhase;
+  readonly connected: boolean;
+  /** False while the opened app connects, which is not worth a mark yet. */
+  readonly showsOffline: boolean;
   readonly machineKind: EnvironmentMachineKind;
   readonly disabled: boolean;
   /** Shows the machine without offering another. */
@@ -18,16 +19,21 @@ export function DraftEnvironmentControl(props: {
   readonly onChooseEnvironment: () => void;
 }) {
   const gt = useGT();
-  const disconnected = props.connectionState !== "connected";
   return (
     <Pressable
       accessibilityRole={props.locked ? "text" : "button"}
       accessibilityLabel={
         props.locked
-          ? gt`${{ label: props.label }}, ${{ status: disconnected ? gt({ context: "connection status" })`Offline` : gt({ context: "connection status" })`Connected` }}`
-          : disconnected
+          ? props.showsOffline
+            ? gt`${{ label: props.label }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
+            : props.connected
+              ? gt`${{ label: props.label }}, ${{ status: gt({ context: "connection status" })`Connected` }}`
+              : undefined
+          : props.showsOffline
             ? gt`Choose environment, ${{ label: props.label }}, Offline`
-            : gt`Choose environment, ${{ label: props.label }}, Connected`
+            : props.connected
+              ? gt`Choose environment, ${{ label: props.label }}, Connected`
+              : undefined
       }
       disabled={props.disabled || props.locked}
       onPress={props.onChooseEnvironment}
@@ -46,7 +52,7 @@ export function DraftEnvironmentControl(props: {
       {props.locked ? null : (
         <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
       )}
-      {disconnected ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
+      {props.showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
     </Pressable>
   );
 }

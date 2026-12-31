@@ -1,5 +1,6 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActor,
@@ -24,10 +25,13 @@ import {
   UserRoundIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { useLocation } from "@tanstack/react-router";
 import { type ElementType, useState } from "react";
 
+import { useClientSettings } from "~/hooks/useSettings";
 import { textDirection } from "~/textDirection";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
+import { useProjectIconFallbacks } from "~/state/projects";
 import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -67,11 +71,19 @@ import { PullRequestGlyph } from "./pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
 
+type ProjectFilterProject = ProjectFaviconProject & { readonly id: ProjectId };
+
+function ProjectFilterIcon({ project }: { project: ProjectFilterProject }) {
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
+  return <ProjectFavicon project={project} fallbackProjects={iconFallbacks} className="size-3.5" />;
+}
+
 export interface PullRequestFilterOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
   readonly Icon: ElementType<{ className?: string }>;
-  readonly project?: ProjectFaviconProject;
+  readonly project?: ProjectFilterProject;
   readonly unavailable?: string | undefined;
 }
 
@@ -81,7 +93,7 @@ export function PullRequestFilterOptionIcon<Value extends string>({
   option: PullRequestFilterOption<Value>;
 }) {
   return option.project ? (
-    <ProjectFavicon project={option.project} className="size-3.5" />
+    <ProjectFilterIcon project={option.project} />
   ) : (
     <option.Icon aria-hidden className="size-3.5" />
   );
@@ -118,7 +130,14 @@ export function PullRequestSearchInput({
   /** Returns true when it acted on the value instead of searching it, which empties the field. */
   onSubmit: (value: string) => boolean | void;
 }) {
+  // Typing replaces the current entry. Back and Forward can change the query without a blur.
+  const index = useLocation({ select: (location) => location.state.__TSR_index });
+  const [draftIndex, setDraftIndex] = useState(index);
   const [draft, setDraft] = useState<string | null>(null);
+  if (draftIndex !== index) {
+    setDraftIndex(index);
+    setDraft(null);
+  }
   const submit = (next: string) => {
     if (onSubmit(next) === true) setDraft("");
   };
@@ -601,7 +620,7 @@ export function PullRequestFiltersMenu({
   server: EnvironmentId | undefined;
   serverOptions: ReadonlyArray<PullRequestFilterOption<string>>;
   onServer: (server: EnvironmentId | undefined) => void;
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+  projects: ReadonlyArray<ProjectFilterProject>;
   projectId: ProjectId | undefined;
   projectEnvironmentId: EnvironmentId | undefined;
   unavailable: ReadonlyMap<string, string>;

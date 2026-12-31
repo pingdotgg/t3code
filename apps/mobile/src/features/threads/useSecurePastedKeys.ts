@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   pastedSecretReference,
   pastedSecretReferenceFiles,
@@ -80,8 +81,7 @@ export function useSecurePastedKeys(input: {
       }
       // Before the hold ends, so the draft cannot change machine in between.
       if (references.length === 0 || operation.signal.aborted) return;
-      const before = removed[caret - 1];
-      const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
+      const prefix = leadingBoundary(removed, caret);
       insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, {
         text: removed,
         start: caret,

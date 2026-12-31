@@ -43,12 +43,13 @@ export default function Presentation(props: {
       index: number,
       canvas: HTMLCanvasElement,
       scale: number,
+      pixelRatio: number,
       signal: AbortSignal,
       again = false,
     ): Promise<void> => {
       const result = await engine.call(
         "paint",
-        { index, density: (window.devicePixelRatio || 1) * scale },
+        { index, density: pixelRatio * scale },
         { key: `slide:${index}`, signal },
       );
       if (signal.aborted || result.kind === "cancelled") {
@@ -75,7 +76,7 @@ export default function Presentation(props: {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-      if (!signal.aborted) await paint(index, canvas, scale, signal, true);
+      if (!signal.aborted) await paint(index, canvas, scale, pixelRatio, signal, true);
     };
     const bytes = source.slice(0);
     void engine
