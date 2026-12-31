@@ -555,6 +555,9 @@ async function odfHtml(
   if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
+  // Word's letters go aa, bb, cc after z; the browser's own go aa, ab, ac.
+  if (/^a$/i.test(format) && numberingLevel?.attrs["style:num-letter-sync"]?.trim() === "true")
+    attributes += ` data-odf-format="${format.repeat(2)}"`;
   // Writer draws a level's own prefix and suffix around each number, as in "(i)" or "1)".
   const [prefix = "", suffix] = ["style:num-prefix", "style:num-suffix"].map(
     (name) => orderedLevel?.attrs[name],

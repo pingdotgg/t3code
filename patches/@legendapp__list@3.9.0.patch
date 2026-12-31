@@ -15,7 +15,7 @@ index 4c3bc016daca018a1334bf42996254249bb66b15..17c4f9f57c16ae1fbdeb54adea958d76
       * Clears internal virtualization caches.
       * @param options - Cache clearing options.
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..ed95b906e284586ca1136dd80259533c709efc36 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5fbe30ec2f 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -601,7 +601,8 @@ function getRawContentLength(ctx) {
@@ -106,7 +106,21 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..ed95b906e284586ca1136dd80259533c
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8270,6 +8295,9 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7804,6 +7829,13 @@ var ScrollAdjustHandler = class {
+     if (PlatformAdjustBreaksScroll && (scrollingTo == null ? void 0 : scrollingTo.animated) && !scrollingTo.isInitialScroll) {
+       this.pendingAdjust += add;
+       set$(this.ctx, "scrollAdjustPending", this.pendingAdjust);
++    } else if (PlatformAdjustBreaksScroll && scrollingTo && scrollingTo.index !== void 0 && !scrollingTo.isInitialScroll && !scrollingTo.isScrollToEnd) {
++      // T3 patch: Android can apply an adjustment after a scroll that already includes it, counting the
++      // same growth twice. An instant jump only issues absolute scrolls, which land right in any order.
++      this.ctx.state.scheduledWork.frame(
++        () => scrollToFallbackOffset(this.ctx, getCurrentTargetOffset(this.ctx, scrollingTo)),
++        "checkFinishedScrollRetryFrame"
++      );
+     } else {
+       this.appliedAdjust += add;
+       if (Platform.OS === "web") this.webAdjustSignal = this.appliedAdjust;
+@@ -8270,6 +8302,9 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        }
        return { key: String(id), offset };
      },
@@ -116,7 +130,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..ed95b906e284586ca1136dd80259533c
      cancelScroll: () => {
        armAppScrollRearm(ctx);
        cancelScroll(ctx);
-@@ -8288,7 +8316,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8323,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -129,7 +143,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..ed95b906e284586ca1136dd80259533c
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..a38480c559ef0039cc3203ed315a1bf067369d4c 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095caf9dc33 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -580,7 +580,8 @@ function getRawContentLength(ctx) {
@@ -220,7 +234,21 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a38480c559ef0039cc3203ed315a1bf0
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8249,6 +8274,9 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7783,6 +7808,13 @@ var ScrollAdjustHandler = class {
+     if (PlatformAdjustBreaksScroll && (scrollingTo == null ? void 0 : scrollingTo.animated) && !scrollingTo.isInitialScroll) {
+       this.pendingAdjust += add;
+       set$(this.ctx, "scrollAdjustPending", this.pendingAdjust);
++    } else if (PlatformAdjustBreaksScroll && scrollingTo && scrollingTo.index !== void 0 && !scrollingTo.isInitialScroll && !scrollingTo.isScrollToEnd) {
++      // T3 patch: Android can apply an adjustment after a scroll that already includes it, counting the
++      // same growth twice. An instant jump only issues absolute scrolls, which land right in any order.
++      this.ctx.state.scheduledWork.frame(
++        () => scrollToFallbackOffset(this.ctx, getCurrentTargetOffset(this.ctx, scrollingTo)),
++        "checkFinishedScrollRetryFrame"
++      );
+     } else {
+       this.appliedAdjust += add;
+       if (Platform.OS === "web") this.webAdjustSignal = this.appliedAdjust;
+@@ -8249,6 +8281,9 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        }
        return { key: String(id), offset };
      },
@@ -230,7 +258,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a38480c559ef0039cc3203ed315a1bf0
      cancelScroll: () => {
        armAppScrollRearm(ctx);
        cancelScroll(ctx);
-@@ -8267,7 +8295,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8302,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,

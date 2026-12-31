@@ -61,6 +61,7 @@ const makeHost = () => {
             origin: null,
             protocol: null,
             connectedOrConfiguredAt: Effect.succeed(0),
+            tunnelChanged: Effect.succeed(false),
           })),
         ),
       }),
