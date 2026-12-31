@@ -364,7 +364,9 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
       let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
       guard let source = CGImageSourceCreateWithURL(file as CFURL, uncached) else { return }
       let count = CGImageSourceGetCount(source)
-      guard count > 1 else { return }
+      // Other formats, such as TIFF, hold pages rather than frames.
+      guard count > 1, let type = CGImageSourceGetType(source) as String?,
+        ["com.compuserve.gif", "public.png", "org.webmproject.webp"].contains(type) else { return }
       var index = 0
       var due = ContinuousClock.now
       while !Task.isCancelled {
