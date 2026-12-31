@@ -919,7 +919,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ? null
     : {
         active: activeInspectorMode,
-        revision: `${cwd ?? ""}|${inspectorTerminalId ?? ""}|${previewRevision}`,
+        revision: `${cwd ?? ""}|${inspectorTerminalId ?? ""}|${previewRevision}|${canUseInspectorColumn}`,
         panes: [
           ...(cwd === null
             ? []
@@ -1079,13 +1079,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         />
                       );
                     }
-                    // What opens from the pane replaces it, and keeps its Back to Agents.
-                    const openFromPane = (target: ThreadInspectorPreviewTarget) =>
-                      openInspectorPreview(
-                        previewTarget.fromAgents && target.type !== "localPreview"
-                          ? { ...target, fromAgents: true }
-                          : target,
-                      );
+                    // What opens from the pane replaces it, and keeps its Back to Agents. A narrow
+                    // split shows the pane as a sheet, whose links push a screen instead.
+                    const openFromPane = canUseInspectorColumn
+                      ? (target: ThreadInspectorPreviewTarget) =>
+                          openInspectorPreview(
+                            previewTarget.fromAgents && target.type !== "localPreview"
+                              ? { ...target, fromAgents: true }
+                              : target,
+                          )
+                      : null;
                     if (previewTarget.type === "linkedThread") {
                       return (
                         <ThreadInspectorPreviewContext.Provider value={openFromPane}>

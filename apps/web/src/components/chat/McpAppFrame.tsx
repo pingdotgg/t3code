@@ -1,4 +1,5 @@
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -38,7 +39,8 @@ import { isElectron } from "~/env";
 
 import { cn, randomUUID } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+import { canOpenBeside } from "~/lib/canOpenBeside";
+import { openSideThread, resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
@@ -334,18 +336,23 @@ export function McpAppFrame(props: {
         if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
-        const { environmentId } = readLive().props;
+        const { environmentId, conversationThreadId } = readLive().props;
         const link = parseThreadLinkHref(url);
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
           const candidates = threadLinkCandidates(link, environmentId);
           const ref = candidates.find((ref) => readThreadShell(ref) !== null) ?? candidates[0]!;
           const { navigate, fromPopout } = readLive();
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(
-              resolveThreadOpenRoute(ref, readThreadShell(ref), fromPopout),
-            ),
-          });
+          const show = (target: ScopedThreadRef) =>
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(target),
+            });
+          const panelRef = scopeThreadRef(environmentId, conversationThreadId);
+          if (!fromPopout && canOpenBeside(ref, panelRef)) {
+            openSideThread({ threadRef: ref, panelRef, intent: "primary", navigate: show });
+          } else {
+            show(resolveThreadOpenRoute(ref, readThreadShell(ref), fromPopout));
+          }
           return;
         }
         await readLive().openLink(url);

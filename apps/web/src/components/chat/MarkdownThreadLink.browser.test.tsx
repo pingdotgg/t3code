@@ -51,7 +51,7 @@ const state = vi.hoisted(() => ({
 vi.mock(import("../../state/threads"), async () => {
   const { Atom: EffectAtom } = await import("effect/reactivity");
   const byEnvironment = new Map<string, Atom.Atom<unknown>>();
-  const hereAtom = EffectAtom.make(() => state.here);
+  const hereAtom = EffectAtom.make(() => state.here).pipe(EffectAtom.setIdleTTL(0));
   return {
     environmentThreadDetails: { quietThreadAtom: () => hereAtom } as never,
     environmentThreadShells: {

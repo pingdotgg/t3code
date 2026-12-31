@@ -63,6 +63,15 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }),
 }));
 
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  readThreadShell: ((ref: { readonly threadId: string }) =>
+    ref.threadId === "subagent"
+      ? { lineage: { parentThreadId: "thread", relationshipToParent: "subagent" } }
+      : null) as never,
+}));
+
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
@@ -189,8 +198,8 @@ describe("McpAppFrame", () => {
     );
   });
 
-  it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
-    const target = "https://app.t3.codes/threads/environment/other-thread";
+  it("opens a subagent's thread link beside the conversation, not in its place or a browser tab", async () => {
+    const target = "https://app.t3.codes/threads/environment/subagent";
     setup(
       injectMcpAppDocumentBootstrap(
         `<script>
@@ -205,6 +214,7 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       ),
     );
     const open = vi.spyOn(window, "open").mockReturnValue(null);
+    useRightPanelStore.setState({ byThreadKey: {} });
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -236,6 +246,13 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       frame.contentWindow!.postMessage("tap", "*");
       await answered;
       expect(open).not.toHaveBeenCalledWith(target, expect.anything(), expect.anything());
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, {
+          environmentId: EnvironmentId.make("environment"),
+          threadId: ThreadId.make("thread"),
+        }),
+      ).toMatchObject({ isOpen: true, activeSurfaceId: "thread:subagent" });
+      expect(screen.router?.state.location.pathname).toBe("/");
     } finally {
       Reflect.deleteProperty(navigator, "userActivation");
       open.mockRestore();
