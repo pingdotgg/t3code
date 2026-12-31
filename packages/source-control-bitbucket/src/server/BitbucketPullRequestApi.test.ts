@@ -132,7 +132,7 @@ layer("BitbucketPullRequestApi.layer", (it) => {
       });
 
       expect(filterOfCall(0)).toBe(
-        '(title ~ "page" OR description ~ "page") AND updated_on < 2026-07-02T00:00:00.001Z',
+        'state = "OPEN" AND (title ~ "page" OR description ~ "page") AND updated_on < 2026-07-02T00:00:00.001Z',
       );
     }),
   );
@@ -176,7 +176,9 @@ layer("BitbucketPullRequestApi.layer", (it) => {
           filters: { draft: "hide", ...(author === undefined ? {} : { author }) },
         });
 
-        expect(filterOfCall(mockedRequest.mock.calls.length - 1)).toBe(filter);
+        expect(filterOfCall(mockedRequest.mock.calls.length - 1)).toBe(
+          `state = "OPEN" AND ${filter}`,
+        );
       }),
   );
 

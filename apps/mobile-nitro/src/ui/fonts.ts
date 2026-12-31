@@ -30,6 +30,9 @@ export interface NativeFontNames {
   readonly bold: string;
 }
 
+// The renderer resolves this face at the requested weight and keeps letters proportional.
+export const TABULAR_FONT = "system:tabular" as FontAsset;
+
 const SYSTEM_UI_NAME = Platform.OS === "ios" ? "System" : "sans-serif";
 const SYSTEM_MONO_NAME = Platform.OS === "ios" ? "ui-monospace" : "monospace";
 
