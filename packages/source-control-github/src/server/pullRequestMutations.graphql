@@ -282,12 +282,6 @@ mutation ReopenPullRequestLegacy($pullRequestId: ID!) {
   }
 }
 
-mutation AddComment($subjectId: ID!, $body: String!) {
-  addComment(input: { subjectId: $subjectId, body: $body }) {
-    clientMutationId
-  }
-}
-
 # Deletes a branch only while it still points at `beforeOid`, which `refUpdates` carries.
 mutation DeletePullRequestBranch($input: UpdateRefsInput!) {
   updateRefs(input: $input) {

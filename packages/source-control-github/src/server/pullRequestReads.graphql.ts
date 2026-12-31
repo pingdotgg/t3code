@@ -344,8 +344,6 @@ export interface PullRequestCoreFieldsBaseLabelsLabelConnection extends Schema.S
  * A repository pull request.
  */
 export const PullRequestCoreFieldsBase = Schema.Struct({
-  /** The Node ID of the PullRequest object */
-  id: Shared.ID,
   /** Identifies the pull request number. */
   number: Shared.Int,
   /** Identifies the pull request title. */
@@ -493,8 +491,6 @@ export interface MergeQueueEntry extends Schema.Struct.Type<typeof MergeQueueEnt
  * A repository pull request.
  */
 export const PullRequestOverviewFields = Schema.Struct({
-  /** The Node ID of the PullRequest object */
-  id: Shared.ID,
   /** Identifies the pull request number. */
   number: Shared.Int,
   /** Identifies the pull request title. */
@@ -1001,16 +997,14 @@ export const PullRequestSubjectFields = Schema.Union([
 export type PullRequestSubjectFields = typeof PullRequestSubjectFields.Type
 
 /** A repository contains the content for a project. */
-export const ViewerPermissionsFieldsPullRequestHeadRepositoryRepository = Schema.Struct({
+export const SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository = Schema.Struct({
   /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
   viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals))
 })
-export interface ViewerPermissionsFieldsPullRequestHeadRepositoryRepository extends Schema.Struct.Type<typeof ViewerPermissionsFieldsPullRequestHeadRepositoryRepository.fields> {}
+export interface SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository extends Schema.Struct.Type<typeof SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository.fields> {}
 
 /** A repository pull request. */
 export const ViewerPermissionsFieldsPullRequestPullRequest = Schema.Struct({
-  /** The Node ID of the PullRequest object */
-  id: Shared.ID,
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
   /** Check if the current viewer can update this object. */
@@ -1018,7 +1012,7 @@ export const ViewerPermissionsFieldsPullRequestPullRequest = Schema.Struct({
   /** Did the viewer author this comment. */
   viewerDidAuthor: Schema.Boolean,
   /** The repository associated with this pull request's head Ref. */
-  headRepository: Schema.NullOr(ViewerPermissionsFieldsPullRequestHeadRepositoryRepository)
+  headRepository: Schema.NullOr(SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository)
 })
 export interface ViewerPermissionsFieldsPullRequestPullRequest extends Schema.Struct.Type<typeof ViewerPermissionsFieldsPullRequestPullRequest.fields> {}
 
@@ -1381,7 +1375,7 @@ export const PullRequestCore = GraphQL.query("PullRequestCore", {
       { name: "PullRequestRefUpdateRule", body: ["on Ref{refUpdateRule{requiresLinearHistory requiredStatusCheckContexts}}"] },
       { name: "PullRequestOverviewFields", body: ["on PullRequest{...", "PullRequestCoreFieldsBase", " mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}isInMergeQueue mergeQueueEntry{state position}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on Bot{login}}}}}"] },
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...CheckContextBase...on StatusContext{isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}}"] },
-      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{id number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
+      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
       { name: "CheckContextBase", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description}...on CheckRun{id name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] },
       { name: "DeploymentReviewers", body: ["on DeploymentRequest{reviewers{totalCount}}"] }
     ]
@@ -1470,7 +1464,7 @@ export const PullRequestOverview = GraphQL.query("PullRequestOverview", {
       { name: "PullRequestMergeRules", body: ["on RepositoryRuleConnection{nodes{type parameters{__typename...on PullRequestParameters{allowedMergeMethods}...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}pageInfo{hasNextPage endCursor}}"] },
       { name: "PullRequestRefUpdateRule", body: ["on Ref{refUpdateRule{requiresLinearHistory requiredStatusCheckContexts}}"] },
       { name: "PullRequestOverviewFields", body: ["on PullRequest{...", "PullRequestCoreFieldsBase", " mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}isInMergeQueue mergeQueueEntry{state position}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on Bot{login}}}}}"] },
-      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{id number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] }
+      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -1590,7 +1584,7 @@ export const PullRequestCoreEnterprise = GraphQL.query("PullRequestCoreEnterpris
       { name: "PullRequestCoreFields", body: ["on PullRequest{...", "PullRequestOverviewFields", " mergeStateStatus viewerCanUpdateBranch commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100)@include(if:$", "detailedChecks", "){...", "CheckContextPage", "}}}}}}"] },
       { name: "PullRequestOverviewFields", body: ["on PullRequest{...", "PullRequestCoreFieldsBase", " mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}isInMergeQueue mergeQueueEntry{state position}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on Bot{login}}}}}"] },
       { name: "CheckContextPage", body: ["on StatusCheckRollupContextConnection{nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}"] },
-      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{id number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
+      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...CheckContextBase...on StatusContext{isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}}"] },
       { name: "CheckContextBase", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description}...on CheckRun{id name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] },
       { name: "DeploymentReviewers", body: ["on DeploymentRequest{reviewers{totalCount}}"] }
@@ -1707,7 +1701,7 @@ export const PullRequestCoreLegacy = GraphQL.query("PullRequestCoreLegacy", {
     ],
     fragments: [
       { name: "RepositoryMergeMethods", body: ["on Repository{mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed}"] },
-      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{id number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
+      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
       { name: "CheckContextBase", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description}...on CheckRun{id name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] }
     ]
   },
@@ -2391,7 +2385,7 @@ export const ViewerPermissions = GraphQL.query("ViewerPermissions", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...", "ViewerPermissionsFields", "}"] }
     ],
     fragments: [
-      { name: "ViewerPermissionsFields", body: ["on Repository{autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){id headRefOid viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}"] }
+      { name: "ViewerPermissionsFields", body: ["on Repository{autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){headRefOid viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}"] }
     ]
   },
   variables: {
@@ -2409,6 +2403,32 @@ export declare namespace ViewerPermissions {
   export type Result = typeof ViewerPermissions.result.Type
 }
 
+/** A repository pull request. */
+export const SubjectPermissionsRepositoryPullRequestPullRequest = Schema.Struct({
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** Check if the current viewer can update this object. */
+  viewerCanUpdate: Schema.Boolean,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean,
+  /** The repository associated with this pull request's head Ref. */
+  headRepository: Schema.NullOr(SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository),
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID
+})
+export interface SubjectPermissionsRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof SubjectPermissionsRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const SubjectPermissionsRepositoryRepository = Schema.Struct({
+  /** Whether or not Auto-merge can be enabled on pull requests in this repository. */
+  autoMergeAllowed: Schema.Boolean,
+  /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
+  viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals)),
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(SubjectPermissionsRepositoryPullRequestPullRequest)
+})
+export interface SubjectPermissionsRepositoryRepository extends Schema.Struct.Type<typeof SubjectPermissionsRepositoryRepository.fields> {}
+
 /** `query SubjectPermissions` */
 export const SubjectPermissions = GraphQL.query("SubjectPermissions", {
   document: {
@@ -2419,11 +2439,11 @@ export const SubjectPermissions = GraphQL.query("SubjectPermissions", {
       { name: "subjectId", body: "ID!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...", "ViewerPermissionsFields", "}"] },
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...", "ViewerPermissionsFields", " pullRequest(number:$", "number", "){id}}"] },
       { name: "node", body: ["(id:$", "subjectId", "){__typename...PullRequestSubjectFields}"] }
     ],
     fragments: [
-      { name: "ViewerPermissionsFields", body: ["on Repository{autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){id headRefOid viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}"] },
+      { name: "ViewerPermissionsFields", body: ["on Repository{autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){headRefOid viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}"] },
       { name: "PullRequestSubjectFields", body: ["on Node{__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}"] }
     ]
   },
@@ -2435,7 +2455,7 @@ export const SubjectPermissions = GraphQL.query("SubjectPermissions", {
   },
   result: Schema.Struct({
     /** Lookup a given repository by the owner and repository name. */
-    repository: Schema.NullOr(ViewerPermissionsFields),
+    repository: Schema.NullOr(SubjectPermissionsRepositoryRepository),
     /** Fetches an object given its ID. */
     node: Schema.NullOr(PullRequestSubjectFields)
   })
@@ -3197,11 +3217,11 @@ export declare namespace PullRequestActionStateLegacy {
 }
 
 /** A repository contains the content for a project. */
-export const RepositoryPullRequestHeadRepositoryRepository = Schema.Struct({
+export const PullRequestBranchToDeleteRepositoryPullRequestHeadRepositoryRepository = Schema.Struct({
   /** The Node ID of the Repository object */
   id: Shared.ID
 })
-export interface RepositoryPullRequestHeadRepositoryRepository extends Schema.Struct.Type<typeof RepositoryPullRequestHeadRepositoryRepository.fields> {}
+export interface PullRequestBranchToDeleteRepositoryPullRequestHeadRepositoryRepository extends Schema.Struct.Type<typeof PullRequestBranchToDeleteRepositoryPullRequestHeadRepositoryRepository.fields> {}
 
 /** A repository pull request. */
 export const PullRequestBranchToDeleteRepositoryPullRequestPullRequest = Schema.Struct({
@@ -3214,7 +3234,7 @@ export const PullRequestBranchToDeleteRepositoryPullRequestPullRequest = Schema.
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
   /** The repository associated with this pull request's head Ref. */
-  headRepository: Schema.NullOr(RepositoryPullRequestHeadRepositoryRepository)
+  headRepository: Schema.NullOr(PullRequestBranchToDeleteRepositoryPullRequestHeadRepositoryRepository)
 })
 export interface PullRequestBranchToDeleteRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestBranchToDeleteRepositoryPullRequestPullRequest.fields> {}
 

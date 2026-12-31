@@ -105,7 +105,6 @@ fragment PullRequestRefUpdateRule on Ref {
 }
 
 fragment PullRequestCoreFieldsBase on PullRequest {
-  id
   number
   title
   url
@@ -811,6 +810,9 @@ query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
 query SubjectPermissions($owner: String!, $name: String!, $number: Int!, $subjectId: ID!) {
   repository(owner: $owner, name: $name) {
     ...ViewerPermissionsFields
+    pullRequest(number: $number) {
+      id
+    }
   }
   node(id: $subjectId) {
     ...PullRequestSubjectFields
@@ -821,7 +823,6 @@ fragment ViewerPermissionsFields on Repository {
   autoMergeAllowed
   viewerPermission
   pullRequest(number: $number) {
-    id
     headRefOid
     viewerCanUpdate
     viewerDidAuthor

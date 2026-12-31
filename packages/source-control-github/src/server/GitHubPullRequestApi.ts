@@ -576,7 +576,6 @@ const FILES_VIEWED_MAX_PAGES = 5;
 const FILES_VIEWED_PER_REQUEST = 100;
 
 const NODE_ID_CACHE_CAPACITY = 128;
-const REMARK_ID_CACHE_CAPACITY = 5_000;
 const SEARCH_SEEN_ROWS_TO_ABSORB = 10;
 const SEARCH_SLICE_ROWS = 25;
 
@@ -1547,107 +1546,54 @@ export const make = Effect.gen(function* () {
     return { pages, truncated: repeated || (last !== undefined && options.hasNextPage(last)) };
   });
 
-  interface PullRequestTarget {
+  // Immutable PR node IDs can be cached across viewed-file toggles.
+  const nodeIds = new Map<string, string>();
+
+  const pullRequestNodeId = (input: {
     readonly cwd: string;
     readonly repository: string;
     readonly host: string;
     readonly number: number;
-  }
-  const pullRequestKey = (input: PullRequestTarget) =>
-    refusalKey(input).pipe(Effect.map((key) => `${key}\0${input.number}`));
-
-  // Immutable PR node IDs can be cached across viewed-file toggles.
-  const nodeIds = new Map<string, string>();
-  const rememberNodeId = (key: string, nodeId: string) => {
-    nodeIds.delete(key);
-    if (nodeIds.size >= NODE_ID_CACHE_CAPACITY) {
-      const oldest = nodeIds.keys().next().value;
-      if (oldest !== undefined) nodeIds.delete(oldest);
-    }
-    nodeIds.set(key, nodeId);
-  };
-
-  // Untraced, like the remark helpers below: the calling operation owns the span.
-  const withPullRequestNodeId = Effect.fnUntraced(function* <
-    A,
-    E extends { readonly _tag: string },
-    R,
-  >(
-    input: PullRequestTarget & { readonly operation: string },
-    write: (nodeId: string) => Effect.Effect<A, E, R>,
-  ) {
-    const key = yield* pullRequestKey(input);
+    readonly operation: string;
+  }): Effect.Effect<string, GitHubPullRequestApiError> => {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const nodeId =
-      nodeIds.get(key) ??
-      (yield* client
-        .PullRequestNodeId({ owner, name, number: input.number })
-        .pipe(
-          graphql({ ...input, allowReserve: true }),
-          Effect.map(toPullRequestNodeId),
-          Effect.flatMap(found(input)),
-        ));
-    rememberNodeId(key, nodeId);
-    return yield* write(nodeId).pipe(
-      Effect.tapError((error) =>
+    const key = `${input.host} ${owner}/${name} ${input.number}`;
+    const held = nodeIds.get(key);
+    if (held !== undefined) {
+      nodeIds.delete(key);
+      nodeIds.set(key, held);
+      return Effect.succeed(held);
+    }
+    return client.PullRequestNodeId({ owner, name, number: input.number }).pipe(
+      graphql({ ...input, allowReserve: true }),
+      Effect.map(toPullRequestNodeId),
+      Effect.flatMap(found(input)),
+      Effect.tap((nodeId) =>
         Effect.sync(() => {
-          if (error._tag === "GitHubApiNotFoundError") nodeIds.delete(key);
+          if (nodeIds.size >= NODE_ID_CACHE_CAPACITY) {
+            const oldest = nodeIds.keys().next().value;
+            if (oldest !== undefined) nodeIds.delete(oldest);
+          }
+          nodeIds.set(key, nodeId);
         }),
       ),
     );
-  });
-
-  const listedRemarks = yield* Cache.make({
-    capacity: REMARK_ID_CACHE_CAPACITY,
-    timeToLive: "1 hour",
-    lookup: (_key: string) => Effect.void,
-  });
-  // Null when a request may fall back from the app to the user's own credential: a listing then
-  // does not show which account saw the remark.
-  const remarksKey = Effect.fnUntraced(function* (input: PullRequestTarget) {
-    const { source } = yield* api.credential(normalizeHost(input.host));
-    return source === "app" && (yield* GitHubRequestPolicy.PinnedGitHubCredential) === null
-      ? null
-      : yield* pullRequestKey(input);
-  });
-  const rememberRemarks = (
-    key: string | null,
-    remarks: ReadonlyArray<{ readonly id: string }>,
-  ): Effect.Effect<void> =>
-    key === null
-      ? Effect.void
-      : Effect.forEach(remarks, ({ id }) => Cache.set(listedRemarks, `${key}\0${id}`, undefined), {
-          discard: true,
-        });
+  };
 
   /** Mutations follow node IDs; reject IDs from other PRs. */
-  const subjectBelongsToPullRequest = (
-    input: PullRequestTarget & { readonly subjectId: string; readonly operation: string },
-  ) => {
+  const subjectBelongsToPullRequest = (input: {
+    readonly cwd: string;
+    readonly repository: string;
+    readonly host: string;
+    readonly number: number;
+    readonly subjectId: string;
+    readonly operation: string;
+  }) => {
     const { owner, name } = parseRepositorySelector(input.repository);
     return client
       .PullRequestSubject({ owner, name, number: input.number, subjectId: input.subjectId })
       .pipe(graphql({ ...input, allowReserve: true }), Effect.map(isSubjectOfPullRequest));
   };
-
-  const withRemark = Effect.fnUntraced(function* <A, E extends { readonly _tag: string }, R>(
-    input: PullRequestTarget & { readonly subjectId: string; readonly operation: string },
-    write: Effect.Effect<A, E, R>,
-  ) {
-    const scope = yield* remarksKey(input);
-    const key = `${scope}\0${input.subjectId}`;
-    const listed = scope !== null && (yield* Cache.has(listedRemarks, key));
-    if (!listed && !(yield* subjectBelongsToPullRequest(input))) {
-      return yield* new GitHubSubjectScopeError({ cwd: input.cwd, operation: input.operation });
-    }
-    return yield* write.pipe(
-      Effect.tapError((error) =>
-        error._tag === "GitHubApiNotFoundError"
-          ? Cache.invalidate(listedRemarks, key)
-          : Effect.void,
-      ),
-    );
-  });
 
   const requireThreadOfPullRequest = (input: {
     readonly cwd: string;
@@ -2388,7 +2334,6 @@ export const make = Effect.gen(function* () {
     const { core, repository } = yield* detail.pipe(graphql(target));
     const pr = repository?.pullRequest;
     if (repository == null || pr == null) return core;
-    rememberNodeId(reviewerKey, pr.id);
     if (!("viewerCanUpdateBranch" in pr)) {
       if (core.state !== "open") return core;
       const behindBy = yield* compareEnterpriseBase(target, pr);
@@ -3225,7 +3170,6 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         let remarksReadAt: number | undefined;
         const target = { ...input, operation: "getPullRequestConversation" };
-        const key = yield* remarksKey(input);
         const remarks: PullRequestComment[] = [];
         const entries: GitHubReviewThreadEntry[] = [];
         const dismissals = new Map<string, string>();
@@ -3290,7 +3234,6 @@ export const make = Effect.gen(function* () {
           if (!commentsAfter && !reviewsAfter && !threadsAfter && !dismissalsAfter) break;
         }
         const threads = threadConversation(entries, threadsAfter);
-        yield* rememberRemarks(key, [...remarks, ...threads.comments]);
         const topLevelCommentsTruncated = commentsAfter !== null || reviewsAfter !== null;
         return {
           comments: [
@@ -3320,7 +3263,6 @@ export const make = Effect.gen(function* () {
         let withComments = true;
         let withReviews = true;
         const target = { ...input, operation: "getPullRequestActivity" };
-        const key = yield* remarksKey(input);
         const legacy = yield* isLegacy(input.host);
         const readPage = Effect.fn("GitHubPullRequestApi.readActivityPage")(function* (
           page: number,
@@ -3385,7 +3327,6 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
-        yield* rememberRemarks(key, remarks);
         return {
           author,
           comments: remarks.toSorted((left, right) =>
@@ -3477,9 +3418,8 @@ export const make = Effect.gen(function* () {
     getPullRequestDiffFileContents,
 
     getReviewThreadComments: Effect.fn("GitHubPullRequestApi.getReviewThreadComments")(
-      function* (input, mode) {
+      function (input, mode) {
         const { owner, name } = parseRepositorySelector(input.repository);
-        const key = yield* remarksKey(input);
         const variables = {
           owner,
           name,
@@ -3491,12 +3431,12 @@ export const make = Effect.gen(function* () {
           mode === "conversation"
             ? client.ConversationThreadComments(variables)
             : client.ReviewThreadComments(variables);
-        return yield* read.pipe(
+        return read.pipe(
           graphql({ ...input, operation: "getReviewThreadComments" }),
           Effect.map(toReviewThreadCommentsPage),
           Effect.flatMap(({ belongsToPullRequest, ...page }) =>
             belongsToPullRequest
-              ? rememberRemarks(key, page.comments).pipe(Effect.as(page))
+              ? Effect.succeed(page)
               : Effect.fail(
                   new GitHubSubjectScopeError({
                     cwd: input.cwd,
@@ -3512,10 +3452,9 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
         const target = { ...input, operation: "listReviewThreadComments" };
-        const key = yield* remarksKey(input);
         const legacy = yield* isLegacy(input.host);
         const first: GitHubReviewThreadPage = yield* readRequestedReviewers(
-          yield* pullRequestKey(input),
+          `${yield* refusalKey(input)}\0${input.number}`,
           50,
           (requestedReviewers) =>
             Effect.gen(function* () {
@@ -3595,10 +3534,8 @@ export const make = Effect.gen(function* () {
             ),
           { concurrency: 4 },
         );
-        const threads = threadConversation(entries, cursor);
-        yield* rememberRemarks(key, threads.comments);
         return {
-          ...threads,
+          ...threadConversation(entries, cursor),
           dismissalsByReviewId,
           reactions,
           reactionsById: new Map([...reactionsById, ...named.flat()]),
@@ -3611,24 +3548,24 @@ export const make = Effect.gen(function* () {
       },
     ),
 
-    getViewerAccess: Effect.fn("GitHubPullRequestApi.getViewerAccess")(function* (input) {
+    getViewerAccess: Effect.fn("GitHubPullRequestApi.getViewerAccess")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
       const target = { ...input, operation: "getViewerAccess" };
       const variables = { owner, name, number: input.number };
-      const key = yield* pullRequestKey(input);
       const access =
         input.threadId === undefined
-          ? yield* client.ViewerPermissions(variables).pipe(graphql(target))
-          : yield* client.SubjectPermissions({ ...variables, subjectId: input.threadId }).pipe(
+          ? client
+              .ViewerPermissions(variables)
+              .pipe(graphql(target), Effect.map(toViewerPermissions))
+          : client.SubjectPermissions({ ...variables, subjectId: input.threadId }).pipe(
               graphql(target),
               Effect.filterOrFail(
                 isSubjectOfPullRequest,
                 () => new GitHubSubjectScopeError(target),
               ),
+              Effect.map(toViewerPermissions),
             );
-      const nodeId = access.repository?.pullRequest?.id;
-      if (nodeId !== undefined) rememberNodeId(key, nodeId);
-      return yield* found(target)(toViewerPermissions(access));
+      return access.pipe(Effect.flatMap(found(target)));
     }),
 
     listReviewerCandidates: Effect.fn("GitHubPullRequestApi.listReviewerCandidates")(
@@ -3836,12 +3773,14 @@ export const make = Effect.gen(function* () {
         const target = { ...input, operation: "runPullRequestAction" };
         // A stack auto-merge request sits on the layer it was armed on and covers those below.
         if (input.action === "disable-auto-merge")
-          return withPullRequestNodeId(target, (pullRequestId) =>
-            actionSummary(
-              client
-                .DisableStackAutoMerge({ pullRequestId })
-                .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
-            ).pipe(graphql(target)),
+          return pullRequestNodeId(target).pipe(
+            Effect.flatMap((pullRequestId) =>
+              actionSummary(
+                client
+                  .DisableStackAutoMerge({ pullRequestId })
+                  .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
+              ).pipe(graphql(target)),
+            ),
           );
         const stackAction = (action: typeof input.action) =>
           runGitHubStackAction({
@@ -3870,19 +3809,21 @@ export const make = Effect.gen(function* () {
         return stackAction("enable-auto-merge").pipe(
           Effect.flatMap((method) => {
             if (method === undefined) return Effect.void;
-            return withPullRequestNodeId(target, (pullRequestId) =>
-              actionSummary(
-                client
-                  .EnablePullRequestAutoMerge({
-                    input: {
-                      pullRequestId,
-                      mergeMethod: GRAPHQL_MERGE_METHODS[method],
-                      ...(expectedHeadOid === undefined ? {} : { expectedHeadOid }),
-                      includeStack: true,
-                    },
-                  })
-                  .pipe(Effect.map((result) => result.enablePullRequestAutoMerge?.pullRequest)),
-              ).pipe(graphql(target)),
+            return pullRequestNodeId(target).pipe(
+              Effect.flatMap((pullRequestId) =>
+                actionSummary(
+                  client
+                    .EnablePullRequestAutoMerge({
+                      input: {
+                        pullRequestId,
+                        mergeMethod: GRAPHQL_MERGE_METHODS[method],
+                        ...(expectedHeadOid === undefined ? {} : { expectedHeadOid }),
+                        includeStack: true,
+                      },
+                    })
+                    .pipe(Effect.map((result) => result.enablePullRequestAutoMerge?.pullRequest)),
+                ).pipe(graphql(target)),
+              ),
             );
           }),
           // Like `gh pr merge --auto`: a stack that can merge now merges, re-pinned to its heads.
@@ -3895,9 +3836,13 @@ export const make = Effect.gen(function* () {
         );
       }
       if (input.action === "revert") {
-        const target = { ...input, operation: "revertPullRequest" };
-        return withPullRequestNodeId(target, (pullRequestId) =>
-          client.RevertPullRequest({ pullRequestId }).pipe(graphql(target), Effect.asVoid),
+        return pullRequestNodeId({ ...input, operation: "revertPullRequest" }).pipe(
+          Effect.flatMap((pullRequestId) =>
+            client
+              .RevertPullRequest({ pullRequestId })
+              .pipe(graphql({ ...input, operation: "revertPullRequest" })),
+          ),
+          Effect.asVoid,
         );
       }
       if (input.action === "approve-workflows") {
@@ -3987,9 +3932,8 @@ export const make = Effect.gen(function* () {
         );
         if (action in simpleActionMutations) {
           const mutate = simpleActionMutations[action as keyof typeof simpleActionMutations];
-          return yield* withPullRequestNodeId(target, (pullRequestId) =>
-            actionSummary(mutate(pullRequestId, legacy)).pipe(graphql(target)),
-          );
+          const pullRequestId = yield* pullRequestNodeId(target);
+          return yield* actionSummary(mutate(pullRequestId, legacy)).pipe(graphql(target));
         }
         const { owner, name } = parseRepositorySelector(input.repository);
         // Fresh head and merge-queue state determine the mutation's revision and route.
@@ -4158,10 +4102,17 @@ export const make = Effect.gen(function* () {
     }),
 
     commentOnPullRequest: Effect.fn("GitHubPullRequestApi.commentOnPullRequest")(function (input) {
-      const target = { ...input, operation: "commentOnPullRequest" };
-      return withPullRequestNodeId(target, (subjectId) =>
-        client.AddComment({ subjectId, body: input.body }).pipe(graphql(target), Effect.asVoid),
-      );
+      const { owner, name } = parseRepositorySelector(input.repository);
+      return api
+        .rest({
+          host: input.host,
+          operation: "commentOnPullRequest",
+          method: "POST",
+          path: `repos/${owner}/${name}/issues/${input.number}/comments`,
+          body: { body: input.body },
+          discardSuccessBody: true,
+        })
+        .pipe(Effect.asVoid);
     }),
 
     readCheckLogs: Effect.fn("GitHubPullRequestApi.readCheckLogs")(function* (input) {
@@ -4431,17 +4382,20 @@ export const make = Effect.gen(function* () {
       function (input) {
         if (input.files.length === 0) return Effect.void;
         const target = { ...input, operation: "setPullRequestFilesViewed" };
-        return withPullRequestNodeId(target, (pullRequestId) =>
-          // Top-level mutation fields run in order, so the last toggle for a path wins.
-          Effect.forEach(
-            input.files,
-            (file) =>
-              GraphQLResolver.request(
-                { pullRequestId, path: file.path, viewed: file.viewed },
-                setFileViewedResolver,
-              ),
-            { concurrency: "unbounded", discard: true },
-          ).pipe(graphql(target)),
+        return pullRequestNodeId(target).pipe(
+          Effect.flatMap((pullRequestId) =>
+            // Top-level mutation fields run in order, so the last toggle for a path wins.
+            Effect.forEach(
+              input.files,
+              (file) =>
+                GraphQLResolver.request(
+                  { pullRequestId, path: file.path, viewed: file.viewed },
+                  setFileViewedResolver,
+                ),
+              { concurrency: "unbounded", discard: true },
+            ),
+          ),
+          graphql(target),
         );
       },
     ),
@@ -4461,18 +4415,36 @@ export const make = Effect.gen(function* () {
     ),
 
     setReaction: Effect.fn("GitHubPullRequestApi.setReaction")(function (input) {
-      const target = { ...input, operation: "setReaction" };
-      const react = (subjectId: string) => {
-        const variables = { subjectId, content: gitHubReactionContent(input.content) };
-        return (
-          input.reacted
-            ? client.AddReaction(variables).pipe(Effect.asVoid)
-            : client.RemoveReaction(variables).pipe(Effect.asVoid)
-        ).pipe(graphql(target));
-      };
-      return input.subjectId === undefined
-        ? withPullRequestNodeId(target, react)
-        : withRemark({ ...target, subjectId: input.subjectId }, react(input.subjectId));
+      const givenSubjectId = input.subjectId;
+      const subjectId =
+        givenSubjectId === undefined
+          ? pullRequestNodeId({ ...input, operation: "setReaction" })
+          : subjectBelongsToPullRequest({
+              ...input,
+              subjectId: givenSubjectId,
+              operation: "setReaction",
+            }).pipe(
+              Effect.flatMap((belongs) =>
+                belongs
+                  ? Effect.succeed(givenSubjectId)
+                  : Effect.fail(
+                      new GitHubSubjectScopeError({
+                        cwd: input.cwd,
+                        operation: "setReaction",
+                      }),
+                    ),
+              ),
+            );
+      return subjectId.pipe(
+        Effect.flatMap((subjectId) => {
+          const variables = { subjectId, content: gitHubReactionContent(input.content) };
+          return (
+            input.reacted
+              ? client.AddReaction(variables).pipe(Effect.asVoid)
+              : client.RemoveReaction(variables).pipe(Effect.asVoid)
+          ).pipe(graphql({ ...input, operation: "setReaction" }));
+        }),
+      );
     }),
 
     updatePullRequest: Effect.fn("GitHubPullRequestApi.updatePullRequest")(function (input) {
@@ -4496,14 +4468,32 @@ export const make = Effect.gen(function* () {
     }),
 
     updateComment: Effect.fn("GitHubPullRequestApi.updateComment")(function (input) {
-      const target = { ...input, operation: "updateComment" };
-      const variables = { commentId: input.commentId, body: input.body };
-      return withRemark(
-        { ...target, subjectId: input.commentId },
-        (input.kind === "issue-comment"
-          ? client.UpdateIssueComment(variables).pipe(Effect.asVoid)
-          : client.UpdateReviewComment(variables).pipe(Effect.asVoid)
-        ).pipe(graphql(target)),
+      return subjectBelongsToPullRequest({
+        cwd: input.cwd,
+        repository: input.repository,
+        host: input.host,
+        number: input.number,
+        subjectId: input.commentId,
+        operation: "updateComment",
+      }).pipe(
+        Effect.flatMap((belongs) =>
+          belongs
+            ? Effect.succeed(input.commentId)
+            : Effect.fail(
+                new GitHubSubjectScopeError({
+                  cwd: input.cwd,
+                  operation: "updateComment",
+                }),
+              ),
+        ),
+        Effect.flatMap((commentId) => {
+          const variables = { commentId, body: input.body };
+          return (
+            input.kind === "issue-comment"
+              ? client.UpdateIssueComment(variables).pipe(Effect.asVoid)
+              : client.UpdateReviewComment(variables).pipe(Effect.asVoid)
+          ).pipe(graphql({ ...input, operation: "updateComment" }));
+        }),
       );
     }),
   });

@@ -86,7 +86,6 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
       viewerPermission: "WRITE",
       defaultBranchRef: null as Readonly<Record<string, unknown>> | null,
       pullRequest: {
-        id: "PR_7",
         number: 7,
         title: "Pull request 7",
         url: "https://github.com/acme/web/pull/7",
@@ -702,10 +701,6 @@ function workflowApprovalRoutes(
   );
 }
 
-/** Node IDs stay cached after the first test. */
-const NODE_ID_QUERY = "PullRequestNodeId";
-const nodeIdAnswer = (id: string) => ({ data: { repository: { pullRequest: { id } } } });
-
 afterEach(() => {
   mockedExecute.mockReset();
   mockedMeta.mockReset();
@@ -742,14 +737,7 @@ it.effect(
         HttpClient.make((request) =>
           Effect.sync(() => {
             requests.push({ url: request.url, authorization: request.headers["authorization"] });
-            const body = request.url.endsWith("/user")
-              ? { id: 123, login: "same-account" }
-              : {
-                  data: {
-                    repository: { pullRequest: { id: "PR_1" } },
-                    addComment: { clientMutationId: null },
-                  },
-                };
+            const body = request.url.endsWith("/user") ? { id: 123, login: "same-account" } : {};
             return HttpClientResponse.fromWeb(
               request,
               new Response(encodeJson(body), { headers: { "content-type": "application/json" } }),
@@ -790,9 +778,9 @@ it.effect(
       expect(encodeJson([first, second])).not.toContain("restricted-credential");
       expect(
         requests
-          .filter((request) => request.url.endsWith("/graphql"))
+          .filter((request) => request.url.endsWith("/comments"))
           .map((request) => request.authorization),
-      ).toEqual(["Bearer broad-credential", "Bearer broad-credential"]);
+      ).toEqual(["Bearer broad-credential"]);
       expect(
         requests
           .filter((request) => request.url.endsWith("/user"))
@@ -3158,27 +3146,22 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("sends a comment body as a variable, never inside the document", () =>
-    Effect.gen(function* () {
-      route([NODE_ID_QUERY, nodeIdAnswer("PR_7")]);
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+  it.effect(
+    "comments by repository and number after reading the pull request, in one request",
+    () =>
+      Effect.gen(function* () {
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        route(...detailRoutes(coreResponse()));
+        yield* cli.getPullRequestDetail(pullRequestInput);
+        mockedExecute.mockClear();
 
-      yield* cli.commentOnPullRequest({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-        body: "Looks good.",
-      });
+        yield* cli.commentOnPullRequest({ ...pullRequestInput, body: "Looks good." });
 
-      expect(variablesOf("addComment(")).toEqual([{ subjectId: "PR_7", body: "Looks good." }]);
-      expect(queryAt(mockedExecute.mock.calls.length - 1)).not.toContain("Looks good.");
-
-      route(...detailRoutes(coreResponse({ id: "PR_70" })));
-      yield* cli.getPullRequestDetail({ ...pullRequestInput, number: 70 });
-      yield* cli.commentOnPullRequest({ ...pullRequestInput, number: 70, body: "Again." });
-      expect(variablesOf("addComment(")[1]).toEqual({ subjectId: "PR_70", body: "Again." });
-    }),
+        expect(mockedExecute.mock.calls).toHaveLength(1);
+        expect(restCallsTo("repos/acme/web/issues/7/comments")).toMatchObject([
+          { method: "POST", body: { body: "Looks good." } },
+        ]);
+      }),
   );
 
   it.effect("reads one files page when GitHub refuses the diff, and says it is the last", () =>
@@ -3546,48 +3529,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(error._tag, "GitHubSubjectScopeError");
       assert.strictEqual(mockedExecute.mock.calls.length, 1);
-    }),
-  );
-
-  it.effect("looks up whose remark it is unless GitHub listed it here for this account", () =>
-    Effect.gen(function* () {
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const target = { ...pullRequestInput, repository: "acme/remarks" };
-      const onOther = subjectScope("IC_on8", "PR_8").data;
-      const scope = { data: { ...onOther, repository: { pullRequest: { id: "PR_7" } } } };
-      const none = { nodes: [], pageInfo: lastPage };
-      const empty = { reviews: none, reviewThreads: none, reviewDismissals: none };
-      const read = (number: number) => {
-        const nodes = [
-          { ...threadComments([`IC_on${number}`], null).nodes[0], isMinimized: false },
-        ];
-        const pullRequest = { ...empty, comments: { nodes, pageInfo: lastPage } };
-        const page = { data: { repository: { pullRequest } } };
-        route(["PullRequestConversation", page], [SUBJECT_SCOPE_QUERY, scope]);
-        return cli.getPullRequestConversation({ ...target, number });
-      };
-      const react = (subjectId: string) =>
-        cli.setReaction({ ...target, subjectId, content: "heart", reacted: true });
-      const refusal = (id: string) => Effect.map(Effect.flip(react(id)), (error) => error._tag);
-      yield* read(8);
-      yield* read(7);
-
-      yield* react("IC_on7");
-      expect(variablesOf(SUBJECT_SCOPE_QUERY)).toEqual([]);
-      expect(yield* refusal("IC_on8")).toBe("GitHubSubjectScopeError");
-
-      for (const source of ["gh", "app"] as const) {
-        const token = Redacted.make(source);
-        mockedCredential.mockReturnValue(Effect.succeed({ token, fingerprint: source, source }));
-        if (source === "app") yield* read(7);
-        expect(yield* refusal("IC_on7")).toBe("GitHubSubjectScopeError");
-      }
-
-      mockedCredential.mockReset().mockImplementation(defaultCredential);
-      const errors = [{ type: "NOT_FOUND", path: ["addReaction"], message: "Gone" }];
-      route(["AddReaction", { data: { addReaction: null }, errors }], [SUBJECT_SCOPE_QUERY, scope]);
-      expect(yield* refusal("IC_on7")).toBe("GitHubApiNotFoundError");
-      expect(yield* refusal("IC_on7")).toBe("GitHubSubjectScopeError");
     }),
   );
 

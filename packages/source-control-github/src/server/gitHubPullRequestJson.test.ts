@@ -352,7 +352,6 @@ describe("pull request detail decoding", () => {
           autoMergeAllowed: true,
           viewerPermission: "WRITE",
           pullRequest: {
-            id: "PR_1",
             number: 7,
             title: "Detail",
             url: "https://github.com/pingdotgg/t3code/pull/7",
@@ -814,7 +813,6 @@ describe("viewer permission decoding", () => {
           viewerJson({
             viewerPermission: "READ",
             pullRequest: {
-              id: "PR_1",
               headRefOid: "abc123",
               viewerCanUpdate: false,
               viewerDidAuthor: false,
