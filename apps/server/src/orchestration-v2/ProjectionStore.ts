@@ -995,6 +995,11 @@ export interface ProjectionStoreV2Shape {
     ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>,
     ProjectionStoreV2Error
   >;
+  /** Which of these messages are provider wake-ups, without reading their bodies. */
+  readonly getProviderWakeUpIds: (
+    threadId: ThreadId,
+    messageIds: ReadonlyArray<MessageId>,
+  ) => Effect.Effect<ReadonlySet<MessageId>, ProjectionStoreV2Error>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -8776,7 +8781,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     handoff.status === "ready" &&
                     (handoff.targetRunId === runId ||
                       handoff.delivery?.status === "pending" ||
-                      (handoff.toProviderThreadId === starting.providerThreadId &&
+                      ((handoff.toProviderThreadId === starting.providerThreadId ||
+                        thread.lineage.sideChat === true) &&
                         handoff.delivery === undefined &&
                         (handoff.transferId == null ||
                           !subagentResultTransferIds.has(handoff.transferId)))),
@@ -8822,10 +8828,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const messageIds = [run, unsentSource].flatMap((source) =>
               source === undefined ? [] : [source.userMessageId],
             );
+            // Provider wake-ups since the oldest undelivered handoff left it for a later prompt.
+            const owedRunIds = new Set(
+              contextHandoffs
+                .filter(
+                  (handoff) =>
+                    handoff.status === "ready" &&
+                    handoff.delivery === undefined &&
+                    handoff.targetRunId !== runId &&
+                    (handoff.transferId == null ||
+                      !subagentResultTransferIds.has(handoff.transferId)) &&
+                    (handoff.toProviderThreadId === run?.providerThreadId ||
+                      thread.lineage.sideChat === true),
+                )
+                .map((handoff) => handoff.targetRunId),
+            );
+            const owedFrom = runs.findIndex((source) => owedRunIds.has(source.id));
+            const owedMessageIds =
+              owedFrom < 0 ? [] : runs.slice(owedFrom).map((source) => source.userMessageId);
             const messages = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_messages
-              WHERE +thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
+              WHERE +thread_id = ${threadId}
+                AND message_id IN (SELECT value FROM json_each(${encodeIdList([...messageIds, ...owedMessageIds])}))
+                AND (message_id IN ${sql.in(messageIds)}
+                  OR (json_extract(payload_json, '$.creationSource') = 'provider'
+                    AND json_extract(payload_json, '$.createdBy') = 'agent'))
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
+            const loadedIds = new Set(messages.map((message) => message.id));
             const conversation = yield* sql<{ present: number }>`
               SELECT EXISTS(
                 SELECT 1 FROM orchestration_v2_projection_messages
@@ -8848,7 +8877,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               providerThreads,
               providerTurns,
               messages: [
-                ...deferred.filter((message) => !messageIds.includes(message.id)),
+                ...deferred.filter((message) => !loadedIds.has(message.id)),
                 ...messages,
               ].toSorted(
                 (a, b) =>
@@ -10939,6 +10968,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
         const messages = yield* decodeRows(decodeMessagePayload, threadId)(rows);
         return new Map(messages.map((message) => [message.id, message]));
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
+    const getProviderWakeUpIds = Effect.fn("ProjectionStore.getProviderWakeUpIds")(
+      function* (threadId: ThreadId, messageIds: ReadonlyArray<MessageId>) {
+        if (messageIds.length === 0) return new Set<MessageId>();
+        const rows = yield* sql<{ readonly message_id: MessageId }>`
+          SELECT message.message_id
+          FROM json_each(${encodeIdList(messageIds)}) AS requested
+          CROSS JOIN orchestration_v2_projection_messages AS message
+            ON message.message_id = requested.value
+          WHERE message.thread_id = ${threadId}
+            AND json_extract(message.payload_json, '$.creationSource') = 'provider'
+            AND json_extract(message.payload_json, '$.createdBy') = 'agent'
+        `;
+        return new Set(rows.map((row) => row.message_id));
       },
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
@@ -15825,6 +15871,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),
+      getProviderWakeUpIds: readOnReader(getProviderWakeUpIds),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
       getThreadRecords: (threadId, fields, filter) =>
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
