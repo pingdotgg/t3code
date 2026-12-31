@@ -1,4 +1,4 @@
-import { workflowOpeningParentThreadId } from "@t3tools/client-runtime/state/subagentRuntime";
+import { resolveWorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -1600,10 +1600,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const openingMessages = projection?.messages;
   const workflowScriptId = useMemo(
     () =>
-      openingThread &&
-      openingMessages &&
-      workflowOpeningParentThreadId({ thread: openingThread, messages: openingMessages })
-        ? openingMessages.find((message) => message.role === "user")?.id
+      openingThread && openingMessages
+        ? resolveWorkflowOpening({
+            thread: openingThread,
+            messages: openingMessages,
+            parentSubagents: null,
+          })?.messageId
         : undefined,
     [openingThread, openingMessages],
   );
