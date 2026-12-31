@@ -177,6 +177,7 @@ interface ActiveTurn {
   readonly input: TurnOwner;
   providerTurn: OrchestrationV2ProviderTurn;
   readonly texts: Map<string, OpenBlock>;
+  recoveredStreams?: Set<string>;
   /** The last assistant text this turn completed. */
   answer: string | undefined;
   /** The completed text no tool has followed yet, which ends the turn unless a steer lands. */
@@ -3820,6 +3821,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.text.ended":
         case "session.reasoning.ended": {
           const data = event.data;
+          if (turn.recoveredStreams?.has(data.assistantMessageID)) return;
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
           return yield* emitText(state, turn, data, kind, (text) =>
             "delta" in data ? text + data.delta : "text" in data ? data.text : text,
@@ -4999,6 +5001,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               continue;
             }
             if (message.type !== "assistant") continue;
+            if (message.time.streamed !== undefined) {
+              (turn.recoveredStreams ??= new Set()).add(message.id);
+            }
             const ordinals = { text: 0, reasoning: 0 };
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {

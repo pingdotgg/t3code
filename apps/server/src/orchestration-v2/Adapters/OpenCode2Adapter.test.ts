@@ -4481,7 +4481,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["completed-gap", "streaming-delta"] as const)(
+  it.effect.each(["completed-gap", "streaming-delta", "streaming-history"] as const)(
     "resumes %s text across reconnect",
     (mode) =>
       Effect.gen(function* () {
@@ -4505,7 +4505,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ...promptSeq("<any>", PROMPT_ID),
                 delta("Before"),
                 ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
-                  content: [{ type: "text", text: "" }],
+                  content: [{ type: "text", text: mode === "streaming-history" ? "Before" : "" }],
                   finish: undefined,
                 }),
                 ...openRequests(),
@@ -4531,6 +4531,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           );
         }
       }),
+  );
+
+  it.effect("keeps blocks completed by history closed when the new stream catches up", () =>
+    Effect.gen(function* () {
+      const id = "msg_assistant_gap";
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          time: { created: 2, streamed: 3 },
+          content: [
+            { type: "reasoning", text: "First thought." },
+            { type: "text", text: "All done." },
+          ],
+        }),
+        ...openRequests(),
+        reasoningEv("delta", 0, { delta: "thought." }),
+        reasoningEv("ended", 0, { text: "First thought." }),
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: id,
+          ordinal: 0,
+          delta: "done.",
+        }),
+        textEnded(id, "All done."),
+        textEnded("msg_next", "Next reply."),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "assistant_message" || turnItem.type === "reasoning"
+              ? [[turnItem.text, turnItem.status]]
+              : [],
+          ),
+        [
+          ["First thought.", "completed"],
+          ["All done.", "completed"],
+          ["Next reply.", "completed"],
+        ],
+      );
+    }),
   );
 
   it.effect("does not emit items again that settled before a reconnect", () =>
