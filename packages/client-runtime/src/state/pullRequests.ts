@@ -59,6 +59,7 @@ import {
   queryPersistenceKey,
   type QueryAnswerHandler,
   revalidateOnMount,
+  runAtomCommand,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
@@ -1517,6 +1518,43 @@ export function pullRequestDetailToVcsStatus(
   };
 }
 
+const ANSWERED_DETAIL_CAPACITY = 256;
+
+/** The date of each detail the host answered this session, for list rows to be checked against. */
+const answeredDetails = new WeakMap<
+  AtomRegistry.AtomRegistry,
+  Map<
+    string,
+    {
+      readonly updatedAt: string;
+      readonly reference: PullRequestRef;
+      readonly askedFor: number | undefined;
+    }
+  >
+>();
+
+const answeredDetailKey = (environmentId: EnvironmentId, url: string) => `${environmentId}\n${url}`;
+
+function noteAnsweredDetail(
+  registry: AtomRegistry.AtomRegistry,
+  target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+  detail: PullRequestDetail,
+) {
+  // Rows carry no account scope, so they say nothing about a detail read through another account.
+  if (target.input.expectedAccountId !== undefined) return;
+  let answered = answeredDetails.get(registry);
+  if (answered === undefined) answeredDetails.set(registry, (answered = new Map()));
+  const key = answeredDetailKey(target.environmentId, detail.url);
+  const askedFor = answered.get(key)?.askedFor;
+  answered.delete(key);
+  if (answered.size >= ANSWERED_DETAIL_CAPACITY) {
+    const oldest = answered.keys().next().value;
+    if (oldest !== undefined) answered.delete(oldest);
+  }
+  const { allowStale: _allowStale, ...reference } = target.input;
+  answered.set(key, { updatedAt: detail.updatedAt, reference, askedFor });
+}
+
 export function createPullRequestEnvironmentAtoms<R, E>(
   runtime: PullRequestRefreshRuntime<PullRequestDiffLoader.PullRequestDiffLoader | R, E>,
   onAnswer: PullRequestAnswerHandlers = {},
@@ -1619,6 +1657,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               value,
               version: (previous?.version ?? 0) + 1,
             }));
+            noteAnsweredDetail(registry, target, value);
             for (const node of registry.getNodes().keys()) {
               if (typeof node !== "string")
                 detailObservers.get(node)?.(registry, target.environmentId, target.input, value);
@@ -1939,6 +1978,53 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             Effect.void),
       ),
     );
+  /**
+   * A separate request rather than a flag on a read, so only a person's refresh, or a list row
+   * newer than the detail held here, spends host requests while every silent re-read shares the
+   * cache.
+   */
+  const invalidate = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:pull-requests:invalidate",
+    tag: WS_METHODS.pullRequestsInvalidate,
+    execute: (input) => routedRequest(WS_METHODS.pullRequestsInvalidate, input),
+    onSuccess: ({ environmentId, input }, registry) =>
+      Effect.sync(() => {
+        if (input.reference !== undefined) {
+          registry.refresh(preview({ environmentId, input: input.reference }));
+          registry.refresh(previewCard({ environmentId, input: input.reference }));
+        }
+      }),
+    scheduler: commandScheduler,
+    concurrency: serialPerEnvironment,
+  });
+  // A detail read within its stale time, and the server's own copy, are not asked for again on
+  // open, so a row the host has since changed would open onto the old text. Once per row date:
+  // a host whose list and detail dates never agree must not re-read on every list answer.
+  const rereadDetailsOlderThan = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    entries: ReadonlyArray<PullRequestListEntry>,
+  ) => {
+    const answered = answeredDetails.get(registry);
+    if (answered === undefined) return;
+    for (const entry of entries) {
+      const key = answeredDetailKey(environmentId, entry.url);
+      const held = answered.get(key);
+      if (held === undefined) continue;
+      const listed = Date.parse(entry.updatedAt);
+      if (!(listed > Date.parse(held.updatedAt)) || listed <= (held.askedFor ?? 0)) continue;
+      answered.set(key, { ...held, askedFor: listed });
+      const target = { environmentId, input: held.reference };
+      void runAtomCommand(
+        registry,
+        invalidate,
+        { environmentId, input: { reference: held.reference } },
+        { reportFailure: false },
+      ).then(() => {
+        for (const atom of loadedDetails(registry, target)) registry.refresh(atom);
+      });
+    }
+  };
   const listLabel = "environment-data:pull-requests:list";
   const listPersistence = persistQuery(PullRequestListResult);
 
@@ -1969,7 +2055,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         staleTimeMs: 30_000,
         refreshTrigger: ({ environmentId, input }) =>
           input.cursors === undefined ? listRefreshTrigger({ environmentId, input }) : undefined,
-        ...(onAnswer.list === undefined ? {} : { onAnswer: onAnswer.list }),
+        onAnswer: (target, value, registry) =>
+          Effect.sync(() =>
+            rereadDetailsOlderThan(registry, target.environmentId, value.entries),
+          ).pipe(Effect.andThen(() => onAnswer.list?.(target, value, registry) ?? Effect.void)),
       }),
       {
         label: listLabel,
@@ -2329,23 +2418,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),
-    /**
-     * A separate request rather than a flag on a read, so only a person's refresh spends
-     * host requests while every silent re-read shares the cache.
-     */
-    invalidate: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:pull-requests:invalidate",
-      tag: WS_METHODS.pullRequestsInvalidate,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsInvalidate, input),
-      onSuccess: ({ environmentId, input }, registry) =>
-        Effect.sync(() => {
-          if (input.reference !== undefined) {
-            registry.refresh(preview({ environmentId, input: input.reference }));
-            registry.refresh(previewCard({ environmentId, input: input.reference }));
-          }
-        }),
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-    }),
+    invalidate,
   };
 }

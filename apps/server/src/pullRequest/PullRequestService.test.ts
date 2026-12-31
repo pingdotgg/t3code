@@ -210,6 +210,44 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
+it.effect("tells readers of a held detail when the host's answer is newer", () =>
+  Effect.gen(function* () {
+    let edited = false;
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() =>
+              edited
+                ? { ...hostedChangeRequest("New description"), updatedAt: "2026-07-03T00:00:00Z" }
+                : hostedChangeRequest("Old description"),
+            ),
+        }),
+      ],
+    });
+    const ref = { projectId: "web" as ProjectId, repository: "acme/web", number: 1 };
+    assert.strictEqual((yield* service.detail(ref)).body, "Old description");
+    // An unchanged pull request is re-read quietly: the first event below is the edit's.
+    yield* TestClock.adjust("61 seconds");
+    assert.strictEqual((yield* service.detail(ref)).body, "Old description");
+    edited = true;
+    yield* TestClock.adjust("61 seconds");
+    const events = yield* startRefreshCollector(
+      Stream.concat(Stream.make(null), service.subscribeRefreshEvents),
+      1,
+    );
+    assert.strictEqual((yield* service.detail(ref)).body, "Old description");
+    assert.deepStrictEqual(
+      Array.from(yield* Fiber.join(events), (event) => [event?.reason, event?.scope]),
+      [["turn", { projectId: ref.projectId, reference: { ...ref, host: "github.com" } }]],
+    );
+    assert.strictEqual((yield* service.detail(ref)).body, "New description");
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,

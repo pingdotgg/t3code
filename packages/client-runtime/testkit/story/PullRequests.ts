@@ -1606,6 +1606,7 @@ export const PullRequests = {
     }>;
     readonly actionNames?: ReadonlyArray<string>;
     readonly pinnedHeadShas?: ReadonlyArray<string | undefined>;
+    readonly invalidations?: ReadonlyArray<unknown>;
     readonly invalidationsContaining?: ReadonlyArray<unknown>;
     readonly hostReceivedAuthSession?: HostRef;
   }): StoryStep {
@@ -1649,6 +1650,9 @@ export const PullRequests = {
         expect(
           trace.mutations.filter((m) => m.action === "merge").map((m) => m.expectedHeadSha),
         ).toEqual(checks.pinnedHeadShas);
+      }
+      if (checks.invalidations !== undefined) {
+        expect(trace.invalidations).toEqual(checks.invalidations);
       }
       if (checks.invalidationsContaining !== undefined) {
         expect(trace.invalidations).toEqual(

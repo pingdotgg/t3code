@@ -3663,10 +3663,22 @@ const make = Effect.gen(function* () {
           },
         }),
       );
-    const serveHeld = (key: string, effect: Effect.Effect<A, PullRequestError>) => {
+    const serveHeld = (
+      key: string,
+      effect: Effect.Effect<A, PullRequestError>,
+      onSuperseded: (held: A, fresh: A) => Effect.Effect<void>,
+    ) => {
       const snapshot = held.get(key);
       if (snapshot === undefined) return read(key, effect);
-      return revalidate(read(key, effect)).pipe(Effect.as(snapshot.value));
+      // Compared with what is held when the read lands, so readers that were served the same
+      // copy together are told once.
+      const fresh = effect.pipe(
+        Effect.tap((value) => {
+          const current = held.get(key);
+          return current === undefined ? Effect.void : onSuperseded(current.value, value);
+        }),
+      );
+      return revalidate(read(key, fresh)).pipe(Effect.as(snapshot.value));
     };
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
@@ -4340,7 +4352,16 @@ const make = Effect.gen(function* () {
     );
     return input.allowStale === false
       ? read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)))
-      : lastGoodDetail.serveHeld(key, read);
+      : lastGoodDetail.serveHeld(key, read, (held, fresh) =>
+          // The reader was answered with the held copy and asks again only on its next poll.
+          // "turn" because the listings are untouched: lists skip it, this pull request re-reads.
+          held.updatedAt === fresh.updatedAt
+            ? Effect.void
+            : emitRefresh(
+                { projectId: input.projectId, reference: refreshReference(input) },
+                "turn",
+              ),
+        );
   };
 
   const makeActivityCache = (mode?: "conversation") =>
