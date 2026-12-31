@@ -1824,7 +1824,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
    * be read fails this rather than counting as no hook.
    */
   const readPushHooks = Effect.fn("readPushHooks")(function* (cwd: string) {
-    // Without --path-format, which Git before 2.31 echoes: the path is absolute or from physical cwd.
+    // Without --path-format, which Git before 2.31 echoes: the path is absolute or from the
+    // physical `cwd`, even when the project uses a symlink.
     const args = ["rev-parse", "--git-path", "hooks"];
     const command = { operation: "GitVcsDriver.pushHooks", cwd, args };
     const context = gitCommandContext(command);
