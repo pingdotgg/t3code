@@ -8150,6 +8150,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("lets a repack of a large clone run for ten minutes", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41))
+          return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+        const { cwd } = yield* repoBehindWithPacks;
+        const { refresh, packCount, repackStarted, releaseRepack, repackExits } =
+          yield* makeRepackDriver(cwd);
+
+        yield* refresh;
+        yield* Deferred.await(repackStarted);
+        yield* TestClock.adjust("10 minutes");
+        yield* Deferred.succeed(releaseRepack, undefined);
+        assert.isTrue(Exit.isSuccess(yield* Queue.take(repackExits)));
+        assert.isAtMost(yield* packCount, 2);
+      }),
+    );
+
     // regression: #65257 comparing the versions of a large file took gigabytes and never finished
     it.effect.each([
       { name: "packs versions of a large file without comparing them", own: null, deltas: 1 },

@@ -222,7 +222,9 @@ const REMOTE_HEAD_REFRESH_INTERVAL = Duration.minutes(5);
 const FETCHED_OBJECTS_REPACK_INTERVAL = Duration.hours(1);
 // As long as Git itself waits after a failed `gc --auto` (`gc.logExpiry`).
 const FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN = Duration.days(1);
-const FETCHED_OBJECTS_REPACK_TIMEOUT = Duration.minutes(5);
+// A stopped repack loses all its work and waits out the cooldown, so a clone too large for this
+// limit only grows. One with 789 packs and 740,000 loose objects needed over five minutes.
+const FETCHED_OBJECTS_REPACK_TIMEOUT = Duration.minutes(30);
 const FETCHED_OBJECTS_PACK_SIZE_LIMIT = 1_024n ** 3n;
 // Git holds the files it compares for deltas in memory, by default up to 512 MB each, on every
 // thread. At 20 MB, many versions of one file still took gigabytes. Larger files are packed whole.
