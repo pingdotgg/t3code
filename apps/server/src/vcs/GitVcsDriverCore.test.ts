@@ -6233,7 +6233,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect(
-      "reviews large UTF-16 rewrites and repeated-line appends instead of showing them as binary",
+      "reviews large UTF-16 rewrites, appends and reorders instead of showing them as binary",
       () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
@@ -6263,10 +6263,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             );
           yield* write("a");
           yield* writeRepeated(10);
-          yield* git(cwd, ["add", file, repeated]);
+          const reordered = "sorted.strings";
+          const keys = Array.from({ length: 451 }, (_, i) => `"key.${i}" = "value";\n`);
+          const writeReordered = (lines: string[]) =>
+            fs.writeFile(
+              NodePath.join(cwd, reordered),
+              Buffer.from("\ufeff" + lines.join(""), "utf16le"),
+            );
+          yield* writeReordered(keys);
+          yield* git(cwd, ["add", file, repeated, reordered]);
           yield* git(cwd, ["commit", "-m", "add strings"]);
           yield* write("b");
           yield* writeRepeated(1510);
+          yield* writeReordered(keys.toReversed());
 
           const preview = yield* driver.getReviewDiffPreview({
             cwd,
@@ -6278,6 +6287,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             [
               [file, 801, 801],
               [repeated, 1500, 0],
+              [reordered, 450, 450],
             ],
           );
           const read = yield* driver.getReviewDiffPreview({

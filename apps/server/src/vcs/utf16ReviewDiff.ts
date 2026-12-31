@@ -17,15 +17,103 @@ export function decodeUtf16(bytes: Uint8Array) {
 const CONTEXT_LINES = 3;
 
 // Status refreshes run this on the server's event loop. Counting comparisons bounds the search for
-// moved lines; a time limit would make the same file text or binary depending on machine load.
-const MAX_LINE_COMPARISONS = 200_000;
+// repeated lines; a time limit would make the same file text or binary depending on machine load.
+const MAX_LINE_COMPARISONS = 250_000;
 
 const splitLines = (text: string) => text.match(/[^\n]*\n|[^\n]+/g) ?? [];
 
 // Git's -w also ignores spaces and tabs inside a line.
 const withoutGitWhitespace = (line: string) => line.replace(/[ \t\r\n]/g, "");
 
-// Lines both sides have, in order, or null when finding them takes too long.
+type LineMatch = { old: number; new: number };
+
+// Matches the most lines that occur once on each side, then equal lines next to those. This is
+// exact when no line repeats, and never needs a search.
+function matchUniqueLines(oldKeys: string[], newKeys: string[]) {
+  const uniqueIndexes = (keys: string[]) => {
+    const indexes = new Map<string, number>();
+    for (const [index, key] of keys.entries()) indexes.set(key, indexes.has(key) ? -1 : index);
+    return indexes;
+  };
+  const oldIndexes = uniqueIndexes(oldKeys);
+  const newIndexes = uniqueIndexes(newKeys);
+  // Longest increasing run of new indexes: `ends[n]` is the lowest end of a run of n + 1 matches.
+  type Link = LineMatch & { previous: Link | undefined };
+  const ends: Link[] = [];
+  for (const [key, oldIndex] of oldIndexes) {
+    const newIndex = newIndexes.get(key) ?? -1;
+    if (oldIndex === -1 || newIndex === -1) continue;
+    let low = 0;
+    let high = ends.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (ends[middle]!.new < newIndex) low = middle + 1;
+      else high = middle;
+    }
+    ends[low] = { old: oldIndex, new: newIndex, previous: ends[low - 1] };
+  }
+  const anchors: LineMatch[] = [];
+  for (let link = ends.at(-1); link; link = link.previous) anchors.push(link);
+  anchors.reverse();
+
+  const matches: LineMatch[] = [];
+  let oldIndex = 0;
+  let newIndex = 0;
+  for (const anchor of [...anchors, { old: oldKeys.length, new: newKeys.length }]) {
+    while (
+      oldIndex < anchor.old &&
+      newIndex < anchor.new &&
+      oldKeys[oldIndex] === newKeys[newIndex]
+    ) {
+      matches.push({ old: oldIndex++, new: newIndex++ });
+    }
+    let before = 0;
+    while (
+      anchor.old - before > oldIndex &&
+      anchor.new - before > newIndex &&
+      oldKeys[anchor.old - before - 1] === newKeys[anchor.new - before - 1]
+    ) {
+      before++;
+    }
+    for (; before > 0; before--) {
+      matches.push({ old: anchor.old - before, new: anchor.new - before });
+    }
+    if (anchor.old < oldKeys.length) matches.push(anchor);
+    oldIndex = anchor.old + 1;
+    newIndex = anchor.new + 1;
+  }
+  return matches;
+}
+
+function searchMatches(oldKeys: string[], newKeys: string[]) {
+  let comparisons = 0;
+  let runs;
+  try {
+    runs = diffArrays(oldKeys, newKeys, {
+      comparator: (left, right) => {
+        if (++comparisons > MAX_LINE_COMPARISONS) throw new Error("Too many comparisons");
+        return left === right;
+      },
+    });
+  } catch {
+    return null;
+  }
+  const matches: LineMatch[] = [];
+  let oldIndex = 0;
+  let newIndex = 0;
+  for (const { added, removed, count } of runs) {
+    if (!added && !removed) {
+      for (let line = 0; line < count; line++) {
+        matches.push({ old: oldIndex + line, new: newIndex + line });
+      }
+    }
+    if (!added) oldIndex += count;
+    if (!removed) newIndex += count;
+  }
+  return matches;
+}
+
+// Lines both sides have, in order.
 function matchLines(oldLines: string[], newLines: string[], ignoreWhitespace: boolean) {
   if (!oldLines.length || !newLines.length) return [];
   const oldKeys = ignoreWhitespace ? oldLines.map(withoutGitWhitespace) : oldLines;
@@ -35,35 +123,14 @@ function matchLines(oldLines: string[], newLines: string[], ignoreWhitespace: bo
   const inNew = new Set(newKeys);
   const oldShared = [...oldKeys.keys()].filter((index) => inNew.has(oldKeys[index]!));
   const newShared = [...newKeys.keys()].filter((index) => inOld.has(newKeys[index]!));
-  let comparisons = 0;
-  let runs;
-  try {
-    runs = diffArrays(
-      oldShared.map((index) => oldKeys[index]!),
-      newShared.map((index) => newKeys[index]!),
-      {
-        comparator: (left, right) => {
-          if (++comparisons > MAX_LINE_COMPARISONS) throw new Error("Too many comparisons");
-          return left === right;
-        },
-      },
-    );
-  } catch {
-    return null;
-  }
-  const matches: Array<{ old: number; new: number }> = [];
-  let oldRun = 0;
-  let newRun = 0;
-  for (const { added, removed, count } of runs) {
-    if (!added && !removed) {
-      for (let line = 0; line < count; line++) {
-        matches.push({ old: oldShared[oldRun + line]!, new: newShared[newRun + line]! });
-      }
-    }
-    if (!added) oldRun += count;
-    if (!removed) newRun += count;
-  }
-  return matches;
+  const oldSharedKeys = oldShared.map((index) => oldKeys[index]!);
+  const newSharedKeys = newShared.map((index) => newKeys[index]!);
+  const sharedCount = new Set(oldSharedKeys).size;
+  const repeats = oldShared.length > sharedCount || newShared.length > sharedCount;
+  const matches =
+    (repeats && searchMatches(oldSharedKeys, newSharedKeys)) ||
+    matchUniqueLines(oldSharedKeys, newSharedKeys);
+  return matches.map((match) => ({ old: oldShared[match.old]!, new: newShared[match.new]! }));
 }
 
 function diffHunks(oldLines: string[], newLines: string[], ignoreWhitespace: boolean) {
@@ -87,7 +154,6 @@ function diffHunks(oldLines: string[], newLines: string[], ignoreWhitespace: boo
     newLines.slice(start, newEnd),
     ignoreWhitespace,
   );
-  if (!matches) return null;
 
   const hunks: StructuredPatchHunk[] = [];
   let hunk: StructuredPatchHunk | undefined;
@@ -146,7 +212,6 @@ export function utf16ReviewDiff(
   options: { ignoreWhitespace?: boolean; includePatch?: boolean },
 ) {
   const hunks = diffHunks(splitLines(before), splitLines(after), options.ignoreWhitespace === true);
-  if (!hunks) return null;
   let additions = 0;
   let deletions = 0;
   for (const hunk of hunks) {
