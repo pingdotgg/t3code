@@ -4,6 +4,9 @@ import { TextGenerationError } from "@t3tools/contracts/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -18,6 +21,7 @@ import * as TextGenerationOperations from "@t3tools/provider-core/server/textGen
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 const GENERATION_TIMEOUT = "3 minutes";
+const MODEL_DISCOVERY_TIMEOUT = "10 seconds";
 
 // Free models refuse denied read/shell permissions; ask and reject requests as they arrive.
 const GENERATION_PERMISSIONS = [{ action: "*", resource: "*", effect: "ask" }] as const;
@@ -229,13 +233,42 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   return result.text;
 }, Effect.scoped);
 
+// A cold server fails a prompt whose model it has not discovered yet with the error of a missing one.
+const isModelUnavailable = (error: { readonly cause?: unknown }) =>
+  P.hasProperty(error.cause, "type") && error.cause.type === "provider.no-route";
+
+const awaitListedModel = Effect.fnUntraced(function* (
+  { client }: OpenCode2Server.OpenCode2Connection,
+  input: TextGenerationOperations.Request<Schema.Top>,
+) {
+  const listed = yield* client.model.list({ location: { directory: input.cwd } }).pipe(
+    Effect.map((models) =>
+      models.data.some((model) => `${model.providerID}/${model.id}` === input.modelSelection.model),
+    ),
+    Effect.repeat({ until: (found) => found, schedule: Schedule.spaced("250 millis") }),
+    Effect.timeoutOption(MODEL_DISCOVERY_TIMEOUT),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  return Option.isSome(listed);
+});
+
 export const make = Effect.fn("OpenCode2TextGeneration.make")(function* () {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const host = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const run: TextGenerationOperations.Runner = (input) =>
     server
-      .withConnection((connection) => runOnServer(connection, input))
+      .withConnection((connection) =>
+        runOnServer(connection, input).pipe(
+          Effect.catchIf(isModelUnavailable, (error) =>
+            awaitListedModel(connection, input).pipe(
+              Effect.flatMap((listed) =>
+                listed ? runOnServer(connection, input) : Effect.fail(error),
+              ),
+            ),
+          ),
+        ),
+      )
       .pipe(
         Effect.provideService(ProviderHost.ProviderHost, host),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
