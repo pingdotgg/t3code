@@ -468,13 +468,18 @@ it("switches between pop-outs and the main window from the window that has focus
   expect(router.history.location.pathname).toBe(pathOf(threadC));
 
   // Bringing A back turns its placeholder in the main window into the chat, which is a visit.
-  await act(() => window.dispatchEvent(new Event("focus")));
-  await act(() =>
-    router.navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: ENVIRONMENT_ID, threadId: threadA.id },
-    }),
-  );
+  await act(() => {
+    closeThreadPopout(scopeThreadRef(ENVIRONMENT_ID, threadB.id));
+    window.dispatchEvent(new Event("focus"));
+  });
+  for (const thread of [threadB, threadC, threadA]) {
+    await act(() =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+      }),
+    );
+  }
   await act(() => closeThreadPopout(scopeThreadRef(ENVIRONMENT_ID, threadA.id)));
   for (const thread of [threadC, threadA]) {
     await userEvent.keyboard("{Control>}{Tab}{/Control}");
