@@ -437,7 +437,8 @@ function failureReason(cause: unknown): CopilotSdkError["reason"] {
   if (/protocol version mismatch|unknown option|--headless/iu.test(text)) {
     return "unsupported_version";
   }
-  if (/CLI not found|ENOENT/u.test(text)) return "not_installed";
+  // VS Code's copilot-shim starts, prints "GitHub Copilot CLI was not found" and exits.
+  if (/CLI (?:was )?not found|ENOENT/u.test(text)) return "not_installed";
   if (/session not found|no session with id/iu.test(text)) return "session_missing";
   if (/not (?:authenticated|signed in|logged in)|authentication required/iu.test(text)) {
     return "not_signed_in";

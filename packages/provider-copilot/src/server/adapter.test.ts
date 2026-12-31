@@ -24,6 +24,7 @@ import {
 import { copilotProviderModels } from "./models.ts";
 import {
   CopilotSdk,
+  copilotCall,
   copilotEnvironmentProvider,
   copilotInstanceEnvironment,
   type CopilotMessageOptions,
@@ -137,6 +138,24 @@ const finishBackgroundAgent = (session: FakeCopilotSession) => {
   session.say("The agent found two files");
   session.idle();
 };
+
+describe("copilotCall", () => {
+  it.effect("reports a missing CLI when VS Code's copilot-shim answers the start", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        copilotCall("start", () =>
+          Promise.reject(
+            new Error(
+              "CLI server connection failed: Error: write EPIPE\nstderr: GitHub Copilot CLI was not found. Run copilot in a terminal to install it, or see https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+            ),
+          ),
+        ),
+      );
+      assert.equal(failure.reason, "not_installed");
+      assert.include(failure.message, "was not found. Install it");
+    }),
+  );
+});
 
 describe("copilotEnvironmentProvider", () => {
   it("takes the provider and model the CLI would, unless a providers file is named", () => {
