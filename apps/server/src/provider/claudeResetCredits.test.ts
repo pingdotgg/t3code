@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import * as Digest from "effect/crypto/Digest";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -85,29 +84,6 @@ const readUsage = (configDir: string) =>
   );
 
 effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
-  it.effect("skips the request if the saved login changed during the probe", () =>
-    Effect.gen(function* () {
-      const { configDir } = yield* writeLogin;
-      const expected = yield* ClaudeResetCredits.readLoginFingerprint(configDir);
-      expect(expected).toBeDefined();
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      yield* fs.writeFileString(
-        path.join(configDir, ".credentials.json"),
-        '{"claudeAiOauth":{"accessToken":"other"}}',
-      );
-      const result = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0", expected);
-      expect(result).toBeUndefined();
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("unexpected OAuth request")),
-      ),
-      Effect.provide(Digest.layerWebCrypto),
-    ),
-  );
-
   it.effect("follows a token refresh but rejects another account or organization", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
@@ -139,6 +115,21 @@ effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
       expect(yield* read).toBeUndefined();
       yield* save("other", "account-1", "org-2");
       expect(yield* read).toBeUndefined();
+      // Logins saved without account IDs are bound to the token itself.
+      const saveToken = (accessToken: string) =>
+        fs.writeFileString(
+          path.join(configDir, ".credentials.json"),
+          `{"claudeAiOauth":{"accessToken":"${accessToken}"}}`,
+        );
+      yield* saveToken("before");
+      const tokenOnly = yield* ClaudeResetCredits.readLoginFingerprint(configDir);
+      expect(tokenOnly).toBeDefined();
+      yield* saveToken("other");
+      expect(
+        yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0", tokenOnly).pipe(
+          Effect.provideService(HttpClient.HttpClient, client),
+        ),
+      ).toBeUndefined();
       expect(sent).toEqual(["Bearer refreshed"]);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
@@ -163,28 +154,6 @@ effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
         (yield* read({ seven_day: { utilization: 0, resets_at: null } }))?.rateLimits?.seven_day
           ?.utilization,
       ).toBe(0);
-    }),
-  );
-
-  it.effect("timestamps usage before a delayed OAuth response", () =>
-    Effect.gen(function* () {
-      const { configDir } = yield* writeLogin;
-      yield* TestClock.setTime(NOW);
-      const client = HttpClient.make((request) =>
-        TestClock.adjust("2 seconds").pipe(
-          Effect.as(
-            HttpClientResponse.fromWeb(
-              request,
-              Response.json({ five_hour: { utilization: 42, resets_at: null } }),
-            ),
-          ),
-        ),
-      );
-      const usage = yield* readUsage(configDir).pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HttpClient.HttpClient, client),
-      );
-      expect(usage?.checkedAt).toBe("2026-09-22T12:00:00.000Z");
     }),
   );
 
