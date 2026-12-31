@@ -16,8 +16,12 @@ export type RebasedDraft<T> = {
 
 const sortedSets = (_key: string, value: unknown) =>
   value instanceof Set ? [...value].sort() : value;
+const isObject = (value: unknown) => typeof value === "object" && value !== null;
 const sameValue = (left: unknown, right: unknown) =>
-  JSON.stringify(left, sortedSets) === JSON.stringify(right, sortedSets);
+  left === right ||
+  (isObject(left) &&
+    isObject(right) &&
+    JSON.stringify(left, sortedSets) === JSON.stringify(right, sortedSets));
 
 const isUsers = <T>({ base, draft, kept }: RebasedDraft<T>, key: keyof T) =>
   kept?.has(key) === true || !sameValue(base[key], draft[key]);
@@ -63,12 +67,12 @@ function rebaseFields<T extends object>(
   let rebased = session;
   for (const keys of groups) {
     if (keys.some((key) => isUsers(session, key))) {
-      rebased = keepEdited(rebased, keys, remote);
       const baseline = keys.find((key) => String(key).startsWith("saved"));
       if (baseline !== undefined) {
         rebased = {
-          ...rebased,
+          base: rebased.base,
           draft: { ...rebased.draft, [baseline]: remote[baseline] },
+          kept: rebased.kept,
         };
       }
       continue;
@@ -95,7 +99,10 @@ export function rebaseScheduledTaskFields<T extends { readonly projectId: unknow
     session.draft.projectId === session.base.projectId
       ? [groups.destination, groups.workspace]
       : [[...groups.destination, ...groups.workspace]];
-  return rebaseFields([...groups.fields, ...destinationGroups], session, remote);
+  // Switching projects resets and restores the destination and workspace, so only the other fields
+  // can tell a value the user chose again from one they never touched.
+  const edited = keepEdited(session, groups.fields.flat(), remote);
+  return rebaseFields([...groups.fields, ...destinationGroups], edited, remote);
 }
 
 /** `rebaseScheduledTaskFields` for the schedule, whose fields only combine within one type. */
@@ -116,7 +123,7 @@ export function rebaseScheduledTaskSchedule<
     ? task
     : { ...task, filters: base.filters, savedFilters: base.savedFilters };
   if (base[mode] === draft[mode] && draft[mode] === remote[mode]) {
-    return rebaseFields(groups, session, remote);
+    return rebaseFields(groups, keepEdited(session, groups.flat(), remote), remote);
   }
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
   const keys = [mode, ...groups.flat()];

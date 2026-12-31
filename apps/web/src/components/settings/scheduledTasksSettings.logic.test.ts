@@ -190,6 +190,15 @@ it("follows fields only another client changed once an edit beside them is undon
     rebaseTaskDraft(rebaseTaskDraft(back, continued), { ...released, threadMode: "continue" })
       .draft,
   ).toMatchObject({ threadMode: "continue", baseRef: "release" });
+
+  // Nor is it one when the branch changed elsewhere and returned before the project did.
+  const moved = { base: opened, draft: changeDraftProject(opened, "project:other", task) };
+  const awayTwice = rebaseTaskDraft(rebaseTaskDraft(moved, released), task);
+  const restored = {
+    ...awayTwice,
+    draft: changeDraftProject(awayTwice.draft, task.projectId, task),
+  };
+  expect(rebaseTaskDraft(restored, released).draft.baseRef).toBe("release");
 });
 
 describe("one-time scheduled tasks", () => {
