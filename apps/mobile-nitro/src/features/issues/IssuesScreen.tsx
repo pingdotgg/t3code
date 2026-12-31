@@ -12,7 +12,11 @@ import {
   type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
 import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
-import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
+import {
+  editIssuePages,
+  issueEditsAtom,
+  type MergedIssueList,
+} from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -408,10 +412,11 @@ export function IssuesScreen() {
           ),
     [project, projects],
   );
+  const edits = useAtomValue(issueEditsAtom);
   const model = useMemo(
     () =>
       issueListModel({
-        held,
+        held: editIssuePages(held, edits, state),
         list,
         environments,
         projects: scopedProjects,
@@ -421,7 +426,7 @@ export function IssuesScreen() {
         returning,
         resolve: m,
       }),
-    [environments, held, list, m, project, query, returning, scopedProjects, sort],
+    [edits, environments, held, list, m, project, query, returning, scopedProjects, sort, state],
   );
 
   const resetPages = () =>

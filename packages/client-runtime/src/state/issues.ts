@@ -12,25 +12,32 @@ import {
   type IssueLabelCandidate,
   type IssueListEntry,
   type IssueListInput,
+  type IssueListState,
   type IssueRef,
+  type IssueSetStateInput,
   type IssueState,
   type IssueSummary,
   type IssueCandidatesInput,
+  type IssueUpdateInput,
+  threadIssueKeyOf,
   type ThreadIssueLink,
 } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Struct from "effect/Struct";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
+  type AtomCommand,
   type AtomCommandResult,
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
@@ -41,6 +48,8 @@ import {
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
+import { reuseUnchanged } from "./serverConfigProjection.ts";
+import type { SelectionDraft } from "../pullRequestSelection.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -72,6 +81,162 @@ export const issueListPersistence: QueryPersistence<IssueListResult> = {
   save: (environmentId, key, value) =>
     savedList.save(environmentId, key, { ...value, errors: [], nextCursors: {} }),
 };
+
+export interface IssueEdit {
+  /** The write's own input: its object identity names the edit. */
+  readonly write: object;
+  readonly issue: string;
+  readonly changes: Partial<
+    Pick<IssueDetail, "state" | "closedAt" | "title" | "body" | "labels" | "assignees">
+  >;
+  /** Set once the tracker took the write: the newest `updatedAt` known not to show it. */
+  readonly acceptedAfter?: number;
+  /** The issue's `updatedAt` in the read that saw the write; only a later one replaces the edit. */
+  readonly confirmedAt?: number;
+}
+
+export const issueEditsAtom = Atom.make<ReadonlyArray<IssueEdit>>([]).pipe(Atom.keepAlive);
+
+/** Accounts of one tracker can each have an ENG-7, which its creation time tells apart. */
+const editedIssueOf = (issue: IssueSummary) =>
+  `${threadIssueKeyOf(issue)}\u0000${Date.parse(issue.createdAt)}`;
+
+function withIssueEdits<T extends IssueSummary>(issue: T, edits: ReadonlyArray<IssueEdit>): T {
+  const updatedAt = Date.parse(issue.updatedAt);
+  const edited = edits.length === 0 ? null : editedIssueOf(issue);
+  const shown = edits.filter(
+    (edit) => edit.issue === edited && !(updatedAt > (edit.confirmedAt ?? Infinity)),
+  );
+  if (shown.length === 0) return issue;
+  const changes: IssueEdit["changes"] = Object.assign({}, ...shown.map((edit) => edit.changes));
+  const { body, ...shared } = changes;
+  return reuseUnchanged(issue, {
+    ...issue,
+    ...shared,
+    ...(body !== undefined && "body" in issue ? { body } : {}),
+  });
+}
+
+/**
+ * Ends the `accepted` edits on what a read begun after them says. A host can still answer from
+ * before a write, even with the same values when a later write undid an earlier one. So the date
+ * must have moved, and past an earlier unconfirmed write the values must match too. The oldest
+ * edit may also match under the date already known: not every host moves it.
+ */
+function confirmIssueEdits(
+  edits: ReadonlyArray<IssueEdit>,
+  accepted: ReadonlySet<object>,
+  issue: IssueDetail,
+): ReadonlyArray<IssueEdit> {
+  const edited = editedIssueOf(issue);
+  const updatedAt = Date.parse(issue.updatedAt);
+  let oldest = true;
+  return edits.map((edit) => {
+    if (edit.issue !== edited || edit.acceptedAfter === undefined) return edit;
+    const confirmed = {
+      ...edit,
+      changes: Struct.pick(issue, Struct.keys(edit.changes)),
+      confirmedAt: updatedAt,
+    };
+    if (edit.confirmedAt !== undefined) return updatedAt < edit.confirmedAt ? edit : confirmed;
+    const isOldest = oldest;
+    oldest = false;
+    // `closedAt` is this device's guess.
+    const own = { ...edit.changes, closedAt: issue.closedAt };
+    const shown = reuseUnchanged(own, { ...own, ...confirmed.changes }) === own;
+    const seen =
+      updatedAt > edit.acceptedAfter
+        ? isOldest || shown
+        : updatedAt === edit.acceptedAfter && isOldest && shown;
+    if (accepted.has(edit.write) && seen) return confirmed;
+    return shown ? edit : { ...edit, acceptedAfter: Math.max(edit.acceptedAfter, updatedAt) };
+  });
+}
+
+function loadedAnswer<A>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, unknown>>,
+): A | null {
+  const node = registry.getNodes().get(atom.initialValueTarget ?? atom);
+  return Option.match(node?.valueOption() ?? Option.none(), {
+    onNone: () => null,
+    onSome: (result) => selectEnvironmentQueryData(result as AsyncResult.AsyncResult<A, unknown>),
+  });
+}
+
+type IssueUpdateTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly input: IssueUpdateInput;
+  /** The picks behind `labels` and `assignees`, which name only a label or a tracker's own id. */
+  readonly picked?: SelectionDraft<IssueLabelCandidate | IssueAssigneeCandidate>;
+};
+
+function updateChanges(
+  { input, picked = new Map() }: IssueUpdateTarget,
+  shown: IssueDetail,
+): IssueEdit["changes"] {
+  const picks = Array.from(picked.values(), ({ item }) => item);
+  const labels = [...shown.labels, ...picks.filter((item) => "color" in item)];
+  const people = [
+    ...shown.assignees.map((actor) => ({ ...actor, id: actor.login })),
+    ...picks.filter((item) => "login" in item),
+  ];
+  const assignees = input.assignees?.flatMap((name) => {
+    const person = people.find(({ id }) => id === name);
+    if (person === undefined) return [];
+    const { id: _id, ...actor } = person;
+    return [actor];
+  });
+  return {
+    ...(input.title === undefined ? {} : { title: input.title }),
+    ...(input.body === undefined ? {} : { body: input.body }),
+    ...(input.labels === undefined
+      ? {}
+      : {
+          labels: input.labels.map(
+            (name) => labels.find((label) => label.name === name) ?? { name, color: null },
+          ),
+        }),
+    // Somebody unknown here would show as the tracker's bare id.
+    ...(assignees === undefined || assignees.length !== input.assignees?.length
+      ? {}
+      : { assignees }),
+  };
+}
+
+function stateChanges(
+  { input }: { readonly input: IssueSetStateInput },
+  shown: IssueDetail,
+  now: string,
+): IssueEdit["changes"] {
+  const state = shown.states.find(({ name }) => name === input.state);
+  if (state === undefined) return {};
+  return { state, closedAt: state.category === "open" ? null : (shown.closedAt ?? now) };
+}
+
+/**
+ * The rows with every write laid over them, less those a write moved out of the listed state. For
+ * display only: a page continued from edited rows would keep an edit the tracker refused.
+ */
+export function editIssuePages<Page extends { readonly entries: ReadonlyArray<IssueListEntry> }>(
+  pages: ReadonlyMap<EnvironmentId, Page>,
+  edits: ReadonlyArray<IssueEdit>,
+  state: IssueListState,
+): ReadonlyMap<EnvironmentId, Page> {
+  if (edits.length === 0) return pages;
+  return new Map(
+    [...pages].map(([environmentId, page]) => [
+      environmentId,
+      {
+        ...page,
+        entries: page.entries.flatMap((entry) => {
+          const next = withIssueEdits(entry, edits);
+          return next === entry || state === "all" || next.state.category === state ? [next] : [];
+        }),
+      },
+    ]),
+  );
+}
 
 type IssueCommentDraft = {
   readonly body: string;
@@ -112,7 +277,22 @@ export function clearIssueCommentDraftsEnvironment(
   const drafts = registry.get(commentDrafts);
   const remaining = new Map([...drafts].filter(([key]) => !key.startsWith(prefix)));
   if (remaining.size !== drafts.size) registry.set(commentDrafts, remaining);
+  registry.update(
+    refusedIssueTextsAtom,
+    (texts) => new Map([...texts].filter(([key]) => !key.startsWith(prefix))),
+  );
 }
+
+/** Titles and descriptions a tracker refused, by `issueTextKey`, until they are saved or dropped. */
+export const refusedIssueTextsAtom = Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(
+  Atom.keepAlive,
+);
+
+export const issueTextKey = (
+  environmentId: EnvironmentId,
+  issueUrl: string,
+  field: "title" | "body",
+) => `${commentDraftEnvironmentPrefix(environmentId)}${issueUrl} ${field}`;
 
 type IssueCommentDraftAtom = ReturnType<typeof issueCommentDraftAtom>;
 
@@ -381,7 +561,36 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
-  const summary = createEnvironmentQueryAtomFamily(runtime, {
+  const showingEdits = <A extends IssueSummary | null, E>(
+    query: (target: IssueTarget, mountScope?: string) => Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  ): typeof query => {
+    const readers = new WeakMap<object, Atom.Atom<AsyncResult.AsyncResult<A, E>>>();
+    return (target, mountScope) => {
+      const source = query(target, mountScope);
+      const existing = readers.get(source);
+      if (existing !== undefined) return existing;
+      const reader = Atom.transform(
+        source,
+        (get) => {
+          const result = get(source);
+          const issue = selectEnvironmentQueryData(result);
+          if (issue === null) return result;
+          const edited = withIssueEdits(issue, get(issueEditsAtom));
+          if (edited === issue) return result;
+          const shown = Option.map(
+            get.self<AsyncResult.AsyncResult<A, E>>(),
+            selectEnvironmentQueryData,
+          );
+          const next = reuseUnchanged(Option.getOrNull(shown), edited);
+          return AsyncResult.map(result, () => next);
+        },
+        { initialValueTarget: source },
+      );
+      readers.set(source, reader);
+      return reader;
+    };
+  };
+  const summaryQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (ref: IssueRef) {
@@ -390,8 +599,9 @@ export function createIssueEnvironmentAtoms<R, E>(
       return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
     }),
   });
+  const summary = showingEdits(summaryQuery);
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
-  const detail = createEnvironmentQueryAtomFamily(runtime, {
+  const detailQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
@@ -426,11 +636,23 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(detail({ environmentId, input }), (refresh) =>
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const accepted = new Set(
+        registry
+          .get(issueEditsAtom)
+          .filter((edit) => edit.acceptedAfter !== undefined)
+          .map((edit) => edit.write),
+      );
+      const issue = yield* readOwing(detail({ environmentId, input }), (refresh) =>
         request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
       );
+      if (accepted.size > 0) {
+        registry.update(issueEditsAtom, (edits) => confirmIssueEdits(edits, accepted, issue));
+      }
+      return issue;
     }),
   });
+  const detail = showingEdits(detailQuery);
   const queryForLink = (input: IssueRef, trackers: SummaryTrackers) =>
     trackers.includes(input.tracker) ? summary : detail;
 
@@ -481,9 +703,54 @@ export function createIssueEnvironmentAtoms<R, E>(
   ) =>
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
+      // Before the read, which confirms only the edits accepted when it starts.
+      const known = loadedAnswer(registry, detailQuery(target));
+      const acceptedAfter = known === null ? -Infinity : Date.parse(known.updatedAt);
+      registry.update(issueEditsAtom, (edits) =>
+        edits.map((edit) => (edit.write === input ? { ...edit, acceptedAfter } : edit)),
+      );
       registry.refresh(detail(target));
       if (Object.hasOwn(summaryCapabilities, input.tracker)) registry.refresh(summary(target));
     });
+  const showingWrite = <Target extends IssueTarget, Shown extends Target, A, E, C>(
+    command: C & AtomCommand<Target, A, E>,
+    changesOf: (target: Shown, shown: IssueDetail, now: string) => IssueEdit["changes"],
+  ): Omit<C, "run"> & AtomCommand<Shown, A, E> => {
+    const run: AtomCommand<Shown, A, E>["run"] = (registry, target) =>
+      Effect.flatMap(DateTime.now, (now) => {
+        const read = loadedAnswer(
+          registry,
+          detailQuery({ environmentId: target.environmentId, input: detailRef(target.input) }),
+        );
+        if (read === null) return command.run(registry, target);
+        const shown = withIssueEdits(read, registry.get(issueEditsAtom));
+        const sent = { ...target, input: { ...target.input } };
+        const added: IssueEdit = {
+          write: sent.input,
+          issue: editedIssueOf(shown),
+          changes: changesOf(target, shown, DateTime.formatIso(now)),
+        };
+        const drop = (unless: (edit: IssueEdit) => boolean = () => false) =>
+          Effect.sync(() =>
+            registry.update(issueEditsAtom, (edits) =>
+              edits.filter((edit) => edit.write !== sent.input || unless(edit)),
+            ),
+          );
+        // Without a read that dates the write, the edit would hide later changes. With one, it
+        // outlasts a host's lagging list, but still ends: not every host dates its rows.
+        const expire = drop((edit) => edit.confirmedAt !== undefined).pipe(
+          Effect.delay("1 minute"),
+          Effect.andThen(Effect.delay(drop(), "14 minutes")),
+        );
+        return Effect.acquireUseRelease(
+          Effect.sync(() => registry.update(issueEditsAtom, (edits) => [...edits, added])),
+          () => command.run(registry, sent),
+          (_edits, exit) =>
+            Exit.isSuccess(exit) ? Effect.asVoid(Effect.forkDetach(expire)) : drop(),
+        );
+      });
+    return { ...command, run };
+  };
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
@@ -492,6 +759,8 @@ export function createIssueEnvironmentAtoms<R, E>(
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
       input: IssueListInput,
+      _emit: unknown,
+      previous: Option.Option<IssueListResult>,
     ): Effect.fn.Return<
       IssueListResult,
       Effect.Error<ListRequest>,
@@ -500,9 +769,26 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(list({ environmentId, input }), (refresh) =>
+      const answer = yield* readOwing(list({ environmentId, input }), (refresh) =>
         request(WS_METHODS.issuesList, refresh ? { ...input, refresh } : input),
       );
+      if (Option.isNone(previous)) return answer;
+      // An answer from between a close and a reopen lacks the row that the reopen brings back, so
+      // that row stays while the reopen is being sent. Every accepted change reads again.
+      const returning = new Set(
+        (yield* AtomRegistry.AtomRegistry)
+          .get(issueEditsAtom)
+          .flatMap(({ acceptedAfter, changes, issue }) =>
+            acceptedAfter === undefined && changes.state?.category === input.state ? [issue] : [],
+          ),
+      );
+      const listed = new Set(answer.entries.map(editedIssueOf));
+      const entries = [...answer.entries];
+      previous.value.entries.forEach((entry, index) => {
+        const issue = editedIssueOf(entry);
+        if (returning.has(issue) && !listed.has(issue)) entries.splice(index, 0, entry);
+      });
+      return { ...answer, entries };
     }),
   });
   // An issue must carry every label asked for, so their order is not part of the listing's key.
@@ -593,20 +879,26 @@ export function createIssueEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSuccess: refreshDetail,
     }),
-    update: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:issues:update",
-      tag: WS_METHODS.issuesUpdate,
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-      onSuccess: refreshDetail,
-    }),
-    setState: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:issues:set-state",
-      tag: WS_METHODS.issuesSetState,
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-      onSuccess: refreshDetail,
-    }),
+    update: showingWrite(
+      createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:issues:update",
+        tag: WS_METHODS.issuesUpdate,
+        scheduler: commandScheduler,
+        concurrency: serialPerEnvironment,
+        onSuccess: refreshDetail,
+      }),
+      updateChanges,
+    ),
+    setState: showingWrite(
+      createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:issues:set-state",
+        tag: WS_METHODS.issuesSetState,
+        scheduler: commandScheduler,
+        concurrency: serialPerEnvironment,
+        onSuccess: refreshDetail,
+      }),
+      stateChanges,
+    ),
     react: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:react",
       tag: WS_METHODS.issuesReact,

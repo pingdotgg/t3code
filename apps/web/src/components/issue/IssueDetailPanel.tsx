@@ -1,6 +1,10 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
-import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import {
+  createIssueCommentPager,
+  issueTextKey,
+  refusedIssueTextsAtom,
+} from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
   issueAssigneeSelection,
@@ -168,7 +172,8 @@ function IssueLabelPicker({
     if (labels === null) return;
     const sent = { ...current, written: labels };
     setPicks(sent);
-    void update({ environmentId, input: { ...reference, labels } }).then((result) => {
+    const write = { environmentId, input: { ...reference, labels }, picked: draft };
+    void update(write).then((result) => {
       if (result._tag !== "Failure") {
         refreshIssueLists(environmentId);
         return;
@@ -299,7 +304,8 @@ function IssueAssigneePicker({
     if (assignees === null) return;
     const sent = { ...current, written: assignees };
     setPicks(sent);
-    void update({ environmentId, input: { ...reference, assignees } }).then((result) => {
+    const write = { environmentId, input: { ...reference, assignees }, picked: draft };
+    void update(write).then((result) => {
       if (result._tag !== "Failure") {
         refreshIssueLists(environmentId);
         return;
@@ -501,9 +507,9 @@ export function IssueDetailPanel({
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const openLink = useOpenLink(threadRef);
   const [editing, setEditing] = useState<{ readonly field: "title" | "body" } | null>(null);
-  const [titleDraft, setTitleDraft] = useState("");
+  const [typedTitle, setTypedTitle] = useState<string | null>(null);
+  const [refusedTexts, setRefusedTexts] = useAtom(refusedIssueTextsAtom);
   const [saving, setSaving] = useState(false);
-  const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
   const scrollKey =
@@ -519,7 +525,6 @@ export function IssueDetailPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
-  const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
@@ -622,8 +627,29 @@ export function IssueDetailPanel({
     }
   };
 
+  const refusedText = (field: "title" | "body") =>
+    refusedTexts.get(issueTextKey(environmentId, detail.url, field));
+  const refusedTitle = refusedText("title");
+  const refusedBody = refusedText("body");
+  const titleDraft = typedTitle ?? refusedTitle ?? detail.title;
+  const editingField =
+    editing?.field ??
+    (refusedTitle !== undefined ? "title" : refusedBody !== undefined ? "body" : null);
+  const setRefusedText = (field: "title" | "body", text: string | null) =>
+    setRefusedTexts((current) => {
+      const next = new Map(current);
+      const key = issueTextKey(environmentId, detail.url, field);
+      if (text === null) next.delete(key);
+      else next.set(key, text);
+      return next;
+    });
+
   const cancelEditing = (target: "title" | "body") => {
-    flushSync(() => setEditing(null));
+    flushSync(() => {
+      setEditing(null);
+      setTypedTitle(null);
+      setRefusedText(target, null);
+    });
     if (target === "title") {
       editTitleButtonRef.current?.focus({ preventScroll: true });
       return;
@@ -632,11 +658,13 @@ export function IssueDetailPanel({
   };
 
   const save = async (patch: { title?: string; body?: string }) => {
-    const titleForm = titleFormRef.current;
+    const field = patch.title === undefined ? "body" : "title";
     setSaving(true);
+    cancelEditing(field);
     const result = await update({ environmentId, input: { ...reference, ...patch } });
     setSaving(false);
     if (result._tag === "Failure") {
+      setRefusedText(field, patch[field] ?? "");
       toastManager.add({
         type: "error",
         title: messages(msg("The issue could not be updated")),
@@ -647,31 +675,16 @@ export function IssueDetailPanel({
       });
       return;
     }
+    setRefusedText(field, null);
     refreshIssueLists(environmentId);
-    // A title editor reopened during the save started from the title it replaced.
-    const savedTitle = patch.title;
-    if (savedTitle !== undefined) {
-      setTitleDraft((current) => (current === detail.title ? savedTitle : current));
-    }
-    // The disabled input drops focus to body while saving; don't steal it if the user moved on.
-    const active = document.activeElement;
-    const focusHeld = active === document.body || titleForm?.contains(active) === true;
-    if (titleForm !== null && titleFormRef.current === titleForm && focusHeld) {
-      cancelEditing("title");
-    } else {
-      // Every opening is a new object, so an editor opened during the save stays open.
-      setEditing((current) => (current === editing ? null : current));
-    }
   };
 
   const moveTo = async (state: string) => {
-    if (changingState) return;
-    setChangingState(true);
     const result = await setState({
       environmentId,
       input: { ...reference, state },
     });
-    setChangingState(false);
+    refreshIssueLists(environmentId);
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -681,9 +694,7 @@ export function IssueDetailPanel({
           messages(msg("The tracker refused it.")),
         ),
       });
-      return;
     }
-    refreshIssueLists(environmentId);
   };
 
   const currentStateIcon = (
@@ -701,7 +712,6 @@ export function IssueDetailPanel({
               size="xs"
               variant="outline"
               aria-label={gt`Issue state, ${{ state: currentState.label }}`}
-              disabled={changingState}
             />
           }
         >
@@ -805,9 +815,8 @@ export function IssueDetailPanel({
             </div>
           ) : null}
 
-          {editing?.field === "title" ? (
+          {editingField === "title" ? (
             <form
-              ref={titleFormRef}
               className="mt-1 flex items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -822,7 +831,10 @@ export function IssueDetailPanel({
                 dir={textDirection(titleDraft) ?? "auto"}
                 value={titleDraft}
                 disabled={saving}
-                onChange={(event) => setTitleDraft(event.target.value)}
+                onChange={(event) => {
+                  setTypedTitle(event.target.value);
+                  setEditing((current) => current ?? { field: "title" });
+                }}
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;
                   event.preventDefault();
@@ -856,7 +868,7 @@ export function IssueDetailPanel({
                   ref={editTitleButtonRef}
                   aria-label={gt`Edit title`}
                   onClick={() => {
-                    setTitleDraft(detail.title);
+                    setTypedTitle(null);
                     setEditing({ field: "title" });
                   }}
                 />
@@ -894,7 +906,7 @@ export function IssueDetailPanel({
           title={gt`Description`}
           keepMounted
           actions={
-            canEdit && editing?.field !== "body" ? (
+            canEdit && editingField !== "body" ? (
               <PullRequestEditButton
                 ref={editDescriptionButtonRef}
                 aria-label={gt`Edit description`}
@@ -905,9 +917,9 @@ export function IssueDetailPanel({
         >
           <div className="flex flex-col gap-2">
             <PullRequestMarkdownContext value={markdownContext}>
-              {editing?.field === "body" ? (
+              {editingField === "body" ? (
                 <PullRequestMarkdownEditor
-                  value={detail.body}
+                  value={refusedBody ?? detail.body}
                   cwd={cwd}
                   environmentId={environmentId}
                   threadRef={threadRef}
@@ -917,6 +929,7 @@ export function IssueDetailPanel({
                   allowEmpty
                   onSave={(next) => void save({ body: next })}
                   onCancel={() => cancelEditing("body")}
+                  onDraftChange={() => setEditing((current) => current ?? { field: "body" })}
                 />
               ) : (
                 <PullRequestMarkdown

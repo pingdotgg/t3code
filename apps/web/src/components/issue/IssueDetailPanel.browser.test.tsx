@@ -180,13 +180,14 @@ describe("IssueDetailPanel", () => {
     );
   });
 
-  it("leaves focus and a newly opened editor alone when the title finishes saving", async () => {
+  it("closes the title editor at once and reopens it with the text a tracker refused", async () => {
     setComments([]);
     const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockClear().mockImplementationOnce(() => saved.promise);
-    await using _screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    const panel = (key: string) => (
+      <IssueDetailPanel key={key} environmentId={"env-1" as never} reference={reference} />
     );
+    await using screen = await render(panel("first"));
     const input = page.getByRole("textbox", { name: "Issue title" });
     const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
     await act(() =>
@@ -195,24 +196,44 @@ describe("IssueDetailPanel", () => {
     await userEvent.clear(input);
     await userEvent.type(input, "Renamed issue");
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    await expect.element(input).not.toBeInTheDocument();
+    expect(state.update).toHaveBeenCalledOnce();
     await act(() => (editDescriptionButton.element() as HTMLElement).focus());
 
     await act(async () => saved.resolve(AsyncResult.success(undefined)));
     await expect.element(input).not.toBeInTheDocument();
     await expect.element(editDescriptionButton).toHaveFocus();
 
-    // An editor opened after the save was sent stays open, even for the same field.
-    const savedAgain = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
-    state.update.mockImplementationOnce(() => savedAgain.promise);
+    const refused = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update.mockImplementationOnce(() => refused.promise);
     await userEvent.click(page.getByRole("button", { name: "Edit title" }));
     await userEvent.type(input, " again{Enter}");
     await userEvent.click(editDescriptionButton);
-    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
-    await expect.element(input).toBeDisabled();
-    await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
-    await expect.element(input).toBeEnabled();
+    await act(async () => refused.resolve(AsyncResult.failure(Cause.fail("No"))));
+    await expect.element(page.getByRole("textbox", { name: "Description" })).toBeInTheDocument();
+    await expect.element(input).not.toBeInTheDocument();
+    await screen.rerender(panel("opened again"));
     await expect.element(input).toHaveValue("Something is broken again");
+
+    // Cancelling it in one panel leaves what was typed in another.
+    await screen.rerender([panel("one"), panel("two")]);
+    await userEvent.type(input.first(), "!");
+    await userEvent.type(input.last(), "{Escape}");
+    await expect.element(input).toHaveValue("Something is broken again!");
+
+    // A save the tracker takes ends the text it refused before.
+    const older = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    const newer = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update
+      .mockImplementationOnce(() => older.promise)
+      .mockImplementationOnce(() => newer.promise);
+    await userEvent.type(input, "{Enter}");
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }).last());
+    await userEvent.type(input, " later{Enter}");
+    await act(async () => older.resolve(AsyncResult.failure(Cause.fail("No"))));
+    await expect.element(input.first()).toHaveValue("Something is broken again!");
+    await act(async () => newer.resolve(AsyncResult.success(undefined)));
+    await expect.element(input).not.toBeInTheDocument();
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {

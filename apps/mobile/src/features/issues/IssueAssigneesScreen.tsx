@@ -78,7 +78,8 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
         if (assignees === null) return;
         const sent = { ...current, written: assignees };
         setStored(sent);
-        void update({ ...target, input: { ...target.input, assignees } }).then((response) => {
+        const write = { ...target, input: { ...target.input, assignees }, picked: draft };
+        void update(write).then((response) => {
           const failure = issueCommandError(response, readMessages());
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.
