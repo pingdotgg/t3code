@@ -4915,6 +4915,21 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #69609 Claude holds a steer it takes for a command until the turn ends
+  it.effect.each(["/** How many items, not how many people. */", "/* How many items */"])(
+    "sends a steer opening with a code comment as literal text: %s",
+    (comment) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
+        const turn = yield* h.startTurn("Count the items.");
+        yield* h.steerTurn(turn, comment);
+        const steer = h.claude.offers()[1];
+        assert.equal(steer?.message.content, comment);
+        assert.equal(steer?.priority, "next");
+        assert.isTrue(steer?.client_composed);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #57111 Stop can beat the SDK echo even though the next process resumes the steer.
   it.effect.each([true, false])(
     "only confirms interrupted steers with a complete receipt (tail starts on a line boundary: %s)",
