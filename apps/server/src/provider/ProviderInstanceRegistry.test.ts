@@ -767,6 +767,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           _tag: "DelegateQuotaExceeded",
         });
         expect(yield* canStart(savedLogin)).toBe(true);
+        // A checkout not made yet may use another login, so its start decides, not the lookup.
+        const quota = Effect.fnUntraced(function* (directory: string | undefined) {
+          const snapshot = yield* saved.snapshot.getSnapshot;
+          return (yield* launches.quotaFor(snapshot, Effect.succeed(directory)))("claude-opus-5-5");
+        });
+        expect(yield* quota(project)).toMatchObject({ queues: false });
+        expect(yield* quota(cwd)).toBeUndefined();
+        expect(yield* quota(undefined)).toBeUndefined();
         // A nested checkout uses root-local settings only when Claude trusts their owner.
         const nested = path.join(project, "nested");
         yield* fs.makeDirectory(nested);

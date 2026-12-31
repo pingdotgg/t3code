@@ -14359,6 +14359,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   return { matched: requested };
                 }),
               }),
+          hasTurnProgress: Effect.fnUntraced(function* (providerTurnId) {
+            const context = yield* Ref.get(activeTurn);
+            return (
+              context?.providerTurnId !== providerTurnId ||
+              context.lastProgressAt > 0 ||
+              openAgentRequests.size > 0 ||
+              (yield* Deferred.isDone(context.promptWireSettled))
+            );
+          }),
           interruptTurn: Effect.fn("AcpAdapter.interruptTurn")(
             function* (turnInput: ProviderAdapter.ProviderAdapterInterruptInput) {
               return yield* Effect.uninterruptibleMask((restore) =>

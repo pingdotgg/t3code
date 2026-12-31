@@ -385,6 +385,17 @@ it.effect("a spent Antigravity pool blocks its own models and leaves the other p
             model,
           )
           .pipe(Effect.scoped);
+      // A spent window can still run on extra usage, so only a refusal counts.
+      const spent = {
+        ...provider,
+        usageLimits: {
+          checkedAt: DateTime.formatIso(now),
+          windows: [
+            { id: "3p-5h", kind: "session", label: "5h", usedPercent: 100, resetsAt: resetAt },
+          ],
+        },
+      } as const;
+      assert.isUndefined((yield* launches.quotaFor(spent, Effect.undefined))("claude-opus-5-5"));
       yield* launches.observe(
         instanceId,
         {
@@ -410,13 +421,13 @@ it.effect("a spent Antigravity pool blocks its own models and leaves the other p
         resetAt,
       });
       yield* acquire("gemini-4-neon");
-      const quota = yield* launches.quotaFor(provider);
+      const quota = yield* launches.quotaFor(provider, Effect.undefined);
       assert.isUndefined(quota("gemini-4-neon"));
       for (const model of ["claude-sonnet-5-5", "antigravity-default"])
         assert.deepEqual(quota(model), { resetAt, queues: false });
       yield* TestClock.adjust("4 hours");
       yield* TestClock.adjust("56 minutes");
-      const nearReset = yield* launches.quotaFor(provider);
+      const nearReset = yield* launches.quotaFor(provider, Effect.undefined);
       assert.deepEqual(nearReset("claude-opus-5-5"), { resetAt, queues: true });
     }).pipe(
       Effect.scoped,

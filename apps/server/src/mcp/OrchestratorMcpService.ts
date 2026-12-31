@@ -682,6 +682,27 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
   );
 };
 
+/** When a model's spent quota resets, if a delegated start would be refused until then. */
+export const delegateQuotaRefusals = Effect.fn("delegateQuotaRefusals")(function* (
+  provider: ServerProvider,
+  cwd: Effect.Effect<string | undefined>,
+) {
+  const quotaFor = yield* (yield* DelegateLaunches.DelegateLaunches).quotaFor(provider, cwd);
+  return (model: string) => {
+    const quota = quotaFor(model);
+    return quota === undefined || quota.queues ? undefined : quota.resetAt;
+  };
+});
+
+export const quotaExhausted = (
+  selection: { readonly instanceId: ServerProvider["instanceId"]; readonly model: string },
+  resetAt: string,
+) =>
+  failure(
+    "quota_exhausted",
+    `Model ${selection.model} on provider ${selection.instanceId} cannot run a child task. ${quotaConstraintMessage(resetAt)}`,
+  );
+
 const quotaConstraintMessage = (resetAt: string) => `Usage limit reached. Resets at ${resetAt}.`;
 
 function providerConstraints(
@@ -1740,6 +1761,7 @@ function prepareTimelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
+  readonly includeFailure?: boolean;
   readonly pastedTextSources: string;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }) {
@@ -1809,6 +1831,15 @@ function timelineItem(
     ...(command !== undefined && text !== null ? commandPage(command, text, offset, end) : {}),
     textTruncated,
     ...(textTruncated ? { nextTextOffset: end } : {}),
+    ...(input.includeFailure === true && input.row.item.type === "error"
+      ? {
+          // `text` pages the whole message; here it is cut to leave that page its room.
+          failure: {
+            ...input.row.item.failure,
+            message: input.row.item.failure.message.slice(0, Math.min(maxChars, 1_000)),
+          },
+        }
+      : {}),
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };
 }
@@ -2311,19 +2342,16 @@ const make = Effect.gen(function* () {
       ({ instanceId }) => instanceId === selection.instanceId,
     );
     if (provider === undefined || selection.model === null) return undefined;
-    const cwd = yield* parentWorkspaceCwd(child);
-    const quota = (yield* delegateLaunches.quotaFor(provider, cwd))(selection.model);
+    const quota = (yield* delegateLaunches.quotaFor(provider, parentWorkspaceCwd(child)))(
+      selection.model,
+    );
     return quota?.queues ? quota.resetAt : undefined;
   });
 
-  /** When a model's spent quota resets, if a delegated start would be refused until then. */
-  const refusedUntil = Effect.fnUntraced(function* (provider: ServerProvider, cwd?: string) {
-    const quotaFor = yield* delegateLaunches.quotaFor(provider, cwd);
-    return (model: string) => {
-      const quota = quotaFor(model);
-      return quota === undefined || quota.queues ? undefined : quota.resetAt;
-    };
-  });
+  const refusedUntil = (provider: ServerProvider, cwd: Effect.Effect<string | undefined>) =>
+    delegateQuotaRefusals(provider, cwd).pipe(
+      Effect.provideService(DelegateLaunches.DelegateLaunches, delegateLaunches),
+    );
 
   /**
    * The user's top starred model on this instance, else their top visible model. With every model
@@ -2352,10 +2380,10 @@ const make = Effect.gen(function* () {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
-    readonly cwd?: string | undefined;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
-    readonly checkDelegateQuota?: boolean;
+    /** The folder a delegated child starts in, when known. Set to refuse a spent quota. */
+    readonly delegateQuotaCwd?: Effect.Effect<string | undefined> | undefined;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
     /** The model can leave the catalog after its command was accepted. Only for a retry that starts no run. */
@@ -2408,7 +2436,7 @@ const make = Effect.gen(function* () {
             instanceId: candidate.instanceId,
           }));
         if (!enabledForProject) continue;
-        if (input.checkDelegateQuota === true) {
+        if (input.delegateQuotaCwd !== undefined) {
           const model = yield* resolveModel(candidate);
           if (
             exhaustedInstance !== undefined &&
@@ -2420,7 +2448,10 @@ const make = Effect.gen(function* () {
                   undefined))
           )
             continue;
-          if (model !== undefined && (yield* refusedUntil(candidate, input.cwd))(model)) {
+          if (
+            model !== undefined &&
+            (yield* refusedUntil(candidate, input.delegateQuotaCwd))(model)
+          ) {
             exhaustedInstance ??= candidate.instanceId;
             continue;
           }
@@ -2484,14 +2515,9 @@ const make = Effect.gen(function* () {
     ) {
       yield* requireAdvertisedModel(provider, model);
     }
-    if (input.checkDelegateQuota === true) {
-      const resetAt = (yield* refusedUntil(provider, input.cwd))(model);
-      if (resetAt !== undefined) {
-        return yield* failure(
-          "quota_exhausted",
-          `Model ${model} on provider ${instanceId} cannot run a child task. ${quotaConstraintMessage(resetAt)}`,
-        );
-      }
+    if (input.delegateQuotaCwd !== undefined) {
+      const resetAt = (yield* refusedUntil(provider, input.delegateQuotaCwd))(model);
+      if (resetAt !== undefined) return yield* quotaExhausted({ instanceId, model }, resetAt);
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
@@ -2960,12 +2986,10 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     source: TaskRead | undefined,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    const run = task.result === null ? yield* remoteDelegation.readRun(scope, task) : undefined;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? workingTaskStatus(
-            (yield* remoteDelegation.runStatus(scope, task)) ??
-              (task.status === "pending" ? "queued" : "running"),
-          )
+        ? workingTaskStatus(run?.status ?? (task.status === "pending" ? "queued" : "running"))
         : task.status === "completed" ||
             task.status === "failed" ||
             task.status === "cancelled" ||
@@ -3006,6 +3030,10 @@ const make = Effect.gen(function* () {
       executedModel: task.executedModel ?? null,
       options: task.modelSelection?.options ?? [],
       summary: task.result,
+      ...(task.remoteFailure === undefined ? {} : { failure: task.remoteFailure }),
+      ...(status !== "starting" || run?.waitingForQuotaUntil === undefined
+        ? {}
+        : { waitingForQuotaUntil: run.waitingForQuotaUntil }),
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal
@@ -3745,7 +3773,9 @@ const make = Effect.gen(function* () {
               ),
             ];
             const modelRefusedUntil =
-              constraints.length === 0 ? yield* refusedUntil(provider, cwd) : () => undefined;
+              constraints.length === 0
+                ? yield* refusedUntil(provider, Effect.succeed(cwd))
+                : () => undefined;
             const resets = provider.models.map((model) => modelRefusedUntil(model.slug));
             // The instance is out only when every model is. It is usable again at the first reset.
             const firstReset = resets.includes(undefined) ? undefined : resets.toSorted()[0];
@@ -3875,13 +3905,17 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const cwd = yield* parentWorkspaceCwd(parent);
       const target = yield* resolveTargetRechecking({
         parent,
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-        checkDelegateQuota: !isRetryOfAcceptedDelegation,
+        delegateQuotaCwd: isRetryOfAcceptedDelegation
+          ? undefined
+          : // A new checkout can lack the parent's untracked settings, and so its credentials.
+            Effect.succeed(input.isolation === "worktree" ? undefined : cwd),
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
         skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
       });
@@ -4792,10 +4826,21 @@ const make = Effect.gen(function* () {
       const recentRuns =
         effectiveRunLimit === 0
           ? []
-          : target.runs
-              .toSorted((left, right) => right.ordinal - left.ordinal)
-              .slice(0, effectiveRunLimit)
-              .map((run) => threadRun(target, run));
+          : yield* Effect.forEach(
+              target.runs
+                .toSorted((left, right) => right.ordinal - left.ordinal)
+                .slice(0, effectiveRunLimit),
+              Effect.fnUntraced(function* (run) {
+                const waitingForQuotaUntil =
+                  target.thread.delegatedFrom != null && run.status === "starting"
+                    ? yield* quotaWaitUntil(target, run.modelSelection)
+                    : undefined;
+                return {
+                  ...threadRun(target, run),
+                  ...(waitingForQuotaUntil === undefined ? {} : { waitingForQuotaUntil }),
+                };
+              }),
+            );
       const pageFor = (read: OrchestratorMcpThreadReadResult) =>
         threadReadPageFor(scope, input, read);
       const { items, start } = timelineItemsWithinBudget(
@@ -4811,6 +4856,7 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           messagesByThreadId,
+          includeFailure: scope.client?.linked === true,
           pastedTextSources:
             exactActivity && row.item.type === "user_message"
               ? ContextHandoffService.pastedTextSources(row.item, attachmentsDir)

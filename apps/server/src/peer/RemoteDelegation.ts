@@ -38,6 +38,7 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
+import { MAX_PROVIDER_FAILURE_MESSAGE_LENGTH } from "@t3tools/provider-core/server/failure";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
@@ -143,13 +144,13 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<OrchestratorMcpTaskCancelResult, OrchestratorMcpFailure>;
     /**
-     * The status of the task's run there, or null when it cannot be read: an
+     * The task's run there, or null when it cannot be read: an
      * unreachable machine reads as no news rather than failing the read here.
      */
-    readonly runStatus: (
+    readonly readRun: (
       scope: ThreadScope,
       task: OrchestrationV2Subagent,
-    ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
+    ) => Effect.Effect<OrchestratorMcpThreadRun | null>;
     /**
      * Follows every open remote task until it ends, including after a
      * restart, and a finished one again when a Stop here owes it a stop there.
@@ -255,9 +256,17 @@ const make = Effect.gen(function* () {
       readonly driverKind: ProviderDriverKind;
       readonly providerInstanceId: ProviderInstanceId | undefined;
       readonly inheritedInstanceId: ProviderInstanceId;
+      readonly model: string | undefined;
     },
   ) {
-    const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {});
+    const { model } = requested;
+    // Searching for the model lists it even where the short list leaves it out.
+    const { providers } = yield* forwarding.call(
+      scope,
+      RemoteCapabilitiesTool,
+      environmentId,
+      model === undefined ? {} : { search: model },
+    );
     if (requested.providerInstanceId !== undefined) {
       const named = providers.find(
         (provider) => provider.providerInstanceId === requested.providerInstanceId,
@@ -273,10 +282,21 @@ const make = Effect.gen(function* () {
     const candidates = providers.filter(
       (provider) => provider.driverKind === requested.driverKind && provider.canRunChildTask,
     );
+    const inherited = candidates.find(
+      (provider) => provider.providerInstanceId === requested.inheritedInstanceId,
+    );
+    const ordered = inherited === undefined ? candidates : [inherited, ...candidates];
+    const listed = (provider: (typeof candidates)[number]) =>
+      provider.models.find((candidate) => candidate.id === model);
+    // An instance whose quota for the model is spent gives way only to one known to have it.
+    const preferred = ordered[0];
     const chosen =
-      candidates.find(
-        (provider) => provider.providerInstanceId === requested.inheritedInstanceId,
-      ) ?? candidates[0];
+      preferred !== undefined && listed(preferred)?.unavailableReason !== undefined
+        ? (ordered.find((provider) => {
+            const found = listed(provider);
+            return found !== undefined && found.unavailableReason === undefined;
+          }) ?? preferred)
+        : preferred;
     if (chosen === undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "provider_unavailable",
@@ -327,6 +347,7 @@ const make = Effect.gen(function* () {
               driverKind: target.driverKind,
               providerInstanceId: target.providerInstanceId,
               inheritedInstanceId: inherited.instanceId,
+              model: target.model,
             });
       const model =
         target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
@@ -636,6 +657,7 @@ const make = Effect.gen(function* () {
     answer?: {
       readonly runId: RunId;
       readonly executedModel: string | undefined;
+      readonly failure: OrchestrationV2Subagent["remoteFailure"];
       readonly openQuestionRequestIds: ReadonlyArray<RuntimeRequestId>;
     },
   ) {
@@ -652,6 +674,7 @@ const make = Effect.gen(function* () {
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(answer === undefined ? {} : { remoteResultRunId: answer.runId }),
         ...(answer?.executedModel === undefined ? {} : { executedModel: answer.executedModel }),
+        ...(answer?.failure === undefined ? {} : { remoteFailure: answer.failure }),
         ...(answer === undefined || answer.openQuestionRequestIds.length === 0
           ? {}
           : { openQuestionRequestIds: answer.openQuestionRequestIds }),
@@ -904,7 +927,7 @@ const make = Effect.gen(function* () {
       newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, probeSuccess));
     const reply = error ?? found.reply;
     const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
+    if (reply === undefined) return { text: undefined, executedModel, failure: undefined };
     let text = reply.text ?? "";
     let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
@@ -923,6 +946,10 @@ const make = Effect.gen(function* () {
     return {
       text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
       executedModel,
+      failure: error?.failure && {
+        ...error.failure,
+        message: text.slice(0, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH) || error.failure.message,
+      },
     };
   });
 
@@ -1275,7 +1302,11 @@ const make = Effect.gen(function* () {
         const reply =
           owner?.result == null
             ? yield* lastReply(scope, remote, runId, status === "failed", status === "completed")
-            : { text: owner.result, executedModel: owner.executedModel };
+            : {
+                text: owner.result,
+                executedModel: owner.executedModel,
+                failure: owner.remoteFailure,
+              };
         yield* complete(
           parentThreadId,
           taskId,
@@ -1286,6 +1317,7 @@ const make = Effect.gen(function* () {
           {
             runId,
             executedModel: reply.executedModel,
+            failure: reply.failure,
             openQuestionRequestIds: waited.pendingQuestionRequestIds ?? [...questions],
           },
         );
@@ -1422,7 +1454,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const runStatus = Effect.fn("RemoteDelegation.runStatus")(
+  const readRun = Effect.fn("RemoteDelegation.readRun")(
     function* (scope: ThreadScope, task: OrchestrationV2Subagent) {
       const remote = task.remoteChild;
       if (remote?.runId === undefined) return null;
@@ -1431,7 +1463,7 @@ const make = Effect.gen(function* () {
         remote.environmentId,
         { threadId: remote.threadId, limit: 1, runLimit: 50 },
       );
-      return read.recentRuns.find((run) => run.runId === remote.runId)?.status ?? null;
+      return read.recentRuns.find((run) => run.runId === remote.runId) ?? null;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -1488,7 +1520,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({ delegate, followUp, cancel, readRun, start });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */

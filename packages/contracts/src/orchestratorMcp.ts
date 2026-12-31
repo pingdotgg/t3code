@@ -659,6 +659,8 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  /** Set while a delegated run waits in the launch queue for its provider's quota to reset. */
+  waitingForQuotaUntil: Schema.optional(IsoDateTime),
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
@@ -686,6 +688,8 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   commandOutput: Schema.optional(Schema.String),
   textTruncated: Schema.Boolean,
   nextTextOffset: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  /** An error's structured failure, only for a linked environment following its task here. */
+  failure: Schema.optional(OrchestrationV2ProviderFailure),
   updatedAt: IsoDateTime,
 });
 export type OrchestratorMcpThreadTimelineItem = typeof OrchestratorMcpThreadTimelineItem.Type;

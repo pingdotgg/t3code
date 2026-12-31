@@ -2848,19 +2848,6 @@ export const layer: Layer.Layer<
                           ? rootProviderTurn
                           : null;
                   const openRootTurnId = routing.rootTurnEnded ? null : routing.rootProviderTurnId;
-                  if (
-                    input.abandonStart !== undefined &&
-                    isRunExecutionIngestError(squashed) &&
-                    isDelegatedTurnStartTimeout(squashed.cause)
-                  )
-                    // Before the run settles: the thread's next run would reuse this session.
-                    yield* input.abandonStart.pipe(
-                      Effect.timeout("1 minute"),
-                      Effect.ignoreCause({
-                        log: true,
-                        message: "Failed to end the session of a delegated start that timed out.",
-                      }),
-                    );
                   let interruptUnconfirmed = false;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const abandonedProviderTurn =
@@ -2907,6 +2894,19 @@ export const layer: Layer.Layer<
                             ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
                           }
                         : null;
+                  if (
+                    input.abandonStart !== undefined &&
+                    isRunExecutionIngestError(squashed) &&
+                    isDelegatedTurnStartTimeout(squashed.cause)
+                  )
+                    // Before the run settles: the thread's next run would reuse this session.
+                    yield* input.abandonStart.pipe(
+                      Effect.timeout("1 minute"),
+                      Effect.ignoreCause({
+                        log: true,
+                        message: "Failed to end the session of a delegated start that timed out.",
+                      }),
+                    );
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
                   const droppedPrompt =
@@ -3201,9 +3201,11 @@ export const layer: Layer.Layer<
           const expired = DelegateLaunches.boundDelegatedTurnStart(Effect.never).pipe(
             Effect.catch((error) =>
               Effect.gen(function* () {
+                const rootTurn = yield* Ref.get(latestRootProviderTurn);
                 if (
-                  (yield* Ref.get(latestRootProviderTurn)) !== null ||
-                  (yield* Ref.get(terminalEvent)) !== null
+                  (yield* Ref.get(terminalEvent)) !== null ||
+                  (rootTurn !== null &&
+                    (yield* input.session.hasTurnProgress?.(rootTurn.id) ?? Effect.succeed(true)))
                 )
                   return yield* Effect.never;
                 return yield* Deferred.fail(startTimeout, error);

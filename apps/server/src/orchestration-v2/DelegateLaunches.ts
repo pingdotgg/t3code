@@ -416,10 +416,15 @@ export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
-    /** Reads the known limits once, then answers for any of the instance's models. */
+    /**
+     * The limits the launch queue holds, for any of the instance's models. A usage report alone
+     * proves nothing: extra usage or credits can carry a spent window. `cwd` is read only while
+     * the driver holds a limit; without one, an instance whose folders can use other credentials
+     * reports none.
+     */
     readonly quotaFor: (
       provider: ServerProvider,
-      cwd?: string,
+      cwd: Effect.Effect<string | undefined>,
     ) => Effect.Effect<(model: string) => DelegateQuotaBlock | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
@@ -954,24 +959,40 @@ const make = Effect.gen(function* () {
       return blocked;
     }),
     quotaFor: Effect.fn("DelegateLaunches.quotaFor")(function* (snapshot, cwd) {
-      const { key, provider } = yield* accountKey(
-        snapshot.instanceId,
-        snapshot,
-        cwd === undefined ? undefined : Effect.succeed(cwd),
-      );
+      const { instanceId, driver } = snapshot;
       const now = yield* Clock.currentTimeMillis;
+      const none = () => undefined;
+      const prefixes = [
+        `binding:\0${driver}\0`,
+        `instance:\0${instanceId}`,
+        `opencode:\0${instanceId}`,
+      ];
+      const held = accounts
+        .entries()
+        .some(
+          ([key, account]) =>
+            ((account.quota?.reset ?? 0) > now || account.modelResets.size > 0) &&
+            prefixes.some((prefix) => key.startsWith(prefix)),
+        );
+      if (!held) return none;
+      const instance = yield* instances.getInstance(instanceId);
+      const directory = instance?.usageLimitKeyForCwd ? yield* cwd : undefined;
+      if (instance?.usageLimitKeyForCwd && directory === undefined) return none;
+      const { key } = yield* accountKey(
+        instanceId,
+        snapshot,
+        directory === undefined ? undefined : Effect.succeed(directory),
+      );
       return (requested) => {
-        const model =
-          snapshot.driver === "antigravity" ? resolveModelAlias(snapshot, requested) : requested;
+        const model = driver === "antigravity" ? resolveModelAlias(snapshot, requested) : requested;
         const account = accounts.get(launchKey(key, model));
-        const held = account ? Math.max(account.quota?.reset ?? 0, modelReset(account, model)) : 0;
-        const window = exhaustedUsageWindow(provider, now, model);
-        const reset = Math.max(held, Date.parse(window?.resetsAt ?? "") || 0);
-        const refused = reset > now + MAX_QUOTA_WAIT_MS;
-        // The queue waits only on a refusal it saw. A short reset known from a usage
-        // report alone lets the start through, and the provider answers.
-        if (!refused && held <= now) return;
-        return { resetAt: DateTime.formatIso(DateTime.makeUnsafe(reset)), queues: !refused };
+        if (account === undefined) return;
+        const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, model));
+        if (reset <= now) return;
+        return {
+          resetAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
+          queues: reset <= now + MAX_QUOTA_WAIT_MS,
+        };
       };
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(

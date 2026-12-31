@@ -76,6 +76,7 @@ import {
   ClaudeProviderCapabilities,
 } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -393,6 +394,12 @@ const layerMcpSupportBase = McpToolkitSupport.makeMcpTestBaseLayer({
 type McpSupportBase = Layer.Success<typeof layerMcpSupportBase>;
 
 interface McpServiceOverrides {
+  /** What the launch queue holds for a model. */
+  readonly quotaFor?: (
+    provider: ServerProvider,
+    model: string,
+    now: DateTime.Utc,
+  ) => DelegateLaunches.DelegateQuotaBlock | undefined;
   readonly settings?: TestServerSettingsInput;
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly wrapProviderRegistry?: (
@@ -436,6 +443,21 @@ const layerOrchestratorMcp = (
             Effect.map(ProviderRegistry.ProviderRegistry, overrides.wrapProviderRegistry),
           ).pipe(Layer.provide(base));
     layer = layer.pipe(Layer.provide(providerLayer));
+  }
+  if (overrides.quotaFor !== undefined) {
+    const { quotaFor } = overrides;
+    layer = layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          DelegateLaunches.DelegateLaunches,
+          Effect.map(DelegateLaunches.DelegateLaunches, (real) => ({
+            ...real,
+            quotaFor: (provider: ServerProvider) =>
+              Effect.map(DateTime.now, (now) => (model: string) => quotaFor(provider, model, now)),
+          })),
+        ),
+      ),
+    );
   }
   if (overrides.adapterInstanceIds !== undefined) {
     layer = layer.pipe(
@@ -3654,7 +3676,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   const parent = yield* orchestrator.getThreadProjection(parentThreadId);
                   return { taskId: parent.subagents[0]!.id };
                 }).pipe(Effect.orDie),
-              runStatus: () => Effect.succeed(null),
+              readRun: () => Effect.succeed(null),
             }),
         });
         yield* Effect.gen(function* () {
@@ -3922,30 +3944,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             Effect.provide(
               layerOrchestratorMcp({
                 providers: [
-                  {
-                    ...providerSnapshot({
-                      instanceId: codexInstanceId,
-                      driver,
-                      model: "gpt-5.4",
-                      enabled: testCase.inheritedEnabled,
-                    }),
-                    ...(testCase.name === "exhausted-inherited"
-                      ? {
-                          usageLimits: {
-                            checkedAt: "2026-09-13T00:00:00.000Z",
-                            windows: [
-                              {
-                                id: "primary",
-                                kind: "weekly",
-                                label: "Weekly",
-                                usedPercent: 100,
-                                resetsAt: "2026-09-20T00:00:00.000Z",
-                              },
-                            ],
-                          },
-                        }
-                      : {}),
-                  },
+                  providerSnapshot({
+                    instanceId: codexInstanceId,
+                    driver,
+                    model: "gpt-5.4",
+                    enabled: testCase.inheritedEnabled,
+                  }),
                   providerSnapshot({
                     instanceId: codexAltInstanceId,
                     driver: testCase.candidateDriver,
@@ -3953,6 +3957,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     enabled: testCase.peerEnabled,
                   }),
                 ],
+                ...(testCase.name === "exhausted-inherited"
+                  ? {
+                      quotaFor: ({ instanceId }) =>
+                        instanceId === codexInstanceId
+                          ? { resetAt: "2026-09-20T00:00:00.000Z", queues: false }
+                          : undefined,
+                    }
+                  : {}),
                 adapterInstanceIds:
                   testCase.name === "explicit-disabled-without-adapter"
                     ? [codexAltInstanceId]
@@ -6357,25 +6369,6 @@ describe("OrchestratorMcpService thread stop", () => {
           models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
           slashCommands: [],
           skills: [],
-          usageLimits: {
-            checkedAt,
-            windows: [
-              {
-                id: "secondary",
-                kind: "session",
-                label: "Session",
-                usedPercent: 100,
-                resetsAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
-              },
-              {
-                id: "primary",
-                kind: "weekly",
-                label: "Weekly",
-                usedPercent: 100,
-                resetsAt: resetAt,
-              },
-            ],
-          },
         };
         const antigravityPartial: ServerProvider = {
           instanceId: antigravityInstanceId,
@@ -6398,25 +6391,6 @@ describe("OrchestratorMcpService thread stop", () => {
           ],
           slashCommands: [],
           skills: [],
-          usageLimits: {
-            checkedAt,
-            windows: [
-              {
-                id: "gemini-5h",
-                kind: "session",
-                label: "Session",
-                usedPercent: 15,
-                resetsAt: resetAt,
-              },
-              {
-                id: "3p-5h",
-                kind: "session",
-                label: "Claude and GPT session",
-                usedPercent: 100,
-                resetsAt: resetAt,
-              },
-            ],
-          },
         };
 
         const parentProjection = makeThreadProjection(parentThreadId, {
@@ -6500,6 +6474,11 @@ describe("OrchestratorMcpService thread stop", () => {
           Effect.provide(
             layerOrchestratorMcp({
               providers: [codexExhausted, antigravityPartial],
+              quotaFor: ({ instanceId }, model, at) =>
+                (instanceId === codexInstanceId || model.startsWith("claude-")) &&
+                DateTime.isLessThan(at, DateTime.makeUnsafe(resetAt))
+                  ? { resetAt, queues: false }
+                  : undefined,
               adapterInstanceIds: [codexInstanceId, antigravityInstanceId],
               settings: {
                 providerInstances: {
@@ -6520,7 +6499,13 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 
-  const delegatedStartupScenarios = ["quota", "open stalls", "send stalls", "no turn"] as const;
+  const delegatedStartupScenarios = [
+    "quota",
+    "open stalls",
+    "send stalls",
+    "no turn",
+    "silence follows an announced turn",
+  ] as const;
   it.effect.each(delegatedStartupScenarios)(
     "settles a delegated start and its parent when %s",
     (scenario) =>
@@ -6577,6 +6562,15 @@ describe("OrchestratorMcpService thread stop", () => {
                 return yield* Effect.never;
               }
               const runtime = yield* scriptedClaude.openSession(input);
+              if (scenario === "silence follows an announced turn")
+                return {
+                  ...runtime,
+                  hasTurnProgress: () => Effect.succeed(false),
+                  startTurn: (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
+                    runtime
+                      .startTurn(turn)
+                      .pipe(Effect.andThen(Deferred.succeed(childStarting, undefined))),
+                };
               return {
                 ...runtime,
                 startTurn: () =>

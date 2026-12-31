@@ -3802,6 +3802,22 @@ describe("AcpAdapter", () => {
     return { ...acp, inactivityChecks, nextTurnRejected };
   });
 
+  it.effect("reports turn progress only once the agent answers the prompt", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({ runtime: () => ({ onPrompt: () => Effect.never }) });
+      yield* acp.thread.startTurn("hello");
+      yield* TestClock.adjust("10 minutes");
+      const [announced] = acp.eventsOf("provider_turn.updated");
+      assert.equal(announced?.providerTurn.status, "running");
+      const hasProgress = acp.harness.session.hasTurnProgress!(announced!.providerTurn.id);
+      assert.isFalse(yield* hasProgress);
+      yield* acp.controller().emitAvailableCommands([]);
+      assert.isFalse(yield* hasProgress);
+      yield* acp.controller().emitSessionUpdate(u.thought("Working."));
+      assert.isTrue(yield* hasProgress);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("fails a prompt its agent leaves silent past the inactivity timeout", () =>
     Effect.gen(function* () {
       const acp = yield* openInactivityHarness();
