@@ -1558,10 +1558,12 @@ it.each(["draft", "thread"] as const)(
         refreshRevision={refreshRevision}
       />
     );
+    using _timers = fakeTimers();
+    vi.setSystemTime(0);
     const grant = {
       _tag: "Success" as const,
       fileRevision: "unchanged",
-      expiresAt: Date.now() + 60 * 60_000,
+      expiresAt: 60 * 60_000,
     };
     assetUrlState.mockReturnValue({ ...grant, url: "data:text/html,original" });
     await using screen = await render(preview(0));
