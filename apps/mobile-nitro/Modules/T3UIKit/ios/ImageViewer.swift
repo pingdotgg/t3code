@@ -444,6 +444,8 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
   @available(*, unavailable)
   required init?(coder: NSCoder) { nil }
 
+  deinit { playback?.cancel() }
+
   private func configureFailure() {
     let icon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle"))
     icon.tintColor = UIColor(white: 1, alpha: 0.8)
@@ -514,13 +516,13 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
   }
 
   private var isOnScreen: Bool {
-    guard let window else { return false }
+    guard let window, window.windowScene?.activationState == .foregroundActive else { return false }
     return convert(bounds, to: window).intersects(window.bounds)
   }
 
   private func show(frame: UIImage) {
-    // The page can show something else by the time this frame is ready.
-    guard !Task.isCancelled else { return }
+    // The page can be hidden or show something else by the time this frame is due.
+    guard !Task.isCancelled, isOnScreen else { return }
     imageView.image = frame
   }
 
