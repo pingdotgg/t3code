@@ -121,11 +121,13 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .label
     if let image = tabIcon(UIImage(systemName: "square.and.pencil")) {
-      // square.and.pencil sits about 0.75 pt down and right. Keep the bitmap on whole pixels.
+      // The pencil extends past the square on the right, even in RTL. Shift by whole pixels.
       let offset = (0.75 * image.scale).rounded() / image.scale
       configuration.image = image.withAlignmentRectInsets(
-        UIEdgeInsets(top: offset, left: offset, bottom: -offset, right: -offset))
+        UIEdgeInsets(top: 0, left: offset, bottom: 0, right: -offset))
     }
+    // square.and.pencil sits about 1 pt below the center of its image; the tab symbols do not.
+    configuration.contentInsets.bottom += 2
     composeButton.configuration = configuration
   }
 
