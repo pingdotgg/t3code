@@ -2117,3 +2117,33 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
+
+it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-draft", 1);
+  const sideChat = { ...threadWithHistory("side-draft", 0), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const pane = page.getByTestId("side-thread-pane");
+  await userEvent.click(pane.getByTestId("composer-editor"));
+  await insertText("unfinished notes");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(sideChatRef)).toBe("unfinished notes"));
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await expect.element(pane).not.toBeInTheDocument();
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}t{/Shift}{/ControlOrMeta}");
+  // regression: #69750
+  await expect.element(pane.getByTestId("composer-editor")).toHaveTextContent("unfinished notes");
+
+  await userEvent.click(pane.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(sideChatRef)).toBe(""));
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
+  );
+});

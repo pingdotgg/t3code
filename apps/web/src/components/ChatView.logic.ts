@@ -1249,9 +1249,9 @@ export function hasServerAcknowledgedLocalDispatch(input: {
 }
 
 // Window return puts the caret in the composer unless focus or a selection is deliberate. A focused button or a
-// clicked row yields, as does a click in the conversation's scrolling boxes or approval text, which keep focus only
-// when reached by keyboard. The selection menu counts as deliberate: Cite's shortcut moves focus there from an HTML
-// preview's frame until key-up.
+// clicked row yields, as does a click in the scrolling boxes of the conversation or thread details, or in approval
+// text, which keep focus only when reached by keyboard. The selection menu counts as deliberate: Cite's shortcut moves
+// focus there from an HTML preview's frame until key-up.
 export function shouldRefocusComposerOnWindowFocus(
   activeElement: (Element & { isContentEditable?: boolean }) | null,
   selection: Pick<Selection, "isCollapsed"> | null,
@@ -1273,7 +1273,7 @@ export function shouldRefocusComposerOnWindowFocus(
   }
   return (
     activeElement.closest(
-      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts]:not(.messages-timeline-scroll *, [data-approval-detail]), [aria-keyshortcuts]:focus-visible, [data-assistant-selection-menu]',
+      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts]:not(.messages-timeline-scroll *, [data-approval-detail], [data-thread-details-card] *), [aria-keyshortcuts]:focus-visible, [data-assistant-selection-menu]',
     ) === null
   );
 }
