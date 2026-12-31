@@ -2310,11 +2310,13 @@ const make = Effect.gen(function* () {
   });
 
   /** Marks completed threads whose close is about to land, so no client announces them first. */
-  const markClosingThreads = (
-    threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  const markClosingThreads = <
+    S extends Pick<OrchestrationV2ThreadShell, "id" | "status" | "latestRunId" | "closesAfterRun">,
+  >(
+    threads: ReadonlyArray<S>,
     requests: ReadonlyMap<ThreadId, CloseRequest>,
-  ) => {
-    const closing = (thread: OrchestrationV2ThreadShell) => {
+  ): ReadonlyArray<S> => {
+    const closing = (thread: S) => {
       const request = requests.get(thread.id);
       return (
         thread.status === "completed" &&
@@ -3113,9 +3115,19 @@ const make = Effect.gen(function* () {
     getThreadTranscript,
     getThreadSnapshotWindow,
     getProjectThreadRecords,
-    // The relay holds a completion for seconds, so the settle's own mark reaches it in time.
-    getAgentAwarenessSnapshot: orchestrator.getAgentAwarenessSnapshot,
     // Each read takes the requests before it starts: a close that lands during it has left them.
+    getAgentAwarenessSnapshot: Effect.fn("ThreadManagementService.getAgentAwarenessSnapshot")(
+      function (threadId, options) {
+        const requests = closeRequests;
+        return Effect.map(
+          orchestrator.getAgentAwarenessSnapshot(threadId, options),
+          (snapshot) => ({
+            ...snapshot,
+            threads: markClosingThreads(snapshot.threads, requests),
+          }),
+        );
+      },
+    ),
     getShellSnapshot: Effect.fn("ThreadManagementService.getShellSnapshot")(function (options) {
       const requests = closeRequests;
       return Effect.map(orchestrator.getShellSnapshot(options), (snapshot) => ({

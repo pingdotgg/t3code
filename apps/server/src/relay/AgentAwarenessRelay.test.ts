@@ -914,6 +914,30 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect.each([false, true] as const)(
+    "handles a pending self-close that outlives the hold (permissionDenied=%s)",
+    (permissionDenied) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        yield* relay.publishThread(THREAD_ID);
+        yield* Ref.set(
+          currentShell,
+          shell({
+            status: "completed",
+            closesAfterRun: true,
+            latestRunPermissionDenied: permissionDenied,
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          permissionDenied ? ["running", "completed"] : ["running", null],
+        );
+      }),
+  );
+
   it.effect("retries a failed completion even after the thread settles", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay({

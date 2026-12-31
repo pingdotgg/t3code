@@ -74,6 +74,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -4086,6 +4087,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* thread.end("finish", "completed");
         yield* Deferred.await(closing);
         assert.isTrue((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
+        assert.isTrue(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+        );
 
         yield* thread.send(
           "next",
@@ -4101,6 +4105,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(unchecked?.latestRunId, next.id);
         assert.equal(unchecked?.status, "completed");
         assert.isUndefined(unchecked?.closesAfterRun);
+        assert.isUndefined(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+        );
         if (!automatic) return;
 
         // A wake does not supersede the close, so its completion stays quiet once checked.
@@ -4111,6 +4118,55 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         );
         assert.equal(checked?.latestRunId, next.id);
         assert.isTrue(checked?.closesAfterRun);
+        assert.isTrue(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+        );
+      }),
+  );
+
+  it.effect.each([false, true] as const)(
+    "marks a pending self-close in awareness reads (permissionDenied=%s)",
+    (permissionDenied) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const threadId = ThreadId.make(
+          `runtime-layer-awareness-pending-close-${permissionDenied ? "denied" : "quiet"}`,
+        );
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("finish", "user", true);
+        const finish = yield* thread.runFor("finish");
+        const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+
+        const closing = yield* Deferred.make<void>();
+        using _pending = vi
+          .spyOn(orchestrator, "restartContinuationPending")
+          .mockImplementation(() =>
+            Deferred.succeed(closing, undefined).pipe(Effect.andThen(Effect.never)),
+          );
+        yield* threadManagement
+          .closeAfterRun({ action: "settle", projectId, threadId, runId: finish.id })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* thread.end(
+          "finish",
+          "completed",
+          "",
+          permissionDenied ? { permissionDenied: true } : {},
+        );
+        yield* Deferred.await(closing);
+
+        const awarenessThread = (yield* threadManagement.getAgentAwarenessSnapshot(threadId))
+          .threads[0];
+        assert.isDefined(awarenessThread);
+        assert.isTrue(awarenessThread.closesAfterRun);
+        assert.equal(awarenessThread.latestRunPermissionDenied, permissionDenied);
+
+        const projected = projectThreadAwarenessV2({
+          environmentId: EnvironmentId.make("env-local"),
+          project: { title: "Dispatcher" },
+          thread: awarenessThread,
+        });
+        assert.equal(projected?.phase, permissionDenied ? "completed" : undefined);
       }),
   );
 
