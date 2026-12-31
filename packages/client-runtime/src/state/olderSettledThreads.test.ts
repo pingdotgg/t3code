@@ -472,4 +472,30 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(requests).toHaveLength(1);
     }),
   );
+
+  it.effect("leaves an unreachable environment's cached counts out of the shelf", () =>
+    Effect.gen(function* () {
+      const { atoms, registry, setShell } = yield* makeAtoms();
+      const scope = { environmentId, projectIds: null };
+      const snapshot = shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 });
+      const shelf = atoms.shelfAtom([{ scope, pages: 0 }]);
+      registry.mount(shelf);
+
+      // The first attempt may still deliver them, so a healthy start never drops the count.
+      setShell({ snapshot, status: "synchronizing" });
+      expect(registry.get(shelf).get(environmentId)?.older?.counts.get(project)).toBe(30);
+
+      setShell({ snapshot, status: "cached", unreachable: true });
+      const failed = registry.get(shelf);
+      expect(failed.get(environmentId)?.older).toBeNull();
+      expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
+      setShell({ snapshot, status: "synchronizing", unreachable: true });
+      expect(registry.get(shelf)).toBe(failed);
+
+      setShell({ snapshot, status: "live", generation: 1, unreachable: false });
+      const live = registry.get(shelf).get(environmentId);
+      expect(live?.older?.counts.get(project)).toBe(30);
+      expect(live?.pages.frontier).toEqual({ settledAt: before });
+    }),
+  );
 });

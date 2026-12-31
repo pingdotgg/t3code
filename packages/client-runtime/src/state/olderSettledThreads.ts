@@ -50,6 +50,8 @@ export interface OlderSettledPages {
   readonly reads: ReadonlyArray<OrchestrationV2ThreadFamily>;
   readonly frontier: OrchestrationV2OlderSettledCursor | null;
   readonly status: "ready" | "pending" | "failed";
+  /** The environment could not connect for its first snapshot, so its counted threads cannot load. */
+  readonly unreachable?: boolean;
 }
 
 const NO_PAGES: OlderSettledPages = { reads: [], frontier: null, status: "ready" };
@@ -373,6 +375,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     const keep = (next: OlderSettledPages): OlderSettledPages => {
       const same =
         next.status === previous.status &&
+        (next.unreachable ?? false) === (previous.unreachable ?? false) &&
         next.frontier?.settledAt === previous.frontier?.settledAt &&
         next.frontier?.threadId === previous.frontier?.threadId &&
         (next.frontier === null) === (previous.frontier === null) &&
@@ -389,7 +392,11 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       // Growing another environment remounts all rows. Keep this shelf's pages while it is
       // paused, without a frontier that would hold the other environments back.
       if (state.generation === 0) {
-        return keep(held === null ? NO_PAGES : { ...NO_PAGES, reads: held.reads });
+        return keep({
+          ...NO_PAGES,
+          reads: held?.reads ?? NO_PAGES.reads,
+          ...(state.unreachable ? { unreachable: true } : {}),
+        });
       }
       let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
@@ -475,8 +482,12 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       const shelf = new Map<EnvironmentId, OlderSettledShelfEnvironment>();
       let changed = previous.size !== entries.length;
       for (const [environmentId, pagesKey] of entries) {
-        const older = get(olderSettledAtom(environmentId as EnvironmentId));
         const pages = get(pagesAtom(pagesKey));
+        // An unreachable environment's cached counts would add threads no "Show more" can load.
+        // Its pages change only when that does, so its retries do not rebuild the shelf.
+        const older = pages.unreachable
+          ? null
+          : get(olderSettledAtom(environmentId as EnvironmentId));
         const prior = previous.get(environmentId as EnvironmentId);
         changed ||= prior?.older !== older || prior.pages !== pages;
         shelf.set(environmentId as EnvironmentId, { older, pages });
