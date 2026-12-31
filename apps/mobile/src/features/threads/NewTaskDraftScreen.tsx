@@ -2,7 +2,7 @@ import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
-import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
+import { DraftHeadingViewport, hasRoomForDraftHeading } from "../layout/DraftHeadingViewport";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
@@ -38,7 +38,6 @@ import {
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -114,7 +113,6 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
 // so the project and environment pickers move into the composer controls instead.
-const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
 const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
@@ -930,49 +928,19 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   );
-  // UIKit reports intermediate bar insets during the push. Position the heading against
-  // the visible screen while the scroll viewport still clears the measured bar and composer.
-  const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
-    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
-      <NativeScrollEdgeEffectsContext
-        value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
-      >
-        <View
-          collapsable={false}
-          style={{
-            position: "absolute",
-            top: headerInset,
-            bottom: bottomInset,
-            left: 0,
-            right: 0,
-            overflow: "hidden",
-          }}
-        >
-          <ScrollView
-            alwaysBounceVertical={false}
-            className="flex-1"
-            contentInsetAdjustmentBehavior="never"
-            contentContainerClassName="grow items-center"
-            contentContainerStyle={{
-              paddingTop:
-                Platform.OS === "ios"
-                  ? Math.max(24, (viewportHeight + headerInset) / 3 - headerInset)
-                  : 24,
-              paddingBottom: 24,
-            }}
-            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            style={{ flex: 1 }}
-            testID="new-task-hero-scroll"
-          >
-            {Platform.OS === "android" ? <View style={{ flexGrow: 1 }} /> : null}
-            {hero}
-            {Platform.OS === "android" ? <View style={{ flexGrow: 2 }} /> : null}
-          </ScrollView>
-        </View>
-      </NativeScrollEdgeEffectsContext>
-    );
+  const renderHeadingViewport = (
+    headerInset: number,
+    bottomInset: number,
+    viewportHeight: number,
+  ) => (
+    <DraftHeadingViewport
+      headerInset={headerInset}
+      bottomInset={bottomInset}
+      viewportHeight={viewportHeight}
+    >
+      {hero}
+    </DraftHeadingViewport>
+  );
 
   const contextProjectLabel = flow.isScratchDraft
     ? gt`No project`
@@ -1124,7 +1092,7 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {hasRoomForDraftHeading(viewportHeight) ? null : contextControls}
       {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
@@ -1183,7 +1151,7 @@ export function NewTaskDraftScreen(props: {
           <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
         }
         draftMode={{
-          content: heroViewport,
+          content: renderHeadingViewport,
           controls: draftControls,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
