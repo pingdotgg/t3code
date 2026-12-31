@@ -29,6 +29,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -995,6 +996,68 @@ it("picks the highlighted suggestion by keyboard and pointer, and forgets the hi
   await vi.waitFor(() =>
     expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) [d.ts](d.ts) "),
   );
+});
+
+it("keeps the highlighted # suggestion when the exact pull request arrives later", async () => {
+  const at = "2026-03-17T19:12:28.000Z";
+  const pullRequest = (number: number) => ({
+    host: "github.com",
+    repository: "acme/app",
+    number,
+    url: `https://github.com/acme/app/pull/${number}`,
+  });
+  const snapshot = (number: number) => ({
+    title: `Change ${number}`,
+    headBranch: `change-${number}`,
+    baseBranch: "main",
+    state: "open" as const,
+    isDraft: false,
+    updatedAt: at,
+  });
+  const thread = {
+    ...threadWithHistory("pull-request-suggestions", 1),
+    pullRequests: [
+      {
+        ...pullRequest(9180),
+        source: "manual" as const,
+        linkedAt: at,
+        snapshot: { ...snapshot(9180), syncedAt: at },
+        stack: null,
+      },
+    ],
+  };
+  const answerList = Promise.withResolvers<void>();
+  using _list = answerRpc(WS_METHODS.pullRequestsList, () =>
+    Effect.promise(async () => {
+      await answerList.promise;
+      const entries = [{ ...pullRequest(80), ...snapshot(80), projectId: PROJECT_ID }];
+      return { viewers: {}, providers: [], entries, errors: [], truncated: false, nextCursors: {} };
+    }),
+  );
+  using _environment = installFakeEnvironment([thread], {
+    repositoryIdentity: {
+      canonicalKey: "github.com/acme/app",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/app.git",
+      },
+      provider: SourceControlProviderKind.make("github"),
+      owner: "acme",
+      name: "app",
+    },
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await userEvent.click(
+    page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }),
+  );
+  const highlighted = page.getByRole("option", { name: /#9180/u, selected: true });
+
+  await insertText("#80");
+  await expect.element(highlighted).toBeVisible();
+  answerList.resolve();
+  await expect.element(page.getByRole("option", { name: /#80/u })).toBeVisible();
+  await expect.element(highlighted).toBeVisible();
 });
 
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
