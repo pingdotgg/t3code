@@ -748,14 +748,15 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     const storedPreferences = Option.isSome(storedJson)
       ? parsePayload(storedJson.value.payload)
       : null;
-    const fallbackIsNewer =
+    // At the same time the row was written from this copy, which can hold edits made since.
+    const fallbackWins =
       fallback !== null &&
       (storedPreferences === null ||
-        (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
+        (Option.isSome(storedJson) && fallback.updatedAt >= storedJson.value.updatedAt));
 
     let parsed: Preferences | null = null;
     let parsedAt = 0;
-    if (fallbackIsNewer) {
+    if (fallbackWins) {
       // Older versions could write a fallback without having read the row, so keep what only the
       // row holds.
       parsed = { ...storedPreferences, ...fallback.preferences };
@@ -782,7 +783,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     );
     const mergedAt = Math.max(parsedAt, ...newer.map(([, change]) => change.savedAt));
     yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, mergedAt));
-    if (databaseAvailable && (fallbackIsNewer || migrates || merged !== base)) {
+    if (databaseAvailable && (fallbackWins || migrates || merged !== base)) {
       const payload = yield* encode(PREFERENCES_KEY, merged);
       yield* saveJson(payload, migrates ? undefined : mergedAt);
       if (migrates) {
