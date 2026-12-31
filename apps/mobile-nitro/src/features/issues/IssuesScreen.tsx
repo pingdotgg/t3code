@@ -77,7 +77,6 @@ type Rows = {
   issue: {
     readonly entry: EnvironmentIssueEntry;
     readonly selected: boolean;
-    readonly offline: boolean;
   };
   skeleton: { readonly index: number };
   notice: { readonly message: string };
@@ -108,7 +107,6 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
 
 /** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
 function IssueRow(props: Rows["issue"]) {
-  const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
@@ -122,13 +120,6 @@ function IssueRow(props: Rows["issue"]) {
       author={entry.author}
       scope={keyNamesScope ? entry.displayKey : entry.scope}
       {...(keyNamesScope ? {} : { number: entry.displayKey })}
-      meta={
-        props.offline ? (
-          <Text fontSize={11} color={theme.tertiary} layout={{ flexShrink: 0, marginLeft: 6 }}>
-            {m(msg({ context: "connection status" })`Offline`)}
-          </Text>
-        ) : undefined
-      }
       updatedAt={entry.updatedAt}
       title={entry.title}
       labels={entry.labels}
@@ -183,9 +174,7 @@ function MoreRow(props: Rows["more"]) {
 
 const renderers: ListRenderers<Rows> = {
   filters: ({ item }) => item.data.node,
-  issue: ({ item }) => (
-    <IssueRow entry={item.data.entry} selected={item.data.selected} offline={item.data.offline} />
-  ),
+  issue: ({ item }) => <IssueRow entry={item.data.entry} selected={item.data.selected} />,
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -618,7 +607,6 @@ export function IssuesScreen() {
         isContentEqualByType: {
           issue: (left, right) =>
             left.data.selected === right.data.selected &&
-            left.data.offline === right.data.offline &&
             left.data.entry.url === right.data.entry.url &&
             left.data.entry.updatedAt === right.data.entry.updatedAt &&
             left.data.entry.state.name === right.data.entry.state.name &&
@@ -659,7 +647,6 @@ export function IssuesScreen() {
             data: {
               entry,
               selected: selectedIssueKey === `${entry.environmentId}:${entry.scope}:${entry.key}`,
-              offline: !returning && !connectedIds.has(entry.environmentId),
             },
           }))
         : model.loadingFirst

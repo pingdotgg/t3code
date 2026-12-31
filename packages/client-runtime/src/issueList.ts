@@ -96,6 +96,10 @@ export function holdIssuePages(
   return next;
 }
 
+/**
+ * What a machine answered before it disconnected counts as a saved list: its rows stay, but they
+ * give way to a connected machine's answer, and nothing offers a read the machine cannot serve.
+ */
 export function markOfflineIssuePages(
   held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
   isConnected: (environmentId: EnvironmentId) => boolean,

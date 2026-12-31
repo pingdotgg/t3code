@@ -189,8 +189,8 @@ export function IssuesScreen(
   // settles, and iOS then ends the refresh with the list resting under the header.
   const [pulledKey, setPulledKey] = useState<string | null>(null);
   if (pulledKey !== null && (pulledKey !== listKey || !list.isPending)) setPulledKey(null);
-  const returning = useAtomValue(appReturningAtom);
-  const reconnecting = returning && scopedCapable.length > 0 && scopedConnected.length === 0;
+  const reconnecting =
+    useAtomValue(appReturningAtom) && scopedCapable.length > 0 && scopedConnected.length === 0;
 
   const [pagesAtom] = useState(() =>
     Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
@@ -414,7 +414,7 @@ export function IssuesScreen(
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={`${selectedKey}\n${returning}`}
+        extraData={selectedKey}
         keyExtractor={rowKey}
         estimatedItemSize={84}
         drawDistance={1_000}
@@ -457,7 +457,6 @@ export function IssuesScreen(
             onSelect={selectIssue}
             selected={isSelectedIssueRow(selectedKey, item)}
             sidebar={sidebar}
-            offline={!returning && !isConnected(item.environmentId)}
           />
         )}
         // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
