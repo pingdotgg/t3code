@@ -2674,17 +2674,29 @@ describe("MessagesTimeline thread find", () => {
     });
 
     await screen.rerender(timeline(0, true));
-    await screen.rerender(timeline(8, true));
-    await vi.waitFor(() => expect(distanceFromEnd(viewport)).toBeGreaterThan(40));
+    // A smooth scroll to the end that was already pending carries the list past the first growth,
+    // so keep streaming until the paused list is left behind.
+    let paragraphs = 0;
+    await vi.waitFor(
+      async () => {
+        if (distanceFromEnd(viewport) <= 40) {
+          paragraphs += 8;
+          await screen.rerender(timeline(paragraphs, true));
+        }
+        expect(distanceFromEnd(viewport)).toBeGreaterThan(40);
+        expect(screen.buttons("Scroll to end")).toHaveLength(1);
+      },
+      { timeout: 5_000 },
+    );
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
 
-    await screen.rerender(timeline(8, false));
+    await screen.rerender(timeline(paragraphs, false));
     await vi.waitFor(() => expect(distanceFromEnd(viewport)).toBeLessThanOrEqual(1));
     await expect
       .element(screen.getByRole("button", { name: "Scroll to end" }))
       .not.toBeInTheDocument();
 
-    await screen.rerender(timeline(16, false));
+    await screen.rerender(timeline(paragraphs + 8, false));
     await vi.waitFor(() => {
       expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
       expect(distanceFromEnd(viewport)).toBeLessThanOrEqual(1);
