@@ -785,6 +785,12 @@ function readingPosition(
 }
 
 interface FileRevealState {
+  resolved?: {
+    contents: string;
+    line: number;
+    complete: boolean | undefined;
+    target: number | null;
+  };
   frameId: number | null;
   cancelGuard: (() => void) | null;
   handledRequestId: number | null;
@@ -848,6 +854,7 @@ function useFileLineReveal(
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
+      delete state.resolved;
       if (savePosition) savePosition.current = null;
       // A view torn down before its restore finished never showed the saved position, so keep it.
       const restorePending = state.cancelRestore !== null;
@@ -877,7 +884,22 @@ function useFileLineReveal(
     }
 
     const contents = instance.file?.contents;
-    const targetLine = resolveRevealLine(contents, revealLine, complete);
+    // Scrolling remounts rows. Reapply the highlight without recounting lines from the start.
+    if (revealLine === null || contents === undefined) {
+      delete state.resolved;
+    } else if (
+      state.resolved?.line !== revealLine ||
+      state.resolved.complete !== complete ||
+      state.resolved.contents !== contents
+    ) {
+      state.resolved = {
+        contents,
+        line: revealLine,
+        complete,
+        target: resolveRevealLine(contents, revealLine, complete),
+      };
+    }
+    const targetLine = state.resolved?.target ?? null;
     updateFileLinkReveal(fileContainer, targetLine);
 
     if (!(instance instanceof VirtualizedFile)) return;
