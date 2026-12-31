@@ -675,6 +675,90 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("revisits a blocked goal at wake without another thread event", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const goal = shell({
+        status: "completed",
+        goal: { objective: "Ship", status: "blocked" },
+        latestRunId: RunId.make("blocked"),
+        latestRunCompletedAt: now,
+        snoozedAt: now,
+        snoozedUntil: DateTime.add(now, { seconds: 30 }),
+      });
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        catchUpThreads: [goal],
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* Ref.set(currentShell, goal);
+      yield* relay.start();
+      yield* TestClock.adjust("29 seconds");
+      yield* relay.drain;
+      assert.lengthOf(publications, 0);
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(publications[0]?.state?.phase, "waiting_for_input");
+
+      // Snoozing the visible card clears it, and an early manual wake restores it.
+      yield* Queue.take(pulls);
+      for (const type of ["thread.snoozed", "thread.unsnoozed"] as const) {
+        const at = yield* DateTime.now;
+        const snooze = type === "thread.snoozed";
+        const payload = {
+          ...goal,
+          lastVisitedAt: null,
+          snoozedAt: snooze ? at : null,
+          snoozedUntil: snooze ? DateTime.add(at, { minutes: 1 }) : null,
+        };
+        yield* Ref.set(currentShell, payload);
+        yield* Queue.offer(events, {
+          id: EventId.make(type),
+          type,
+          threadId: THREAD_ID,
+          occurredAt: at,
+          payload,
+        });
+        yield* Queue.take(pulls);
+        yield* relay.drain;
+        if (snooze) {
+          yield* TestClock.adjust("5 seconds");
+          yield* relay.drain;
+          assert.isNull(publications[1]?.state);
+        }
+      }
+      assert.equal(publications[2]?.state?.phase, "waiting_for_input");
+    }),
+  );
+
+  it.effect("alerts once per blocked run when the relay misses the intervening running phase", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const blocked = shell({
+        status: "completed",
+        goal: { objective: "Ship", status: "blocked" },
+        latestRunId: RunId.make("first"),
+      });
+      yield* Ref.set(currentShell, blocked);
+      yield* relay.publishThread(THREAD_ID);
+      const later = DateTime.add(blocked.updatedAt, { seconds: 30 });
+      yield* Ref.set(currentShell, { ...blocked, updatedAt: later });
+      yield* relay.publishThread(THREAD_ID);
+      assert.lengthOf(publications, 1);
+      yield* Ref.set(currentShell, {
+        ...blocked,
+        latestRunId: RunId.make("second"),
+        updatedAt: later,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.lengthOf(publications, 2);
+      assert.equal(publications[1]?.state?.updatedAt, DateTime.formatIso(later));
+    }),
+  );
+
   it.effect("deduplicates state and republishes title changes", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
