@@ -7752,11 +7752,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ON ${run}.run_id = json_extract(${sql.literal(from)}.payload_json, '$.usageLimitContinuationOfRunId')
         AND ${run}.thread_id = t.thread_id
         AND ${run}.status = 'failed'
+        AND json_valid(${run}.payload_json)
         AND json_extract(${run}.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
         AND COALESCE((
-          SELECT json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
-            AND NOT COALESCE(julianday(json_extract(error.payload_json, '$.failure.resetAt'))
-              > julianday(COALESCE(${run}.completed_at, ${run}.requested_at)), 0)
+          SELECT CASE WHEN json_valid(error.payload_json) THEN
+            json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
+              AND NOT COALESCE(julianday(json_extract(error.payload_json, '$.failure.resetAt'))
+                > julianday(COALESCE(${run}.completed_at, ${run}.requested_at)), 0)
+            ELSE 0 END
           FROM orchestration_v2_projection_turn_items error
           WHERE error.thread_id = t.thread_id AND error.run_id = ${run}.run_id
             AND error.type = 'error' AND error.status = 'failed'
@@ -7767,6 +7770,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     };
 
     const unusedLimitRecoveryPaths = sql.literal(unusedThreadPaths(LimitRecoveryThread.fields));
+    const damagedHistoryLogged = new Set<string>();
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7779,6 +7783,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
           readonly refusals: number;
+          readonly damaged_history: number;
           readonly run_model: string;
           readonly last_error: string | null;
         }>`
@@ -7796,6 +7801,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
+            -- Resuming decodes every run and error of the thread, so one damaged row refuses it.
+            (
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs damaged
+                WHERE damaged.thread_id = t.thread_id AND NOT json_valid(damaged.payload_json)
+              ) OR EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items damaged
+                WHERE damaged.thread_id = t.thread_id AND damaged.type = 'error'
+                  AND NOT json_valid(damaged.payload_json)
+              )
+            ) AS damaged_history,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -7820,7 +7836,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
               latest.ordinal DESC, latest.run_id DESC
             LIMIT 1
-          ) AND r.status = 'failed'
+          ) AND r.status = 'failed' AND json_valid(r.payload_json)
           INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
             SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
             WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
@@ -7921,6 +7937,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
         const candidates: Array<LimitRecoveryRow> = [];
         for (const row of rows) {
+          if (!options.activeLimitsOnly && row.damaged_history === 1) {
+            if (!damagedHistoryLogged.has(row.thread_id)) {
+              damagedHistoryLogged.add(row.thread_id);
+              yield* Effect.logWarning("Skipped usage-limit recovery for damaged thread history", {
+                threadId: row.thread_id,
+              });
+            }
+            continue;
+          }
           // One undecodable thread must not hide the others' limits, or stop the server from starting.
           const decoded = yield* Effect.all([
             decodeLimitRecoveryThreadRow(row),
@@ -13384,6 +13409,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
       )`;
     };
+    // One malformed payload aborts the whole statement, so every run a list or sweep reads goes
+    // through here: a damaged run loses its details, not the list. SQLite flattens the subquery.
+    const readableRunPayload = (alias: string) => {
+      const payload = sql.literal(`${alias}.payload_json`);
+      return sql`CASE WHEN json_valid(${payload}) THEN ${payload} END`;
+    };
+    const readableRuns = sql`(
+      SELECT stored.rowid AS rowid, stored.run_id, stored.thread_id, stored.ordinal, stored.status,
+        stored.requested_at, stored.completed_at, ${readableRunPayload("stored")} AS payload_json
+      FROM orchestration_v2_projection_runs stored
+    )`;
     // Mirrors isSilentRunForShell.
     const isSilentShellRun = (alias: string) => {
       const run = sql.literal(alias);
@@ -13391,7 +13427,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ${run}.status <> 'failed'
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages prompt
-          WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
+          WHERE prompt.message_id = json_extract(${readableRunPayload(alias)}, '$.userMessageId')
             AND ${isIdleCompactionMessage("prompt")}
         ) AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items compaction
@@ -13408,11 +13444,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE candidate.thread_id = ${threadId}
         AND NOT (
           candidate.status = 'queued'
-          AND json_extract(candidate.payload_json, '$.queueHeld') IS 1
+          AND json_extract(${readableRunPayload("candidate")}, '$.queueHeld') IS 1
         )
         AND NOT (
           candidate.status = 'cancelled'
-          AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
+          AND json_extract(${readableRunPayload("candidate")}, '$.startedAt') IS NULL
           AND candidate.completed_at IS NOT NULL
           -- A scalar subquery keeps ORDER BY, so the walk starts at the nearest earlier run,
           -- which usually settles it; EXISTS would scan from the oldest.
@@ -13464,7 +13500,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const run = sql.literal(alias);
       return sql`EXISTS (
         SELECT 1 FROM orchestration_v2_projection_messages wake
-        WHERE wake.message_id = json_extract(${run}.payload_json, '$.userMessageId')
+        WHERE wake.message_id = json_extract(${readableRunPayload(alias)}, '$.userMessageId')
           AND json_extract(wake.payload_json, '$.notification.source.kind')
             IN ('background_task', 'background_command', 'command', 'monitor')
           AND json_extract(wake.payload_json, '$.notification.source.work') IS NULL
@@ -13665,7 +13701,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS terminal_failure_payload_json,
               blocked.run_id AS blocking_run_id,
               blocked.requested_at AS blocking_run_requested_at,
-              json_extract(blocked.payload_json, '$.startedAt') AS blocking_run_started_at,
+              json_extract(${readableRunPayload("blocked")}, '$.startedAt') AS blocking_run_started_at,
               blocked.completed_at AS blocking_run_completed_at,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
@@ -13680,7 +13716,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE item.thread_id = t.thread_id
                   AND item.run_id = blocked.run_id
                   AND item.type = 'error' AND item.status = 'failed'
-                  AND item.node_id IS json_extract(blocked.payload_json, '$.rootNodeId')
+                  AND item.node_id IS json_extract(${readableRunPayload("blocked")}, '$.rootNodeId')
                 ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
                 LIMIT 1
               ) AS blocking_failure_payload_json,
@@ -13747,7 +13783,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY r.ordinal DESC, r.run_id DESC
               LIMIT 1
             )
-            LEFT JOIN orchestration_v2_projection_runs activity ON activity.rowid = (
+            LEFT JOIN ${readableRuns} activity ON activity.rowid = (
               SELECT r.rowid
               FROM orchestration_v2_projection_runs r
                 INDEXED BY orchestration_v2_projection_runs_thread_status_idx
@@ -13757,7 +13793,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY r.ordinal DESC, r.run_id DESC
               LIMIT 1
             )
-            LEFT JOIN orchestration_v2_projection_runs presented
+            LEFT JOIN ${readableRuns} presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
             LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = ${lastExecutedShellRunId}
               AND blocked.status = 'failed'
@@ -13846,7 +13882,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND json_valid(held.payload_json)
         AND json_extract(held.payload_json, '$.inputIntent') = 'queued_turn'
         AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runs AS started
+          SELECT 1 FROM ${readableRuns} AS started
           WHERE started.run_id = held.run_id
             AND started.status <> 'queued'
             AND json_extract(started.payload_json, '$.startedAt') IS NOT NULL
@@ -13949,8 +13985,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND task.origin = 'app_owned'
         ${threadIds === undefined ? sql`` : sql`AND task.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
         AND i.status IN ('completed', 'interrupted', 'failed', 'cancelled')
-        AND json_extract(r.payload_json, '$.delegatedCompletion.disposition') = 'open'
-        AND json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
+        AND json_extract(${readableRunPayload("r")}, '$.delegatedCompletion.disposition') = 'open'
+        AND json_extract(${readableRunPayload("r")}, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
       ${
         activeRunIds.length === 0
           ? sql``
@@ -14077,7 +14113,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 OR (
                   r.status IN ('queued', 'cancelled')
                   AND EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runs presented
+                    SELECT 1 FROM ${readableRuns} presented
                     WHERE presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
                       AND ${unseenPermissionDenial("presented")}
                   )
@@ -14101,7 +14137,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS latest_resuming_message_at
             FROM orchestration_v2_projection_threads t
-            LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
+            LEFT JOIN ${readableRuns} r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
               WHERE latest.thread_id = t.thread_id
                 AND NOT ${isSilentShellRun("latest")}
@@ -14449,7 +14485,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         let terminalFailureItem =
           row.terminal_failure_payload_json === null
             ? null
-            : yield* decodeTurnItemPayload(row.terminal_failure_payload_json);
+            : yield* decodeTurnItemPayload(row.terminal_failure_payload_json).pipe(
+                Effect.orElseSucceed(() => null),
+              );
         let latestRunId = row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
         let latestRunStatus = shellStatusFromStoredRunStatus(row.latest_run_status);
         let latestRunRequestedAt =
