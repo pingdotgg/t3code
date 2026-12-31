@@ -1896,9 +1896,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   let ignoredPaths: ReadonlySet<string> = new Set();
   const gitDirUnknownToFff = yield* hasGitDirUnknownToFff(cwd);
   if (gitDirUnknownToFff) ignoredPaths = yield* loadIgnoredPaths();
-  const finder = yield* Effect.acquireRelease(
-    createFinder(cwd, variant, gitDirUnknownToFff ? ignoredFolders : undefined),
-    (finder) =>
+  let excludedFolders = gitDirUnknownToFff ? ignoredFolders : undefined;
+  let finder: FileFinderType = yield* Effect.acquireRelease(
+    createFinder(cwd, variant, excludedFolders),
+    // The finder can have been replaced since.
+    () =>
       Effect.try({
         try: () => finder.destroy(),
         catch: (cause) => new WorkspaceSearchIndexDestroyFailed({ cwd, cause }),
@@ -1911,6 +1913,26 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   let ignoreFilesGeneration = 0;
   let ignoredPathsGeneration = 0;
   const ignoredPathsPermit = yield* Semaphore.make(1);
+  // fff keeps the folders it was told to leave out for as long as a finder lives, so one that Git
+  // no longer ignores needs a new finder.
+  const replaceOutdatedFinder = Effect.fn("WorkspaceSearchIndex.replaceOutdatedFinder")(
+    function* () {
+      const isOutdated = excludedFolders?.some(
+        (folder) =>
+          !isIgnoredPath(ignoredPaths, folder, hostIsWindows) &&
+          NodeFS.existsSync(path.join(cwd, folder)),
+      );
+      if (!isOutdated) return;
+      const replacement = yield* createFinder(cwd, variant, ignoredFolders);
+      finder.destroy();
+      finder = replacement;
+      excludedFolders = ignoredFolders;
+      contentIndexPending = variant === "content";
+      unwatch = undefined;
+      pendingWatch = undefined;
+      invalidateSymlinkScan();
+    },
+  );
   const reloadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.reloadIgnoredPaths")(function* (
     onlyIfStale: boolean,
   ) {
@@ -1921,7 +1943,21 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         const generation = ignoreFilesGeneration;
         ignoredPaths = yield* loadIgnoredPaths();
         ignoredPathsGeneration = generation;
-      }),
+        const previous = finder;
+        yield* replaceOutdatedFinder().pipe(Effect.uninterruptible);
+        if (finder !== previous && variant === "paths") {
+          yield* waitForIndexReady(
+            cwd,
+            finder,
+            ({ reason, cause }) => new WorkspaceSearchIndexCreateFailed({ cwd, reason, cause }),
+          );
+        }
+      }).pipe(
+        // The previous finder, or an unfinished new one, still answers.
+        Effect.catch((error) =>
+          Effect.logWarning("Could not rebuild the workspace search index.", { error }),
+        ),
+      ),
     );
   });
   if (variant === "paths") {
@@ -2566,7 +2602,15 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     );
   const onWatchBatch = (events: ReadonlyArray<WatchEvent>) => {
     // fff answers an ignore-file edit by rescanning the folder, reported as one `rescan` event.
-    if (events.some((event) => event.kind === "rescan" || IGNORE_FILE_PATH.test(event.path))) {
+    // Without its Git integration, fff also reports new files that Git ignores.
+    if (
+      events.some(
+        (event) =>
+          event.kind === "rescan" ||
+          IGNORE_FILE_PATH.test(event.path) ||
+          (gitDirUnknownToFff && event.kind !== "modified"),
+      )
+    ) {
       ignoreFilesGeneration += 1;
     }
     // fff reports a link replaced in place as `modified`, so edits to known links count too.
