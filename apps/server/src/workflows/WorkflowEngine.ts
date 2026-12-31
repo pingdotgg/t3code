@@ -497,8 +497,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           // A missed daily time does not skip a later one the server is back in time for.
           let slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
           if (missed && slot !== null) {
-            // The lookup above only finds future slots. Look from the saved time to tell
-            // whether the catch-up is the same run that started before a crash.
+            // A time saved in another zone can be this same slot, and a crash can leave it saved
+            // after its run started. `rezoned` is null once the slot has passed, so look from dueAt.
             const localDue = DateTime.setZone(dueAt, now.zone);
             const moved = rezonedFixedTimeSlot(trigger.schedule, dueAt, localDue);
             if (
