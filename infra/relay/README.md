@@ -1,63 +1,13 @@
 # T3 Connect Relay
 
-> [!NOTE]
-> Sign in to T3 Connect from the app under Settings > Sharing & access.
-
-The relay is the hosted control plane for T3 Connect. It helps clients discover and connect to
-remote environments, manages the cloud-side records needed for those connections, and delivers
-optional mobile notifications and Live Activities.
-
-The relay is intentionally not in the hot path for normal T3 Code traffic. After a client connects,
-regular API and WebSocket traffic goes directly between that client and the selected environment.
-See the [T3 Connect architecture note](../../docs/internals/06_t3-connect.md) for the larger system
-design.
-
-## Responsibilities
-
-The relay currently owns:
-
-- Linking T3 Code environments to a cloud account.
-- Provisioning and tracking managed environment endpoints.
-- Issuing short-lived credentials used to connect clients to linked environments.
-- Listing linked environments and registered mobile devices for an account.
-- Registering mobile notification preferences and APNs or FCM tokens.
-- Receiving published agent activity and delivering notifications or Live Activity updates.
-- Persisting relay state and exposing relay-specific traces for diagnostics.
-
-The environment server and relay have separate credentials and trust boundaries. Read
-[Environment Authentication Profile](../../docs/internals/04_environment-auth.md) before changing token,
-credential, or authorization behavior.
-
-## Code Map
-
-- [`alchemy.run.ts`](./alchemy.run.ts) defines the deployed Alchemy stack.
-- [`src/worker.ts`](./src/worker.ts) wires Cloudflare bindings, runtime layers, queues, and HTTP APIs.
-- [`src/http/Api.ts`](./src/http/Api.ts) contains the relay HTTP handlers and authentication
-  boundaries.
-- [`src/environments`](./src/environments) contains environment linking, credentials, endpoint
-  provisioning, and connection flows.
-- [`src/agentActivity`](./src/agentActivity) contains mobile device registration, activity state,
-  APNs and FCM delivery, and queue processing.
-- [`src/auth`](./src/auth) contains relay token and DPoP proof handling.
-- [`src/persistence/schema.ts`](./src/persistence/schema.ts) defines persisted relay state. Keep
-  schema and migration changes together.
-
-Shared request and response schemas live in
-[`packages/contracts/src/relay.ts`](../../packages/contracts/src/relay.ts). Shared client-side relay
-calls live in
-[`packages/client-runtime/src/relay/managedRelay.ts`](../../packages/client-runtime/src/relay/managedRelay.ts).
+The [relay](../../docs/internals/06_t3-connect.md) brokers access and delivers notifications.
+Regular API and WebSocket traffic goes through the tunnel to the host. Check the
+[authorization boundaries](../../docs/internals/04_environment-auth.md) before changing
+credentials. Change the [database schema](src/persistence/schema.ts) and migrations together.
 
 ## Working Locally
 
-Install dependencies from the repository root, then run relay-focused checks from this directory:
-
-```sh
-vp install
-cd infra/relay
-vp test run
-```
-
-To run a smaller test set while iterating:
+After `vp i` at the repository root, run `vp test run` in `infra/relay` or focus on one story:
 
 ```sh
 vp test run stories/AuthAndLinking.story.ts
@@ -85,15 +35,6 @@ Clerk never receives ephemeral user create/delete webhooks) or `RELAY_LIVE_CLERK
 Use your own user, never the one the deploy workflow uses: a tunnel your run leaves behind counts
 against that user's limit and can block deploys. Local runs all link the same environment, so run one
 at a time per user and stage.
-
-Before considering a change complete, run the repository-wide checks from the root:
-
-```sh
-vp run check
-```
-
-Backend changes should include tests. Prefer testing the real business logic with external
-dependencies represented at their boundary rather than mocking internal behavior.
 
 ## Deployment
 
