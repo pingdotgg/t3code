@@ -4606,6 +4606,67 @@ it.effect("a send to a thread with an unused fork does not read its finished run
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  { title: "Release notes", checks: 0 },
+  { title: "New thread", checks: 1 },
+])("a later send to '$title' does not count its messages", ({ title, checks }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:later-send");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-later-send"),
+      threadId,
+      projectId: ProjectId.make("project:later-send"),
+      title,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = (name: string, titleSeed?: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send-${name}`),
+        threadId,
+        messageId: MessageId.make(`message:${name}`),
+        text: name,
+        ...(titleSeed === undefined ? {} : { titleSeed }),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* send("first");
+    const statements: Array<string> = [];
+    yield* send("later", "later").pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile()[0]);
+        return Effect.succeed(statement);
+      }),
+    );
+    const onMessages = statements.filter((query) =>
+      query.includes("orchestration_v2_projection_messages"),
+    );
+    assert.isTrue(
+      onMessages.some((query) => query.includes("INSERT INTO")),
+      "the recording must include the send",
+    );
+    assert.deepEqual(
+      onMessages.filter((query) => /COUNT\(/i.test(query)),
+      [],
+    );
+    const emptinessChecks = onMessages.filter((query) => /^\s*SELECT 1\b/.test(query));
+    assert.lengthOf(emptinessChecks, checks);
+    assert.isTrue(emptinessChecks.every((query) => /\bLIMIT 1\s*$/.test(query)));
+    assert.equal((yield* projections.getThread(threadId)).title, title);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 /** A thread whose stable run sits below 25 failed ones. */
 const forkSourceThread = Effect.fn(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
