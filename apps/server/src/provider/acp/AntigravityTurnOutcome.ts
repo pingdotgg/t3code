@@ -122,6 +122,7 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
 // Go's HTTP client and Antigravity's stream reader write transport drops without an HTTP status.
 // Protobuf field tags (such as `0x32` = '2') can follow strings directly, so avoid `\b` at the end.
 const STREAM_IDLE_TIMEOUT = /\brequest failed: stream idle timeout\b/;
+const STREAM_READING_EOF = /\bstream reading error: [^\n]{0,256}\bunexpected EOF(?![A-Za-z_])/;
 const NETWORK_ISSUE_BANNER =
   /There was a network issue connecting to the server, please try again\./;
 const TRANSPORT_ERROR_LINE =
@@ -133,6 +134,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly repeatedPreModelStreamEof: boolean;
   readonly promptFinished: boolean;
   readonly blankReply: boolean;
 }
@@ -241,13 +243,84 @@ const lastStepAfter =
     }
     const reachedModel =
       database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+        .prepare(
+          `SELECT 1 FROM steps
+           WHERE idx > ? AND step_type = ?${hasStatus ? " AND status = ?" : ""} LIMIT 1`,
+        )
+        .get(
+          ...(hasStatus
+            ? [turnStartIndex, PLANNER_RESPONSE_STEP_TYPE, DONE_STEP_STATUS]
+            : [turnStartIndex, PLANNER_RESPONSE_STEP_TYPE]),
+        ) !== undefined;
+    let repeatedPreModelStreamEof = false;
+    if (row.type === ERROR_STEP_TYPE && !reachedModel) {
+      const priorPlanner = database
+        .prepare(
+          `SELECT 1 FROM steps
+           WHERE idx <= ? AND step_type = ?${hasStatus ? " AND status = ?" : ""} LIMIT 1`,
+        )
+        .get(
+          ...(hasStatus
+            ? [turnStartIndex, PLANNER_RESPONSE_STEP_TYPE, DONE_STEP_STATUS]
+            : [turnStartIndex, PLANNER_RESPONSE_STEP_TYPE]),
+        );
+      const prior = database
+        .prepare(
+          `SELECT idx, step_type AS type,
+             substr(step_payload, 1, ?) AS payload
+           FROM steps WHERE idx <= ? ORDER BY idx DESC LIMIT 1`,
+        )
+        .get(MAX_ERROR_PAYLOAD_BYTES, turnStartIndex);
+      const priorText =
+        prior?.payload instanceof Uint8Array ? new TextDecoder().decode(prior.payload) : undefined;
+      const previousInput = database
+        .prepare("SELECT idx FROM steps WHERE idx <= ? AND step_type = ? ORDER BY idx DESC LIMIT 1")
+        .get(turnStartIndex, USER_INPUT_STEP_TYPE);
+      const previousInputIdx =
+        typeof previousInput?.idx === "number" ? previousInput.idx : undefined;
+      const completedAfterInput =
+        previousInputIdx === undefined
+          ? undefined
+          : database
+              .prepare(
+                `SELECT 1 FROM steps
+                 WHERE idx > ? AND idx <= ?
+                   AND step_type IN (?, ?)${hasStatus ? " AND status = ?" : ""}
+                 LIMIT 1`,
+              )
+              .get(
+                ...(hasStatus
+                  ? [
+                      previousInputIdx,
+                      turnStartIndex,
+                      PLANNER_RESPONSE_STEP_TYPE,
+                      CHECKPOINT_STEP_TYPE,
+                      DONE_STEP_STATUS,
+                    ]
+                  : [
+                      previousInputIdx,
+                      turnStartIndex,
+                      PLANNER_RESPONSE_STEP_TYPE,
+                      CHECKPOINT_STEP_TYPE,
+                    ]),
+              );
+      repeatedPreModelStreamEof =
+        priorPlanner !== undefined &&
+        prior?.type === ERROR_STEP_TYPE &&
+        priorText !== undefined &&
+        API_ERROR.exec(priorText) === null &&
+        statusError(priorText) === null &&
+        !STREAM_IDLE_TIMEOUT.test(priorText) &&
+        STREAM_READING_EOF.test(priorText) &&
+        previousInputIdx !== undefined &&
+        completedAfterInput === undefined;
+    }
     return {
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      repeatedPreModelStreamEof,
       promptFinished: plannerFinal || compacted,
       blankReply,
     };
@@ -401,6 +474,23 @@ function turnFailure(
   }
   if (apiError === null) {
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
+    if (
+      !streamIdleTimeout &&
+      STREAM_READING_EOF.test(text) &&
+      step?.reachedModel !== true &&
+      step?.repeatedPreModelStreamEof === true
+    ) {
+      return {
+        failure: makeProviderFailure({
+          class: "transport_error",
+          message:
+            "Antigravity's saved conversation repeatedly dropped while streaming from the server. The next message starts a fresh Antigravity session with this thread's context.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        }),
+        threadDisposition: "broken",
+      };
+    }
     if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
       const failure = makeProviderFailure({
         class: "transport_error",

@@ -625,6 +625,8 @@ describe("watchAntigravityPromptOutcome", () => {
         const sessionId = "b8c4a0d2-3d17-42b0-9a14-0e7d6c5b4a32";
         const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
         yield* fs.makeDirectory(conversations, { recursive: true });
+        const input = Buffer.from("Run the fixture.");
+        const reply = Buffer.from("FIXTURE_OK");
         const varint = (value: number) => {
           const bytes: number[] = [];
           let remaining = value;
@@ -749,6 +751,191 @@ describe("watchAntigravityPromptOutcome", () => {
         ]) {
           assert.isUndefined(yield* outcomeOf(payload));
         }
+
+        const runStatusTurns = (
+          sessionId: string,
+          turns: ReadonlyArray<ReadonlyArray<readonly [number, number, Uint8Array]>>,
+        ) =>
+          Effect.gen(function* () {
+            let index = 0;
+            return yield* Effect.forEach(turns, (steps) =>
+              Effect.gen(function* () {
+                const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+                const database = new NodeSqlite.DatabaseSync(
+                  path.join(conversations, `${sessionId}.db`),
+                );
+                try {
+                  database.exec(
+                    "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+                  );
+                  const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+                  for (const [type, status, payload] of steps) {
+                    insert.run(index++, type, status, payload);
+                  }
+                } finally {
+                  database.close();
+                }
+                return failureOf(yield* check({ stopReason: "end_turn" }));
+              }),
+            );
+          });
+
+        for (const [status, sessionId] of [
+          [7, "c2f6e9a1-7b3d-4e8f-91a2-5d6c7b8e9f01"],
+          [2, "d3f7eab2-8c4e-4f90-a2b3-6e7d8c9f0123"],
+        ] as const) {
+          const outcome = (yield* runStatusTurns(sessionId, [
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, status, reply],
+              [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+            ],
+          ]))[0];
+          assert.equal(outcome?.failure.code, "NETWORK_ERROR");
+          assert.equal(outcome?.threadDisposition, "reusable");
+          assert.isUndefined(outcome?.resumeWith);
+        }
+
+        const notFoundOutcome = (yield* runStatusTurns("e4a8fbc3-9d5f-40a1-b3c4-7f8e9d012345", [
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STATUS_NOT_FOUND_ERROR],
+          ],
+        ]))[0];
+        assert.equal(notFoundOutcome?.failure.retryable, false);
+        assert.isUndefined(notFoundOutcome?.resumeWith);
+
+        const brandNew = yield* runStatusTurns("f5b9acd4-0e6a-41b2-c4d5-8a9f01234567", [
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+        ]);
+        assert.equal(brandNew[0]?.threadDisposition, "reusable");
+        assert.equal(brandNew[1]?.threadDisposition, "reusable");
+
+        const established = yield* runStatusTurns("a6c0bde5-1f7a-42c3-d5e6-9b0123456789", [
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 3, reply],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+        ]);
+        assert.equal(established[1]?.threadDisposition, "reusable");
+        assert.equal(established[2]?.threadDisposition, "broken");
+        assert.equal(established[2]?.failure.code, "NETWORK_ERROR");
+
+        for (const [error, sessionId] of [
+          [REQUEST_EOF_ERROR, "b7d1cef6-2a8b-43d4-e6f7-0c123456789a"],
+          [STREAM_IDLE_TIMEOUT_ERROR, "c8e2daf7-3b9c-44e5-f708-1d23456789ab"],
+        ] as const) {
+          const outcomes = yield* runStatusTurns(sessionId, [
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 3, reply],
+            ],
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 7, reply],
+              [ERROR_MESSAGE, 7, error],
+            ],
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 7, reply],
+              [ERROR_MESSAGE, 7, error],
+            ],
+          ]);
+          assert.equal(outcomes[1]?.threadDisposition, "reusable");
+          assert.equal(outcomes[2]?.threadDisposition, "reusable");
+        }
+
+        const plannerReset = yield* runStatusTurns("d9f3eb08-4cad-45f8-0912-3456789abcde", [
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 3, reply],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 3, reply],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+        ]);
+        assert.equal(plannerReset[3]?.threadDisposition, "reusable");
+
+        const checkpointReset = yield* runStatusTurns("e0a4fc19-5dbe-4609-1a23-456789abcdef", [
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 3, reply],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [CHECKPOINT, 3, reply],
+          ],
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 7, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+        ]);
+        assert.equal(checkpointReset[3]?.threadDisposition, "reusable");
+
+        const reachedModel = (yield* runStatusTurns("f1b5ad2a-6ecf-4710-2b34-56789abcdef0", [
+          [
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 3, reply],
+            [TOOL, 3, reply],
+            [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+          ],
+        ]))[0];
+        assert.equal(reachedModel?.threadDisposition, "reusable");
+        assert.equal(reachedModel?.resumeWith, "continue");
+
+        const completedAnswerThenDrop = yield* runStatusTurns(
+          "a2c6be30-7fd1-4825-3c46-789abcdef012",
+          [
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 3, reply],
+              [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+            ],
+            [
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, 7, reply],
+              [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
+            ],
+          ],
+        );
+        assert.equal(completedAnswerThenDrop[1]?.threadDisposition, "reusable");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
