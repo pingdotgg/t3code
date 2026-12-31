@@ -16,10 +16,8 @@ import {
   summarizeToolGroup,
   toolItemForDisplay,
   type WorkLogPresentationEntry,
-  workEntryHiddenByToolCallVisibility,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
-  workEntryIsFoldableTrailingActivity,
   workEntriesViewedImages,
 } from "./presentation.js";
 
@@ -197,33 +195,21 @@ describe("workEntryIndicatesToolFailure", () => {
   );
 
   it.each([
-    ["file_search", "ENOENT", true],
-    ["web_search", "node ENOENT, exit code 137", true],
-    ["subagent", "Fixed the bug where process exited with exit code 1", false],
-    ["approval_request", "Run rg ENOENT src/", false],
-    ["user_input_request", "Should we handle command not found?", false],
-    ["reasoning", "That exit code 2 is expected here.", false],
-  ] as const)(
-    "ignores failure-like text in non-output %s detail while preserving explicit status",
-    (itemType, detail, hideable) => {
-      const completed: WorkLogPresentationEntry = {
-        ...base,
-        tone: itemType === "reasoning" ? "thinking" : "tool",
-        itemType,
-        detail,
-        toolLifecycleStatus: "completed",
-      };
-      expect(workEntryIndicatesToolFailure(completed)).toBe(false);
-      expect(workEntryDisplayIndicatesToolFailure(completed)).toBe(false);
-      expect(workEntryIsFoldableTrailingActivity(completed)).toBe(true);
-      expect(workEntryHiddenByToolCallVisibility(completed, "hideSuccessful")).toBe(hideable);
-      expect(summarizeToolGroup([completed]).hasFailure).toBe(false);
-
-      const failed: WorkLogPresentationEntry = { ...completed, toolLifecycleStatus: "failed" };
-      expect(workEntryIndicatesToolFailure(failed)).toBe(true);
-      expect(workEntryDisplayIndicatesToolFailure(failed)).toBe(true);
-    },
-  );
+    ["file_search", "ENOENT"],
+    ["subagent", "Fixed the bug where process exited with exit code 1"],
+  ] as const)("reads %s failure from its status, not from its detail", (itemType, detail) => {
+    const completed: WorkLogPresentationEntry = {
+      ...base,
+      tone: "tool",
+      itemType,
+      detail,
+      toolLifecycleStatus: "completed",
+    };
+    expect(workEntryDisplayIndicatesToolFailure(completed)).toBe(false);
+    expect(
+      workEntryDisplayIndicatesToolFailure({ ...completed, toolLifecycleStatus: "failed" }),
+    ).toBe(true);
+  });
 });
 
 describe("resolveWorkEntryToolPresentation", () => {

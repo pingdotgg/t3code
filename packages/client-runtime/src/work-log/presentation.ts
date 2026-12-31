@@ -470,10 +470,7 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
-  if (
-    !workLogEntryIsToolLike(entry) ||
-    NON_OUTPUT_DETAIL_ITEM_TYPES.has(entry.itemType ?? entry.structuredPayload?.type)
-  ) {
+  if (!workLogEntryIsToolLike(entry) || NON_OUTPUT_DETAIL_ITEM_TYPES.has(entry.itemType)) {
     return false;
   }
   if (
