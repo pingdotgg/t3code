@@ -271,6 +271,7 @@ export interface EnvironmentThreadShell {
   readonly teamMembers?: OrchestrationV2ThreadShell["teamMembers"];
   readonly teamMode?: OrchestrationV2ThreadShell["teamMode"];
   readonly teamMaxTurns?: OrchestrationV2ThreadShell["teamMaxTurns"];
+  readonly teamDriverMinutes?: OrchestrationV2ThreadShell["teamDriverMinutes"];
   readonly teamPeers?: OrchestrationV2ThreadShell["teamPeers"];
   readonly pullRequests: ReadonlyArray<
     import("@t3tools/contracts/threadPullRequest").ThreadPullRequestLink
@@ -476,6 +477,9 @@ export function presentThreadShell(
           teamMembers: thread.teamMembers,
           ...(thread.teamMode !== undefined ? { teamMode: thread.teamMode } : {}),
           ...(thread.teamMaxTurns !== undefined ? { teamMaxTurns: thread.teamMaxTurns } : {}),
+          ...(thread.teamDriverMinutes !== undefined
+            ? { teamDriverMinutes: thread.teamDriverMinutes }
+            : {}),
         }
       : {}),
     ...(thread.teamPeers?.length ? { teamPeers: thread.teamPeers } : {}),

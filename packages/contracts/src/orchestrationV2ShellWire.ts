@@ -127,6 +127,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   teamMembers: "keep",
   teamMode: "keep",
   teamMaxTurns: "keep",
+  teamDriverMinutes: "keep",
   teamPeers: "keep",
   lastVisitedAt: "null",
   opens: "null",

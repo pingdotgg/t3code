@@ -13,6 +13,7 @@ import {
   buildTurnsDriverInitialPrompt,
   buildTurnsDriverRevisionPrompt,
   buildTurnsReviewerPrompt,
+  turnsReminder,
   isSuppressedPeerAddition,
   isTurnsApproved,
   normalizeTeamMembers,
@@ -85,6 +86,16 @@ it("frames alternating Turns prompts, clamps bounds, and detects explicit approv
     maxTurns: 8,
     reviewerFeedback: [{ speaker: "b/Model", text: "missing null check" }],
   });
+  for (const prompt of [driverPrompt, reviewerPrompt, revisionPrompt]) {
+    const remind = turnsReminder(prompt);
+    const compact = { type: "compaction", status: "completed", id: "first" };
+    assert.isUndefined(remind({ ...compact, status: "running" }));
+    assert.isUndefined(remind({ ...compact, status: "failed" }));
+    const rules = prompt.split("</t3_turns_room>")[0] + "</t3_turns_room>";
+    assert.equal(remind(compact), rules);
+    assert.isUndefined(remind(compact));
+    assert.equal(remind({ ...compact, id: "second" }), rules);
+  }
   assert.include(revisionPrompt, '<t3_turns_room role="driver" turn="3" max_turns="8">');
   assert.include(revisionPrompt, "missing null check");
 

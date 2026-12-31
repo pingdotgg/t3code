@@ -716,6 +716,7 @@ describe("compact shell wire codec", () => {
       ],
       teamMode: "turns",
       teamMaxTurns: 6,
+      teamDriverMinutes: 5,
     });
     const decodedRoom = decodeHttp(
       JSON.parse(
@@ -732,6 +733,7 @@ describe("compact shell wire codec", () => {
       ),
     );
     expect(decodedRoom.threads[0]?.teamMode).toBe("turns");
+    expect(decodedRoom.threads[0]?.teamDriverMinutes).toBe(5);
     expect(decodedRoom.threads[0]?.teamMaxTurns).toBe(6);
   });
 });

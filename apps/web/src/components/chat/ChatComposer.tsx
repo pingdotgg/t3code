@@ -527,6 +527,7 @@ export interface ChatComposerHandle {
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     multiModelMode: MultiModelSendMode;
     teamMaxTurns: number;
+    teamDriverMinutes: number;
     providerAvailable: boolean;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
@@ -558,6 +559,8 @@ export interface ChatComposerProps {
   onMultiModelModeChange: (mode: MultiModelSendMode) => void;
   teamMaxTurns: number;
   onTeamMaxTurnsChange: (maxTurns: number) => void;
+  teamDriverMinutes: number;
+  onTeamDriverMinutesChange: (driverMinutes: number) => void;
   teamDisabledReason: string | null;
   turnsDisabledReason: string | null;
   compareDisabledReason: string | null;
@@ -830,6 +833,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onMultiModelModeChange,
     teamMaxTurns,
     onTeamMaxTurnsChange,
+    teamDriverMinutes,
+    onTeamDriverMinutesChange,
     teamDisabledReason,
     turnsDisabledReason,
     compareDisabledReason,
@@ -3644,6 +3649,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onTeamMaxTurnsChange(nextMaxTurns);
           }
         }}
+        teamDriverMinutes={teamDriverMinutes}
+        onTeamDriverMinutesChange={(nextDriverMinutes) => {
+          if (nextDriverMinutes !== teamDriverMinutes) {
+            cancelHeldSend();
+            onTeamDriverMinutesChange(nextDriverMinutes);
+          }
+        }}
         teamDisabledReason={teamDisabledReason}
         turnsDisabledReason={turnsDisabledReason}
         compareDisabledReason={compareDisabledReason}
@@ -5049,6 +5061,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             : null,
         multiModelMode,
         teamMaxTurns,
+        teamDriverMinutes,
         providerAvailable:
           multipleModelSelections !== null ||
           (!noProviderAvailable && providerSendBlockReason === null),
@@ -5141,6 +5154,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       multipleModelSelections,
       multiModelMode,
       teamMaxTurns,
+      teamDriverMinutes,
       setMultipleModelSelections,
       routeKind,
       noProviderAvailable,

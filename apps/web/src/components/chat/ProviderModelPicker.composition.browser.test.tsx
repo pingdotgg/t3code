@@ -23,6 +23,7 @@ function Picker({
   turns?: boolean;
   onToggleModel?: (instance: ProviderInstanceId, model: string) => void;
 }) {
+  const [minutes, setMinutes] = useState(0);
   const [limit, setLimit] = useState(16);
   const [model, setModel] = useState("original");
   return (
@@ -39,6 +40,8 @@ function Picker({
               onMultiModelModeChange: () => {},
               onTeamMaxTurnsChange: setLimit,
               teamMaxTurns: limit,
+              teamDriverMinutes: minutes,
+              onTeamDriverMinutesChange: setMinutes,
               onToggleModel: () => {},
               onPromoteDriver: () => {},
             }
@@ -186,6 +189,11 @@ it("wraps Turns controls below readable chips and cycles through unlimited", asy
   await using _screen = await render(<Picker turns />);
   await page.getByRole("button", { name: /^Fallback model: Original model/ }).click();
   await page.getByRole("button", { name: "Max 16" }).click();
+  const timer = page.getByRole("combobox", { name: "Driver timer" });
+  await expect.element(timer).toHaveTextContent("Driver timer · Off");
+  await timer.click();
+  await page.getByRole("option", { name: "5 min", exact: true }).click();
+  await expect.element(timer).toHaveTextContent("Driver timer · 5 min");
   const unlimited = page.getByRole("button", { name: "Unlimited" });
   await expect.element(unlimited).toBeVisible();
   const modes = page

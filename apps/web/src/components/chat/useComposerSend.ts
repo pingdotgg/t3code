@@ -163,6 +163,7 @@ import {
   draftFanoutSelectionsAtom,
   draftMultiModelModeAtom,
   draftTeamMaxTurnsAtom,
+  draftTeamDriverMinutesAtom,
   draftSendState,
   type MultipleModelTarget,
   resolveMultipleModelTargets,
@@ -863,6 +864,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const multipleModelSelections = sendCtx.multipleModelSelections;
     const multiModelMode = sendCtx.multiModelMode ?? "compare";
     const teamMaxTurns = sendCtx.teamMaxTurns;
+    const teamDriverMinutes = sendCtx.teamDriverMinutes;
     const isCompareFanout = multipleModelSelections !== null && multiModelMode === "compare";
     const isTeamSend =
       multipleModelSelections !== null &&
@@ -1747,6 +1749,9 @@ export function useComposerSend(input: ComposerSendInput) {
                             ...(multiModelMode === "turns" && teamMaxTurns !== undefined
                               ? { teamMaxTurns }
                               : {}),
+                            ...(multiModelMode === "turns" && teamDriverMinutes
+                              ? { teamDriverMinutes }
+                              : {}),
                           }
                         : {}),
                     },
@@ -2122,6 +2127,8 @@ export function useComposerSend(input: ComposerSendInput) {
     const multiModelModeBeforeWait = appAtomRegistry.get(multiModelModeAtom);
     const teamMaxTurnsAtom = draftTeamMaxTurnsAtom(routeThreadKey);
     const teamMaxTurnsBeforeWait = appAtomRegistry.get(teamMaxTurnsAtom);
+    const teamDriverMinutesAtom = draftTeamDriverMinutesAtom(routeThreadKey);
+    const teamDriverMinutesBeforeWait = appAtomRegistry.get(teamDriverMinutesAtom);
     sendInFlightRef.current = true;
     const result = await pending
       .catch((error: unknown) => {
@@ -2136,6 +2143,7 @@ export function useComposerSend(input: ComposerSendInput) {
       watchedStatus === "ready" &&
       (!Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom)) ||
         multiModelModeBeforeWait !== appAtomRegistry.get(multiModelModeAtom) ||
+        teamDriverMinutesBeforeWait !== appAtomRegistry.get(teamDriverMinutesAtom) ||
         teamMaxTurnsBeforeWait !== appAtomRegistry.get(teamMaxTurnsAtom))
         ? "edited"
         : watchedStatus;

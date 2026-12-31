@@ -3916,6 +3916,9 @@ const layerWsRpc = (
                               ...(input.teamMaxTurns === undefined
                                 ? {}
                                 : { teamMaxTurns: input.teamMaxTurns }),
+                              ...(input.teamDriverMinutes === undefined
+                                ? {}
+                                : { teamDriverMinutes: input.teamDriverMinutes }),
                             }),
                         ...(input.initialMessage === undefined
                           ? {}

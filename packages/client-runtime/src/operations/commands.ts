@@ -187,6 +187,7 @@ export interface SetThreadTeamInput extends ThreadCommandInput {
   readonly teamMembers: ReadonlyArray<ModelSelection>;
   readonly teamMode?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2TeamMode;
   readonly teamMaxTurns?: number;
+  readonly teamDriverMinutes?: number;
 }
 
 export interface SetThreadGroupInput extends ThreadCommandInput {
@@ -211,6 +212,7 @@ interface StartThreadBootstrap {
     readonly teamMembers?: ReadonlyArray<ModelSelection>;
     readonly teamMode?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2TeamMode;
     readonly teamMaxTurns?: number;
+    readonly teamDriverMinutes?: number;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -989,6 +991,9 @@ export const setThreadTeam = Effect.fn("EnvironmentCommands.setThreadTeam")(func
     teamMembers: input.teamMembers,
     ...(input.teamMode === undefined ? {} : { teamMode: input.teamMode }),
     ...(input.teamMaxTurns === undefined ? {} : { teamMaxTurns: input.teamMaxTurns }),
+    ...(input.teamDriverMinutes === undefined
+      ? {}
+      : { teamDriverMinutes: input.teamDriverMinutes }),
   });
 });
 
@@ -1084,6 +1089,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
             ...(bootstrap.teamMaxTurns === undefined
               ? {}
               : { teamMaxTurns: bootstrap.teamMaxTurns }),
+            ...(bootstrap.teamDriverMinutes === undefined
+              ? {}
+              : { teamDriverMinutes: bootstrap.teamDriverMinutes }),
           }
         : {}),
       initialMessage: {

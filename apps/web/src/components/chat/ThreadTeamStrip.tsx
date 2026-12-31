@@ -1,3 +1,4 @@
+import { DriverTimer } from "./DriverTimer";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -85,6 +86,7 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
   readonly teamMembers: ReadonlyArray<ModelSelection> | undefined;
   readonly teamMode?: OrchestrationV2TeamMode;
   readonly teamMaxTurns?: number;
+  readonly teamDriverMinutes?: number;
   readonly teamPeers: ReadonlyArray<OrchestrationV2TeamPeerBinding> | undefined;
   readonly threadShellsById?: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -96,6 +98,7 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
   readonly onSwapDriver?: () => void;
   readonly onTeamModeChange?: (mode: OrchestrationV2TeamMode) => void;
   readonly onTeamMaxTurnsChange?: (maxTurns: number) => void;
+  readonly onTeamDriverMinutesChange?: (driverMinutes: number) => void;
   readonly supportsTurns?: boolean;
   readonly onClearTeam?: () => void;
 }) {
@@ -361,6 +364,12 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
                   {gt`Turns`}
                 </Toggle>
               </div>
+              {isTurns && props.onTeamDriverMinutesChange ? (
+                <DriverTimer
+                  minutes={props.teamDriverMinutes ?? 0}
+                  onChange={props.onTeamDriverMinutesChange}
+                />
+              ) : null}
               {isTurns && props.onTeamMaxTurnsChange ? (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-2xs text-muted-foreground">{gt`Max turns`}</span>

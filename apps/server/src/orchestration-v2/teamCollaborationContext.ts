@@ -117,6 +117,24 @@ interface TurnsPromptBase {
   readonly maxTurns: number;
 }
 
+// Preserve the role and turn number across compaction without repeating user content or peer output.
+export function turnsReminder(prompt: string) {
+  const seen = new Set<string>();
+  const end = "</t3_turns_room>";
+  const boundary = prompt.indexOf(end);
+  return (item: { readonly type: string; readonly status: string; readonly id: string }) => {
+    if (
+      boundary < 0 ||
+      item.type !== "compaction" ||
+      item.status !== "completed" ||
+      seen.has(item.id)
+    )
+      return undefined;
+    seen.add(item.id);
+    return prompt.slice(0, boundary + end.length);
+  };
+}
+
 function turnsHeader(role: "driver" | "reviewer", { step, maxTurns }: TurnsPromptBase) {
   return `<t3_turns_room role="${role}" turn="${step}" max_turns="${Number.isFinite(maxTurns) ? maxTurns : "unlimited"}">`;
 }

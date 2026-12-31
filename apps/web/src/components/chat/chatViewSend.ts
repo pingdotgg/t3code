@@ -79,6 +79,9 @@ export const draftMultiModelModeAtom = Atom.family((_routeKey: string) =>
 export const draftTeamMaxTurnsAtom = Atom.family((_routeKey: string) =>
   Atom.make<number | null>(null).pipe(Atom.keepAlive),
 );
+export const draftTeamDriverMinutesAtom = Atom.family((_routeKey: string) =>
+  Atom.make<number | null>(null).pipe(Atom.keepAlive),
+);
 const draftSendStateByRouteKey = new Map<
   string,
   {

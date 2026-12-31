@@ -1319,7 +1319,6 @@ const layerBase: Layer.Layer<
             const runQuery = sql<{
               readonly status: string;
               readonly active_attempt_id: string | null;
-                readonly root_node_id: string;
               readonly root_node_id: string;
             }>`
               SELECT
@@ -1711,7 +1710,13 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
+      const room = yield* PeerAdmission;
+      const interruptsRoom = input.effects.some(
+        (effect) => effect.request.type === "team-room.interrupt",
+      );
       if (
+        !room &&
+        !interruptsRoom &&
         input.commandType !== "thread.fork" &&
         input.commandType !== "thread.merge_back" &&
         input.commandType !== "thread.background-work.settle" &&
@@ -1807,7 +1812,6 @@ const layerBase: Layer.Layer<
             };
           });
           // Stop and peer admission must be ordered by the same database write transaction.
-          const room = yield* PeerAdmission;
           if (
             room &&
             (input.commandType === "message.dispatch" ||
@@ -1882,7 +1886,7 @@ const layerBase: Layer.Layer<
               ? yield* Effect.forEach(input.events, keepStoredGoal)
               : input.events;
           const normalized = yield* normalizeEvents(
-            input.effects.some((effect) => effect.request.type === "team-room.interrupt")
+            interruptsRoom
               ? yield* closePeerReplies(events)
               : runId === undefined
                 ? events

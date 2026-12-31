@@ -1107,6 +1107,7 @@ it.effect("launches a Turns room with the first member driving and refuses dupli
         teamMembers: [driver, modelSelection],
         teamMode: "turns",
         teamMaxTurns: 0,
+        teamDriverMinutes: 5,
       };
       yield* call("t3_thread_launch", input);
       expect(launched[0]).toMatchObject({
@@ -1114,6 +1115,7 @@ it.effect("launches a Turns room with the first member driving and refuses dupli
         teamMembers: input.teamMembers,
         teamMode: "turns",
         teamMaxTurns: 0,
+        teamDriverMinutes: 5,
       });
       const invalid = yield* call("t3_thread_launch", {
         ...input,

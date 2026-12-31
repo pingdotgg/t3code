@@ -65,6 +65,7 @@ describe("project thread title", () => {
     const room = {
       teamMode: "turns" as const,
       teamMaxTurns: 0,
+      teamDriverMinutes: 5,
       teamMembers: [first, { ...first, model: "reviewer" }],
     };
     const input = buildProjectThreadStartTurnInput({

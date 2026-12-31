@@ -37,6 +37,7 @@ import {
   buildTurnsDriverInitialPrompt,
   buildTurnsDriverRevisionPrompt,
   buildTurnsReviewerPrompt,
+  turnsReminder,
   isPeerRoom,
   isSuppressedPeerAddition,
   isTurnsApproved,
@@ -489,12 +490,16 @@ export const TeamRoomServiceLive = Layer.effect(
           if (!childRun) return yield* new RoomError({ message: "Peer run was not created" });
           room.children.set(child, childRun.id);
           let needsBinding = create;
+          let timerExpired = false;
+          const reminderFor = spec.role ? turnsReminder(text) : undefined;
           const evaluate = Effect.fnUntraced(function* () {
             if (!(yield* isRoomCurrent())) return { done: true as const, outcome: undefined };
             const snapshot = yield* store.getThreadRecords(child, ["runs", "turnItems"], {
               runIds: [childRun.id],
               turnItemRunId: childRun.id,
-              turnItemTypes: ["assistant_message"],
+              turnItemTypes: spec.role
+                ? ["assistant_message", "compaction"]
+                : ["assistant_message"],
             });
             // A new Git worktree gets its path asynchronously during preparation.
             if (
@@ -527,7 +532,8 @@ export const TeamRoomServiceLive = Layer.effect(
                 i.type === "assistant_message" && i.delivery !== "async" ? [i.text] : [],
               )
               .join("\n\n");
-            if (status === "completed") {
+            const timedOut = timerExpired && (status === "interrupted" || status === "cancelled");
+            if (status === "completed" || timedOut) {
               room.children.delete(child);
               const verdict: OrchestrationV2TeamPeerSpeaker["verdict"] | undefined =
                 spec.role === "reviewer"
@@ -535,11 +541,19 @@ export const TeamRoomServiceLive = Layer.effect(
                     ? "approved"
                     : "changes_requested"
                   : undefined;
-              yield* mirror(reply, "completed", verdict);
+              const handoff = timedOut
+                ? [
+                    reply,
+                    "Driver time limit reached. Review the current workspace and any partial progress.",
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n")
+                : reply;
+              yield* mirror(handoff, "completed", verdict);
               const outcome: PeerOutcome = {
                 peer,
                 speaker: peerLabel(peer),
-                text: reply,
+                text: handoff,
                 ...(verdict !== undefined ? { verdict } : {}),
               };
               return {
@@ -556,6 +570,34 @@ export const TeamRoomServiceLive = Layer.effect(
             ) {
               room.children.delete(child);
               return yield* new RoomError({ message: `Peer run ${status ?? "missing"}` });
+            }
+            if (reminderFor && status === "running" && !timerExpired) {
+              for (const item of snapshot.turnItems) {
+                const reminder = reminderFor(item);
+                if (!reminder) continue;
+                const id = key + ":compact:" + item.id;
+                yield* threads
+                  .dispatch({
+                    type: "message.dispatch",
+                    threadId: child,
+                    commandId: CommandId.make(id),
+                    messageId: MessageId.make(id),
+                    text: reminder,
+                    attachments: [],
+                    dispatchMode: { type: "steer_active", targetRunId: childRun.id },
+                    createdBy: "agent",
+                    creationSource: "server",
+                  })
+                  .pipe(
+                    Effect.provideService(PeerAdmission, {
+                      ...admission,
+                      childPath: snapshot.thread.worktreePath,
+                    }),
+                    Effect.catch((cause) =>
+                      Effect.logWarning("Could not steer compacted Turns peer", { child, cause }),
+                    ),
+                  );
+              }
             }
             yield* mirror(reply, "running");
             return { done: false as const, outcome: undefined };
@@ -585,7 +627,22 @@ export const TeamRoomServiceLive = Layer.effect(
                 ),
                 Stream.runDrain,
               );
-            yield* Effect.raceFirst(watch, Deferred.await(room.stopSignal));
+            const minutes = spec.role === "driver" ? thread.teamDriverMinutes : undefined;
+            const wait = Effect.raceFirst(watch, Deferred.await(room.stopSignal));
+            if (minutes) {
+              // Keep watching until the provider acknowledges interruption before sharing the workspace.
+              yield* Effect.raceFirst(
+                wait,
+                Effect.gen(function* () {
+                  yield* Effect.sleep(minutes * 60_000);
+                  if (yield* isRoomCurrent()) {
+                    timerExpired = true;
+                    yield* interrupt(child, childRun.id);
+                  }
+                  return yield* Effect.never;
+                }),
+              );
+            } else yield* wait;
           }
           if (room.stopped) {
             yield* interrupt(child, childRun.id);
@@ -697,8 +754,22 @@ export const TeamRoomServiceLive = Layer.effect(
           suppressNoAddition: false,
           role: "driver",
         });
+        // End at a peer boundary so the normal run-end reaction starts the next user
+        // request with its own attachments, context, checkpoint and queue ordering intact.
+        const yieldToQueue = Effect.gen(function* () {
+          const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
+            runStatuses: ["queued"],
+          });
+          const pending = runs.filter((r) => !r.queueHeld);
+          if (!pending.length) return false;
+          const messages = yield* store.getMessagesById(
+            threadId,
+            pending.map((r) => r.userMessageId),
+          );
+          return pending.some((r) => messages.get(r.userMessageId)?.createdBy === "user");
+        });
         let reviewerFailed = false;
-        while (!room.stopped && lastDriverReply !== undefined && step < maxTurns) {
+        turns: while (!room.stopped && lastDriverReply !== undefined && step < maxTurns) {
           if (!(yield* isRoomCurrent())) break;
           const feedback: Array<{ speaker: string; text: string }> = [];
           let allApproved = true;
@@ -706,6 +777,7 @@ export const TeamRoomServiceLive = Layer.effect(
           for (const [reviewerIndex, reviewer] of reviewers.entries()) {
             if (room.stopped || step >= maxTurns) break;
             if (!(yield* isRoomCurrent())) break;
+            if (yield* yieldToQueue) break turns;
             step += 1;
             const review = yield* runPeerStep({
               peer: reviewer,
@@ -741,6 +813,7 @@ export const TeamRoomServiceLive = Layer.effect(
           }
           if (room.stopped || reviewerFailed || allApproved || step >= maxTurns) break;
           if (!(yield* isRoomCurrent())) break;
+          if (yield* yieldToQueue) break;
           step += 1;
           lastDriverReply = yield* runPeerStep({
             peer: driver,

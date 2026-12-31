@@ -84,6 +84,8 @@ describe("teamRoster (equal peers & turns roles)", () => {
     });
     actions.find((action) => action.label === "Switch driver")!.press();
     expect(edits[0]).toEqual({ ...saved, teamMembers: [claude, gemini, codex] });
+    actions.find((action) => action.label === "Driver timer Off")!.press();
+    expect(edits[1]).toEqual({ ...saved, teamDriverMinutes: 2 });
     expect(saved.teamMembers[0]).toBe(codex);
     expect(toggleRoomMember(edits[0]!, gemini).teamMembers).toEqual([claude, codex]);
     expect(roomUnavailable(saved, { threadTeams: true }, mSource)).not.toBeNull();

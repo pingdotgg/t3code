@@ -502,6 +502,7 @@ import {
   draftFanoutSelectionsAtom,
   draftMultiModelModeAtom,
   draftTeamMaxTurnsAtom,
+  draftTeamDriverMinutesAtom,
   draftSendState,
   type MultiModelSendMode,
 } from "./chat/chatViewSend";
@@ -1032,10 +1033,12 @@ export default function ChatView(props: ChatViewProps) {
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const multiModelModeAtom = draftMultiModelModeAtom(routeThreadKey);
   const teamMaxTurnsAtom = draftTeamMaxTurnsAtom(routeThreadKey);
+  const teamDriverMinutesAtom = draftTeamDriverMinutesAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
   const multiModelMode = useAtomValue(multiModelModeAtom);
   const draftTeamMaxTurns = useAtomValue(teamMaxTurnsAtom);
+  const draftTeamDriverMinutes = useAtomValue(teamDriverMinutesAtom);
   const setMultipleModelSelections = (
     selections: SetStateAction<ReadonlyArray<ModelSelection> | null>,
   ) => {
@@ -4045,6 +4048,7 @@ export default function ChatView(props: ChatViewProps) {
   const serverTeamMembers = serverTeamThread?.teamMembers ?? [];
   const serverTeamMode: OrchestrationV2TeamMode = serverTeamThread?.teamMode ?? "team";
   const serverTeamMaxTurns = serverTeamThread?.teamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS;
+  const serverTeamDriverMinutes = serverTeamThread?.teamDriverMinutes ?? 0;
   const serverTeamPeers = isServerThread
     ? (serverProjection?.thread.teamPeers ?? activeThreadShell?.teamPeers ?? [])
     : [];
@@ -4058,7 +4062,12 @@ export default function ChatView(props: ChatViewProps) {
     key: string;
     rosterKey: string;
   } | null>(null);
-  const rosterKey = JSON.stringify([serverTeamMode, serverTeamMaxTurns, serverTeamMembers]);
+  const rosterKey = JSON.stringify([
+    serverTeamMode,
+    serverTeamMaxTurns,
+    serverTeamDriverMinutes,
+    serverTeamMembers,
+  ]);
   const pendingHere = pendingTeam?.key === routeThreadKey && pendingTeam.rosterKey === rosterKey;
   const canEditTeam = supportsThreadTeams && canOperateThread && !isWorking && !pendingHere;
   if (pendingTeam && !pendingHere) setPendingTeam(null);
@@ -4066,11 +4075,13 @@ export default function ChatView(props: ChatViewProps) {
     readonly teamMembers: ReadonlyArray<ModelSelection>;
     readonly teamMode?: OrchestrationV2TeamMode;
     readonly teamMaxTurns?: number;
+    readonly teamDriverMinutes?: number;
   }) => {
     if (activeThreadId === null || !canEditTeam) return;
     const nextMode = input.teamMode ?? serverTeamMode;
     const nextMaxTurns = input.teamMaxTurns ?? serverTeamMaxTurns;
-    const nextKey = JSON.stringify([nextMode, nextMaxTurns, input.teamMembers]);
+    const nextDriverMinutes = input.teamDriverMinutes ?? serverTeamDriverMinutes;
+    const nextKey = JSON.stringify([nextMode, nextMaxTurns, nextDriverMinutes, input.teamMembers]);
     if (nextKey === rosterKey || (input.teamMembers.length < 2 && !serverTeamMembers.length))
       return;
     const pending = { key: routeThreadKey, rosterKey };
@@ -4082,6 +4093,9 @@ export default function ChatView(props: ChatViewProps) {
         teamMembers: input.teamMembers,
         ...(input.teamMode !== undefined ? { teamMode: input.teamMode } : {}),
         ...(input.teamMaxTurns !== undefined ? { teamMaxTurns: input.teamMaxTurns } : {}),
+        ...(input.teamDriverMinutes !== undefined
+          ? { teamDriverMinutes: input.teamDriverMinutes }
+          : {}),
       },
     }).then((result) => {
       if (result._tag === "Failure") {
@@ -4123,6 +4137,18 @@ export default function ChatView(props: ChatViewProps) {
       teamMaxTurns: maxTurns,
     });
   });
+  const handleTeamDriverMinutesChangeStable = useStableCallback((driverMinutes: number) => {
+    if (!isServerThread) {
+      appAtomRegistry.set(teamDriverMinutesAtom, driverMinutes);
+      return;
+    }
+    if (serverTeamMembers.length < 2 || !supportsThreadTeamTurns) return;
+    submitServerTeamUpdate({
+      teamMembers: serverTeamMembers,
+      teamMode: "turns",
+      teamDriverMinutes: driverMinutes,
+    });
+  });
   const teamDisabledReason = !supportsThreadTeams
     ? gt`Update this server to collaborate with a team of models.`
     : null;
@@ -4143,6 +4169,9 @@ export default function ChatView(props: ChatViewProps) {
   const effectiveTeamMaxTurns = isServerThread
     ? serverTeamMaxTurns
     : (draftTeamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS);
+  const effectiveTeamDriverMinutes = isServerThread
+    ? serverTeamDriverMinutes
+    : (draftTeamDriverMinutes ?? 0);
 
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
@@ -4681,7 +4710,11 @@ export default function ChatView(props: ChatViewProps) {
                     <ThreadTeamStrip
                       teamMembers={isServerThread ? serverTeamMembers : undefined}
                       {...(isServerThread
-                        ? { teamMode: serverTeamMode, teamMaxTurns: serverTeamMaxTurns }
+                        ? {
+                            teamMode: serverTeamMode,
+                            teamMaxTurns: serverTeamMaxTurns,
+                            teamDriverMinutes: serverTeamDriverMinutes,
+                          }
                         : {})}
                       teamPeers={isServerThread ? serverTeamPeers : undefined}
                       threadShellsById={peerThreadShellsById}
@@ -4716,6 +4749,7 @@ export default function ChatView(props: ChatViewProps) {
                             onTeamModeChange: (mode: OrchestrationV2TeamMode) =>
                               handleMultiModelModeChangeStable(mode),
                             onTeamMaxTurnsChange: handleTeamMaxTurnsChangeStable,
+                            onTeamDriverMinutesChange: handleTeamDriverMinutesChangeStable,
                             onClearTeam: () =>
                               handleComposerMultipleModelSelectionsChangeStable(null),
                           }
@@ -4770,6 +4804,8 @@ export default function ChatView(props: ChatViewProps) {
                                 onMultiModelModeChange={handleMultiModelModeChangeStable}
                                 teamMaxTurns={effectiveTeamMaxTurns}
                                 onTeamMaxTurnsChange={handleTeamMaxTurnsChangeStable}
+                                teamDriverMinutes={effectiveTeamDriverMinutes}
+                                onTeamDriverMinutesChange={handleTeamDriverMinutesChangeStable}
                                 teamDisabledReason={teamDisabledReason}
                                 turnsDisabledReason={turnsDisabledReason}
                                 compareDisabledReason={compareDisabledReason}

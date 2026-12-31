@@ -1,3 +1,4 @@
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Layer from "effect/Layer";
@@ -537,6 +538,8 @@ it.live.each([
 });
 
 const turnsScenarios = [
+  "timer",
+  "queued",
   "converge",
   "max-turns",
   "unlimited",
@@ -685,7 +688,11 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
       modelSelection: teamMembers[0]!,
       teamMembers,
       teamMode: "turns",
-      teamMaxTurns: scenario === "unlimited" || scenario === "stop" ? UNLIMITED_TURNS : 4,
+      ...(scenario === "timer" ? { teamDriverMinutes: 2 } : {}),
+      teamMaxTurns:
+        scenario === "queued" || scenario === "unlimited" || scenario === "stop"
+          ? UNLIMITED_TURNS
+          : 4,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: "main",
@@ -770,8 +777,50 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
       return;
     }
 
-    // Driver finishes Turn 1 -> Reviewer launches for Turn 2 in the SAME workspace.
-    yield* reply(driverThreadId, "Implemented feature X", "completed");
+    if (scenario === "queued") {
+      yield* server.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queued-request"),
+        messageId: MessageId.make("queued-request"),
+        threadId,
+        text: "New priority: test Y",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.equal((yield* read).runs.at(-1)?.status, "queued");
+      yield* reply(driverThreadId, "First pass");
+      yield* waitFor(
+        (e) =>
+          e.threadId === threadId && e.type === "run.updated" && e.payload.status === "completed",
+      );
+      yield* worker.drain();
+      yield* waitFor(
+        (e) =>
+          e.threadId === threadId && e.type === "run.updated" && e.payload.status === "starting",
+      );
+      yield* worker.runOnce();
+      yield* waitFor((e) => e.threadId === driverThreadId && e.type === "run.created", 2);
+      const next = yield* server.getThreadProjection(driverThreadId);
+      assert.include(next.messages.at(-1)!.text, "New priority: test Y");
+      assert.lengthOf(launches, 1);
+      return;
+    }
+    if (scenario === "timer") {
+      yield* reply(driverThreadId, "Partial edits", "running");
+      yield* waitFor(
+        (e) =>
+          e.threadId === threadId &&
+          e.type === "turn-item.updated" &&
+          e.payload.type === "assistant_message" &&
+          e.payload.text === "Partial edits",
+      );
+      yield* TestClock.adjust("2 minutes");
+      yield* worker.drain();
+    } else {
+      yield* reply(driverThreadId, "Implemented feature X", "completed");
+    }
     yield* waitFor(
       (event) =>
         event.threadId === threadId &&
@@ -784,6 +833,11 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
       worktreePath: cwd,
     });
     assert.include(launches[1]!.initialMessage!.text, 'role="reviewer" turn="2"');
+    if (scenario === "timer") {
+      assert.include(launches[1]!.initialMessage!.text, "Partial edits");
+      assert.include(launches[1]!.initialMessage!.text, "Driver time limit reached");
+      return;
+    }
     assert.include(launches[1]!.initialMessage!.text, "Implemented feature X");
     const reviewerThreadId = (yield* read).thread.teamPeers!.find(
       (p) => p.threadId !== driverThreadId,
@@ -909,5 +963,9 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
         ["reviewer", 4, scenario === "converge" ? "approved" : "changes_requested"],
       ],
     );
-  }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)), Effect.scoped);
+  }).pipe(
+    Effect.provide(Layer.merge(layer, NodeServices.layer)),
+    Effect.scoped,
+    scenario === "timer" ? Effect.provide(TestClock.layer()) : (effect) => effect,
+  );
 });

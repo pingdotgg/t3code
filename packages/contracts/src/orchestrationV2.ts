@@ -323,6 +323,9 @@ export type OrchestrationV2TeamMode = typeof OrchestrationV2TeamMode.Type;
 export const OrchestrationV2TeamMembers = Schema.Array(ModelSelection).pipe(
   Schema.check(Schema.isMaxLength(MAX_TEAM_MEMBERS)),
 );
+export const OrchestrationV2TeamDriverMinutes = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: 60 }),
+);
 export const OrchestrationV2TeamMaxTurns = Schema.Union([
   Schema.Literal(UNLIMITED_TURNS),
   Schema.Int.check(
@@ -758,6 +761,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   teamMode: Schema.optional(OrchestrationV2TeamMode),
   /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
   teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+  teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
   /** Persistent backing peer child threads owned by this Team room. */
   teamPeers: Schema.optional(Schema.Array(OrchestrationV2TeamPeerBinding)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
@@ -3051,6 +3055,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   teamMode: Schema.optional(OrchestrationV2TeamMode),
   /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
   teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+  teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
   /** Persistent backing peer child threads owned by this Team room. */
   teamPeers: Schema.optional(Schema.Array(OrchestrationV2TeamPeerBinding)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3157,6 +3162,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   teamMembers: OrchestrationV2ThreadShell.fields.teamMembers,
   teamMode: OrchestrationV2ThreadShell.fields.teamMode,
   teamMaxTurns: OrchestrationV2ThreadShell.fields.teamMaxTurns,
+  teamDriverMinutes: OrchestrationV2ThreadShell.fields.teamDriverMinutes,
   teamPeers: OrchestrationV2ThreadShell.fields.teamPeers,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
@@ -3857,6 +3863,7 @@ export const OrchestrationV2Command = Schema.Union([
     teamMode: Schema.optional(OrchestrationV2TeamMode),
     /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
     teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+    teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
     /** Only the server sets this; a client's thread.create never carries one. */
@@ -4008,6 +4015,7 @@ export const OrchestrationV2Command = Schema.Union([
     teamMembers: OrchestrationV2TeamMembers,
     teamMode: Schema.optional(OrchestrationV2TeamMode),
     teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+    teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),
@@ -4865,6 +4873,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   teamMode: Schema.optional(OrchestrationV2TeamMode),
   /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
   teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+  teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

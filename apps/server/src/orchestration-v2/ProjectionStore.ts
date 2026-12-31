@@ -2906,6 +2906,9 @@ export function threadShellFromProjection(
           ...(projection.thread.teamMaxTurns !== undefined
             ? { teamMaxTurns: projection.thread.teamMaxTurns }
             : {}),
+          ...(projection.thread.teamDriverMinutes !== undefined
+            ? { teamDriverMinutes: projection.thread.teamDriverMinutes }
+            : {}),
         }
       : {}),
     lastVisitedAt: projection.thread.lastVisitedAt,
@@ -3206,6 +3209,9 @@ function shellFromState(input: {
             : {}),
           ...(input.state.thread.teamMaxTurns !== undefined
             ? { teamMaxTurns: input.state.thread.teamMaxTurns }
+            : {}),
+          ...(input.state.thread.teamDriverMinutes !== undefined
+            ? { teamDriverMinutes: input.state.thread.teamDriverMinutes }
             : {}),
         }
       : {}),

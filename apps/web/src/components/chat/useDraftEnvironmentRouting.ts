@@ -49,6 +49,7 @@ import {
   draftFanoutSelectionsAtom,
   draftMultiModelModeAtom,
   draftTeamMaxTurnsAtom,
+  draftTeamDriverMinutesAtom,
 } from "./chatViewSend";
 
 interface DraftEnvironmentRoutingInput {
@@ -86,6 +87,12 @@ export function carryFanoutSelections(
   appAtomRegistry.set(
     maxTurnsOn(environmentId),
     appAtomRegistry.get(maxTurnsOn(draft.environmentId)),
+  );
+  const driverMinutesOn = (id: EnvironmentId) =>
+    draftTeamDriverMinutesAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));
+  appAtomRegistry.set(
+    driverMinutesOn(environmentId),
+    appAtomRegistry.get(driverMinutesOn(draft.environmentId)),
   );
   const selectionsOn = (id: EnvironmentId) =>
     draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));

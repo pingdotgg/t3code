@@ -290,6 +290,8 @@ export function ComposerModelPicker({
   onMultiModelModeChange,
   teamMaxTurns,
   onTeamMaxTurnsChange,
+  teamDriverMinutes,
+  onTeamDriverMinutesChange,
   teamDisabledReason,
   turnsDisabledReason,
   compareDisabledReason,
@@ -306,6 +308,8 @@ export function ComposerModelPicker({
   | "onMultiModelModeChange"
   | "teamMaxTurns"
   | "onTeamMaxTurnsChange"
+  | "teamDriverMinutes"
+  | "onTeamDriverMinutesChange"
   | "teamDisabledReason"
   | "turnsDisabledReason"
   | "compareDisabledReason"
@@ -320,6 +324,8 @@ export function ComposerModelPicker({
   readonly onMultiModelModeChange?: (mode: MultiModelSendMode) => void;
   readonly teamMaxTurns?: number;
   readonly onTeamMaxTurnsChange?: (maxTurns: number) => void;
+  readonly teamDriverMinutes?: number;
+  readonly onTeamDriverMinutesChange?: (driverMinutes: number) => void;
   readonly teamDisabledReason?: string | null;
   readonly turnsDisabledReason?: string | null;
   readonly compareDisabledReason?: string | null;
@@ -394,6 +400,8 @@ export function ComposerModelPicker({
             ...(onMultiModelModeChange ? { onMultiModelModeChange } : {}),
             ...(teamMaxTurns !== undefined ? { teamMaxTurns } : {}),
             ...(onTeamMaxTurnsChange ? { onTeamMaxTurnsChange } : {}),
+            ...(teamDriverMinutes !== undefined ? { teamDriverMinutes } : {}),
+            ...(onTeamDriverMinutesChange ? { onTeamDriverMinutesChange } : {}),
             ...(teamDisabledReason !== undefined ? { teamDisabledReason } : {}),
             ...(turnsDisabledReason !== undefined ? { turnsDisabledReason } : {}),
             ...(compareDisabledReason !== undefined ? { compareDisabledReason } : {}),

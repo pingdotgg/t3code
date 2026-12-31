@@ -666,6 +666,9 @@ const launchesThread = McpToolAccess.startsThreads(
           : {}),
         ...(input.teamMode === undefined ? {} : { teamMode: input.teamMode }),
         ...(input.teamMaxTurns === undefined ? {} : { teamMaxTurns: input.teamMaxTurns }),
+        ...(input.teamDriverMinutes === undefined
+          ? {}
+          : { teamDriverMinutes: input.teamDriverMinutes }),
         runtimeMode: startedRuntimeMode,
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.

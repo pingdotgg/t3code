@@ -8,6 +8,7 @@ import {
   UNLIMITED_TURNS,
   OrchestrationV2TeamMembers,
   OrchestrationV2TeamMaxTurns,
+  OrchestrationV2TeamDriverMinutes,
   type OrchestrationV2TurnItemStatus,
   OrchestrationV2TeamMode,
   type OrchestrationV2TeamPeerSpeaker,
@@ -15,15 +16,20 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 
+export const DRIVER_MINUTES = [0, 2, 5, 10, 30, 60];
 export const RoomSettings = Schema.Struct({
   teamMembers: OrchestrationV2TeamMembers,
   teamMode: OrchestrationV2TeamMode,
+  teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
   teamMaxTurns: OrchestrationV2TeamMaxTurns,
 });
 export type RoomSettings = typeof RoomSettings.Type;
 export function roomFromThread(
   thread:
-    | Pick<OrchestrationV2ThreadShell, "teamMembers" | "teamMode" | "teamMaxTurns">
+    | Pick<
+        OrchestrationV2ThreadShell,
+        "teamMembers" | "teamMode" | "teamMaxTurns" | "teamDriverMinutes"
+      >
     | null
     | undefined,
 ): RoomSettings | undefined {
@@ -31,6 +37,7 @@ export function roomFromThread(
     ? {
         teamMembers: thread.teamMembers,
         teamMode: thread.teamMode ?? "team",
+        ...(thread.teamDriverMinutes ? { teamDriverMinutes: thread.teamDriverMinutes } : {}),
         teamMaxTurns: thread.teamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS,
       }
     : undefined;
@@ -119,6 +126,7 @@ export function roomActions(input: {
     edit({
       teamMembers: room?.teamMembers ?? [first],
       teamMode,
+      ...(room?.teamDriverMinutes ? { teamDriverMinutes: room.teamDriverMinutes } : {}),
       teamMaxTurns: room?.teamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS,
     });
   const actions = [
@@ -138,6 +146,18 @@ export function roomActions(input: {
         press: () =>
           edit({ ...room, teamMembers: [...room.teamMembers.slice(1), room.teamMembers[0]!] }),
       });
+    actions.push({
+      label:
+        m(msg("Driver timer")) +
+        " " +
+        (room.teamDriverMinutes ? room.teamDriverMinutes + " min" : m(msg("Off"))),
+      active: false,
+      press: () =>
+        edit({
+          ...room,
+          teamDriverMinutes: DRIVER_MINUTES.find((n) => n > (room.teamDriverMinutes ?? 0)) ?? 0,
+        }),
+    });
     const limits = [4, 6, 8, 12, 16];
     actions.push({
       label: m(msg("Max turns")) + " " + (room.teamMaxTurns || "∞"),

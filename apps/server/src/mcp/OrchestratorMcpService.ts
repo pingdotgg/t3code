@@ -612,13 +612,17 @@ export const withWorkspaceModels = (
       });
 
 export function roomInputError(
-  input: Pick<OrchestratorMcpCreateThreadRequest, "teamMembers" | "teamMode" | "teamMaxTurns">,
+  input: Pick<
+    OrchestratorMcpCreateThreadRequest,
+    "teamMembers" | "teamMode" | "teamMaxTurns" | "teamDriverMinutes"
+  >,
 ) {
   if (
     (!input.teamMembers && input.teamMode !== undefined) ||
-    (input.teamMaxTurns !== undefined && input.teamMode !== "turns")
+    ((input.teamMaxTurns !== undefined || input.teamDriverMinutes !== undefined) &&
+      input.teamMode !== "turns")
   )
-    return "Room options require teamMembers; teamMaxTurns requires turns mode.";
+    return "Room options require teamMembers; turn limits require turns mode.";
   const members = input.teamMembers;
   if (
     members &&
@@ -4358,6 +4362,9 @@ const make = Effect.gen(function* () {
                     : {}),
                   ...(peers && request.teamMaxTurns !== undefined
                     ? { teamMaxTurns: request.teamMaxTurns }
+                    : {}),
+                  ...(peers && request.teamDriverMinutes !== undefined
+                    ? { teamDriverMinutes: request.teamDriverMinutes }
                     : {}),
                   runtimeMode,
                   interactionMode,

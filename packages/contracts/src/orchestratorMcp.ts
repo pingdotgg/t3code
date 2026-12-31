@@ -44,6 +44,7 @@ import {
   MAX_TEAM_MEMBERS,
   OrchestrationV2TeamMode,
   OrchestrationV2TeamMaxTurns,
+  OrchestrationV2TeamDriverMinutes,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
@@ -371,6 +372,7 @@ export const OrchestratorMcpRoomFields = {
       .annotate({ description: "Distinct room models. In turns mode the first is the driver." }),
   ),
   teamMode: Schema.optional(OrchestrationV2TeamMode),
+  teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
   teamMaxTurns: Schema.optional(
     OrchestrationV2TeamMaxTurns.annotate({
       description: "Turns only: 2–20 steps, default 8; 0 for unlimited.",

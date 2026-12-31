@@ -319,6 +319,7 @@ it("uses the first peer instead of a stale solo model and blocks a missing desti
   const room = {
     teamMode: "turns",
     teamMaxTurns: 0,
+    teamDriverMinutes: 5,
     teamMembers: [driver, { instanceId: "codex", model: "reviewer" }],
   };
   const config = (slugs: string[]) => ({

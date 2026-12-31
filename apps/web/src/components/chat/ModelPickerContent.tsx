@@ -1,3 +1,4 @@
+import { DriverTimer } from "./DriverTimer";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -378,6 +379,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onMultiModelModeChange?: (mode: MultiModelSendMode) => void;
   teamMaxTurns?: number;
   onTeamMaxTurnsChange?: (maxTurns: number) => void;
+  teamDriverMinutes?: number;
+  onTeamDriverMinutesChange?: (driverMinutes: number) => void;
   teamDisabledReason?: string | null;
   turnsDisabledReason?: string | null;
   compareDisabledReason?: string | null;
@@ -417,6 +420,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onMultiModelModeChange,
     teamMaxTurns = DEFAULT_TURNS_MAX_STEPS,
     onTeamMaxTurnsChange,
+    teamDriverMinutes = 0,
+    onTeamDriverMinutesChange,
     teamDisabledReason,
     turnsDisabledReason,
     compareDisabledReason,
@@ -1309,6 +1314,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   })}
                 </div>
                 <div className="flex max-w-full flex-wrap items-center gap-1.5">
+                  {multiModelMode === "turns" && onTeamDriverMinutesChange ? (
+                    <DriverTimer minutes={teamDriverMinutes} onChange={onTeamDriverMinutesChange} />
+                  ) : null}
                   {multiModelMode === "turns" && onTeamMaxTurnsChange ? (
                     <SharedTooltipTrigger
                       label={gt`Maximum alternating turns before pausing (click to adjust)`}

@@ -113,6 +113,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   onMultiModelModeChange?: (mode: MultiModelSendMode) => void;
   teamMaxTurns?: number;
   onTeamMaxTurnsChange?: (maxTurns: number) => void;
+  teamDriverMinutes?: number;
+  onTeamDriverMinutesChange?: (driverMinutes: number) => void;
   teamDisabledReason?: string | null;
   turnsDisabledReason?: string | null;
   compareDisabledReason?: string | null;
@@ -445,6 +447,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       {...(props.teamMaxTurns !== undefined ? { teamMaxTurns: props.teamMaxTurns } : {})}
       {...(!props.disabled && props.onTeamMaxTurnsChange
         ? { onTeamMaxTurnsChange: props.onTeamMaxTurnsChange }
+        : {})}
+      {...(props.teamDriverMinutes !== undefined
+        ? { teamDriverMinutes: props.teamDriverMinutes }
+        : {})}
+      {...(!props.disabled && props.onTeamDriverMinutesChange
+        ? { onTeamDriverMinutesChange: props.onTeamDriverMinutesChange }
         : {})}
       {...(props.teamDisabledReason !== undefined
         ? { teamDisabledReason: props.teamDisabledReason }

@@ -76,6 +76,8 @@ export function ComposerControlsBar(props: {
   onMultiModelModeChange: (mode: MultiModelSendMode) => void;
   teamMaxTurns: number;
   onTeamMaxTurnsChange: (maxTurns: number) => void;
+  teamDriverMinutes: number;
+  onTeamDriverMinutesChange: (driverMinutes: number) => void;
   teamDisabledReason: string | null;
   turnsDisabledReason: string | null;
   compareDisabledReason: string | null;
@@ -124,6 +126,8 @@ export function ComposerControlsBar(props: {
     onMultiModelModeChange,
     teamMaxTurns,
     onTeamMaxTurnsChange,
+    teamDriverMinutes,
+    onTeamDriverMinutesChange,
     teamDisabledReason,
     turnsDisabledReason,
     compareDisabledReason,
@@ -212,6 +216,8 @@ export function ComposerControlsBar(props: {
       onMultiModelModeChange={onMultiModelModeChange}
       teamMaxTurns={teamMaxTurns}
       onTeamMaxTurnsChange={onTeamMaxTurnsChange}
+      teamDriverMinutes={teamDriverMinutes}
+      onTeamDriverMinutesChange={onTeamDriverMinutesChange}
       teamDisabledReason={teamDisabledReason}
       turnsDisabledReason={turnsDisabledReason}
       compareDisabledReason={compareDisabledReason}

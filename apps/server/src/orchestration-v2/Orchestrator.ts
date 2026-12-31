@@ -981,6 +981,7 @@ function teamFields(
   members: readonly ModelSelection[] | undefined,
   teamMode?: OrchestrationV2TeamMode,
   teamMaxTurns?: number,
+  teamDriverMinutes?: number,
 ) {
   const teamMembers = normalizeTeamMembers(members);
   const modelSelection = teamMembers[0] ?? selection;
@@ -992,6 +993,7 @@ function teamFields(
           teamMembers,
           ...(teamMode !== undefined ? { teamMode } : {}),
           ...(teamMode === "turns" && teamMaxTurns !== undefined ? { teamMaxTurns } : {}),
+          ...(teamMode === "turns" && teamDriverMinutes !== undefined ? { teamDriverMinutes } : {}),
         }
       : {}),
   };
@@ -5525,6 +5527,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.teamMembers,
         command.teamMode,
         command.teamMaxTurns,
+        command.teamDriverMinutes,
       ),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
@@ -6874,6 +6877,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             teamMembers: _members,
             teamMode: _teamMode,
             teamMaxTurns: _teamMaxTurns,
+            teamDriverMinutes: _teamDriverMinutes,
             ...rest
           } = thread;
           // Roster edits leave the solo provider binding intact. A singleton explicitly
@@ -6881,6 +6885,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const members = uniqueMembers.length >= 2 ? uniqueMembers : [];
           const nextMode = command.teamMode ?? thread.teamMode;
           const nextMaxTurns = command.teamMaxTurns ?? thread.teamMaxTurns;
+          const nextDriverMinutes = command.teamDriverMinutes ?? thread.teamDriverMinutes;
           const prevResolvedMode = thread.teamMode ?? "team";
           const nextResolvedMode = nextMode ?? "team";
           const modeChanged = prevResolvedMode !== nextResolvedMode;
@@ -6893,6 +6898,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ...(nextMode !== undefined ? { teamMode: nextMode } : {}),
                   ...(nextResolvedMode === "turns" && nextMaxTurns !== undefined
                     ? { teamMaxTurns: nextMaxTurns }
+                    : {}),
+                  ...(nextResolvedMode === "turns" && nextDriverMinutes !== undefined
+                    ? { teamDriverMinutes: nextDriverMinutes }
                     : {}),
                 }
               : {}),

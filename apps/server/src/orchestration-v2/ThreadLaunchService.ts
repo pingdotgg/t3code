@@ -138,6 +138,7 @@ export interface ThreadLaunchInput {
   readonly teamMembers?: ReadonlyArray<ModelSelection>;
   readonly teamMode?: OrchestrationV2TeamMode;
   readonly teamMaxTurns?: number;
+  readonly teamDriverMinutes?: number;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
@@ -1791,6 +1792,9 @@ const make = Effect.gen(function* () {
                     ...(input.teamMaxTurns === undefined
                       ? {}
                       : { teamMaxTurns: input.teamMaxTurns }),
+                    ...(input.teamDriverMinutes === undefined
+                      ? {}
+                      : { teamDriverMinutes: input.teamDriverMinutes }),
                   }),
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.importedNativeThread === undefined
