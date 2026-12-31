@@ -43,6 +43,7 @@ import {
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
+  RELEASE_SECURE_INPUT_CHANNEL,
   REPORT_FOCUS_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
@@ -248,6 +249,24 @@ const reportFrameFocus = (): void => {
   if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
 };
 ipcRenderer.on(REPORT_FOCUS_CHANNEL, reportFrameFocus);
+
+/**
+ * Chromium keeps macOS Secure Event Input on when a focused password field's page goes away, until
+ * a text field takes focus: https://crbug.com/567613584. Decided in the page, so it cannot turn it
+ * off under a password field the new page has focused.
+ */
+const releaseSecureInput = (): void => {
+  if (document.activeElement !== document.body) return;
+  const host = document.createElement("div");
+  const field = document.createElement("input");
+  host.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0";
+  host.attachShadow({ mode: "closed" }).append(field);
+  document.documentElement.append(host);
+  field.focus({ preventScroll: true });
+  // A new renderer reports the field only once a frame has been drawn with it.
+  requestAnimationFrame(() => requestAnimationFrame(() => host.remove()));
+};
+ipcRenderer.on(RELEASE_SECURE_INPUT_CHANNEL, releaseSecureInput);
 
 // Capture runs before a page can stop the event; the task delay lets every page
 // listener call preventDefault before the host is told the key went unhandled.

@@ -51,28 +51,13 @@ interface ElectronWebview extends HTMLElement {
   webpreferences?: string;
   getWebContentsId: () => number;
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
+  send: (channel: string) => Promise<void>;
 }
 
 declare global {
   interface HTMLElementTagNameMap {
     webview: ElectronWebview;
   }
-}
-
-/**
- * On macOS a focused password field blocks other apps' shortcuts (Secure Event Input). Chromium
- * keeps that on when the field's page goes away, until a text field takes focus. Focus one and go
- * back in the same task, so no key can land in it. Remove once https://crbug.com/567613584 is fixed.
- */
-function releaseSecureInput(webview: HTMLElement): void {
-  const holder = webview.isConnected ? webview : document.body;
-  if (!isMacPlatform(navigator.platform) || document.activeElement !== holder) return;
-  const field = document.createElement("input");
-  field.className = "fixed top-0 left-0 size-px opacity-0";
-  document.body.append(field);
-  field.focus({ preventScroll: true });
-  if (holder === webview) webview.focus({ preventScroll: true });
-  field.remove();
 }
 
 export function HostedBrowserWebview(props: {
@@ -230,7 +215,11 @@ export function HostedBrowserWebview(props: {
         dismissHostPopups();
       }
     };
-    const guestNavigated = () => releaseSecureInput(webview);
+    const releaseGuestSecureInput = () => {
+      if (!isMacPlatform(navigator.platform) || document.activeElement !== webview) return;
+      // Mirrors RELEASE_SECURE_INPUT_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
+      void webview.send("preview:release-secure-input").catch(() => undefined);
+    };
     // A guest that dies before the desktop registers it gets no state event.
     const guestDestroyed = () => {
       if (registeredWebviewRef.current === webview) return;
@@ -265,7 +254,7 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("destroyed", guestDestroyed);
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestPointerDown);
-    webview.addEventListener("did-navigate", guestNavigated);
+    webview.addEventListener("dom-ready", releaseGuestSecureInput);
     register();
     return () => {
       disposed = true;
@@ -277,8 +266,7 @@ export function HostedBrowserWebview(props: {
       webview.removeEventListener("destroyed", guestDestroyed);
       webview.removeEventListener("focus", dismissHostPopups);
       webview.removeEventListener("ipc-message", guestPointerDown);
-      webview.removeEventListener("did-navigate", guestNavigated);
-      if (!webview.isConnected) releaseSecureInput(webview);
+      webview.removeEventListener("dom-ready", releaseGuestSecureInput);
     };
   }, [
     clientSettingsHydrated,

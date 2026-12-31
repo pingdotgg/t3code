@@ -6,6 +6,8 @@ export const ANNOTATION_THEME_CHANNEL = "preview:annotation-theme";
 export const ANNOTATION_SEND_ENABLED_CHANNEL = "preview:annotation-send-enabled";
 export const HUMAN_INPUT_CHANNEL = "preview:human-input";
 export const REPORT_FOCUS_CHANNEL = "preview:report-focus";
+// Sent by the hosting <webview> element. HostedBrowserWebview mirrors this literal too.
+export const RELEASE_SECURE_INPUT_CHANNEL = "preview:release-secure-input";
 // Sent to the hosting <webview> element (ipc-message). The web app mirrors this
 // literal in HostedBrowserWebview because it cannot import from the desktop app.
 export const POINTER_DOWN_HOST_CHANNEL = "preview:pointer-down";
