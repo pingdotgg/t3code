@@ -38,6 +38,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -121,7 +122,7 @@ import {
   workspaceDraft,
 } from "./DataScheduledTasks.ts";
 import { formatScheduledRelative } from "./DataFormat.ts";
-import { DataBranchPicker } from "./DataBranchPicker.ts";
+import { DataBranchPicker, ListBranches } from "./DataBranchPicker.ts";
 import { DataModelOptionValue, DataModelPicker } from "./DataModelPicker.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { ScheduledTaskEnvironmentSelect } from "./ScheduledTaskEnvironmentSelect.ts";
@@ -660,6 +661,17 @@ const pickerModels = (
     kept.modelInstanceId === null ? null : { instanceId: kept.modelInstanceId, model: kept.model },
   );
 
+/** The checkout whose default ref a new worktree with no base picked starts from. */
+const automaticBaseRefArgs = (
+  draft: TaskDraft | null,
+  projects: ReadonlyArray<{ readonly id: string; readonly workspaceRoot: string }>,
+) => {
+  if (draft === null || draft.workspaceMode !== "worktree" || draft.baseRef.trim() !== "")
+    return undefined;
+  const cwd = projects.find((project) => project.id === draft.projectId)?.workspaceRoot;
+  return cwd === undefined ? undefined : { cwd, query: "" };
+};
+
 export const ScheduledTasksSettings = Html.component({
   name: "ScheduledTasksSettings",
   props: SettingsSectionProps,
@@ -677,6 +689,12 @@ export const ScheduledTasksSettings = Html.component({
         )?.environmentId;
         return model.destinationOpen && environmentId !== undefined ? { environmentId } : undefined;
       },
+      restore: false,
+    },
+    // apps/web: a new worktree with no base picked starts from the project's default ref.
+    automaticBaseRefs: {
+      query: ListBranches,
+      args: ({ props, model }) => automaticBaseRefArgs(model.draft, props.projects),
       restore: false,
     },
     // A task bound to a thread runs on that thread's current model, which its picker shows.
@@ -963,8 +981,20 @@ export const ScheduledTasksSettings = Html.component({
       ClosedDestination: ($) =>
         $.evolve({ destinationOpen: false, threadQuery: "", threadHits: [] }),
       PressedSaveTask: ($) => {
-        const draft = $.model.draft;
-        if (draft === null || $.model.saving) return $.model;
+        const editing = $.model.draft;
+        if (editing === null || $.model.saving) return $.model;
+        // Until the project's refs load, the automatic base would save as `main`. A failed read
+        // is asked again, so the save waits for it.
+        const automatic = $.queries.automaticBaseRefs;
+        const resolvesBase = automaticBaseRefArgs(editing, $.props.projects) !== undefined;
+        if (resolvesBase && !AsyncResult.isSuccess(automatic)) return $.model;
+        const draft =
+          resolvesBase && AsyncResult.isSuccess(automatic)
+            ? {
+                ...editing,
+                baseRef: scheduledTaskWorktreeBaseRef(editing.baseRef, automatic.value.refs),
+              }
+            : editing;
         const draftEnvironment = $.props.projects.find(
           (candidate) => candidate.id === draft.projectId,
         )?.environmentId;
@@ -1299,6 +1329,9 @@ export const ScheduledTasksSettings = Html.component({
           ? (tasks?.tasks.find((task) => task.id === draft.editingId) ?? null)
           : null;
         const missing = draft.editingId !== null && editing === null;
+        const automaticBaseRefLoading =
+          automaticBaseRefArgs(draft, projects) !== undefined &&
+          !AsyncResult.isSuccess(h.queries.automaticBaseRefs);
         // A task runs where its project lives.
         const draftEnvironment =
           projects.find((project) => project.id === draft.projectId)?.environmentId ??
@@ -2136,7 +2169,7 @@ export const ScheduledTasksSettings = Html.component({
                   }).children(m(msg("Cancel"))),
                   Button(h, {
                     size: "sm",
-                    disabled: model.saving || missing,
+                    disabled: model.saving || missing || automaticBaseRefLoading,
                     onPress: ScheduledTasksSettingsMessage.PressedSaveTask(),
                   }).children(draft.editingId ? m(msg("Save task")) : m(msg("Create task"))),
                 ),
@@ -2433,6 +2466,7 @@ export const ScheduledTasksSettings = Html.component({
     Component.provide(FetchWebhookDelivery.layer),
     Component.provide(SearchDestinationThreads.layer),
     Component.provide(LiveShells.layer),
+    Component.provide(ListBranches.layer),
     Component.provide(FetchProviderModels.layer),
     Component.provide(ReadTaskDeepLink.layer),
     Component.provide(DropTaskDeepLink.layer),

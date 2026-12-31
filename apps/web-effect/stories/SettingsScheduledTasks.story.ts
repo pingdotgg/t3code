@@ -1,6 +1,8 @@
 import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -11,6 +13,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -70,6 +73,62 @@ it.effect("scheduled tasks start from an example, then create, pause and run", (
     yield* play.click(HtmlLocator.role("menuitem", { name: "Run now" }));
     yield* play.expect(Locator.text("Succeeded", { exact: false })).toExist();
   }).pipe(Effect.provide(tasksApp())),
+);
+
+it.effect(
+  "a new worktree task waits out a failed ref lookup and starts from the project's default branch, as apps/web (#69574)",
+  () => {
+    let failures = 1;
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.click(inPage(HtmlLocator.role("button", { name: "New task" })));
+      yield* play.type(HtmlLocator.label("Name"), "Nightly audit");
+      yield* play.type(HtmlLocator.label("Prompt"), "Audit dependencies");
+      // The lookup failed, so the base is unknown and saving would pick `main`.
+      yield* play.expect(HtmlLocator.role("button", { name: "Create task" })).toBeDisabled();
+
+      yield* TestClock.adjust("5 seconds");
+      yield* play.expect(HtmlLocator.role("button", { name: "Create task" })).toBeEnabled();
+      yield* play.click(HtmlLocator.role("button", { name: "Create task" }));
+      yield* play.expect(Locator.text("Nightly audit", { exact: false })).toExist();
+      assert.deepStrictEqual(server.scheduledTasks.current()[0]?.workspaceStrategy, {
+        type: "worktree",
+        baseRef: "master",
+        startFromOrigin: true,
+      });
+    }).pipe(
+      Effect.provide(
+        tasksApp({
+          answers: {
+            [WS_METHODS.vcsListRefs]: (input) => {
+              if (failures > 0) {
+                failures -= 1;
+                return Effect.fail(
+                  new GitCommandError({
+                    operation: "listRefs",
+                    command: "git for-each-ref",
+                    cwd: input.cwd,
+                    detail: "Git is busy.",
+                  }),
+                );
+              }
+              return {
+                isRepo: true,
+                hasPrimaryRemote: true,
+                refs: [
+                  { name: "master", current: true, isDefault: true, worktreePath: null },
+                  { name: "main", current: false, isDefault: false, worktreePath: null },
+                ],
+                nextCursor: null,
+                totalCount: 2,
+              };
+            },
+          },
+        }),
+      ),
+    );
+  },
 );
 
 it.effect(

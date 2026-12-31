@@ -37,11 +37,13 @@ const BranchPage = Schema.Struct({
 });
 type BranchPage = typeof BranchPage.Type;
 
-class ListBranches extends Query.Service<ListBranches>()("settingsData/ListBranches", {
+/** A checkout's branches for a search. A failed read is asked again while watched, as apps/web's. */
+export class ListBranches extends Query.Service<ListBranches>()("settingsData/ListBranches", {
   args: { cwd: Schema.String, query: Schema.String },
   success: BranchPage,
   error: Schema.String,
   staleTime: "30 seconds",
+  refetchInterval: (result) => (result._tag === "Failure" ? "5 seconds" : undefined),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
