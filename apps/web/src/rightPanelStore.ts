@@ -1927,6 +1927,17 @@ export function withoutConversationSurfaces(state: ThreadRightPanelState): Threa
   return fallback ? { ...state, surfaces, activeSurfaceId: fallback.id } : EMPTY_THREAD_STATE;
 }
 
+/** A panel while Computer Use is off. Its stored tab waits for the feature to come back on. */
+export function withoutComputerSurface(state: ThreadRightPanelState): ThreadRightPanelState {
+  const surfaces = state.surfaces.filter((surface) => surface.kind !== "computer");
+  if (surfaces.length === state.surfaces.length) return state;
+  const activeSurfaceId = surfaces.some((surface) => surface.id === state.activeSurfaceId)
+    ? state.activeSurfaceId
+    : (surfaces[0]?.id ?? null);
+  // Stays open without tabs: a panel shown closed here could not be opened again.
+  return { ...state, surfaces, activeSurfaceId };
+}
+
 export function selectThreadRightPanelState(
   byThreadKey: Record<string, ThreadRightPanelState>,
   ref: ScopedThreadRef | null | undefined,

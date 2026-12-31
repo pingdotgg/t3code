@@ -240,6 +240,7 @@ import { PopoverCreateHandle } from "./ui/popover";
 import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  withoutComputerSurface,
   withoutConversationSurfaces,
   useRightPanelStore,
 } from "../rightPanelStore";
@@ -375,6 +376,7 @@ import {
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { ComputerThreadBanner } from "./computer/ComputerThreadBanner";
+import { useComputerUseEnabled } from "../state/computer";
 import { useComputerMiniPlayerSync } from "./computer/useComputerMiniPlayerSync";
 import {
   buildComposerPromptHistoryEntries,
@@ -1324,9 +1326,13 @@ export default function ChatView(props: ChatViewProps) {
   const storedRightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
+  const computerUseEnabled = useComputerUseEnabled(environmentId);
+  const shownRightPanelState = computerUseEnabled
+    ? storedRightPanelState
+    : withoutComputerSurface(storedRightPanelState);
   const rightPanelState = poppedOut
-    ? withoutConversationSurfaces(storedRightPanelState)
-    : storedRightPanelState;
+    ? withoutConversationSurfaces(shownRightPanelState)
+    : shownRightPanelState;
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
@@ -1360,10 +1366,14 @@ export default function ChatView(props: ChatViewProps) {
     shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
   const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
   // What the panel draws, which outlives `rightPanelState` while the panel animates closed.
-  const renderedRightPanelState =
-    rightPanelPresence.value !== null && poppedOut
-      ? withoutConversationSurfaces(rightPanelPresence.value)
+  const presentRightPanelState =
+    rightPanelPresence.value !== null && !computerUseEnabled
+      ? withoutComputerSurface(rightPanelPresence.value)
       : rightPanelPresence.value;
+  const renderedRightPanelState =
+    presentRightPanelState !== null && poppedOut
+      ? withoutConversationSurfaces(presentRightPanelState)
+      : presentRightPanelState;
   const renderedRightPanelSurfaces = renderedRightPanelState?.surfaces ?? [];
   const renderedRightPanelSurface =
     renderedRightPanelSurfaces.find(
@@ -2369,7 +2379,8 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef &&
     activePreviewMiniPlayer &&
     previewMiniPlayerVisible &&
-    (activePreviewMiniPlayer.source.kind !== "browser" || canOperatePreview)
+    (activePreviewMiniPlayer.source.kind !== "browser" || canOperatePreview) &&
+    (activePreviewMiniPlayer.source.kind !== "computer" || computerUseEnabled)
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
@@ -5045,7 +5056,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
-          {...(activeThreadRef !== null
+          {...(computerUseEnabled
             ? {
                 onAddComputer: () => {
                   useRightPanelStore.getState().open(activeThreadRef, "computer");

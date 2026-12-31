@@ -38,7 +38,8 @@ interface LabsEnvironment {
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "enableCua";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
   runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
@@ -121,6 +122,17 @@ export function LabsScreen() {
               environment={entry}
               setting="backgroundCompactionEnabled"
             />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="computer-use"
+          title={m(msg`Beta: ${{ feature: m(msg("Computer Use")) }}`)}
+          footer={m(msg("Let agents see and control desktop apps."))}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow key={entry.environmentId} environment={entry} setting="enableCua" />
           ))}
         </GroupedSection>
       )}

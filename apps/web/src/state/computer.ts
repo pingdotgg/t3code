@@ -15,7 +15,25 @@ import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentPresentations } from "./presentation";
 
-export const computerEnvironment = createComputerEnvironmentAtoms(connectionAtomRuntime);
+export const computerEnvironment = createComputerEnvironmentAtoms(
+  connectionAtomRuntime,
+  environmentPresentations.serverConfigsAtom,
+);
+
+export function useComputerUseEnabled(environmentId: EnvironmentId): boolean {
+  return useAtomValue(computerEnvironment.enabled(environmentId));
+}
+
+const anyComputerUseAtom = Atom.make((get) =>
+  [...get(environmentPresentations.serverConfigsAtom).values()].some(
+    ({ settings }) => settings.enableCua,
+  ),
+);
+
+/** Whether any environment has Computer Use on; its settings page and grouping exist only then. */
+export function useAnyComputerUse(): boolean {
+  return useAtomValue(anyComputerUseAtom);
+}
 
 export function useComputerSnapshot(
   environmentId: EnvironmentId | null,

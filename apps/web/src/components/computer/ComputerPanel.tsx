@@ -8,7 +8,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatCleanAppName } from "@t3tools/contracts/computer";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   ActivityIcon,
@@ -19,7 +18,6 @@ import {
   PictureInPicture2,
   PlayIcon,
   SendHorizontalIcon,
-  SettingsIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
@@ -593,26 +591,6 @@ export function ComputerPanel({
           <MonitorIcon className="size-5 text-muted-foreground" />
         </div>
         <p className="max-w-xs text-xs text-muted-foreground">{gt`Connecting to computer…`}</p>
-      </div>
-    );
-  }
-
-  if (!enabled) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <div className="flex size-10 items-center justify-center rounded-xl border border-border/80 bg-card">
-          <MonitorIcon className="size-5 text-muted-foreground" />
-        </div>
-        <div className="space-y-1">
-          <h3 className="text-sm font-medium text-foreground">{gt`Computer Use is off`}</h3>
-          <p className="max-w-xs text-xs text-muted-foreground">
-            {gt`Turn it on in Settings → Control to let agents view and control desktop apps.`}
-          </p>
-        </div>
-        <Button size="xs" variant="outline" render={<Link to="/settings/computer" />}>
-          <SettingsIcon className="size-3.5" />
-          <span>{gt`Open Control Settings`}</span>
-        </Button>
       </div>
     );
   }

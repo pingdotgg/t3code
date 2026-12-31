@@ -78,6 +78,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { useAnyComputerUse } from "../../state/computer";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -136,6 +137,10 @@ const SETTINGS_SECTION_ICONS: Readonly<
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
   "/settings/diagnostics": "/settings/maintenance",
   "/settings/open-source-licenses": "/settings/about",
+};
+// With Computer Use on, Browser and Devices are tabs of its page.
+const COMPUTER_USE_PAGE_PARENTS: typeof SETTINGS_DETAIL_PAGE_PARENTS = {
+  ...SETTINGS_DETAIL_PAGE_PARENTS,
   "/settings/browser": "/settings/computer",
   "/settings/devices": "/settings/computer",
 };
@@ -156,7 +161,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navigate = useNavigate();
   const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
-  const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
+  const computerUse = useAnyComputerUse();
+  const activePath =
+    (computerUse ? COMPUTER_USE_PAGE_PARENTS : SETTINGS_DETAIL_PAGE_PARENTS)[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
@@ -167,7 +174,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const navGroups = settingsNavGroups({
+    secrets: useHasSecretProvidersEnvironment(),
+    computerUse,
+  });
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;

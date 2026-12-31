@@ -7,6 +7,7 @@ import {
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
   searchSettings,
+  settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsSearchItem,
@@ -178,6 +179,29 @@ describe("searchSettings", () => {
       "fold-background-updates",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
+  });
+
+  it("shows Computer Use only as a Labs switch until it is on", () => {
+    const paths = (computerUse: boolean) =>
+      settingsNavGroups({ secrets: false, computerUse }).flatMap((group) => group.paths);
+    expect(paths(false)).not.toContain("/settings/computer");
+    expect(paths(false).join()).toContain(
+      "threads,/settings/browser,/settings/devices,/settings/s",
+    );
+    expect(paths(true).join()).toContain("threads,/settings/computer,/settings/s");
+
+    const found = (computerUseEnabled: boolean) =>
+      filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: true,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: true,
+        isWslSettingsRowVisible: true,
+        hasThreadAutoSettlement: true,
+        computerUseEnabled,
+      }).filter((item) => item.id.startsWith("computer-") || item.to === "/settings/computer");
+    expect(found(false).map((item) => item.to)).toEqual(["/settings/labs"]);
+    expect(found(true).length).toBeGreaterThan(1);
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {

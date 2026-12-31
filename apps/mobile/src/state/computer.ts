@@ -9,7 +9,10 @@ import type { ComputerStateSnapshot } from "@t3tools/contracts/computer";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentPresentations } from "./presentation";
 
-export const computerEnvironment = createComputerEnvironmentAtoms(connectionAtomRuntime);
+export const computerEnvironment = createComputerEnvironmentAtoms(
+  connectionAtomRuntime,
+  environmentPresentations.serverConfigsAtom,
+);
 
 export function useComputerSnapshot(
   environmentId: EnvironmentId | null,

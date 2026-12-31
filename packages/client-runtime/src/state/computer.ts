@@ -13,11 +13,19 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
+type ComputerUseConfigsAtom = Atom.Atom<
+  ReadonlyMap<EnvironmentId, Pick<ServerConfig, "environment" | "settings">>
+>;
+
 const idleComputerSnapshot = Atom.make<ComputerStateSnapshot | null>(null);
 
 export function createComputerEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  serverConfigsAtom: ComputerUseConfigsAtom,
 ) {
+  const enabled = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(serverConfigsAtom).get(environmentId)?.settings.enableCua === true),
+  );
   const events = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:computer:events",
     tag: WS_METHODS.subscribeComputerEvents,
@@ -27,6 +35,8 @@ export function createComputerEnvironmentAtoms<R, E>(
   const snapshotFamily = Atom.family((environmentId: EnvironmentId) => {
     let snapshot: ComputerStateSnapshot | null = null;
     return Atom.make((get) => {
+      // Every open thread reads this, so an environment with Computer Use off is not subscribed to.
+      if (!get(enabled(environmentId))) return (snapshot = null);
       const result = get(events({ environmentId, input: {} }));
       if (AsyncResult.isInitial(result)) snapshot = null;
       const event = AsyncResult.getOrElse(result, () => null);
@@ -54,7 +64,8 @@ export function createComputerEnvironmentAtoms<R, E>(
   });
 
   return {
-    events,
+    /** Whether Computer Use is on in an environment, by its last known settings. */
+    enabled,
     snapshot: (environmentId: EnvironmentId | null) =>
       environmentId === null ? idleComputerSnapshot : snapshotFamily(environmentId),
     status: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -102,9 +113,7 @@ const NO_APPROVALS: ReadonlyArray<ThreadComputerApproval> = [];
 /** This thread's requests to use apps on the other machines this client is connected to. */
 export function createLinkedComputerApprovalsAtom(input: {
   readonly snapshot: (environmentId: EnvironmentId) => Atom.Atom<ComputerStateSnapshot | null>;
-  readonly serverConfigsAtom: Atom.Atom<
-    ReadonlyMap<EnvironmentId, Pick<ServerConfig, "environment" | "settings">>
-  >;
+  readonly serverConfigsAtom: ComputerUseConfigsAtom;
 }) {
   const family = Atom.family((key: string) => {
     const [ownId, threadId] = key.split("\n");
