@@ -12,8 +12,8 @@ export interface DeferredStorage<TValue> {
   getItem: (name: string) => string | null | Promise<string | null>;
   setItem: (name: string, value: TValue) => void;
   removeItem: (name: string) => void;
-  /** Returns false when `serialize` deferred the pending write. */
-  flush: () => boolean;
+  /** The write stays pending when `serialize` deferred it or storage refused it. */
+  flush: () => "saved" | "deferred" | "refused";
 }
 
 export function createMemoryStorage(): StateStorage {
@@ -81,6 +81,7 @@ export function resolveStorage(storage: Partial<StateStorage> | null | undefined
 }
 
 export function createDeferredStorage<TValue>(
+  /** `setItem` returns false when it could not save, which keeps the write for the next flush. */
   baseStorage: Partial<StateStorage> | null | undefined,
   serialize: (value: TValue) => string | null,
   debounceMs: number = 300,
@@ -88,12 +89,12 @@ export function createDeferredStorage<TValue>(
   const resolvedStorage = resolveStorage(baseStorage);
   let pending: { name: string; value: TValue } | undefined;
   const writePending = () => {
-    if (!pending) return true;
+    if (!pending) return "saved";
     const text = serialize(pending.value);
-    if (text === null) return false;
-    resolvedStorage.setItem(pending.name, text);
+    if (text === null) return "deferred";
+    if (resolvedStorage.setItem(pending.name, text) === false) return "refused";
     pending = undefined;
-    return true;
+    return "saved";
   };
   const debouncedSetItem = new Debouncer(writePending, { wait: debounceMs });
 
