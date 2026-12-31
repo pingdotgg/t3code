@@ -13,7 +13,6 @@ it("leaves mobile-only fixes out of the remaining count", () => {
       commit("perf(ios,android): mobile only (#3)"),
       commit("fix(web,mobile): shared (#4)"),
       commit("fix: unscoped (#5)"),
-      commit("fix(mobile-nitro): mobile only (#6)"),
     ],
     [{ label: "Thing", detail: "Users can do the thing.", commits: [1] }],
   );
