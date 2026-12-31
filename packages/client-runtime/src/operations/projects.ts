@@ -226,13 +226,13 @@ function knownProviderKind(
 }
 
 export function normalizePastedCloneUrl(input: string, known?: KnownSourceControlHosts): string {
+  const typed = input.trim();
   // Commands with options, a target folder or a local path stay as typed.
-  const trimmed = input
-    .trim()
-    .replace(
-      /^(?:git|gh\s+repo)\s+clone\s+(?=(?:https?:\/\/|ssh:\/\/|git:\/\/|[^-:@/\\=\s"'&;|][^:@/\\=\s"'&;|]*@(?:\[[^\]@/\\\s"'&;|]+\]|[^:/\\\s[\]"'&;|]+):(?!\/\/))[^\s"'&;|]+$)/,
-      "",
-    );
+  const target = /^(?:git|gh\s+repo)\s+clone\s+([^-\s"'&;|][^\s"'&;|]*)$/.exec(typed)?.[1];
+  const trimmed =
+    target && (/^(?:https?|ssh|git):\/\//.test(target) || isScpLikeCloneUrl(target))
+      ? target
+      : typed;
   const shorthand = /^gh\s+repo\s+clone\s+(\S+)$/.exec(trimmed)?.[1] ?? trimmed;
   if (REPOSITORY_SHORTHAND.test(shorthand)) return defaultHostCloneUrl(shorthand) ?? trimmed;
   return (

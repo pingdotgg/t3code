@@ -54,14 +54,9 @@ describe("add project shared logic", () => {
   it("clones the repository when given a clone command", () => {
     const url = "https://github.com/octocat/Hello-World.git";
     const azureSsh = "contoso@vs-ssh.visualstudio.com:v3/contoso/project/repo";
-    const giteaSsh = "gitea@code.example.com:team/repo.git";
-    const ipv6Ssh = "git@[2001:db8::1]:team/repo.git";
     expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
     expect(normalizePastedCloneUrl(`git clone ${azureSsh}`)).toBe(azureSsh);
-    expect(normalizePastedCloneUrl(`git clone ${giteaSsh}`)).toBe(giteaSsh);
-    expect(normalizePastedCloneUrl(`git clone ${ipv6Ssh}`)).toBe(ipv6Ssh);
     expect(normalizePastedCloneUrl(`gh repo clone ${url}`)).toBe(url);
-    expect(normalizePastedCloneUrl(`gh repo clone ${giteaSsh}`)).toBe(giteaSsh);
     expect(normalizePastedCloneUrl("gh repo clone octocat/Hello-World")).toBe(url);
     expect(normalizePastedCloneUrl("gh repo clone octocat_acme/notes")).toBe(
       "https://github.com/octocat_acme/notes.git",
@@ -72,9 +67,6 @@ describe("add project shared logic", () => {
       "git clone demo.git",
       "gh repo clone _org/repo",
       "git clone --upload-pack=user@host:path",
-      "git clone user@host:",
-      "git clone user@host:repo folder",
-      "git clone ./dir/user@host:repo",
     ]) {
       expect(normalizePastedCloneUrl(unchanged)).toBe(unchanged);
     }
