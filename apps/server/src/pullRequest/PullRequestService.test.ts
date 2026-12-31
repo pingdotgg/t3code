@@ -147,6 +147,63 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
+const loadedBody = "Intro\r\n\r\n- [ ] One\r\n- [ ] Two\r\n";
+it.effect.each([
+  {
+    name: "a ticked task keeps text a bot added",
+    body: "Intro\r\n\r\n- [x] One\r\n- [ ] Two",
+    hosted: "Intro\n\n- [ ] One\n- [ ] Two\n\nSummary by a bot",
+    saved: "Intro\n\n- [x] One\n- [ ] Two\n\nSummary by a bot",
+  },
+  {
+    name: "a ticked task keeps the next one a teammate ticked",
+    body: "Intro\r\n\r\n- [x] One\r\n- [ ] Two",
+    hosted: "Intro\n\n- [ ] One\n- [x] Two",
+    saved: "Intro\n\n- [x] One\n- [x] Two",
+  },
+  {
+    name: "text typed at the end keeps text a bot added there",
+    body: `${loadedBody}Fixes #1`,
+    hosted: `${loadedBody}\r\nSummary by a bot`,
+    saved: "Intro\n\n- [ ] One\n- [ ] Two\nFixes #1\n\nSummary by a bot",
+  },
+  {
+    name: "an unchanged description is written as typed",
+    body: "Rewritten\r\n",
+    hosted: loadedBody,
+    saved: "Rewritten\r\n",
+  },
+  {
+    name: "two edits of the same line are refused",
+    body: "My intro\r\n\r\n- [ ] One\r\n- [ ] Two",
+    hosted: "Their intro\n\n- [ ] One\n- [ ] Two",
+    saved: null,
+  },
+])("saves a description edited from an older reading: $name", ({ body, hosted, saved }) =>
+  Effect.gen(function* () {
+    let description = loadedBody;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.sync(() => hostedChangeRequest(description)),
+          updateChangeRequest: (input) =>
+            Effect.sync(() => {
+              description = input.body!;
+            }),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    assert.strictEqual((yield* service.detail(ref)).body, loadedBody);
+    description = hosted;
+    const exit = yield* service.update({ ...ref, body, baseBody: loadedBody }).pipe(Effect.exit);
+    assert.strictEqual(exit._tag, saved === null ? "Failure" : "Success");
+    assert.strictEqual(description, saved ?? hosted);
+    assert.strictEqual((yield* service.detail(ref)).body, description);
+  }),
+);
+
 it.effect.each(["notes", "web"] as const)(
   "shows a description an agent of a project without a remote edited during its turn (%s ref)",
   (refProject) =>
