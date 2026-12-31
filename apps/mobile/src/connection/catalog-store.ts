@@ -76,7 +76,20 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
   const deleteItem = (key: string) =>
     storage.removeItem(key).pipe(Effect.mapError((cause) => catalogError("delete", cause)));
   const state = yield* Ref.make<Option.Option<ConnectionCatalogDocumentType>>(Option.none());
+  // Entries only the stored catalog still holds, until a save sets them aside.
+  const unreadableEntries = yield* Ref.make<string | null>(null);
   const lock = yield* Semaphore.make(1);
+
+  const setAsideUnreadableEntries = Effect.gen(function* () {
+    const entries = yield* Ref.get(unreadableEntries);
+    if (entries === null) return;
+    const earlier = yield* getItem(UNREADABLE_CATALOG_ENTRIES_KEY);
+    yield* setItem(
+      UNREADABLE_CATALOG_ENTRIES_KEY,
+      earlier === null ? entries : `${earlier}\n${entries}`,
+    );
+    yield* Ref.set(unreadableEntries, null);
+  });
 
   const loadLegacyCatalog = Effect.fn("mobile.connectionStorage.loadLegacyCatalog")(function* () {
     const legacyRaw = yield* getItem(LEGACY_CONNECTIONS_KEY);
@@ -112,14 +125,9 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
           unreadable === null
             ? Effect.void
             : Effect.logWarning(
-                "Setting aside unreadable mobile connection catalog entries",
+                "Leaving out unreadable mobile connection catalog entries",
                 unreadable.error,
-              ).pipe(
-                Effect.andThen(setItem(UNREADABLE_CATALOG_ENTRIES_KEY, unreadable.entries)),
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not set aside unreadable catalog entries", error),
-                ),
-              ),
+              ).pipe(Effect.andThen(Ref.set(unreadableEntries, unreadable.entries))),
         ),
         Effect.map(({ document }) => document),
         Effect.catch((error) =>
@@ -143,6 +151,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
         Effect.gen(function* () {
           const next = transform(yield* loadUnlocked());
           const encoded = yield* encodeCatalog(next);
+          yield* setAsideUnreadableEntries;
           yield* setItem(CONNECTION_CATALOG_KEY, encoded);
           yield* Ref.set(state, Option.some(next));
         }),

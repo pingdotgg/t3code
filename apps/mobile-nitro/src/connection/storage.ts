@@ -69,23 +69,28 @@ const catalogError = (action: keyof typeof CATALOG_ERROR_MESSAGES) => (cause: un
     detail: mNow(CATALOG_ERROR_MESSAGES[action](String(cause))),
   });
 
-const setAsideUnreadableEntries = (entries: string, error: Schema.SchemaError) =>
-  Effect.logWarning("Setting aside unreadable connection catalog entries", error).pipe(
-    Effect.andThen(
-      Effect.try({
-        try: () => t3Platform().setSecureItem(UNREADABLE_CATALOG_ENTRIES_KEY, entries),
-        catch: catalogError("save"),
-      }),
-    ),
-    Effect.catch((cause) =>
-      Effect.logWarning("Could not set aside unreadable catalog entries", cause),
-    ),
-  );
-
 /** The whole catalog is one Keychain item, cached in memory and written under a lock. */
 const makeCatalog = Effect.gen(function* () {
   const cached = yield* Ref.make(Option.none<NitroCatalog>());
+  // Entries only the stored catalog still holds, until a save sets them aside.
+  const unreadableEntries = yield* Ref.make<string | null>(null);
   const lock = yield* Semaphore.make(1);
+
+  const setAsideUnreadableEntries = Effect.gen(function* () {
+    const entries = yield* Ref.get(unreadableEntries);
+    if (entries === null) return;
+    yield* Effect.try({
+      try: () => {
+        const earlier = t3Platform().getSecureItem(UNREADABLE_CATALOG_ENTRIES_KEY);
+        t3Platform().setSecureItem(
+          UNREADABLE_CATALOG_ENTRIES_KEY,
+          earlier === undefined ? entries : `${earlier}\n${entries}`,
+        );
+      },
+      catch: catalogError("save"),
+    });
+    yield* Ref.set(unreadableEntries, null);
+  });
 
   const load = Effect.gen(function* () {
     const current = yield* Ref.get(cached);
@@ -107,7 +112,10 @@ const makeCatalog = Effect.gen(function* () {
             Effect.tap(({ unreadable }) =>
               unreadable === null
                 ? Effect.void
-                : setAsideUnreadableEntries(unreadable.entries, unreadable.error),
+                : Effect.logWarning(
+                    "Leaving out unreadable connection catalog entries",
+                    unreadable.error,
+                  ).pipe(Effect.andThen(Ref.set(unreadableEntries, unreadable.entries))),
             ),
             Effect.map(({ document }) => document),
           );
@@ -122,6 +130,7 @@ const makeCatalog = Effect.gen(function* () {
       Effect.gen(function* () {
         const next = transform(yield* load);
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(catalogError("encode")));
+        yield* setAsideUnreadableEntries;
         yield* Effect.try({
           try: () => t3Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
           catch: catalogError("save"),
