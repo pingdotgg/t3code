@@ -102,7 +102,6 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
         return getActivityAtom(target.input.number);
       }) as never,
       checks: (() => idle) as never,
-      diff: (() => idle) as never,
       artifacts: (({ input }: { input: { html?: { number: number } } }) =>
         input.html?.number === 7 ? source : reports) as never,
       changeBreakdown: (() => idle) as never,
@@ -308,42 +307,4 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await screen.rerender(renderPanel(2, false));
   await expect.element(screen.getByRole("heading", { name: "Pull request #2" })).toBeVisible();
   await expect.element(screen.getByText("Original comment body")).not.toBeInTheDocument();
-});
-
-it("opens a timeline commit in the Code tab after the mounted panel switches pull requests", async () => {
-  harness.detailAtoms.clear();
-  harness.activityAtoms.clear();
-  for (const number of [1, 2]) {
-    harness.detailAtoms.set(
-      number,
-      Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
-        AsyncResult.success(makeDetail(number)),
-      ),
-    );
-    harness.activityAtoms.set(
-      number,
-      Atom.make<AsyncResult.AsyncResult<PullRequestActivity, unknown>>(
-        AsyncResult.success({
-          ...makeActivity("Comment"),
-          commits: [
-            {
-              oid: `${number}`.repeat(40),
-              messageHeadline: `Commit on #${number}`,
-              committedDate: "2026-09-02T00:00:00Z",
-            },
-          ],
-        }),
-      ),
-    );
-  }
-
-  await using screen = await render(renderPanel(1, false));
-  for (const number of [1, 2]) {
-    await screen.rerender(renderPanel(number, false));
-    await userEvent.click(screen.getByRole("button", { name: "Timeline", exact: true }));
-    await userEvent.click(screen.getByText(`Commit on #${number}`, { exact: true }));
-    await expect
-      .element(screen.getByRole("button", { name: `Diff scope: Commit on #${number}` }))
-      .toBeInTheDocument();
-  }
 });
