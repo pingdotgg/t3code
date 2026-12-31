@@ -55,10 +55,10 @@ interface DebUpdaterInternals {
 
 class DebInstallNeedsPasswordError extends Schema.TaggedError<DebInstallNeedsPasswordError>()(
   "DebInstallNeedsPasswordError",
-  { installCommand: Schema.String },
+  { installCommand: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `This computer cannot show a password prompt, and passwordless sudo is not available. To install the update by hand, run this in a terminal: sudo ${this.installCommand}`;
+    return `This computer cannot show a password prompt, and passwordless sudo did not allow the install. To install the update by hand, run this in a terminal: sudo ${this.installCommand}`;
   }
 }
 
@@ -76,6 +76,15 @@ const pkexecCannotPrompt = ({ cmd, status, stderr }: CommandResult) =>
   cmd === "pkexec" &&
   status === 127 &&
   (stderr.includes("No authentication agent found") || stderr.includes("Error getting authority"));
+
+// sudo exits 1 when it refuses a command, and the shell exits 127 without sudo. dpkg can exit 1
+// too, but then names itself on stderr; apt-get exits 100.
+const sudoRefused = ({ cmd, status, stderr }: CommandResult) =>
+  cmd === "sudo" && (status === 127 || (status === 1 && !/^dpkg:/m.test(stderr)));
+
+// One bounded line per helper: the update state shows only the first line of a cause.
+const describeFailure = ({ cmd, status, stderr }: CommandResult) =>
+  `${cmd} exited with code ${status}: ${stderr.trim().slice(0, 200).replace(/\s+/g, " ")}`;
 
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
@@ -118,9 +127,6 @@ const runWithSudoInBackground = (
   });
 };
 
-const hasPasswordlessSudo = async (updater: DebUpdaterInternals) =>
-  (await runWithSudoInBackground(updater, ["true"], PASSWORDLESS_SUDO)).status === 0;
-
 const installDebInBackground = async (
   updater: DebUpdaterInternals,
   isSilent: boolean,
@@ -146,27 +152,31 @@ const installDebInBackground = async (
   );
   updater.quitAndInstallCalled = true;
   try {
-    const needsPassword = () =>
-      new DebInstallNeedsPasswordError({ installCommand: install!.join(" ") });
+    let command = install!;
     let sudo: Array<string> | undefined;
-    let result = await runWithSudoInBackground(updater, install!);
+    let result = await runWithSudoInBackground(updater, command);
+    const refusals: Array<string> = [];
     if (pkexecCannotPrompt(result)) {
-      if (!(await hasPasswordlessSudo(updater))) throw needsPassword();
+      refusals.push(describeFailure(result));
       sudo = PASSWORDLESS_SUDO;
-      result = await runWithSudoInBackground(updater, install!, sudo);
+      result = await runWithSudoInBackground(updater, command, sudo);
     }
-    if (result.status !== 0 && install![0] === "dpkg") {
+    if (result.status !== 0 && command[0] === "dpkg" && !sudoRefused(result)) {
       updater._logger.warn(`Command ${result.cmd} exited with code ${result.status}`);
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
       );
-      result = await runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"], sudo);
+      command = ["apt-get", "install", "-f", "-y"];
+      result = await runWithSudoInBackground(updater, command, sudo);
+    }
+    if (sudoRefused(result)) {
+      refusals.push(describeFailure(result));
+      throw new DebInstallNeedsPasswordError({
+        installCommand: command.join(" "),
+        cause: new Error(refusals.join("; ")),
+      });
     }
     if (result.status !== 0) {
-      // Without pkexec, electron-updater picks plain sudo, which cannot ask without a terminal.
-      if (result.cmd === "sudo" && !sudo && !(await hasPasswordlessSudo(updater))) {
-        throw needsPassword();
-      }
       throw new Error(`Command ${result.cmd} exited with code ${result.status}`);
     }
   } finally {

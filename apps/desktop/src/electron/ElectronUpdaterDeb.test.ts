@@ -51,6 +51,7 @@ const electronApp = await vi.hoisted(async () => {
   return state;
 });
 
+import { describeUpdateErrorCause } from "../updates/DesktopUpdates.ts";
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 
 afterAll(() => {
@@ -131,43 +132,55 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
 
+  const setupHeadless = Effect.fn("setupHeadless")(function* (
+    sudo: (installerPath: string) => string,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-headless-" });
+    const bin = path.join(dir, "bin");
+    const installedPath = path.join(dir, "installed");
+    const repairedPath = path.join(dir, "repaired");
+    const installerPath = path.join(dir, "t3-code_1.0.1_amd64.deb");
+    yield* fileSystem.makeDirectory(bin);
+    const tools = {
+      pkexec:
+        'echo "Error executing command as another user: No authentication agent found." >&2\nexit 127',
+      sudo: sudo(installerPath),
+      dpkg: `echo "$@" > '${installedPath}'`,
+      "apt-get": `touch '${repairedPath}'`,
+    };
+    for (const [name, script] of Object.entries(tools)) {
+      yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
+      yield* fileSystem.chmod(path.join(bin, name), 0o755);
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        vi.stubEnv("PATH", `${bin}:${inheritedPath}`);
+        vi.stubEnv("DISPLAY", undefined);
+        vi.stubEnv("WAYLAND_DISPLAY", undefined);
+      }),
+      () => Effect.sync(() => vi.unstubAllEnvs()),
+    );
+    autoUpdater.logger = null;
+    Object.assign(autoUpdater, {
+      quitAndInstallCalled: false,
+      downloadedUpdateHelper: {
+        file: installerPath,
+        downloadedFileInfo: { isAdminRightsRequired: false },
+      },
+    });
+    return { installerPath, installedPath, repairedPath };
+  });
+
   it.live("installs with passwordless sudo when pkexec has no authentication agent", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-headless-" });
-      const bin = path.join(dir, "bin");
-      const installedPath = path.join(dir, "installed");
-      yield* fileSystem.makeDirectory(bin);
-      const tools = {
-        pkexec:
-          'echo "Error executing command as another user: No authentication agent found." >&2\nexit 127',
-        sudo: '[ "$1" = -n ] || exit 1\nshift\nexec "$@"',
-        dpkg: `echo "$@" > '${installedPath}'`,
-        "apt-get": "exit 1",
-      };
-      for (const [name, script] of Object.entries(tools)) {
-        yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
-        yield* fileSystem.chmod(path.join(bin, name), 0o755);
-      }
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          vi.stubEnv("PATH", `${bin}:${inheritedPath}`);
-          vi.stubEnv("DISPLAY", undefined);
-          vi.stubEnv("WAYLAND_DISPLAY", undefined);
-        }),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
+      // sudoers can allow this one command only, so any other one is refused.
+      const { installerPath, installedPath } = yield* setupHeadless(
+        (installer) =>
+          `[ "$*" = "-n /bin/bash -c dpkg -i ${installer}" ] || { echo "sudo: a password is required" >&2; exit 1; }\nshift\nexec "$@"`,
       );
-
-      const installerPath = path.join(dir, "t3-code_1.0.1_amd64.deb");
-      autoUpdater.logger = null;
-      Object.assign(autoUpdater, {
-        quitAndInstallCalled: false,
-        downloadedUpdateHelper: {
-          file: installerPath,
-          downloadedFileInfo: { isAdminRightsRequired: false },
-        },
-      });
       const quit = yield* Deferred.make<void>();
       electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
 
@@ -179,6 +192,28 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
         (yield* fileSystem.readFileString(installedPath)).trim(),
         `-i ${installerPath}`,
       );
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
+  it.live("says why and how to install by hand when sudo needs a password", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { installerPath, repairedPath } = yield* setupHeadless(
+        () => 'echo "sudo: a password is required" >&2\nexit 1',
+      );
+      const relaunches = electronApp.relaunches;
+
+      const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+      const error = yield* Effect.flip(
+        electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true }),
+      );
+
+      const shown = describeUpdateErrorCause(error.cause);
+      assert.include(shown, `sudo dpkg -i ${installerPath}`);
+      assert.include(shown, "No authentication agent found");
+      assert.include(shown, "sudo: a password is required");
+      assert.isFalse(yield* fileSystem.exists(repairedPath));
+      assert.strictEqual(electronApp.relaunches, relaunches);
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
 });
