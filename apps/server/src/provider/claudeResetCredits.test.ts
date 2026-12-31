@@ -108,6 +108,44 @@ effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
     ),
   );
 
+  it.effect("follows a token refresh but rejects another account or organization", () =>
+    Effect.gen(function* () {
+      const { configDir } = yield* writeLogin;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const save = (accessToken: string, accountUuid: string, organizationUuid: string) =>
+        fs.writeFileString(
+          path.join(configDir, ".credentials.json"),
+          `{"claudeAiOauth":{"accessToken":"${accessToken}","accountUuid":"${accountUuid}","organizationUuid":"${organizationUuid}"}}`,
+        );
+      const sent: Array<string | undefined> = [];
+      const client = HttpClient.make((request) => {
+        sent.push(request.headers.authorization);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ five_hour: { utilization: 42, resets_at: null } }),
+          ),
+        );
+      });
+      yield* save("before", "account-1", "org-1");
+      const expected = yield* ClaudeResetCredits.readLoginFingerprint(configDir);
+      const read = ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0", expected).pipe(
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+      yield* save("refreshed", "account-1", "org-1");
+      expect((yield* read)?.rateLimits?.five_hour?.utilization).toBe(42);
+      yield* save("other", "account-2", "org-1");
+      expect(yield* read).toBeUndefined();
+      yield* save("other", "account-1", "org-2");
+      expect(yield* read).toBeUndefined();
+      expect(sent).toEqual(["Bearer refreshed"]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(Digest.layerWebCrypto),
+    ),
+  );
+
   it.effect("keeps missing limits unavailable and accepts zero usage", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
