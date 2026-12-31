@@ -102,6 +102,7 @@ import {
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
+  defersInlineContext,
   deliverContextHandoffs,
   groupedCommandName,
   isSlashCommandMessage,
@@ -1354,6 +1355,10 @@ export const layer: Layer.Layer<
             commandMessageIds.add(source.userMessageId);
         }
       }
+      const deferringMessageIds = new Set(commandMessageIds);
+      for (const candidate of projection.messages) {
+        if (defersInlineContext(candidate)) deferringMessageIds.add(candidate.id);
+      }
       let deliveredRuns: ReadonlySet<RunId> | undefined;
       const deliveredRunIds = () =>
         (deliveredRuns ??= new Set(
@@ -1398,11 +1403,13 @@ export const layer: Layer.Layer<
         isRewoundBoundaryHandoff && keptAcceptedAfterFirstHandoff.length === 0
           ? firstHandoff
           : undefined;
-      // Slash commands defer inline delivery, so keep the rewound handoff pending until a prompt consumes it.
+      // Slash commands and provider wake-ups defer inline delivery, so keep the rewound handoff pending until a prompt consumes it.
       const deferredRewoundHandoff =
         isRewoundBoundaryHandoff &&
         firstHandoff.delivery === undefined &&
-        keptAcceptedAfterFirstHandoff.every((source) => commandMessageIds.has(source.userMessageId))
+        keptAcceptedAfterFirstHandoff.every((source) =>
+          deferringMessageIds.has(source.userMessageId),
+        )
           ? firstHandoff
           : undefined;
       // A server stopped before the prompt went out queues the run again, and the session it had
@@ -1437,6 +1444,7 @@ export const layer: Layer.Layer<
         isOwnSummary(handoff) &&
         (projection.attempts.some(
           (source) =>
+            source.runId !== handoff.targetRunId &&
             source.providerThreadId === providerThread?.id &&
             source.nativeThreadId === nativeThreadId &&
             source.startedAt !== null &&
@@ -1476,8 +1484,8 @@ export const layer: Layer.Layer<
                   )) ||
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
-                    // Slash command turns defer history to the next turn.
-                    commandMessageIds.has(source.userMessageId)) ||
+                    // Slash commands and provider wake-ups defer history to the next turn.
+                    deferringMessageIds.has(source.userMessageId)) ||
                   (source.status === "queued" && isUnsent(handoff))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
@@ -2348,6 +2356,7 @@ export const layer: Layer.Layer<
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
       const slashCommand = isSlashCommandMessage(providerMessage);
+      const deferInline = defersInlineContext(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -3439,7 +3448,7 @@ export const layer: Layer.Layer<
             handoffs: [...handoffs, ...resumedRetryHandoff.handoffs],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budget,
-            deferInline: slashCommand,
+            deferInline,
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -3624,7 +3633,7 @@ export const layer: Layer.Layer<
             ...covered
               .filter(
                 (source) =>
-                  source.status === "completed" && !commandMessageIds.has(source.userMessageId),
+                  source.status === "completed" && !deferringMessageIds.has(source.userMessageId),
               )
               .map((source) => source.ordinal),
           );
@@ -3952,7 +3961,7 @@ export const layer: Layer.Layer<
           const unstoredHandoffIds = new Set(retryHandoffIds);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
-            deferInline: compact || slashCommand,
+            deferInline: compact || deferInline,
             providerThread: targetThread,
             runId: run.id,
             budget: deliveryTarget.budget,
@@ -3986,7 +3995,7 @@ export const layer: Layer.Layer<
           const redeliveredSideChatHandoff =
             activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
           const deferSideChatContext =
-            activeSideChatHandoff !== undefined && (compact || slashCommand);
+            activeSideChatHandoff !== undefined && (compact || deferInline);
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
             activeSideChatHandoff === undefined || deferSideChatContext

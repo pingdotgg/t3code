@@ -739,4 +739,48 @@ describe("Regressions: Provider turn startup", () => {
       );
     },
   );
+
+  it.effect(
+    "defers a pending context handoff past a provider wake-up turn to the next prompt",
+    () => {
+      const thread = Thread.ref("wakeup-defer-handoff");
+      const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const claudeModel = {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-sonnet-4-6",
+      };
+      const wakeStory = Story.make({
+        name: "wakeup-defer-handoff",
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      });
+      const { codex, claude } = wakeStory.providers;
+      return wakeStory(
+        Story.runningTurn(thread, "Remember SECRET-WAKE-42"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.switchProvider(thread, claudeModel)),
+        Story.when(
+          Thread.send(thread, "", {
+            createdBy: "agent",
+            creationSource: "provider",
+          }),
+        ),
+        Story.call(codex.unloadThread, { threadId: thread }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(thread, /^$/, { provider: claude, model: claudeModel.model }),
+        Story.projection(thread, ({ contextHandoffs }) => {
+          assert.isUndefined(
+            contextHandoffs.at(-1)?.delivery,
+            "provider wake-up must not mark the pending context handoff delivered",
+          );
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "What was the secret?")),
+        Story.turnStarts(thread, /SECRET-WAKE-42[\s\S]*What was the secret\?/, {
+          provider: claude,
+          model: claudeModel.model,
+        }),
+      );
+    },
+  );
 });

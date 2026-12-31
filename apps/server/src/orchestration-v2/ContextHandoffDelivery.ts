@@ -26,6 +26,20 @@ export const isSlashCommandMessage = (message: {
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
 
+/**
+ * Turns whose provider does not consume inline prompt context, so pending history waits for the
+ * next turn. A provider's own wake-up drains buffered background work instead of sending a prompt;
+ * handing inline history to it would mark the handoff delivered and drop it.
+ */
+export const defersInlineContext = (message: {
+  readonly role: string;
+  readonly text: string;
+  readonly createdBy: string;
+  readonly creationSource: string;
+}): boolean =>
+  isSlashCommandMessage(message) ||
+  (message.createdBy === "agent" && message.creationSource === "provider");
+
 /** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check the name against the provider's commands. */
 export const groupedCommandName = (text: string): string | undefined =>
   /^\s*\/([^\s/]+\/\S+)/u.exec(text)?.[1];
