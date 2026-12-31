@@ -2583,18 +2583,31 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps the reset time when an ACP agent rejects a prompt for exceeding quota", () =>
+  it.effect.each([
+    {
+      agent: "test-agent",
+      code: -32003,
+      data: { resetsAt: "2026-10-09T09:00:00Z" },
+      reset: { resetAt: "2026-10-09T09:00:00.000Z" },
+    },
+    {
+      agent: "devin",
+      code: -32011,
+      data: { "cognition.ai/errorKind": "resource_exhausted" },
+      reset: {},
+    },
+  ] as const)("reports a usage limit when $agent rejects a prompt for exceeding quota", (limit) =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
-        settings: "test-agent",
+        settings: limit.agent,
         runtime: {
           initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
           onPrompt: () =>
             Effect.fail(
               acpRequestError({
-                code: -32003,
+                code: limit.code,
                 message: "Weekly limit reached",
-                data: { resetsAt: "2026-10-09T09:00:00Z" },
+                data: limit.data,
               }),
             ),
         },
@@ -2603,10 +2616,10 @@ describe("AcpRegistryAdapter", () => {
       assert.equal(terminal.status, "failed");
       assert.deepEqual(terminal.failure, {
         class: "usage_limit",
-        code: "-32003",
+        code: String(limit.code),
         message: "Weekly limit reached",
         retryable: null,
-        resetAt: "2026-10-09T09:00:00.000Z",
+        ...limit.reset,
       });
     }).pipe(Effect.provide(layerTest)),
   );

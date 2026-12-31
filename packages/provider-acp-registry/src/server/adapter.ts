@@ -108,6 +108,8 @@ const hasQuotaReset = Schema.is(
 
 // Mistral Vibe's application rate-limit code, outside ACP.
 const MISTRAL_VIBE_RATE_LIMITED = -31001;
+// Devin's own code for a used-up quota; its short-lived rate limits are -32010.
+const DEVIN_QUOTA_EXHAUSTED = -32011;
 
 const MistralVibeSessionRetrying = Schema.Struct({
   sessionId: Schema.String,
@@ -146,7 +148,9 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
     message: cause.errorMessage,
     code: String(cause.code),
     class:
-      quotaExceeded || (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED)
+      quotaExceeded ||
+      (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED) ||
+      (agentId === "devin" && cause.code === DEVIN_QUOTA_EXHAUSTED)
         ? "usage_limit"
         : "provider_error",
     resetAt: quotaExceeded && hasQuotaReset(cause.data) ? cause.data.resetsAt : null,
