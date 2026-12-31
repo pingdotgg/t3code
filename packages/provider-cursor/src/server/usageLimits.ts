@@ -4,7 +4,9 @@ import {
   CURSOR_CREDIT_GRANT_WINDOW_PREFIX,
   CURSOR_USAGE_WINDOWS,
 } from "@t3tools/shared/usageLimits";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -17,6 +19,10 @@ import {
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
 import { DEFAULT_CURSOR_API_ENDPOINT, exchangeCursorApiKey } from "./apiKey.ts";
+
+const PROBE_TIMEOUT_MS = 10_000;
+const CREDIT_GRANTS_TIMEOUT_MS = 5_000;
+const CREDIT_GRANTS_HEADROOM_MS = 500;
 
 const Int64Like = Schema.Union([Schema.String, Schema.Number]);
 
@@ -73,7 +79,7 @@ function cursorCreditGrantWindows(
   const grants = response?.grants;
   if (!grants || grants.length === 0) return [];
   const checkedAtMs = Date.parse(checkedAt);
-  const seenIds = new Map<string, number>();
+  const seenIds = new Set<string>();
   const windows: ServerProviderUsageWindow[] = [];
   for (const grant of grants) {
     const expiresAtMs = grant.expiresAtMs !== undefined ? Number(grant.expiresAtMs) : Number.NaN;
@@ -89,18 +95,19 @@ function cursorCreditGrantWindows(
     if (usedPercent === undefined) continue;
     const label = grant.displayName?.trim() || "Credit Grant";
     const baseId = `${CURSOR_CREDIT_GRANT_WINDOW_PREFIX}${creditGrantSlug(label)}`;
-    const count = (seenIds.get(baseId) ?? 0) + 1;
-    seenIds.set(baseId, count);
-    const id = count === 1 ? baseId : `${baseId}-${count}`;
-    const expiry =
-      Number.isFinite(expiresAtMs) && expiresAtMs > 0 ? DateTime.make(expiresAtMs) : Option.none();
-    const resetsAt = Option.isSome(expiry) ? DateTime.formatIso(expiry.value) : undefined;
+    let id = baseId;
+    let count = 1;
+    while (seenIds.has(id)) {
+      count += 1;
+      id = `${baseId}-${count}`;
+    }
+    seenIds.add(id);
+    // Omit resetsAt: grant expiry removes remaining credits rather than refilling quota.
     windows.push({
       id,
       kind: "other",
       label,
       usedPercent,
-      ...(resetsAt ? { resetsAt } : {}),
     });
   }
   return windows;
@@ -148,6 +155,7 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const startMs = yield* Clock.currentTimeMillis;
   return yield* Effect.gen(function* () {
     const endpoint = (
       settings.apiEndpoint?.trim() ||
@@ -183,17 +191,27 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap(HttpClientResponse.schemaBodyJson(CursorUsageResponse)),
       );
-    const readCreditGrants = client.execute(dashboardPost("GetClientVisibleCreditGrants")).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(CursorCreditGrantsResponse)),
-      Effect.orElseSucceed(() => undefined),
+    const elapsedMs = (yield* Clock.currentTimeMillis) - startMs;
+    const remainingGrantMs = Math.min(
+      CREDIT_GRANTS_TIMEOUT_MS,
+      PROBE_TIMEOUT_MS - elapsedMs - CREDIT_GRANTS_HEADROOM_MS,
     );
+    const readCreditGrants =
+      remainingGrantMs <= 0
+        ? Effect.undefined
+        : client.execute(dashboardPost("GetClientVisibleCreditGrants")).pipe(
+            Effect.flatMap(HttpClientResponse.filterStatusOk),
+            Effect.flatMap(HttpClientResponse.schemaBodyJson(CursorCreditGrantsResponse)),
+            Effect.timeoutOption(Duration.millis(remainingGrantMs)),
+            Effect.map(Option.getOrUndefined),
+            Effect.orElseSucceed(() => undefined),
+          );
     const [usage, creditGrants] = yield* Effect.all([readUsage, readCreditGrants], {
       concurrency: "unbounded",
     });
     return cursorUsageResponseToLimits(usage, checkedAt, creditGrants);
   }).pipe(
-    Effect.timeout("10 seconds"),
+    Effect.timeout(Duration.millis(PROBE_TIMEOUT_MS)),
     Effect.orElseSucceed(() =>
       makeUnavailableUsageLimits({
         checkedAt,

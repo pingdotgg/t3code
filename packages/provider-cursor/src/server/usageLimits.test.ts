@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
 import { cursorUsageResponseToLimits, readCursorUsageLimits } from "./usageLimits.ts";
 
 describe("Cursor usage limits", () => {
@@ -66,6 +68,11 @@ describe("Cursor usage limits", () => {
             expiresAtMs: "1798848000000",
           },
           {
+            displayName: "Third-Party Model Credits 2",
+            percentUsed: 40,
+            expiresAtMs: "1798848000000",
+          },
+          {
             displayName: "Exhausted Credits",
             totalCents: "1000",
             expiresAtMs: "1798848000000",
@@ -102,21 +109,24 @@ describe("Cursor usage limits", () => {
         kind: "other",
         label: "Exhausted Credits",
         usedPercent: 100,
-        resetsAt: "2027-01-02T00:00:00.000Z",
       },
       {
         id: "creditGrant:third-party-model-credits",
         kind: "other",
         label: "Third-Party Model Credits",
         usedPercent: 2,
-        resetsAt: "2027-01-01T00:00:00.000Z",
       },
       {
         id: "creditGrant:third-party-model-credits-2",
         kind: "other",
         label: "Third-Party Model Credits",
         usedPercent: 75,
-        resetsAt: "2027-01-02T00:00:00.000Z",
+      },
+      {
+        id: "creditGrant:third-party-model-credits-2-2",
+        kind: "other",
+        label: "Third-Party Model Credits 2",
+        usedPercent: 40,
       },
     ]);
   });
@@ -195,6 +205,49 @@ describe("Cursor usage limits", () => {
           ),
         ),
       );
+      expect(limits.unavailable).toBeUndefined();
+      expect(limits.windows.map((window) => [window.id, window.usedPercent])).toEqual([
+        ["autoPercentUsed", 54],
+        ["totalPercentUsed", 54],
+      ]);
+    }),
+  );
+
+  it.effect("preserves plan limits when credit grant reads stall after a slow key exchange", () =>
+    Effect.gen(function* () {
+      const fiber = yield* readCursorUsageLimits(
+        { apiEndpoint: "" },
+        { CURSOR_API_KEY: "api-key" },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            if (request.url.endsWith("/auth/exchange_user_api_key")) {
+              return Effect.sleep("7 seconds").pipe(
+                Effect.as(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    Response.json({ accessToken: "api-key-access-token" }),
+                  ),
+                ),
+              );
+            }
+            if (request.url.endsWith("/GetClientVisibleCreditGrants")) {
+              return Effect.never;
+            }
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ planUsage: { totalPercentUsed: 54, autoPercentUsed: 54 } }),
+              ),
+            );
+          }),
+        ),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("7 seconds");
+      yield* TestClock.adjust("2500 millis");
+      const limits = yield* Fiber.join(fiber);
       expect(limits.unavailable).toBeUndefined();
       expect(limits.windows.map((window) => [window.id, window.usedPercent])).toEqual([
         ["autoPercentUsed", 54],

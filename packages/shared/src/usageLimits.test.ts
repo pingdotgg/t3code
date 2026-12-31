@@ -1093,7 +1093,6 @@ describe("pooled account columns", () => {
       kind: "other" as const,
       label: "Third-Party Model Credits",
       usedPercent: 2,
-      resetsAt: "2027-01-01T00:00:00.000Z",
     };
     const cursorAccount = (windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
       ...account("cursor", windows),
