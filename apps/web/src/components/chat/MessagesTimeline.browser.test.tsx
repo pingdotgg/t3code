@@ -2685,7 +2685,7 @@ describe("MessagesTimeline thread find", () => {
     expect(screen.buttons("Scroll to end")).toEqual([]);
   });
 
-  it("lets go of the live end when Find jumps to an earlier match, and stays there once Find closes", async () => {
+  it("lets go of the live end when Find jumps to an earlier match, until Scroll to end is pressed", async () => {
     setup();
     const routeThreadKey = `environment-local:thread-find-jump-${Math.random().toString(36).slice(2)}`;
     const entries = findFollowThread(0);
@@ -2714,6 +2714,20 @@ describe("MessagesTimeline thread find", () => {
     await screen.rerender(timeline(false));
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
     expect(Math.abs(viewport.scrollTop - atMatch)).toBeLessThanOrEqual(2);
+
+    // The scroll the button starts is not the reply outgrowing a paused list.
+    await screen.rerender(timeline(true));
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    let shownOnTheWay = false;
+    const observer = new MutationObserver(() => {
+      shownOnTheWay ||=
+        distanceFromEnd(viewport) > 40 && screen.buttons("Scroll to end").length > 0;
+    });
+    observer.observe(screen.container, { childList: true, subtree: true });
+    using _observer = { [Symbol.dispose]: () => observer.disconnect() };
+    await click(screen.button("Scroll to end"));
+    await vi.waitFor(() => expect(distanceFromEnd(viewport)).toBeLessThanOrEqual(1));
+    expect(shownOnTheWay).toBe(false);
   });
 });
 

@@ -72,6 +72,8 @@ function createVisitScrollState(
     // thread switches. LegendList fires scroll events with isAtEnd=false while
     // initialScrollAtEnd is settling; hiding is always immediate.
     showScrollDebouncer: new Debouncer(() => showScrollToBottom(visit), { wait: 150 }),
+    /** The list's offset at the last end report; a change means the list itself moved. */
+    reportedOffset: undefined as number | undefined,
     positionedAnchor: null as MessageId | null,
     settledAnchor: null as MessageId | null,
     releaseAnchorScrollHold: null as (() => void) | null,
@@ -576,10 +578,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   const onIsAtEndChange = (isAtEnd: boolean) => {
     const scroll = visitScroll();
+    const offset = legendListRef.current?.getState().scroll;
+    const listMoved = offset !== scroll.reportedOffset;
+    scroll.reportedOffset = offset;
     if (!isAtEnd && readFollow().mode === "following") {
       // A paused list lets a growing reply leave the reader short of the end. Offer the way
-      // back without releasing follow, so closing Find resumes at the live end.
-      if (liveFollowPaused && timelineAnchorMessageId === null) {
+      // back without releasing follow, so closing Find resumes at the live end. A list that
+      // moved is on its own way to the end, not outgrown.
+      if (liveFollowPaused && timelineAnchorMessageId === null && !listMoved) {
         // Every chunk lands here; re-arming the debounce each time would never let it fire.
         if (!showScrollToBottom && !scroll.showScrollDebouncer.store.state.isPending) {
           scroll.showScrollDebouncer.maybeExecute();
