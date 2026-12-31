@@ -25,6 +25,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as Story from "../../testkit/story/Story.ts";
@@ -35,7 +36,9 @@ import {
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  makeLastHttpBaseUrlFamily,
   retainShownAssetUrl,
+  shownAssetUrlStateFromResult,
 } from "./assets.ts";
 
 it.effect(
@@ -607,4 +610,71 @@ describe("retainShownAssetUrl", () => {
     ).toBeNull();
     expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
   });
+});
+
+// regression: #69593 a dropped connection clears the route and fails the query
+it.effect("keeps a shown image's URL while its host is offline, until the host refuses it", () => {
+  const remote = Story.Host.define("remote", {
+    label: "Remote",
+    httpBaseUrl: "https://remote.example.test",
+  });
+  return Story.make({ name: "shown-asset-url", hosts: [remote] })(
+    Story.do("serve the image", (state) =>
+      Effect.sync(() => {
+        state.host(remote).setRpcHandler(WS_METHODS.assetsCreateUrl, ({ socket, request }) =>
+          Effect.sync(() =>
+            socket.sendExitSuccess(request.id, {
+              relativeUrl: "/api/assets/token/image.png",
+              expiresAt: 4e12,
+            }),
+          ),
+        );
+      }),
+    ),
+    Story.Client.registerBearer(remote),
+    Story.Client.awaitConnected(remote),
+    Story.do("show it and go offline", (state) =>
+      Effect.gen(function* () {
+        const runtime = yield* makeAtomRuntime(state, AssetUrlMinter.layer);
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+          Effect.sync(() => value.dispose()),
+        );
+        const { environmentId } = remote;
+        const query = createAssetEnvironmentAtoms(runtime).createUrl({
+          environmentId,
+          input: { resource: { _tag: "attachment", attachmentId: "image" } },
+        });
+        const prepared = createEnvironmentSessionAtoms(runtime).preparedConnectionValueAtom;
+        const baseUrl = makeLastHttpBaseUrlFamily(prepared)(environmentId);
+        registry.mount(query);
+        registry.mount(baseUrl);
+        const shown = (phase: "connected" | "offline") =>
+          shownAssetUrlStateFromResult(registry.get(query), registry.get(baseUrl), phase);
+        const loaded = {
+          _tag: "Success",
+          url: "https://remote.example.test/api/assets/token/image.png",
+          expiresAt: 4e12,
+        };
+        yield* Stream.runHead(
+          AtomRegistry.toStream(registry, query).pipe(Stream.filter(AsyncResult.isSuccess)),
+        );
+        expect(shown("connected")).toEqual(loaded);
+
+        yield* state.platform.setNetworkStatus("offline");
+        yield* Story.Host.dropSockets(remote).run(state);
+        yield* Story.Client.awaitPhase(remote, "offline").run(state);
+        yield* Stream.runHead(
+          AtomRegistry.toStream(registry, query).pipe(Stream.filter(AsyncResult.isFailure)),
+        );
+        yield* Stream.runHead(
+          AtomRegistry.toStream(registry, prepared(environmentId)).pipe(
+            Stream.filter(Option.isNone),
+          ),
+        );
+        expect(shown("offline")).toEqual(loaded);
+        // The same failure from a connected host is its answer about the file.
+        expect(shown("connected")).toEqual({ _tag: "Failure" });
+      }),
+    ),
+  );
 });

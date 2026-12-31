@@ -133,6 +133,39 @@ export function isAssetUrlRefused(
 }
 
 /**
+ * {@link assetUrlStateFromResult} for an image shown in place: a query that fails keeps its last
+ * URL until the host refuses the asset. Pair with {@link makeLastHttpBaseUrlFamily}.
+ */
+export function shownAssetUrlStateFromResult(
+  result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
+  httpBaseUrl: string | null,
+  connectionPhase: EnvironmentConnectionPhase | undefined,
+): AssetUrlState {
+  const state = assetUrlStateFromResult(result, httpBaseUrl);
+  return result._tag === "Failure" &&
+    Option.isSome(result.previousSuccess) &&
+    !isAssetUrlRefused(state, connectionPhase, result.waiting)
+    ? assetUrlStateFromResult(result.previousSuccess.value, httpBaseUrl)
+    : state;
+}
+
+/** An environment's HTTP base URL, kept while a dropped connection clears the route. */
+export function makeLastHttpBaseUrlFamily(
+  preparedConnection: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Option.Option<{ readonly httpBaseUrl: string }>>,
+) {
+  return Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): string | null => {
+      const connection = get(preparedConnection(environmentId));
+      return Option.isSome(connection)
+        ? connection.value.httpBaseUrl
+        : Option.getOrNull(get.self<string | null>());
+    }).pipe(Atom.withLabel(`asset-url:last-http-base-url:${environmentId}`)),
+  );
+}
+
+/**
  * The URL an image keeps showing. A dropped connection clears the route and fails the query, so
  * only an answer from the host replaces or removes it: the image on screen is already loaded.
  */

@@ -1005,6 +1005,9 @@ function QuestionAnswerHistory({
     attachmentId: attachment.id,
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
+  const isConnected =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(activeThreadEnvironmentId)) ===
+    "connected";
   return (
     // Mounted while find is open so a collapsed card's matches exist; `beforematch` does not bubble.
     <div
@@ -1031,7 +1034,7 @@ function QuestionAnswerHistory({
                 return (
                   <a
                     key={attachment.id}
-                    href={url ?? undefined}
+                    href={(isConnected && url) || undefined}
                     target="_blank"
                     rel="noreferrer"
                     className="text-sm underline"

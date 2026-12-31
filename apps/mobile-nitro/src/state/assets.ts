@@ -5,10 +5,10 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  makeLastHttpBaseUrlFamily,
   type OpenAssetUrl,
   retainLoadedAssetUrl,
-  retainShownAssetUrl,
-  type ShownAssetUrl,
+  shownAssetUrlStateFromResult,
 } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
@@ -30,6 +30,11 @@ const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
 const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
 const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: string }>());
 
+const NO_HTTP_BASE_URL_ATOM = Atom.make<string | null>(null);
+const lastHttpBaseUrlAtom = makeLastHttpBaseUrlFamily(
+  environmentSession.preparedConnectionValueAtom,
+);
+
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
 export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
 
@@ -38,24 +43,12 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   runtime: connectionAtomRuntime,
 });
 
-function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetResource | null) {
-  const result = useAtomValue(
+function useAssetUrlResult(environmentId: EnvironmentId | null, resource: AssetResource | null) {
+  return useAtomValue(
     environmentId !== null && resource !== null
       ? assetEnvironment.createUrl({ environmentId, input: { resource } })
       : IDLE_RESULT_ATOM,
-  );
-  const connection = useAtomValue(
-    environmentId !== null
-      ? environmentSession.preparedConnectionValueAtom(environmentId)
-      : NONE_CONNECTION_ATOM,
-  );
-  return {
-    state: assetUrlStateFromResult(
-      result as Parameters<typeof assetUrlStateFromResult>[0],
-      connection._tag === "Some" ? connection.value.httpBaseUrl : null,
-    ),
-    waiting: result.waiting,
-  };
+  ) as Parameters<typeof assetUrlStateFromResult>[0];
 }
 
 /** A signed URL for `resource` on the environment, with what the server knows of the file. */
@@ -63,7 +56,16 @@ export function useAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): AssetUrlState {
-  return useAssetUrlQuery(environmentId, resource).state;
+  const result = useAssetUrlResult(environmentId, resource);
+  const connection = useAtomValue(
+    environmentId !== null
+      ? environmentSession.preparedConnectionValueAtom(environmentId)
+      : NONE_CONNECTION_ATOM,
+  );
+  return assetUrlStateFromResult(
+    result,
+    connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+  );
 }
 
 /**
@@ -75,18 +77,17 @@ export function useShownAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): { readonly state: AssetUrlState; readonly refused: boolean } {
-  const { state, waiting } = useAssetUrlQuery(environmentId, resource);
+  const result = useAssetUrlResult(environmentId, resource);
+  const httpBaseUrl = useAtomValue(
+    environmentId !== null ? lastHttpBaseUrlAtom(environmentId) : NO_HTTP_BASE_URL_ATOM,
+  );
   const connectionPhase = useAtomValue(
-    environmentId !== null && state._tag === "Failure"
+    environmentId !== null && result._tag === "Failure"
       ? environmentPresentations.connectionPhaseAtom(environmentId)
       : NO_CONNECTION_PHASE_ATOM,
   );
-  const key = JSON.stringify([environmentId, resource]);
-  const [shown, setShown] = useState<ShownAssetUrl | null>(null);
-  const refused = isAssetUrlRefused(state, connectionPhase, waiting);
-  const next = retainShownAssetUrl(shown, key, state, refused);
-  if (next !== shown) setShown(next);
-  return { state: state._tag === "Success" ? state : (next?.state ?? state), refused };
+  const state = shownAssetUrlStateFromResult(result, httpBaseUrl, connectionPhase);
+  return { state, refused: isAssetUrlRefused(state, connectionPhase, result.waiting) };
 }
 
 /** {@link useShownAssetUrl} for an image, which draws its own failure. */

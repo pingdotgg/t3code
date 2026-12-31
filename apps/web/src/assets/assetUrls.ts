@@ -6,9 +6,11 @@ import {
   blockedAssetUrlState,
   EMPTY_ASSET_URL_ATOM,
   isAssetUrlRefused,
+  makeLastHttpBaseUrlFamily,
   makeRevisionedAssetUrlFamily,
   resolveAssetUrl,
   retainShownAssetUrl,
+  shownAssetUrlStateFromResult,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -21,7 +23,7 @@ import { useState } from "react";
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { environmentPresentations } from "~/state/presentation";
-import { usePreparedConnection } from "~/state/session";
+import { environmentSession, usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -107,64 +109,54 @@ export function useAssetUrlRefresh(
   };
 }
 
-const NO_SHOWN_ASSET_URLS: ReadonlyMap<string, ShownAssetUrl> = new Map();
+const lastHttpBaseUrlAtom = makeLastHttpBaseUrlFamily(
+  environmentSession.preparedConnectionValueAtom,
+);
 
-/** URLs of images shown in place, kept as in {@link useShownImageAssetUrlState}. */
+/**
+ * URLs of images shown in place, kept through a dropped connection until the host refuses them.
+ * A link to the file must check the connection itself.
+ */
 export function useAssetUrls(
   environmentId: EnvironmentId,
   resources: ReadonlyArray<AssetResource>,
 ): ReadonlyArray<string | null> {
-  const preparedConnection = usePreparedConnection(environmentId);
-  const httpBaseUrl =
-    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
-  const fileAccess = useFilesystemReadAccess(environmentId);
-  const allowedResources = resources.filter(
-    (resource) => blockedAssetUrlState(resource, fileAccess) === null,
-  );
+  const httpBaseUrl = useAtomValue(lastHttpBaseUrlAtom(environmentId));
+  const { canReadFiles } = useFilesystemReadAccess(environmentId);
+  const allowedResources = canReadFiles
+    ? resources
+    : resources.filter((resource) => !isFileResource(resource));
   const results = useAtomValue(
     assetEnvironment.createUrls({
       environmentId,
       resources: allowedResources,
     }),
   );
-  const states: Array<AssetUrlState> = [];
+  const connectionPhase = useAtomValue(
+    results.some((result) => result._tag === "Failure")
+      ? environmentPresentations.connectionPhaseAtom(environmentId)
+      : NO_CONNECTION_PHASE_ATOM,
+  );
+  const urls: Array<string | null> = [];
   let resultIndex = 0;
   for (const resource of resources) {
-    const blocked = blockedAssetUrlState(resource, fileAccess);
-    if (blocked !== null) {
-      states.push(blocked);
+    if (!canReadFiles && isFileResource(resource)) {
+      urls.push(null);
       continue;
     }
     const result = results[resultIndex];
     resultIndex += 1;
-    states.push(
-      result === undefined
-        ? { _tag: "Loading" }
-        : { ...assetUrlStateFromResult(result, httpBaseUrl), waiting: result.waiting },
-    );
+    const state = result && shownAssetUrlStateFromResult(result, httpBaseUrl, connectionPhase);
+    urls.push(state?._tag === "Success" ? state.url : null);
   }
-  const connectionPhase = useAtomValue(
-    states.some((state) => state._tag === "Failure")
-      ? environmentPresentations.connectionPhaseAtom(environmentId)
-      : NO_CONNECTION_PHASE_ATOM,
-  );
-  const [shown, setShown] = useState(NO_SHOWN_ASSET_URLS);
-  const next = new Map<string, ShownAssetUrl>();
-  const urls: Array<string | null> = [];
-  let changed = false;
-  for (const [index, state] of states.entries()) {
-    const key = JSON.stringify([environmentId, resources[index]]);
-    const previous = shown.get(key) ?? null;
-    const kept = retainShownAssetUrl(
-      previous,
-      key,
-      state,
-      isAssetUrlRefused(state, connectionPhase, state.waiting === true),
-    );
-    if (kept !== null) next.set(key, kept);
-    if (kept !== previous) changed = true;
-    urls.push(kept?.state.url ?? null);
-  }
-  if (changed || next.size !== shown.size) setShown(next);
   return urls;
+}
+
+function isFileResource(resource: AssetResource): boolean {
+  return (
+    resource._tag === "workspace-file" ||
+    resource._tag === "media-file" ||
+    resource._tag === "draft-workspace-file" ||
+    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
+  );
 }

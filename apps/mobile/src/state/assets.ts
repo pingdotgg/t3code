@@ -7,10 +7,12 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
+  makeLastHttpBaseUrlFamily,
   makeRevisionedAssetUrlFamily,
   type OpenAssetUrl,
   retainLoadedAssetUrl,
   retainShownAssetUrl,
+  shownAssetUrlStateFromResult,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -44,6 +46,11 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   imageCache: projectFaviconDatabaseCache,
   projectClones: environmentProjectCloneListAtom,
 });
+
+const lastHttpBaseUrlAtom = makeLastHttpBaseUrlFamily(
+  environmentSession.preparedConnectionValueAtom,
+);
+const NO_HTTP_BASE_URL_ATOM = Atom.make<string | null>(null);
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
 
@@ -103,6 +110,13 @@ function useDerivedAssetUrlState(
   );
   const blocked = blockedAssetUrlState(resource, fileAccess);
   const preparedConnection = usePreparedConnection(environmentId);
+  const lastHttpBaseUrl = useAtomValue(
+    requiresConnection || environmentId === null
+      ? NO_HTTP_BASE_URL_ATOM
+      : lastHttpBaseUrlAtom(environmentId),
+  );
+  const httpBaseUrl =
+    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : lastHttpBaseUrl;
   const connectionPhase = fileEnvironment.connection?.phase ?? "available";
   const result = useAtomValue(
     blocked !== null || environmentId === null || resource === null
@@ -113,10 +127,9 @@ function useDerivedAssetUrlState(
   );
   const shared =
     blocked ??
-    assetUrlStateFromResult(
-      result,
-      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
-    );
+    (requiresConnection
+      ? assetUrlStateFromResult(result, httpBaseUrl)
+      : shownAssetUrlStateFromResult(result, httpBaseUrl, connectionPhase));
   return deriveAssetUrlState({
     connectionPhase,
     requiresConnection,
@@ -124,12 +137,15 @@ function useDerivedAssetUrlState(
   });
 }
 
-/** {@link useImageAssetUrlState}'s URL, or null while it is first minted or once it is refused. */
+/**
+ * The URL of an image shown in place, kept through a dropped connection until the host refuses it.
+ * To open or fetch the file, use {@link useAssetUrlState}, which needs a live connection.
+ */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): string | null {
-  const state = useImageAssetUrlState(environmentId, resource);
+  const state = useDerivedAssetUrlState(environmentId, resource, undefined, false);
   return state._tag === "Success" ? state.url : null;
 }
 
