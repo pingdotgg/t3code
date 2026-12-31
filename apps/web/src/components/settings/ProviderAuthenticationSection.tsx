@@ -79,7 +79,7 @@ interface SignInAttempt {
   readonly signedIn: boolean;
 }
 
-type SignInError = { readonly message: string } & (SignInAttempt | { readonly linkId: string });
+type SignInError = { readonly message: string } & (SignInAttempt | { readonly stepId: string });
 
 type AccountAction = "start" | "open" | "respond" | "callback" | "cancel" | "signOut";
 
@@ -220,8 +220,8 @@ export function ProviderAuthenticationSection({
   // A failed sign-out can clear the flow id, and its error must stay.
   const errorApplies =
     error !== null &&
-    ("linkId" in error
-      ? auth?.phase === "waiting" && error.linkId === draftId
+    ("stepId" in error
+      ? auth?.phase === "waiting" && error.stepId === draftId
       : error.active === active &&
         error.signedIn === signedIn &&
         (error.flowId === attempt.flowId || (!active && attempt.flowId === null)));
@@ -234,7 +234,7 @@ export function ProviderAuthenticationSection({
     methods.length > 1 ? methods.find(({ id }) => id === session?.methodId)?.name : undefined;
 
   function setLinkError(message: string) {
-    setError({ linkId: draftId, message });
+    setError({ stepId: draftId, message });
   }
 
   function closeDialog() {
@@ -611,8 +611,7 @@ export function ProviderAuthenticationSection({
                                 );
                                 if (!isAtomCommandInterrupted(result))
                                   setError({
-                                    ...attempt,
-                                    flowId: input.flowId,
+                                    stepId: `${input.flowId}:${input.interactionId}`,
                                     message: gt`The provider sign-in terminal is no longer available.`,
                                   });
                               }
