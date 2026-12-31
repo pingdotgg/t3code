@@ -883,7 +883,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   return {
     snapshot: {
       ...managed,
-      getSnapshot,
+      // The registry applies snapshots by arrival. A reading returned before the stream publishes
+      // it would be replaced by the older one on the next session update.
+      getSnapshot: Effect.zipWith(getSnapshot, managed.getSnapshot, (current, published) =>
+        current.usageLimits?.windows.length && current.auth.email === published.auth.email
+          ? { ...current, usageLimits: published.usageLimits }
+          : current,
+      ),
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({
