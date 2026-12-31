@@ -119,12 +119,12 @@ interface TextTree {
   readonly children?: ReadonlyArray<TextTree>;
 }
 
-// Fall back for Markdown, autolinks, skill mentions and trimmed whitespace.
-// Pipes only need a fallback for possible table delimiters. A delimiter row starts with
-// whitespace, a colon, a dash or a pipe followed by optional spaces and a colon or dash.
-// Inline links need `](` and reference definitions need `]:` in the same message.
+// Fall back for Markdown, autolinks, skill mentions and trimmed whitespace. Tabs between columns
+// are literal. Pipes only need a fallback for possible table delimiters. A delimiter row starts with
+// whitespace, a colon, a dash or a pipe followed by optional spaces or tabs and a colon or dash.
+// Inline links need `](`.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?: |[#>=:]|\| *[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0008\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?:[ \t#>=:]|\|[ \t]*[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \t\n]|$))|[ \t](?=\n|$)|\]\(|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 // A slash after a letter or digit (src/app.ts, 1/5) cannot start a bare absolute path.
 const UNSAFE_SLASH = /(?<![a-z0-9])\//i;
@@ -138,6 +138,8 @@ function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean):
   if (markdown.includes("\r")) markdown = markdown.replace(/\r\n/g, "\n");
   if (markdown.includes("/") && UNSAFE_SLASH.test(markdown)) return null;
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  // Reference and footnote definitions start a line with `[`. Indentation is excluded above.
+  if (markdown.includes("]:") && /^\[/m.test(markdown)) return null;
   if (hasCodexDirectiveMarker(markdown)) return null;
   if (markdown.includes("_") && UNSAFE_UNDERSCORE.test(markdown)) return null;
   if (markdown.includes("`")) {

@@ -153,6 +153,10 @@ function parsePreferences(value: string): RelayAgentAwarenessPreferences | null 
   return Option.getOrNull(decodeRelayAgentAwarenessPreferencesJson(value));
 }
 
+export function liveActivityEnvironmentId(target: LiveActivities.TargetRow) {
+  return parsePreferences(target.preferences_json)?.liveActivityEnvironmentId;
+}
+
 function aggregateNeedsAttention(aggregate: RelayAgentActivityAggregateState): boolean {
   return aggregate.activities.some(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
@@ -531,12 +535,16 @@ const make = Effect.gen(function* () {
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
 
-  const userHasContentToShow = Effect.fnUntraced(function* (userId: string) {
+  const userHasContentToShow = Effect.fnUntraced(function* (
+    userId: string,
+    environmentId: string | undefined,
+  ) {
     const now = yield* DateTime.now;
     return yield* activityRows.listForUser({ userId }).pipe(
       Effect.map(
         (activeStates) =>
           makeAggregateState({
+            environmentId,
             activeStates,
             terminalState: null,
             nowMs: now.epochMilliseconds,
@@ -588,6 +596,7 @@ const make = Effect.gen(function* () {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
     readonly nowMs: number;
+    readonly environmentId: string | undefined;
   }) {
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
@@ -606,7 +615,7 @@ const make = Effect.gen(function* () {
           );
         });
         return rowsAreCurrent
-          ? refreshAggregateCounts(input.aggregate, currentStates, input.nowMs)
+          ? refreshAggregateCounts(input.aggregate, currentStates, input.nowMs, input.environmentId)
           : null;
       }),
       Effect.catchCause((cause) =>
@@ -718,9 +727,10 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const preferences = parsePreferences(currentTarget.preferences_json);
+    const environmentId = preferences?.liveActivityEnvironmentId;
     if (alert) {
       const queuedAlert = alert;
-      const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
         !preferences?.notificationsEnabled || !aggregate
@@ -753,11 +763,16 @@ const make = Effect.gen(function* () {
               : null));
     }
     if (aggregate !== null) {
-      aggregate = yield* currentAggregate({
-        userId: input.target.user_id,
-        aggregate,
-        nowMs: now.epochMilliseconds,
-      });
+      aggregate =
+        environmentId !== undefined &&
+        aggregate.activities.some((row) => row.environmentId !== environmentId)
+          ? null
+          : yield* currentAggregate({
+              userId: input.target.user_id,
+              aggregate,
+              nowMs: now.epochMilliseconds,
+              environmentId,
+            });
       if (aggregate === null) {
         yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
         return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
@@ -768,8 +783,8 @@ const make = Effect.gen(function* () {
     if (
       input.kind === "live_activity_end" &&
       aggregate === null &&
-      parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
-      (yield* userHasContentToShow(input.target.user_id))
+      preferences?.liveActivitiesEnabled !== false &&
+      (yield* userHasContentToShow(input.target.user_id, environmentId))
     ) {
       yield* completeJob({ apnsReason: "Stale APNs end job skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
