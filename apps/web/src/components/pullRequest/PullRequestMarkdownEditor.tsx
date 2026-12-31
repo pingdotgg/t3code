@@ -142,7 +142,9 @@ export function PullRequestMarkdownEditor({
           onValueChange={(next) => {
             setDraft(next);
             onDraftChange?.(next);
-            if (editKey !== undefined) pullRequestCommentEdits.set(editKey, next);
+            if (editKey === undefined) return;
+            if (next === value) pullRequestCommentEdits.delete(editKey);
+            else pullRequestCommentEdits.set(editKey, next);
           }}
         />
       </div>
