@@ -423,14 +423,21 @@ export function start(configuration: PreviewStreamConfiguration) {
     post({ type: "scroll", direction: scrolled > 0 ? "down" : "up" });
     scrolled = 0;
   };
-  const queueWheel = (point: { x: number; y: number }, deltaX: number, deltaY: number) => {
+  // A page's taps and scrolls are plain. A desktop holds no key that is not reported with them.
+  const heldModifiers = (event: MouseEvent) => (desktop ? previewStreamModifiers(event) : 0);
+  const queueWheel = (
+    point: { x: number; y: number },
+    deltaX: number,
+    deltaY: number,
+    modifiers: number,
+  ) => {
     pendingWheel = {
       type: "wheel",
       x: point.x,
       y: point.y,
       deltaX: (pendingWheel?.deltaX ?? 0) + deltaX,
       deltaY: (pendingWheel?.deltaY ?? 0) + deltaY,
-      modifiers: 0,
+      modifiers,
     };
     wheelFrame ??= requestAnimationFrame(flushWheel);
   };
@@ -611,6 +618,7 @@ export function start(configuration: PreviewStreamConfiguration) {
           point,
           (touch.last.clientX - event.clientX) * point.scale,
           (touch.last.clientY - event.clientY) * point.scale,
+          heldModifiers(event),
         );
       }
     }
@@ -668,7 +676,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     // A long press that never moved is a right click.
     const button = ended.gesture === "hold" ? "right" : "left";
     const clickCount = countClick(event, button);
-    const at = { x: point.x, y: point.y, modifiers: 0 };
+    const at = { x: point.x, y: point.y, modifiers: heldModifiers(event) };
     send({ type: "mouse", action: "move", ...at, button: "none", buttons: 0, clickCount: 0 });
     send({
       type: "mouse",
@@ -690,7 +698,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
           ? (viewport?.height ?? 0)
           : 1;
-    queueWheel(point, event.deltaX * unit, event.deltaY * unit);
+    queueWheel(point, event.deltaX * unit, event.deltaY * unit, heldModifiers(event));
   };
   const preventDefault = (event: Event) => event.preventDefault();
 
@@ -719,6 +727,9 @@ export function start(configuration: PreviewStreamConfiguration) {
         : event.key === "Enter"
           ? "\r"
           : undefined;
+    // A scroll or a move still waiting for its frame came first.
+    flushWheel();
+    flushMouse();
     send({
       type: "key",
       action,

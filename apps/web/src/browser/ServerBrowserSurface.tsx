@@ -811,7 +811,7 @@ export function ServerBrowserSurface(
             point,
             (touch.lastX - clientX) * point.scale,
             (touch.lastY - clientY) * point.scale,
-            0,
+            desktop ? previewStreamModifiers(event) : 0,
           );
         touch.lastX = clientX;
         touch.lastY = clientY;
@@ -832,7 +832,8 @@ export function ServerBrowserSurface(
       else probeRef.current = null;
       flushInput();
       const clickCount = countClick("left", clientX, clientY, event.timeStamp);
-      const at = { x: point.x, y: point.y, modifiers: 0 };
+      // A page's tap is plain. A desktop holds no key that is not reported with the click.
+      const at = { x: point.x, y: point.y, modifiers: desktop ? previewStreamModifiers(event) : 0 };
       send({ type: "mouse", action: "move", ...at, button: "none", buttons: 0, clickCount: 0 });
       send({ type: "mouse", action: "down", ...at, button: "left", buttons: 1, clickCount });
       send({ type: "mouse", action: "up", ...at, button: "left", buttons: 0, clickCount });
@@ -978,6 +979,8 @@ export function ServerBrowserSurface(
         pressedKeysRef.current.delete(keyId);
       }
     }
+    // A scroll or a move still waiting for its frame came first.
+    flushInput();
     send({
       type: "key",
       action,

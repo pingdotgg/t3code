@@ -285,7 +285,9 @@ function createDesktopOptionKeys(): {
       if (input.type === "releaseControl") reset();
       if (input.type === "mouse" || input.type === "wheel") {
         if (!option || (input.modifiers & ALT) === 0) return [input];
-        if (input.type === "mouse" && input.action !== "down") return [input];
+        // A move with no button down does nothing with Alt. A drag under way does.
+        if (input.type === "mouse" && input.action === "move" && input.buttons === 0)
+          return [input];
         unused = false;
         return [...press(), input];
       }
@@ -299,7 +301,9 @@ function createDesktopOptionKeys(): {
           return [];
         }
         // The other Option key is still down.
-        if (!option || (input.modifiers & ALT) !== 0) return [];
+        if ((input.modifiers & ALT) !== 0) return [];
+        // Option went down unseen, and the host may hold Alt for a click that reported it.
+        if (!option) return [input];
         const out = held ? [up(option)] : unused ? [option, up(option)] : [];
         reset();
         return out;

@@ -471,7 +471,7 @@ describe("desktop stream", () => {
     key("up", "Alt", "AltLeft", 0);
     key("down", "Alt", "AltLeft", 1);
     const at = { x: 1, y: 1, button: "left", buttons: 1, clickCount: 1, modifiers: 1 } as const;
-    client.send({ type: "mouse", action: "move", ...at });
+    client.send({ type: "mouse", action: "move", ...at, buttons: 0 });
     client.send({ type: "mouse", action: "down", ...at });
     expect(heard()).toEqual([
       "down Alt 1",
@@ -480,6 +480,26 @@ describe("desktop stream", () => {
       "down Alt 1",
       "down mouse 1",
     ]);
+
+    // Option pressed mid-drag holds Alt for the rest of it; a move with no button down does
+    // not. One pressed before the viewer had the keyboard is the host's to let go of.
+    key("up", "Alt", "AltLeft", 0);
+    client.send({ type: "mouse", action: "down", ...at, modifiers: 0 });
+    key("down", "Alt", "AltLeft", 1);
+    client.send({ type: "mouse", action: "move", ...at });
+    client.send({ type: "mouse", action: "up", ...at, buttons: 0 });
+    key("up", "Alt", "AltLeft", 0);
+    key("up", "Alt", "AltLeft", 0);
+    expect(heard()).toEqual([
+      "up Alt 0",
+      "down mouse 0",
+      "down Alt 1",
+      "move mouse 1",
+      "up mouse 1",
+      "up Alt 0",
+      "up Alt 0",
+    ]);
+    key("down", "Alt", "AltLeft", 1);
 
     // A paused host lets go of Alt, so the next shortcut presses it again. A key without
     // Option says its release went to another window.
@@ -495,6 +515,7 @@ describe("desktop stream", () => {
       "down ArrowLeft 1",
       "up Alt 0",
       "down a 0",
+      "up Alt 0",
     ]);
     client.stop();
 
