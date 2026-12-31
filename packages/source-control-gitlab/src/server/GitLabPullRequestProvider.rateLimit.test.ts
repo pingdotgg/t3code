@@ -20,7 +20,7 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
             TestSourceControlHost.layer({
               process: {
                 run: (input) =>
-                  input.args[1] === "graphql"
+                  input.args.includes("graphql")
                     ? Effect.fail(
                         new VcsProcessExitError({
                           operation: input.operation,
