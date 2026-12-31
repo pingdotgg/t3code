@@ -7915,17 +7915,22 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([false, true])("explains Claude auth failures (token set: %s)", (withToken) =>
+  it.effect.each([false, true])("explains Claude auth failures (token reported: %s)", (withToken) =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const configDir = "/synthetic/Claude config";
-      const cwd = NodePath.resolve("/synthetic/project");
-      const token = "expired-test-token";
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-auth-" });
+      // Claude skips this file, so its token must not hide the sign-in advice.
+      yield* fileSystem.makeDirectory(NodePath.join(cwd, ".claude"));
+      yield* fileSystem.writeFileString(
+        NodePath.join(cwd, ".claude", "settings.json"),
+        encodeJsonString({ env: { CLAUDE_CODE_OAUTH_TOKEN: "excluded-token" } }),
+      );
       const h = yield* makeClaudeHarness({
-        environment: {
-          CLAUDE_CONFIG_DIR: configDir,
-          ...(withToken ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}),
-        },
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: "--setting-sources user" },
         runtimePolicy: { cwd },
+        query: withToken ? { hasOAuthToken: Effect.succeed(true) } : {},
       });
       yield* h.startTurn("Continue.");
       yield* h.claude.emitAll([
@@ -7937,7 +7942,6 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       if (terminal.status !== "failed") return;
       if (withToken) {
         assert.include(terminal.failure.message, "CLAUDE_CODE_OAUTH_TOKEN");
-        assert.notInclude(terminal.failure.message, token);
         assert.notInclude(terminal.failure.message, "claude auth login");
         return;
       }
