@@ -16,6 +16,7 @@ const webView = vi.hoisted(() => ({
 }));
 const platform = vi.hoisted(() => ({ OS: "android" }));
 const openURL = vi.hoisted(() => vi.fn(async () => {}));
+const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock("react-native", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
@@ -25,6 +26,13 @@ vi.mock("react-native", () => {
     Platform: platform,
     Linking: { openURL },
   };
+});
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate }) }));
+vi.mock("../threads/thread-inspector-navigation", () => ({ useOpenThreadInspector: vi.fn() }));
+vi.mock("../../state/server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const config = Atom.make(null);
+  return { serverEnvironment: { configValueAtom: () => config } };
 });
 vi.mock("expo-file-system", () => ({ File: vi.fn() }));
 vi.mock("react-native-webview", () => ({
@@ -52,9 +60,13 @@ vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../lib/attachmentDownload", () => ({ downloadAttachmentForPreview: vi.fn() }));
 vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: () => null }));
 
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 
-it("hands top-frame links to other sites to the system browser", async () => {
+const environmentId = EnvironmentId.make("environment");
+
+it("sends links to other sites to the system browser and localhost to the environment", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(document.createElement("div"));
   onTestFinished(() => {
@@ -62,7 +74,9 @@ it("hands top-frame links to other sites to the system browser", async () => {
     vi.unstubAllGlobals();
   });
   const documentUri = "http://192.168.1.20:3773/api/assets/abc/report.html?token=t";
-  act(() => root.render(<WorkspaceFileWebPreview uri={documentUri} />));
+  act(() =>
+    root.render(<WorkspaceFileWebPreview environmentId={environmentId} uri={documentUri} />),
+  );
   const shouldStartLoad = webView.shouldStartLoad!;
 
   expect(shouldStartLoad({ url: "https://example.com/", isTopFrame: true })).toBe(false);
@@ -70,6 +84,12 @@ it("hands top-frame links to other sites to the system browser", async () => {
   expect(openURL).toHaveBeenCalledWith("https://example.com/");
 
   openURL.mockClear();
+  expect(shouldStartLoad({ url: "http://localhost:3000/docs", isTopFrame: true })).toBe(false);
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("ThreadLocalPreview", {
+    environmentId,
+    url: "http://localhost:3000/docs",
+  });
+  await act(async () => {});
   const sameServer = "http://192.168.1.20:3773/api/assets/abc/other.html?token=t";
   expect(shouldStartLoad({ url: sameServer, isTopFrame: true })).toBe(true);
   expect(shouldStartLoad({ url: `${documentUri}#bottom`, isTopFrame: true })).toBe(true);
@@ -89,7 +109,11 @@ it("reports a page that iOS cut while it loaded, but no page that finished", asy
   });
   const url = "http://192.168.1.20:3773/api/assets/abc/report.html?token=t";
   const onLoadError = vi.fn();
-  act(() => root.render(<WorkspaceFileWebPreview uri={url} onLoadError={onLoadError} />));
+  act(() =>
+    root.render(
+      <WorkspaceFileWebPreview environmentId={environmentId} uri={url} onLoadError={onLoadError} />,
+    ),
+  );
   const progress = (value: number) =>
     webView.load!.onLoadProgress({ nativeEvent: { progress: value, url } });
 

@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -9,15 +10,27 @@ import { Button } from "../../ui/Button.tsx";
 import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
+import { useOpenPageLink } from "../browser/openLocalPreview.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 
 /** apps/mobile's WorkspaceFileWebPreview: an HTML file rendered from its signed URL. */
-export function HtmlFilePreview(props: { readonly url: string | null }) {
+export function HtmlFilePreview(props: {
+  readonly environmentId: EnvironmentId;
+  readonly url: string | null;
+}) {
   const file = useUnloadedAssetUrl(props.url);
-  return <HtmlPage key={file.url} url={file.url} onLoaded={file.setLoaded} />;
+  return (
+    <HtmlPage
+      key={file.url}
+      environmentId={props.environmentId}
+      url={file.url}
+      onLoaded={file.setLoaded}
+    />
+  );
 }
 
 function HtmlPage(props: {
+  readonly environmentId: EnvironmentId;
   readonly url: string | null;
   readonly onLoaded: (loaded: boolean) => void;
 }) {
@@ -25,6 +38,7 @@ function HtmlPage(props: {
   const m = useMessages();
   const bottomInset = useUnadjustedBottomInset();
   const { url } = props;
+  const openPageLink = useOpenPageLink(props.environmentId);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [generation, setGeneration] = useState(0);
@@ -72,6 +86,7 @@ function HtmlPage(props: {
           key={generation}
           source={{ url }}
           opensLinksExternally
+          onOpenLink={openPageLink}
           allowsFullscreenVideo
           onLoadEnd={() => {
             // Android ends a load that failed as well.

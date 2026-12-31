@@ -116,13 +116,18 @@ export function AttachmentDocumentBody(props: {
       <HtmlRenderWebView
         onCite={props.onCite}
         key={document.uri}
+        environmentId={props.environmentId}
         uri={document.uri}
         title={props.name}
         nested={false}
         {...document.loadEvents}
       />
     ) : (
-      <WorkspaceFileWebPreview uri={document.uri} {...document.loadEvents} />
+      <WorkspaceFileWebPreview
+        environmentId={props.environmentId}
+        uri={document.uri}
+        {...document.loadEvents}
+      />
     );
   }
   return (

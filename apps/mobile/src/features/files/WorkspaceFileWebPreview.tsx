@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -12,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useOpenLoopbackLink } from "../browser/useOpenLocalPreview";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
 import { LoadingStrip } from "../../components/ui/LoadingStrip";
 import { PdfPreview } from "../../components/PdfPreview";
@@ -23,7 +25,8 @@ import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
-interface LoadHandlers {
+interface PreviewProps {
+  readonly environmentId: EnvironmentId | null;
   readonly onLoad?: (() => void) | undefined;
   readonly onLoadError?: (() => void) | undefined;
 }
@@ -35,7 +38,7 @@ const localHtmlAtom = Atom.family((uri: string) =>
   ).pipe(Atom.withLabel("local-html-preview")),
 );
 
-export function WorkspaceFileWebPreview(props: LoadHandlers & { readonly uri: string | null }) {
+export function WorkspaceFileWebPreview(props: PreviewProps & { readonly uri: string | null }) {
   const gt = useGT();
   if (props.uri === null) {
     return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
@@ -47,7 +50,7 @@ export function WorkspaceFileWebPreview(props: LoadHandlers & { readonly uri: st
   return <DocumentWebPreview key={props.uri} {...props} uri={props.uri} />;
 }
 
-function LocalHtmlPreview(props: LoadHandlers & { readonly uri: string }) {
+function LocalHtmlPreview(props: PreviewProps & { readonly uri: string }) {
   const gt = useGT();
   const html = useAtomValue(localHtmlAtom(props.uri));
   if (AsyncResult.isInitial(html)) {
@@ -66,10 +69,11 @@ function isOtherSiteWebLink(url: string, documentUri: string): boolean {
 }
 
 function DocumentWebPreview(
-  props: LoadHandlers & { readonly uri: string; readonly html?: string | null },
+  props: PreviewProps & { readonly uri: string; readonly html?: string | null },
 ) {
   const headerInset = useContentTopInset();
   const bottomInset = useUnadjustedBottomInset();
+  const openLoopbackLink = useOpenLoopbackLink(props.environmentId);
   const gt = useGT();
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -136,7 +140,9 @@ function DocumentWebPreview(
               return false;
             }
             if (request.isTopFrame !== false && isOtherSiteWebLink(request.url, props.uri)) {
-              void tryOpenWebLink(request.url, "file-preview");
+              if (!openLoopbackLink(request.url)) {
+                void tryOpenWebLink(request.url, "file-preview");
+              }
               return false;
             }
             return true;

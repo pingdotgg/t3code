@@ -49,4 +49,6 @@ export declare class WebView extends View {
   setOnLoadError(listener: ((status: number, description: string) => void) | undefined): void;
   /** The web content process died; remount the view to recover. */
   setOnTerminate(listener: (() => void) | undefined): void;
+  /** Receives the http(s) links `opensLinksExternally` would open, in place of the browser. */
+  setOnOpenLink(listener: ((url: string) => void) | undefined): void;
 }

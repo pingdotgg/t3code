@@ -14,6 +14,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { useOpenLoopbackLink } from "../browser/useOpenLocalPreview";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
@@ -271,8 +272,10 @@ export function FileMarkdownPreview(props: {
   const onImagePress = (href: string) => {
     openMedia(href, true);
   };
+  const openLoopbackLink = useOpenLoopbackLink(props.environmentId);
   const onLinkPress = (href: string) => {
-    if (!openMedia(href)) void tryOpenWebLink(href, "markdown-link");
+    if (openMedia(href) || openLoopbackLink(href)) return;
+    void tryOpenWebLink(href, "markdown-link");
   };
 
   const refreshControl = props.onRefresh ? (

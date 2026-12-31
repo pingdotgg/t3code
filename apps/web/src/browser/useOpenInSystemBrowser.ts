@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isMachineLocalUrlHost, isWildcardHost } from "@t3tools/shared/hostClassification";
@@ -8,14 +7,15 @@ import { msg, useMessages } from "gt-react";
 import { isElectron } from "~/env";
 
 import { readLocalApi } from "~/localApi";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import {
   canForwardPorts,
   forwardedUrl,
   forwardPort,
-  useForwardLocality,
+  isSameMachineForwardError,
 } from "~/state/portForwards";
-import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
+import { readEnvironmentScope, readPreparedConnection } from "~/state/session";
 
 import {
   resolveReachableExternalServerUrl,
@@ -54,19 +54,6 @@ export function useOpenInSystemBrowser(
   environmentId: EnvironmentId | null,
 ): (url: string) => Promise<void> {
   const m = useMessages();
-  // Select flags, not the presentation: its server config changes on every provider or settings push.
-  const connectedForwardable = useAtomValue(environmentPresentations.presentationsAtom, (all) => {
-    const environment = environmentId === null ? undefined : all.get(environmentId);
-    return environment?.connection.phase === "connected" && canForwardPorts(environment);
-  });
-  const tunnelsLoopback = useAtomValue(environmentPresentations.presentationsAtom, (all) =>
-    tunnelsEnvironmentLoopback(
-      environmentId === null ? undefined : all.get(environmentId)?.entry.target,
-    ),
-  );
-  const forwardable =
-    useEnvironmentScope(environmentId, AuthTerminalOperateScope) && connectedForwardable;
-  const locality = useForwardLocality(forwardable ? environmentId : null);
   return async (url) => {
     const api = readLocalApi();
     if (!api) throw new Error(m(msg("Link opening is unavailable.")));
@@ -75,14 +62,28 @@ export function useOpenInSystemBrowser(
       await api.shell.openExternal(url);
       return;
     }
-    if (isElectron && (locality === "local" || !tunnelsLoopback)) {
+    // Read on the click: a subscription would probe every remote environment whose page is shown.
+    const environment = appAtomRegistry
+      .get(environmentPresentations.presentationsAtom)
+      .get(environmentId);
+    if (isElectron && !tunnelsEnvironmentLoopback(environment?.entry.target)) {
       await api.shell.openExternal(url);
       return;
     }
-    if (forwardable) {
-      // Starting a forward runs the probe; only a confirmed local environment opens directly.
-      const forward = await forwardPort(environmentId, port, m);
-      await api.shell.openExternal(forwardedUrl(forward, url));
+    if (
+      environment?.connection.phase === "connected" &&
+      canForwardPorts(environment) &&
+      readEnvironmentScope(environmentId, AuthTerminalOperateScope)
+    ) {
+      const local = await forwardPort(environmentId, port, m).then(
+        (forward) => forwardedUrl(forward, url),
+        (error: unknown) => {
+          // Starting a forward probes the route, and this one leads back to this computer.
+          if (isSameMachineForwardError(error)) return url;
+          throw error;
+        },
+      );
+      await api.shell.openExternal(local);
       return;
     }
     // No forward: use the environment's own private address, or refuse.

@@ -331,7 +331,13 @@ function FileContent(props: {
 
   if (props.activeMode === "preview" && isImageFile) {
     if (isSvgImagePreviewFile(props.relativePath)) {
-      return <WorkspaceFileWebPreview uri={file.url} {...loadEvents} />;
+      return (
+        <WorkspaceFileWebPreview
+          environmentId={props.environmentId}
+          uri={file.url}
+          {...loadEvents}
+        />
+      );
     }
     return (
       <WorkspaceFileImagePreview
@@ -343,7 +349,9 @@ function FileContent(props: {
   }
 
   if (props.activeMode === "preview" && isBrowserFile) {
-    return <WorkspaceFileWebPreview uri={file.url} {...loadEvents} />;
+    return (
+      <WorkspaceFileWebPreview environmentId={props.environmentId} uri={file.url} {...loadEvents} />
+    );
   }
 
   if (props.fileError && props.fileContents === null) {

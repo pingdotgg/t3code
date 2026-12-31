@@ -82,6 +82,8 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   readonly onLoadEnd?: (url: string) => void;
   readonly onLoadError?: (status: number, description: string) => void;
   readonly onTerminate?: () => void;
+  /** Takes the http(s) links that `opensLinksExternally` would open. Set it from the first render. */
+  readonly onOpenLink?: (url: string) => void;
   /** Called once the native view exists; the returned cleanup runs when it goes away. */
   readonly onAttach?: (post: PostToPage, run: RunScript) => (() => void) | void;
 }
@@ -104,6 +106,9 @@ export function WebView(props: WebViewProps) {
       handlers.current.onLoadError?.(status, description),
     );
     view.setOnTerminate(() => handlers.current.onTerminate?.());
+    if (handlers.current.onOpenLink) {
+      view.setOnOpenLink((url) => handlers.current.onOpenLink?.(url));
+    }
     const detach = handlers.current.onAttach?.(
       (message) => view.postToPage(JSON.stringify(message)),
       (source) => view.runScript(source),
@@ -114,6 +119,7 @@ export function WebView(props: WebViewProps) {
       view.setOnLoadEnd(undefined);
       view.setOnLoadError(undefined);
       view.setOnTerminate(undefined);
+      view.setOnOpenLink(undefined);
     };
   });
   const allowed = [...(props.allowedURLs ?? [])];

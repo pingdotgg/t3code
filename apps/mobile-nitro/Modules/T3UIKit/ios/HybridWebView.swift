@@ -59,6 +59,10 @@ final class HybridWebView: HybridWebViewSpec {
   func setOnTerminate(listener: (any Callback<(), Void>)?) throws {
     view.onTerminate = listener
   }
+
+  func setOnOpenLink(listener: (any Callback<(String), Void>)?) throws {
+    view.onOpenLink = listener
+  }
 }
 
 /// Holds the WKWebView, created on the first load because its configuration is fixed from then on.
@@ -84,6 +88,7 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   var onLoadEnd: (any Callback<(String), Void>)?
   var onLoadError: (any Callback<(Double, String), Void>)?
   var onTerminate: (any Callback<(), Void>)?
+  var onOpenLink: (any Callback<(String), Void>)?
 
   private var webView: WKWebView?
   private var allowedKeys: Set<String> = []
@@ -189,6 +194,10 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
     guard opensLinksExternally, let url,
       let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme)
     else { return }
+    if let onOpenLink, scheme != "mailto" {
+      onOpenLink.callAndForget(url.absoluteString)
+      return
+    }
     UIApplication.shared.open(url)
   }
 

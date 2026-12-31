@@ -16,6 +16,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 const state = vi.hoisted(() => ({
   allowed: true,
   terminalOperate: true,
+  sameMachine: false,
   preparedConnection: null as { httpBaseUrl: string } | null,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
@@ -114,13 +115,13 @@ vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectr
 vi.mock(import("../state/portForwards"), async (original) => ({
   ...(await original()),
   canForwardPorts: () => true,
-  useForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
-  forwardPort: (async (environmentId: string, remotePort: number) => ({
-    environmentId,
-    remotePort,
-    localPort: 45000,
-  })) as never,
+  forwardPort: (async (environmentId: string, remotePort: number) => {
+    if (state.sameMachine) {
+      throw new Error("Runs here", { cause: new Error("LoopbackTunnelSameMachineError") });
+    }
+    return { environmentId, remotePort, localPort: 45000 };
+  }) as never,
 }));
 vi.mock(import("../state/presentation"), async (original) => {
   const actual = await original();
@@ -175,6 +176,7 @@ function setup() {
   using stack = new DisposableStack();
   state.allowed = true;
   state.terminalOperate = true;
+  state.sameMachine = false;
   state.preparedConnection = null;
   state.listeners.clear();
   state.pullRequests = [];
@@ -373,6 +375,14 @@ it.each([
     opened: "http://localhost:45000/docs",
   },
   {
+    label: "directly over a relay that leads back to this computer",
+    httpBaseUrl: RELAY,
+    terminalOperate: true,
+    sameMachine: true,
+    href: "http://localhost:3000/",
+    opened: "http://localhost:3000/",
+  },
+  {
     label: "nowhere over SSH without forwarding",
     httpBaseUrl: SSH_TUNNEL,
     terminalOperate: false,
@@ -389,6 +399,7 @@ it.each([
 ])("opens a remote loopback link $label", async (row) => {
   using _setup = setup();
   state.terminalOperate = row.terminalOperate;
+  state.sameMachine = row.sameMachine ?? false;
   state.preparedConnection = { httpBaseUrl: row.httpBaseUrl };
   await using screen = await renderMarkdown(`[App](${row.href})`);
   const stopNavigation = (event: Event) => event.preventDefault();

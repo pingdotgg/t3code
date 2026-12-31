@@ -148,6 +148,14 @@ export const findPortForward = (
     (forward) => forward.environmentId === environmentId && forward.remotePort === remotePort,
   );
 
+const SAME_MACHINE_ERROR = "LoopbackTunnelSameMachineError";
+
+/** Whether `forwardPort` refused because the environment runs on this computer. */
+export const isSameMachineForwardError = (error: unknown): boolean =>
+  error instanceof Error &&
+  error.cause instanceof Error &&
+  error.cause.message.includes(SAME_MACHINE_ERROR);
+
 export function forwardPort(environmentId: EnvironmentId, remotePort: number, m: M) {
   const bridge = previewBridge();
   if (!bridge)
@@ -155,7 +163,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number, m:
   return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
     const raw = error instanceof Error ? error.message : String(error);
     throw new Error(
-      raw.includes("LoopbackTunnelSameMachineError")
+      raw.includes(SAME_MACHINE_ERROR)
         ? m(
             msg`This environment runs on this computer, so localhost:${{ port: remotePort }} already reaches it.`,
           )

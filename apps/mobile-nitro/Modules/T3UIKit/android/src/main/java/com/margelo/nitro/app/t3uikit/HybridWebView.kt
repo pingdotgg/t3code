@@ -32,6 +32,7 @@ private constructor(
   private var onLoadEndListener: Callback<(url: String) -> Unit>? = null
   private var onLoadErrorListener: Callback<(status: Double, description: String) -> Unit>? = null
   private var onTerminateListener: Callback<() -> Unit>? = null
+  private var onOpenLinkListener: Callback<(url: String) -> Unit>? = null
 
   override var source: WebViewSource? = null
     set(value) {
@@ -122,6 +123,10 @@ private constructor(
     onTerminateListener = listener
   }
 
+  override fun setOnOpenLink(listener: Callback<(url: String) -> Unit>?) {
+    onOpenLinkListener = listener
+  }
+
   private inner class Bridge {
     @JavascriptInterface
     fun postMessage(data: String) {
@@ -148,7 +153,11 @@ private constructor(
         if (target == "about:blank") return false
         val normalized = target.substringBefore('#').trimEnd('/')
         if (allowedURLs.isNotEmpty() && allowedURLs.none { it.substringBefore('#').trimEnd('/') == normalized }) {
-          if (opensLinksExternally) {
+          val openLink = onOpenLinkListener
+          val scheme = request.url.scheme?.lowercase()
+          if (opensLinksExternally && openLink != null && (scheme == "http" || scheme == "https")) {
+            openLink.callAndForget(target)
+          } else if (opensLinksExternally) {
             runCatching {
               val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
