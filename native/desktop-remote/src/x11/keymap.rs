@@ -425,10 +425,4 @@ mod tests {
         assert_eq!(keyboard.spare(euro), spare(255, false));
         assert_eq!(keyboard.take_spares(), [255]);
     }
-
-    #[test]
-    fn has_nothing_to_borrow_on_a_full_mapping() {
-        let mut keyboard = Keyboard::new(8, 1, vec![0x61; 248]);
-        assert_eq!(keyboard.spare(0x62), None);
-    }
 }

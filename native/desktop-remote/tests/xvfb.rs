@@ -6,6 +6,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,9 +22,10 @@ const CONTROL_LEFT: u32 = 0xffe3;
 const VOID_SYMBOL: u32 = 0x00ff_ffff;
 /// Far longer than anything here takes; only a hung helper waits this long.
 const PATIENCE: Duration = Duration::from_secs(20);
-const START_TRIES: usize = 5;
-/// How soon the host has to act on something that must not wait for text to be typed.
-const PROMPT: Duration = Duration::from_secs(2);
+/// Servers that start in the same moment, as the tests of one run would, can take each other's
+/// socket, and one of them then reports a display that refuses every connection. They start
+/// one at a time instead.
+static STARTING: Mutex<()> = Mutex::new(());
 
 struct Xvfb {
     server: Child,
@@ -33,24 +35,7 @@ struct Xvfb {
 impl Xvfb {
     /// None where Xvfb is not installed.
     fn start() -> Option<Self> {
-        // Servers started side by side, as the tests of one run are, now and then report a
-        // display that refuses connections. Such a start is thrown away and made again.
-        for _ in 0..START_TRIES {
-            let xvfb = Self::spawn()?;
-            let listening = (0..100).any(|_| {
-                RustConnection::connect(Some(&xvfb.display)).is_ok() || {
-                    thread::sleep(Duration::from_millis(10));
-                    false
-                }
-            });
-            if listening {
-                return Some(xvfb);
-            }
-        }
-        panic!("Xvfb took no connections in {START_TRIES} starts");
-    }
-
-    fn spawn() -> Option<Self> {
+        let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut server = match Command::new("Xvfb")
             // The server picks a free display number and reports it once it is listening.
             .args(["-displayfd", "1", "-screen", "0", "320x240x24"])
@@ -244,24 +229,68 @@ impl Keys {
     }
 }
 
-/// Waits for the host to get somewhere it has to reach while text is still being typed. No
-/// frame marks that moment: a frame cap waits its turn behind the text.
-fn promptly(what: &str, mut there: impl FnMut() -> bool) {
-    let asked = Instant::now();
-    while !there() {
-        assert!(asked.elapsed() < PROMPT, "{what}: not within {PROMPT:?}");
-        thread::sleep(Duration::from_millis(5));
-    }
+/// What a key window hears on a connection of its own, in the order the X server told it, so
+/// a test can wait for the host to get somewhere while text is still being typed. No frame
+/// marks that moment: a frame cap waits its turn behind the text.
+struct Heard {
+    events: Receiver<Event>,
+    window: xproto::Window,
 }
 
-/// The key presses the test's window got since the last count.
-fn presses(connection: &RustConnection) -> usize {
-    connection.sync().unwrap();
-    let mut presses = 0;
-    while let Some(event) = connection.poll_for_event().unwrap() {
-        presses += usize::from(matches!(event, Event::KeyPress(_)));
+impl Heard {
+    fn start(xvfb: &Xvfb) -> Self {
+        let connection = xvfb.connect();
+        let window = key_window(&connection);
+        let heard = xproto::EventMask::KEY_PRESS
+            | xproto::EventMask::KEY_RELEASE
+            | xproto::EventMask::BUTTON_RELEASE;
+        connection
+            .change_window_attributes(
+                window,
+                &xproto::ChangeWindowAttributesAux::new().event_mask(heard),
+            )
+            .unwrap();
+        connection.sync().unwrap();
+        let (sender, events) = mpsc::channel();
+        // Ends with the X server, which outlives no test.
+        thread::spawn(move || {
+            while let Ok(event) = connection.wait_for_event() {
+                if sender.send(event).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { events, window }
     }
-    presses
+
+    /// Waits for the next event `wanted` picks out. Returns the key presses heard before it.
+    fn until(&self, what: &str, wanted: impl Fn(&Event) -> bool) -> usize {
+        let mut presses = 0;
+        loop {
+            let event = self
+                .events
+                .recv_timeout(PATIENCE)
+                .unwrap_or_else(|_| panic!("{what}: the window heard no such thing"));
+            if wanted(&event) {
+                return presses;
+            }
+            presses += usize::from(matches!(event, Event::KeyPress(_)));
+        }
+    }
+
+    /// The key presses heard up to now: the X server tells of them ahead of a message that
+    /// `connection` sends the window here.
+    fn presses(&self, connection: &RustConnection) -> usize {
+        let message =
+            xproto::ClientMessageEvent::new(32, self.window, xproto::AtomEnum::STRING, [0u32; 5]);
+        connection
+            .send_event(false, self.window, xproto::EventMask::NO_EVENT, message)
+            .unwrap();
+        connection.flush().unwrap();
+        self.until("its own message", |event| {
+            matches!(event, Event::ClientMessage(_))
+        })
+    }
 }
 
 /// Leaves the layout one unused keycode, so text it has no key for is typed a character per
@@ -477,7 +506,8 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
     let connection = xvfb.connect();
     leave_one_keycode(&connection);
     let keys = Keys::read(&connection);
-    key_window(&connection);
+    let control = keys.keycode(CONTROL_LEFT);
+    let heard = Heard::start(&xvfb);
     let mut helper = xvfb.helper();
 
     helper.send(&[
@@ -485,41 +515,43 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
         &key("down", "Control", "ControlLeft", 2),
     ]);
     helper.settle(160);
-    assert_eq!(pressed(&connection), [keys.keycode(CONTROL_LEFT)]);
+    assert_eq!(pressed(&connection), [control]);
     assert!(any_button(&connection));
-    presses(&connection);
+    heard.presses(&connection);
 
     // Ten seconds of typing: each character waits for the one keycode there is to rest.
     let paste: String = ('一'..).take(40).collect();
+    let characters = paste.chars().count();
     let text = format!(r#"{{"type":"text","text":"{paste}"}}"#);
     helper.send(&[&text, &key("up", "Control", "ControlLeft", 0)]);
-    promptly("a key let go of mid-text comes up", || {
-        pressed(&connection).is_empty()
-    });
+    let mut typed = heard.until(
+        "a key let go of mid-text comes up",
+        |event| matches!(event, Event::KeyRelease(key) if key.detail == control),
+    );
+    assert!(typed < characters, "the key came up behind the text");
     assert!(any_button(&connection));
 
     // Giving up control lets go of the rest, and the text keeps coming.
     helper.send(&[r#"{"type":"releaseControl"}"#]);
-    promptly("the button comes up with control", || {
-        !any_button(&connection)
+    typed += heard.until("the button comes up with control", |event| {
+        matches!(event, Event::ButtonRelease(_))
     });
-    let mut typed = presses(&connection);
-    promptly("the text goes on", || {
-        let more = presses(&connection);
-        typed += more;
-        more > 0
+    typed += 1 + heard.until("the text goes on", |event| {
+        matches!(event, Event::KeyPress(_))
     });
 
     // A viewer that stops watching stops its text too.
     helper.send(&[r#"{"type":"pause"}"#, r#"{"type":"resume"}"#]);
     helper.settle(80);
-    typed += presses(&connection);
-    assert!(typed < paste.chars().count(), "{typed} typed");
+    typed += heard.presses(&connection);
+    assert!(typed < characters, "{typed} typed");
 
     // The server ends stdin and kills what is still running two seconds later. Text in the
     // middle of a rest must not keep what is held, or a borrowed keycode, past that.
     helper.send(&[&mouse("down", 20, 20, "left", 1), &text]);
-    promptly("the text is under way again", || presses(&connection) > 0);
+    heard.until("the text is under way again", |event| {
+        matches!(event, Event::KeyPress(_))
+    });
     assert!(any_button(&connection));
     let ended = Instant::now();
     assert_eq!(helper.end(), Some(0));
@@ -529,7 +561,7 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
         ended.elapsed()
     );
     assert!(!any_button(&connection));
-    let pasted = 0x0100_4e00..0x0100_4e00 + paste.chars().count() as u32;
+    let pasted = 0x0100_4e00..0x0100_4e00 + characters as u32;
     let keys = Keys::read(&connection);
     assert!(!keys.symbols.iter().any(|symbol| pasted.contains(symbol)));
 }

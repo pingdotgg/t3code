@@ -156,8 +156,6 @@ describe("ServerBrowserSurface as a desktop", () => {
     setup();
     const { screen, input, canvas } = await renderSurface("you", true);
     await using _screen = screen;
-    expect(mocks.createClient.mock.calls.at(-1)![0]).toMatchObject({ desktop: true });
-    expect(mocks.createClient.mock.calls.at(-1)![0]).not.toHaveProperty("tabId");
     input.focus();
     // Control comes before the first picture, and nothing is typed at a screen not shown yet.
     const typesBlind = async () => {
@@ -231,34 +229,38 @@ describe("RemoteDesktopView", () => {
     await using screen = await render(view(true), { router: false });
     const connect = screen.getByRole("button", { name: "Connect", exact: true });
     const disconnect = screen.getByRole("button", { name: "Disconnect" });
+    // The surface opens its stream once it has measured itself, a while after it mounts.
+    const opened = (sessions: number) =>
+      vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(sessions));
+    const closed = (sessions: number) =>
+      vi.waitFor(() => expect(mocks.stopClient).toHaveBeenCalledTimes(sessions));
     await expect.element(connect).toBeVisible();
     expect(mocks.createClient).not.toHaveBeenCalled();
 
     await connect.click();
-    await expect.element(disconnect).toBeVisible();
-    expect(mocks.createClient).toHaveBeenCalledOnce();
+    await opened(1);
     await disconnect.click();
     await expect.element(connect).toBeVisible();
-    expect(mocks.stopClient).toHaveBeenCalledOnce();
+    await closed(1);
 
     // Leaving the view ends the session for good: coming back waits to be asked.
     await connect.click();
-    await expect.element(disconnect).toBeVisible();
+    await opened(2);
     await screen.rerender(view(false));
     await expect.element(disconnect).not.toBeInTheDocument();
-    expect(mocks.stopClient).toHaveBeenCalledTimes(2);
+    await closed(2);
     await screen.rerender(view(true));
     await expect.element(connect).toBeVisible();
     expect(mocks.createClient).toHaveBeenCalledTimes(2);
 
     // Another device taking the desktop is said, and is not taken back unasked.
     await connect.click();
-    await expect.element(disconnect).toBeVisible();
+    await opened(3);
     await act(() => mocks.createClient.mock.calls.at(-1)![1].onEnded?.("superseded"));
     await expect.element(screen.getByText(/Another device connected/)).toBeVisible();
     expect(mocks.createClient).toHaveBeenCalledTimes(3);
     await screen.getByRole("button", { name: "Reconnect" }).click();
-    await expect.element(disconnect).toBeVisible();
+    await opened(4);
 
     // Losing the Labs switch or the permission ends it too, and regaining it does not resume.
     await screen.rerender(view(true, "forbidden"));

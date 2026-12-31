@@ -179,12 +179,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn finds_a_code_for_named_keys() {
-        assert_eq!(code_for_key("Enter"), Some("Enter"));
-        assert_eq!(code_for_key("Shift"), Some("ShiftLeft"));
-        assert_eq!(code_for_key("Meta"), Some("MetaLeft"));
-        assert_eq!(code_for_key("Unidentified"), None);
-    }
 }

@@ -10,7 +10,12 @@ import {
   type ConnectionRoute,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  SshConnectionTarget,
+} from "./model.ts";
 import {
   canEditRouteAddress,
   connectionRouteId,
@@ -21,6 +26,7 @@ import {
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
+  reachesAnotherMachine,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -103,6 +109,27 @@ describe("connection routes", () => {
     // A relay's address says nothing about the path the bytes take.
     expect(isDirectUploadConnection(connection(RELAY, "http://127.0.0.1:3773/"), true)).toBe(false);
     expect(isDirectUploadConnection(null)).toBe(false);
+  });
+
+  it("tells a server on another machine from one on this machine", () => {
+    const base = { environmentId: ENVIRONMENT_ID, label: "Desk" };
+    const primary = (httpBaseUrl: string) => ({
+      target: new PrimaryConnectionTarget({ ...base, httpBaseUrl, wsBaseUrl: httpBaseUrl }),
+      httpBaseUrl,
+    });
+    const local = "http://127.0.0.1:3773/";
+    // The desktop app's own server, and a browser opened on the host.
+    expect(reachesAnotherMachine(primary(local))).toBe(false);
+    expect(reachesAnotherMachine({ target: LAN.target, httpBaseUrl: local })).toBe(false);
+    // `t3` served to a browser on another machine is a primary environment too.
+    expect(reachesAnotherMachine(primary("https://desk.tail1234.ts.net/"))).toBe(true);
+    expect(
+      reachesAnotherMachine({ target: LAN.target, httpBaseUrl: "http://192.168.1.10:3773/" }),
+    ).toBe(true);
+    // SSH and T3 Connect reach the host through an address that says nothing about it.
+    const ssh = new SshConnectionTarget({ ...base, connectionId: "ssh" });
+    expect(reachesAnotherMachine({ target: ssh, httpBaseUrl: local })).toBe(true);
+    expect(reachesAnotherMachine({ target: RELAY.target, httpBaseUrl: local })).toBe(true);
   });
 
   it("translates the Tailscale HTTPS label", () => {

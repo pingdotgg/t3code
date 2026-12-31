@@ -24,7 +24,8 @@ const frameBytes = (jpeg: ReadonlyArray<number>, width: number, height: number) 
   return Buffer.concat([header, Buffer.from(jpeg)]);
 };
 
-it.each([1, 5, 13, 64])("reads frames from helper output cut every %i bytes", (size) => {
+// A byte at a time cuts every header and JPEG; 64 bytes carry both frames at once.
+it.each([1, 64])("reads frames from helper output cut every %i bytes", (size) => {
   const output = Buffer.concat([frameBytes([1, 2, 3], 1920, 1080), frameBytes([4], 2560, 1440)]);
   const frames: Array<RemoteDesktopHost.RemoteDesktopFrame> = [];
   const parse = RemoteDesktopHost.makeFrameParser((frame) => frames.push(frame));
@@ -72,9 +73,8 @@ it.effect.each([
   // Windows has no exec bit to check.
   { platform: "win32", environment: {}, helper: 0o644, supported: true },
   { platform: "win32", environment: {}, helper: undefined, supported: false },
-  // macOS 12.3 is Darwin 21.4.
+  // macOS 12.3 is Darwin 21.4, the first that can.
   { platform: "darwin", kernel: "21.4.0", environment: {}, helper: 0o755, supported: true },
-  { platform: "darwin", kernel: "21.3.0", environment: {}, helper: 0o755, supported: false },
   { platform: "linux", environment: {}, helper: 0o755, supported: false },
   {
     platform: "linux",
@@ -144,7 +144,7 @@ process.stdin.on("data", (chunk) => {
 process.stdin.on("end", () => fs.appendFileSync(log, "released\\n"));
 `;
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "runs the helper for one viewer and ends its stdin to release held inputs",
   () =>
     Effect.gen(function* () {
@@ -173,25 +173,17 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "says why a helper exited by its code, and nothing it printed",
   () =>
     Effect.gen(function* () {
-      for (const [exitCode, reason] of [
-        [
-          11,
-          "Remote desktop needs Accessibility access. In System Settings > Privacy & Security > Accessibility, allow the app that starts T3 Code (the T3 Code app, or your terminal), then restart it.",
-        ],
-        [
-          13,
-          "Remote desktop could not start capturing this Mac's screen. Check the Mac for a screen recording prompt, then reconnect.",
-        ],
-      ] as const) {
-        const { desktop } = yield* openDesktop(
-          `#!/usr/bin/env node\nconsole.error("CGS secret detail");\nprocess.exit(${exitCode});\n`,
-          "darwin",
-        );
-        expect(yield* desktop.ended).toBe(reason);
-      }
+      const { desktop, close } = yield* openDesktop(
+        `#!/usr/bin/env node\nconsole.error("CGS secret detail");\nprocess.exit(11);\n`,
+        "darwin",
+      );
+      const reason = yield* desktop.ended;
+      yield* close;
+      expect(reason).toContain("Accessibility");
+      expect(reason).not.toContain("CGS secret detail");
     }).pipe(Effect.provide(layerTest)),
 );

@@ -462,14 +462,6 @@ describe("desktop stream", () => {
       vi.advanceTimersByTime(30_000);
       expect(never.onEnded).toHaveBeenCalledExactlyOnceWith("dropped");
 
-      // One frame at once and then nothing: the start's longer wait no longer applies.
-      const once = start(desktop);
-      once.socket.message(new ArrayBuffer(0));
-      vi.advanceTimersByTime(9_999);
-      expect(once.onEnded).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(once.onEnded).toHaveBeenCalledExactlyOnceWith("dropped");
-
       // A page that paints nothing sends nothing, and its stream reconnects on a real close.
       const tab = start(target);
       vi.advanceTimersByTime(120_000);

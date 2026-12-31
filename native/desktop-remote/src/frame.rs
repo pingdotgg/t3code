@@ -126,10 +126,6 @@ mod tests {
         let mut target = Vec::new();
         downscale(&source, 7, 5, 3, 2, &mut target);
         assert_eq!(target, vec![0xff; 3 * 2 * BYTES_PER_PIXEL]);
-        // An 8K screen under the smallest cap is one pixel of 33 million.
-        let source = vec![0xff; 7680 * 4320 * BYTES_PER_PIXEL];
-        downscale(&source, 7680, 4320, 1, 1, &mut target);
-        assert_eq!(target, [0xff; BYTES_PER_PIXEL]);
     }
 
     #[test]

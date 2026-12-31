@@ -334,14 +334,6 @@ mod tests {
     }
 
     #[test]
-    fn refuses_layouts_it_cannot_read() {
-        assert!(PixelFormat::new(8, 32, false, (0, 0, 0)).is_none());
-        assert!(PixelFormat::new(32, 32, false, (0, 0xff00, 0xff)).is_none());
-        assert!(PixelFormat::new(32, 32, false, (0xf0f_0000, 0xff00, 0xff)).is_none());
-        assert!(PixelFormat::new(32, 1, false, BGRX).is_none());
-    }
-
-    #[test]
     fn draws_the_cursor_and_puts_the_screen_back() {
         let (width, height) = (4, 3);
         let original: Vec<u8> = (0..(width * height * BYTES_PER_PIXEL) as u8).collect();

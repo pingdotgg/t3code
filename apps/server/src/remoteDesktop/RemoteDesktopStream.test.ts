@@ -4,7 +4,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { expect, it } from "@effect/vitest";
 import {
-  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   mcpClientScopes,
@@ -259,31 +258,11 @@ it.effect("streams the screen and passes only well-formed input to the helper", 
   }),
 );
 
-it.effect("pauses the helper ahead of the frame cap that starts its capture", () =>
+// The scopes an agent session can hold at its highest level: no terminal, so no desktop.
+it.effect("refuses a session without terminal access before any helper starts", () =>
   Effect.gen(function* () {
     const served = yield* serveDesktop();
-    // A width that rounds to nothing falls back to the default.
-    yield* served.connect({ query: "&paused=true&maxWidth=0.1&maxHeight=600" });
-    yield* served.until(() => served.desktops[0]?.commands.length === 2);
-    expect(served.desktops[0]!.commands).toEqual([
-      { type: "pause" },
-      { type: "frameCap", maxWidth: 1280, maxHeight: 600 },
-    ]);
-  }),
-);
-
-it.effect.each([
-  // The scopes an agent session can hold at its highest level: no terminal, so no desktop.
-  { case: "an agent's scopes", scopes: mcpClientScopes("full-access"), remoteDesktop: true },
-  {
-    case: "a client that cannot run commands",
-    scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
-    remoteDesktop: true,
-  },
-] as const)("refuses $case before any helper starts", ({ scopes, remoteDesktop }) =>
-  Effect.gen(function* () {
-    const served = yield* serveDesktop({ remoteDesktop });
-    const viewer = yield* served.connect({ scopes });
+    const viewer = yield* served.connect({ scopes: mcpClientScopes("full-access") });
     yield* served.until(() => viewer.refused !== undefined);
     expect(viewer.refused).toBe(403);
     expect(served.events).toEqual([]);

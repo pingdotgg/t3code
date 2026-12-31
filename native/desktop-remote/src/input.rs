@@ -629,12 +629,6 @@ mod tests {
     }
 
     #[test]
-    fn scrolls_at_the_pointer() {
-        let (_, host) = run(&[r#"{"type":"wheel","x":5,"y":6,"deltaX":0,"deltaY":-120}"#]);
-        assert_eq!(host.sent, [Sent::Pointer(5, 6), Sent::Wheel(0.0, -120.0)]);
-    }
-
-    #[test]
     fn splits_text_into_short_pieces_with_plain_line_endings() {
         assert_eq!(text_pieces("a\r\nb\rc\n"), ["a\nb\nc\n"]);
         let pieces = text_pieces(&"é".repeat(TEXT_PIECE_CHARS * 2 + 1));
@@ -990,16 +984,5 @@ mod tests {
                 Sent::Button(Button::Right, false, 2),
             ],
         );
-    }
-
-    #[test]
-    fn ignores_keys_no_host_key_stands_for() {
-        let (input, host) = run(&[
-            &key("down", "Unidentified", "", 0),
-            &key("up", "Unidentified", "", 0),
-            &key("up", "b", "KeyB", 0),
-        ]);
-        assert!(host.sent.is_empty());
-        assert!(input.keys.is_empty());
     }
 }

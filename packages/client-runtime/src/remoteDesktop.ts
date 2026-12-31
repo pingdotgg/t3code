@@ -60,9 +60,6 @@ export function remoteDesktopAvailability(input: RemoteDesktopInput): RemoteDesk
   return reachesAnotherMachine(connection) ? "available" : "local";
 }
 
-export const canUseRemoteDesktop = (input: RemoteDesktopInput): boolean =>
-  remoteDesktopAvailability(input) === "available";
-
 /** What a Desktop view says in place of the desktop it cannot open. */
 export function remoteDesktopUnavailableText(
   availability: Exclude<RemoteDesktopAvailability, "available">,
