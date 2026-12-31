@@ -1805,6 +1805,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const changeThreadSearch = (query: string) => {
     setThreadSearchQuery(query);
+    if (query.trim().length === 0 && threadSearchQuery.trim().length > 0) {
+      setSearchFocused(false);
+    }
     searchHighlight.setState({ key: null, isKeyboard: false, scrollIntoView: true });
   };
   const clearThreadSearch = () => {
@@ -3887,10 +3890,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             className="z-[1]"
             onBlur={(event) => {
               const next = event.relatedTarget;
-              if (
-                next &&
-                (event.currentTarget.contains(next) || next === clearSearchHistoryRef.current)
-              ) {
+              if (next === clearSearchHistoryRef.current) {
                 return;
               }
               setSearchFocused(false);

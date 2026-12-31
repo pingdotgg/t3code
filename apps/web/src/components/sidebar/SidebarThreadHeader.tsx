@@ -85,7 +85,6 @@ export function SidebarThreadHeader({
             aria-label={gt`Clear thread search`}
             onClick={() => {
               onClearSearch();
-              searchInputRef.current?.focus();
             }}
           >
             <XIcon className="size-3" />
