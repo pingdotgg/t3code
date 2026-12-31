@@ -48,6 +48,7 @@ export async function moveThreadToLead(
   m: M,
 ): Promise<void> {
   const moves = "to" in move;
+  const sequence = ThreadUndo.nextSequence();
   const claim = ThreadUndo.begin("lead", `${thread.environmentId}:${thread.id}`);
   const send = async (direction: Move) => {
     const result = await runAtomCommand(
@@ -74,6 +75,7 @@ export async function moveThreadToLead(
   }
   showThreadUndoNotice({
     action: moves ? "MovedToLead" : "RemovedFromLead",
+    sequence,
     claim,
     undo: async () => void (await send(moves ? { from: move.to } : { to: move.from })),
   });
