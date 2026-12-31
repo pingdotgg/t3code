@@ -12608,6 +12608,49 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["dropped", "stopped"] as const)(
+    "ends a wake run whose unread steer was %s and keeps its usage",
+    (how) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([
+          wakeTaskStarted,
+          F.result({ result: "Started.", userMessageUuid: h.claude.promptUuid(0) }),
+        ]);
+        yield* h.awaitTerminal(1);
+        yield* h.claude.emitAndWait(wakeNotification);
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.awaitContinuation(1);
+        const wake = yield* h.startWakeTurn("Background task completed.", {
+          providerTurnOrdinal: 2,
+        });
+        yield* h.steerTurn(wake, "And the tests?");
+        yield* h.claude.emitAndWait(wakeAssistant);
+        yield* h.claude.emitAndWait(
+          F.result({
+            result: WAKE_ASSISTANT_TEXT,
+            origin: { kind: "task-notification" },
+            usage: { input_tokens: 40, output_tokens: 20 },
+          }),
+        );
+        assert.lengthOf(h.harness.terminals(), 1);
+
+        if (how === "dropped") yield* TestClock.adjust("2 minutes");
+        else {
+          yield* h.runtime.interruptTurn({
+            providerThread: h.providerThread,
+            providerTurnId: h.lastProviderTurn().id,
+          });
+        }
+        assert.equal(
+          (yield* h.awaitTerminal(2)).status,
+          how === "dropped" ? "completed" : "interrupted",
+        );
+        assert.equal(h.lastProviderTurn().turnTokenUsage?.outputTokens, 20);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("ends a wake run once when Claude exits while its buffered result is replayed", () =>
     Effect.gen(function* () {
       const exits: Array<Effect.Effect<void>> = [];

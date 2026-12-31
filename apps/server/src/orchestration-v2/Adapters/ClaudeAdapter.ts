@@ -12527,6 +12527,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
               : requested;
           input.context.steersClosed = true;
+          // A turn stopped while it waits for a steer still used what its held result reports.
+          if (input.result === undefined) absorbHeldResult(input.context);
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
@@ -16142,6 +16144,36 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   finalAnswer: true,
                 });
               }
+              // Claude can drop a steer without a word. A turn it opens meanwhile, for the steer or
+              // for other work, ends with a result of its own.
+              yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE).pipe(
+                Effect.andThen(
+                  sdkMessageLock.withPermits(1)(
+                    Effect.gen(function* () {
+                      if (
+                        (yield* Ref.get(activeTurn)) !== context ||
+                        context.heldResult !== message ||
+                        liveQuery.replyProgress.inTurn ||
+                        liveQuery.stopping ||
+                        (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
+                      )
+                        return;
+                      yield* Effect.logWarning("orchestration-v2.claude-steer-turn-never-opened", {
+                        providerTurnId: context.providerTurnId,
+                        nativeThreadId: context.nativeThreadId,
+                      });
+                      yield* finalizeActiveTurn({
+                        context,
+                        status: "completed",
+                        completedAt: yield* DateTime.now,
+                        result: message,
+                        resultQuery: input.query,
+                      });
+                    }),
+                  ),
+                ),
+                Effect.forkIn(sessionScope),
+              );
               return;
             }
             const preInitFailure =
