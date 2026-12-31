@@ -11869,6 +11869,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "status",
       "--porcelain=v2",
       "--branch",
+      // status.showStash adds a header for the repository's stashes, which are not this checkout's work.
+      "--no-show-stash",
       "--ignored",
       "--untracked-files=normal",
     ];
