@@ -318,21 +318,30 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
         });
     }),
     logout: Effect.fn("CliLogin.logout")(function* (stopSessions) {
-      const readCommands = options.logoutCommands.pipe(
+      const selected = yield* options.logoutCommands;
+      if (selected.length === 0)
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation: "logout",
+          detail: "No account to sign out of. Manage API keys and custom providers in the CLI.",
+        });
+      yield* stopSessions;
+      // While the sessions stopped, a key may have been saved or another account signed in.
+      yield* options.logoutCommands.pipe(
+        Effect.map((found) =>
+          found.filter(({ args }) =>
+            selected.some((command) => command.args.join(" ") === args.join(" ")),
+          ),
+        ),
         Effect.filterOrFail(
           (commands) => commands.length > 0,
           () =>
             new ProviderSetupError({
               instanceId,
               operation: "logout",
-              detail: "No account to sign out of. Manage API keys and custom providers in the CLI.",
+              detail: "The account changed in the meantime, so nothing was signed out.",
             }),
         ),
-      );
-      yield* readCommands;
-      yield* stopSessions;
-      // Read again: an API key saved while the sessions stopped would be deleted.
-      yield* readCommands.pipe(
         Effect.flatMap(
           Effect.forEach(
             ({ args, detail }) =>

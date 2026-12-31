@@ -206,6 +206,8 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
     });
   }
 
+  // MSP has no auth signal and serves cached models while logged out, so read the saved login.
+  const auth = yield* readMuseLogin(museEnvironment, platform);
   const catalog = yield* discoverMuseModels(settings, museEnvironment, cwd, createHost).pipe(
     Effect.scoped,
     // Startup shares the override, so the catalog keeps its 4 seconds on top of it.
@@ -217,14 +219,13 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       installed: true,
       version,
       status: "error",
-      auth: { status: "unknown" },
+      // Without a catalog a login may have expired, but a saved key is still there to lose.
+      auth: auth.type === "apiKey" ? auth : { status: "unknown" },
       message:
         "Muse Code SDK could not read the model catalog. Check your Muse installation and sign-in on this T3 server host.",
     });
   }
   const models = catalog.success.value;
-  // MSP has no auth signal and serves cached models while logged out, so read the saved login.
-  const auth = yield* readMuseLogin(museEnvironment, yield* HostProcess.Platform);
   return snapshot(
     {
       installed: true,

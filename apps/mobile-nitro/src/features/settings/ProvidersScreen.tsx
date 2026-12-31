@@ -20,6 +20,7 @@ import {
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
+  signInReplacesKey,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
@@ -390,7 +391,7 @@ export function ProviderAccount(props: {
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
   const status =
-    state !== null && (active || state.phase === "cancelled")
+    state !== null && (active || (state.phase === "cancelled" && !signInReplacesKey(provider)))
       ? signInHint === null
         ? state.message
         : m(signInHint)

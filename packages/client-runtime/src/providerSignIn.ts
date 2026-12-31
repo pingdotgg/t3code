@@ -70,6 +70,10 @@ export const providerUsesCredentials = ({
 }: Pick<ServerProvider, "driver" | "auth">): boolean =>
   driver === "antigravity" && (auth.type === "gemini-api-key" || auth.type === "agent-platform");
 
+/** Muse keeps either a login or an API key. */
+export const signInReplacesKey = (provider: Pick<ServerProvider, "driver" | "auth">): boolean =>
+  provider.driver === "muse" && provider.auth.type === "apiKey";
+
 /** What an account row says while no sign-in runs. */
 export function providerAccountStatus(
   provider: ServerProvider,
@@ -91,7 +95,7 @@ export function providerAccountStatus(
   const { name, program } = providerNames(provider);
   if (isProviderSignedIn(provider, auth)) {
     return resolve(
-      provider.driver === "muse" && provider.auth.type === "apiKey"
+      signInReplacesKey(provider)
         ? msg("Signing in replaces the saved API key; muse logout removes it.")
         : msg("Signed in."),
     );
