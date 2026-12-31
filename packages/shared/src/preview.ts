@@ -86,9 +86,13 @@ function previewUrlProtocol(rawUrl: string): string | undefined {
 const LOCALHOST_NAME = String.raw`(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)*localhost\.?`;
 const LOCALHOST_NAME_PATTERN = new RegExp(`^${LOCALHOST_NAME}$`, "i");
 const ADDRESS_HOST_PATTERN = new RegExp(
-  String.raw`^(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$`,
+  String.raw`^(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}\.?|\[[\da-f:.]+\])$`,
   "i",
 );
+const DOTTED_HOST_PATTERN = /^[^.]+(?:\.[^.]+)+\.?$/;
+// Valid DNS TLDs start with a letter; bare dotted numbers like 3.14 or 1.2.3 search instead of
+// triggering WHATWG URL's shorthand IPv4 parser.
+const DOMAIN_HOST_PATTERN = /^[^.]+(?:\.[^.]+)*\.\p{L}[^.]*\.?$/u;
 // user@domain and nothing else: no password, port, path or backslash, and a last label that starts
 // with a letter, so an IPv4 form such as alice@127.1 stays an address.
 const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
@@ -216,9 +220,15 @@ export function resolveAddressBarInput(
       if (!opensDirectly) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
-    const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
-    const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
-    if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
+    const hostPort = authority.replace(/^[^@]*@/, "");
+    const hasCredentials = /^[^@]+@/.test(authority);
+    const host = hostPort.replace(/:\d+$/, "");
+    const hasPort = host.length < hostPort.length;
+    if (
+      hasPort ||
+      ADDRESS_HOST_PATTERN.test(host) ||
+      (protocolRelative || hasCredentials ? DOTTED_HOST_PATTERN : DOMAIN_HOST_PATTERN).test(host)
+    ) {
       try {
         return normalizePreviewUrl(trimmed);
       } catch {}
