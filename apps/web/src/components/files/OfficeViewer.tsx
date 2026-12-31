@@ -49,6 +49,12 @@ export default function OfficeViewer(
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
   const handleLoad = useEffectEvent(() => props.onLoad?.());
+  const handleNotArchive = useEffectEvent((bytes: ArrayBuffer) => {
+    const [first, second] = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
+    if (!props.onNotArchive || (first === 0x50 && second === 0x4b)) return false;
+    props.onNotArchive();
+    return true;
+  });
   const locale = useFormattingLocale();
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
@@ -155,7 +161,7 @@ export default function OfficeViewer(
       { sizeBytes: props.sizeBytes },
     )
       .then((bytes) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !handleNotArchive(bytes)) {
           if (props.allowLargeFile) timerRef.current = startTimeout();
           setFileSize(bytes.byteLength);
           worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);

@@ -785,6 +785,31 @@ describe("document output sanitization", () => {
   });
 });
 
+it("opens an OpenDocument template as a document and a text file with its extension as text", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "content.xml",
+    '<office:document><office:spreadsheet><table:table table:name="Budget"><table:table-row><table:table-cell><text:p>Rent</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:document>',
+  );
+  const template = await archive.generateAsync({ type: "blob" });
+  for (const [file, text] of [
+    [template, "Rent"],
+    [new Blob(["plain seed list"]), "plain seed list"],
+  ] as const) {
+    await using screen = await render(
+      <div className="flex h-96">
+        <AttachmentFilePreview
+          name="budget.ots"
+          mimeType="application/octet-stream"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </div>,
+    );
+    await expect.element(screen.getByText(text, { exact: true })).toBeVisible();
+  }
+});
+
 it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async () => {
   await using screen = await render(
     <DocumentPages

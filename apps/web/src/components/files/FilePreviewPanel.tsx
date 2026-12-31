@@ -29,6 +29,7 @@ import {
   isWorkspaceFontPreviewPath,
   isWorkspaceVideoPreviewPath,
   officePreviewKind,
+  openDocumentTemplateKind,
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -2533,7 +2534,7 @@ function FilePreviewPanelContent({
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
-              document={isDocument}
+              document={isDocument || openDocumentTemplateKind({ name: relativePath }) !== null}
               // The panel's toggle already chose source over its own browser preview.
               sourceOnly={isHtml}
               absolutePath={absolutePath}

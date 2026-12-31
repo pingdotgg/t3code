@@ -193,10 +193,31 @@ const OFFICE_FORMAT_ALIASES: {
     ".ppsx": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
     ".potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
   },
-  odt: { ".ott": "application/vnd.oasis.opendocument.text-template" },
-  ods: { ".ots": "application/vnd.oasis.opendocument.spreadsheet-template" },
-  odp: { ".otp": "application/vnd.oasis.opendocument.presentation-template" },
 };
+
+const OPEN_DOCUMENT_TEMPLATES = [
+  [".ott", "odt", "application/vnd.oasis.opendocument.text-template"],
+  [".ots", "ods", "application/vnd.oasis.opendocument.spreadsheet-template"],
+  [".otp", "odp", "application/vnd.oasis.opendocument.presentation-template"],
+] as const;
+
+/**
+ * Text files use these extensions too, so `filePreviewKind` reports "text" and only a viewer
+ * that checks the bytes may open one as a document.
+ */
+export function openDocumentTemplateKind(file: {
+  readonly name: string;
+  readonly mimeType?: string;
+}) {
+  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const generic = !mime || GENERIC_MIME_TYPES.has(mime) || mime === "text/plain";
+  const name = file.name.toLowerCase();
+  return (
+    OPEN_DOCUMENT_TEMPLATES.find(
+      ([extension, , mimeType]) => mime === mimeType || (generic && name.endsWith(extension)),
+    )?.[1] ?? null
+  );
+}
 
 export function officePreviewKind(file: {
   readonly name: string;
@@ -327,6 +348,7 @@ export function hostPreviewMimeTypeFromExtension(extension: string): string | nu
     Object.values(OFFICE_FORMAT_ALIASES)
       .flatMap((aliases) => Object.entries(aliases))
       .find(([alias]) => alias === extension.toLowerCase())?.[1] ??
+    OPEN_DOCUMENT_TEMPLATES.find(([template]) => template === extension.toLowerCase())?.[2] ??
     null
   );
 }
@@ -351,6 +373,7 @@ export function isWorkspacePreviewEntryPath(path: string): boolean {
     isWorkspaceImagePreviewPath(path) ||
     isWorkspaceFontPreviewPath(path) ||
     officePreviewKind({ name: path }) !== null ||
+    openDocumentTemplateKind({ name: path }) !== null ||
     binaryPreviewKind({ name: path }) !== null
   );
 }

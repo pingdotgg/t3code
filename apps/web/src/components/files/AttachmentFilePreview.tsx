@@ -16,6 +16,7 @@ import {
   isFilePreviewDecodeError,
   filePreviewKind,
   officePreviewKind,
+  openDocumentTemplateKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
 } from "@t3tools/shared/filePreview";
 import {
@@ -146,8 +147,10 @@ export function AttachmentFilePreview(props: {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
-  const kind = filePreviewKind(props);
-  const officeKind = officePreviewKind(props);
+  const [isTemplate, setIsTemplate] = useState(true);
+  const templateKind = isTemplate ? openDocumentTemplateKind(props) : null;
+  const kind = templateKind ?? filePreviewKind(props);
+  const officeKind = templateKind ?? officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
   const renderedMode = props.sourceOnly
     ? null
@@ -500,6 +503,7 @@ export function AttachmentFilePreview(props: {
       sizeBytes={props.sizeBytes}
       isLocalFile={isLocalFile}
       onLoad={handleViewerLoad}
+      onNotArchive={templateKind ? () => setIsTemplate(false) : undefined}
     />
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
