@@ -120,7 +120,11 @@ import {
   SIDE_CHAT_UNCONFIRMED,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { Confirmations } from "../ui/Confirmations.ts";
-import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  FORK_UNAVAILABLE,
+  SEND_REPEAT_STOP_GUARD_MS,
+  stopPressRepeatsSend,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
@@ -166,6 +170,7 @@ import * as Redacted from "effect/Redacted";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Duration from "effect/Duration";
 
 import { ResolveComposerDrop } from "./desktop/drag/composerFolderDrop.ts";
 import {
@@ -3629,7 +3634,8 @@ function RestingRow(
               "click",
               compacts && !showResume
                 ? ComposerMessage.PressedRestingPrompt()
-                : ComposerMessage.PressedSend({ alternate: false }),
+                : (click) =>
+                    ComposerMessage.PressedSend({ alternate: false, press: pointerPress(click) }),
             )
             .children(
               held || props.isSending
@@ -3691,7 +3697,7 @@ const StopButton = (
       .class(
         "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors duration-150 hover:bg-destructive active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
       )
-      .on("click", ComposerMessage.PressedStop())
+      .on("click", (click) => ComposerMessage.PressedStop({ press: pointerPress(click) }))
       .children(
         h
           .el("svg")
@@ -4177,7 +4183,10 @@ function ComposerFooter(
                           .attr("type", "button")
                           .attr("disabled", questionReady && !answering ? undefined : "")
                           .class(MESSAGE_ACTION_PILL, "h-8 px-3 sm:h-7")
-                          .on("click", ComposerMessage.PressedSend({ alternate: false }))
+                          .on(
+                            "click",
+                            ComposerMessage.PressedSend({ alternate: false, press: null }),
+                          )
                           .children(
                             answering
                               ? m(msg("Submitting..."))
@@ -4210,6 +4219,7 @@ function ComposerFooter(
                             .on("click", (click) =>
                               ComposerMessage.PressedSend({
                                 alternate: alternateModifierOf(click) || model.alternateHeld,
+                                press: pointerPress(click),
                               }),
                             )
                             .children(
@@ -9054,6 +9064,10 @@ const ALTERNATE_MODIFIER_KEY = IS_MAC ? "Meta" : "Control";
 const alternateModifierOf = (press: Pick<Html.KeyPayload, "meta" | "ctrl">) =>
   IS_MAC ? press.meta : press.ctrl;
 
+/** Where and with what a click was made. Null for the keyboard, which cannot repeat a click. */
+const pointerPress = (click: Html.ClickPayload) =>
+  click.clickCount === 0 ? null : { x: click.x, y: click.y, source: click.pointerType };
+
 /** apps/web's STOP_PENDING_MAX_MS: a stop that has not landed by then can be pressed again. */
 const STOP_PENDING_MAX = "10 seconds";
 /** apps/web's STOP_LANDED_CLICK_GUARD_MS, so repeated Stop clicks cannot send. */
@@ -9873,6 +9887,7 @@ export const ComposerNoDeps = ComposerDef.make({
       replacing: null,
       stopPhase: null,
       stopByShortcut: false,
+      sendPress: null,
       alternateHeld: false,
       questionDraft: null,
       questionOptionsFocused: false,
@@ -10324,11 +10339,22 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     PressedShortcut: ($, { command }) => runShortcut($, command),
     // apps/web: the action that took Stop's place ignores clicks for a moment.
-    PressedSend: ($, { alternate }) =>
+    PressedSend: ($, { alternate, press }) =>
       $.model.stopPhase === "landed"
         ? $.model
-        : sendOrWarn($, alternate, messagesFor($.reads.i18n.locale)),
-    PressedStop: ($) => requestStop($, false),
+        : $.combine(
+            ($) => ($.model.sendPress === press ? $.model : $.evolve({ sendPress: press })),
+            ($) => sendOrWarn($, alternate, messagesFor($.reads.i18n.locale)),
+          ),
+    // apps/web: Stop takes the clicked action's place, so the second half of a double click
+    // lands on it. The send's press expires after the guard's time limit.
+    PressedStop: ($, { press }) =>
+      press !== null &&
+      $.model.sendPress !== null &&
+      stopPressRepeatsSend({ ...$.model.sendPress, at: 0 }, { ...press, at: 0 })
+        ? $.model
+        : requestStop($, false),
+    ExpiredSendPress: ($) => ($.model.sendPress === null ? $.model : $.evolve({ sendPress: null })),
     ReceivedStopRequest: ($, { seq }) =>
       requestStop($, true).emit(ComposerEvents.HandledRequest({ seq })),
     ChangedFollowUpDraft: ($, { key }) => {
@@ -12924,6 +12950,18 @@ export const ComposerNoDeps = ComposerDef.make({
           Stream.fromEffect(
             Effect.as(Effect.sleep(STOP_PENDING_MAX), ComposerMessage.ElapsedStopWait()),
           ),
+        ),
+      model.sendPress !== null &&
+        Subscription.make(
+          "send-press",
+          [model.sendPress.x, model.sendPress.y, model.sendPress.source],
+          (): Stream.Stream<ComposerMessage> =>
+            Stream.fromEffect(
+              Effect.as(
+                Effect.sleep(Duration.millis(SEND_REPEAT_STOP_GUARD_MS)),
+                ComposerMessage.ExpiredSendPress(),
+              ),
+            ),
         ),
       (model.stopPhase === "pending" || model.stopPhase === "timedOut") &&
         !props.isRunning &&
