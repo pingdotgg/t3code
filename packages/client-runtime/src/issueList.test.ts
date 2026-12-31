@@ -12,6 +12,7 @@ import {
   continueIssuePage,
   groupIssues,
   holdIssuePages,
+  isOpenedIssueRow,
   issueCursorsForHost,
   issueFilterScopes,
   rereadIssuePage,
@@ -300,5 +301,36 @@ describe("groupIssues", () => {
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
     expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
+  });
+});
+
+describe("isOpenedIssueRow", () => {
+  const row = { ...entry({ key: "17" }), environmentId };
+  const opened = { environmentId, projectId: api, scope: "Acme/Api", issueKey: "17" };
+  const otherProject = { ...opened, projectId: "web" };
+
+  it("tells apart hosts that share a scope and key", () => {
+    const enterprise = { ...row, host: "ghe.example.com" };
+    expect(isOpenedIssueRow({ ...opened, host: "GitHub.com" }, row)).toBe(true);
+    expect(isOpenedIssueRow({ ...opened, host: "github.com" }, enterprise)).toBe(false);
+    // The server can list a shared repository through another project; no host is the public one.
+    expect(isOpenedIssueRow({ ...otherProject, host: "github.com" }, row)).toBe(true);
+    expect(isOpenedIssueRow(otherProject, row)).toBe(true);
+    expect(isOpenedIssueRow(otherProject, enterprise)).toBe(false);
+  });
+
+  it("needs the URL to match another project's row on a standalone tracker", () => {
+    const linear = {
+      ...row,
+      tracker: "linear" as IssueTrackerKind,
+      host: "linear.app",
+      url: "https://linear.app/prod/issue/ENG-1",
+    };
+    const fromWeb = { ...otherProject, host: "linear.app" };
+    expect(isOpenedIssueRow({ ...opened, host: "linear.app" }, linear)).toBe(true);
+    expect(isOpenedIssueRow(fromWeb, linear)).toBe(false);
+    expect(isOpenedIssueRow({ ...fromWeb, url: linear.url }, linear)).toBe(true);
+    const url = "https://linear.app/staging/issue/ENG-1";
+    expect(isOpenedIssueRow({ ...fromWeb, initialSummary: { url } }, linear)).toBe(false);
   });
 });

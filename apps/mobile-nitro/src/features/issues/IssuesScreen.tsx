@@ -1,11 +1,12 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { isIssueParams, selectedIssueRow } from "@t3tools/client-runtime/change-request-routes";
+import { isIssueParams } from "@t3tools/client-runtime/change-request-routes";
 import {
   continueIssuePage,
   type EnvironmentIssueEntry,
   groupIssues,
   type HeldIssuePage,
   holdIssuePages,
+  isOpenedIssueRow,
   issueFilterScopes,
   issueOrder,
   issueProjectChoiceKey,
@@ -608,11 +609,11 @@ export function IssuesScreen() {
   const selectedSplitDetail = useSelectedSplitDetail(
     route.name === "IssueList" ? "IssuesTab" : "PullRequests",
   );
-  const selectedRow =
+  const openedIssue =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "Issue" &&
     isIssueParams(selectedSplitDetail.params)
-      ? selectedIssueRow(selectedSplitDetail.params, model.entries)
+      ? selectedSplitDetail.params
       : null;
 
   // The native List owns its rows outside React.
@@ -630,7 +631,7 @@ export function IssuesScreen() {
             key: rowKey(entry),
             data: {
               entry,
-              selected: entry === selectedRow,
+              selected: openedIssue !== null && isOpenedIssueRow(openedIssue, entry),
             },
           }))
         : model.loadingFirst

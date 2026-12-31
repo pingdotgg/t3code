@@ -12,6 +12,7 @@ import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl
 
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { foldSearchText } from "@t3tools/shared/path";
+import type { OpenedIssue } from "./changeRequestRoutes.ts";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -445,4 +446,23 @@ export function issueProjectChoices<Project extends IssueFilterProject>(
 export function issueSearchQuery(typed: string): string {
   const trimmed = typed.trim();
   return trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200).trim();
+}
+
+/**
+ * Whether a list row is the open issue. The server reads a scope several projects share through
+ * any one of them, so the row's project can differ. A git host's scope and key name one issue, but
+ * two accounts of a standalone tracker can share both, so there only the URL proves it.
+ */
+export function isOpenedIssueRow(opened: OpenedIssue, row: EnvironmentIssueEntry): boolean {
+  if (
+    row.key !== opened.issueKey ||
+    row.environmentId !== opened.environmentId ||
+    row.scope.toLowerCase() !== opened.scope.toLowerCase() ||
+    (opened.host && row.host.toLowerCase() !== opened.host.toLowerCase())
+  )
+    return false;
+  if (row.projectId === opened.projectId) return true;
+  const gitHost = sourceControlClients.find(row.tracker);
+  if (gitHost) return Boolean(opened.host) || row.host.toLowerCase() === gitHost.publicHost;
+  return row.url === (opened.initialSummary?.url ?? opened.url)?.split("#")[0];
 }

@@ -11,12 +11,9 @@ import {
   createIssuePageRereader,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
+  isOpenedIssueRow,
 } from "@t3tools/client-runtime/issue-list";
-import {
-  issueParamsKey,
-  type OpenedIssue,
-  selectedIssueRow,
-} from "@t3tools/client-runtime/change-request-routes";
+import { issueParamsKey, type OpenedIssue } from "@t3tools/client-runtime/change-request-routes";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -287,11 +284,7 @@ export function IssuesScreen(
 
   const paneRole = usePaneRole();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
-  const selectedRow = selectedIssueRow(
-    props.selectedIssue ?? primaryColumn?.selectedIssue,
-    entries,
-  );
-  const selectedKey = selectedRow && rowKey(selectedRow);
+  const selectedIssue = props.selectedIssue ?? primaryColumn?.selectedIssue;
   const selectDetail = useSelectWorkspaceDetail();
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();
@@ -415,7 +408,7 @@ export function IssuesScreen(
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={selectedKey}
+        extraData={selectedIssue}
         keyExtractor={rowKey}
         estimatedItemSize={84}
         drawDistance={1_000}
@@ -456,7 +449,7 @@ export function IssuesScreen(
           <IssueListRow
             item={item}
             onSelect={selectIssue}
-            selected={rowKey(item) === selectedKey}
+            selected={selectedIssue ? isOpenedIssueRow(selectedIssue, item) : false}
             sidebar={sidebar}
           />
         )}
