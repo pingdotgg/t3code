@@ -193,6 +193,7 @@ import {
 import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
+  useThreadInspectorPreviewOpener,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
@@ -497,6 +498,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const { environmentId, threadId } = params;
   const canUseInspectorColumn = useCanUseSplitInspector() && inspectorPreview === undefined;
   const canUseInspector = useCanUseInspectorSheet() && inspectorPreview === undefined;
+  // Set only when this thread is itself shown in another thread's inspector column.
+  const paneOpener = useThreadInspectorPreviewOpener();
   const split = useOptionalSplitView();
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
   const [inspectorTerminalId, setInspectorTerminalId] = useState<string | undefined>(undefined);
@@ -1076,57 +1079,68 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         />
                       );
                     }
+                    // What opens from the pane replaces it, and keeps its Back to Agents.
+                    const openFromPane = (target: ThreadInspectorPreviewTarget) =>
+                      openInspectorPreview(
+                        previewTarget.fromAgents && target.type !== "localPreview"
+                          ? { ...target, fromAgents: true }
+                          : target,
+                      );
                     if (previewTarget.type === "linkedThread") {
                       return (
-                        <LinkedThreadScreen
-                          key={`${previewTarget.viaEnvironmentId}:${previewTarget.environmentId}:${previewTarget.threadId}`}
-                          inspector={{
-                            viaEnvironmentId: previewTarget.viaEnvironmentId,
+                        <ThreadInspectorPreviewContext.Provider value={openFromPane}>
+                          <LinkedThreadScreen
+                            key={`${previewTarget.viaEnvironmentId}:${previewTarget.environmentId}:${previewTarget.threadId}`}
+                            inspector={{
+                              viaEnvironmentId: previewTarget.viaEnvironmentId,
+                              environmentId: previewTarget.environmentId,
+                              threadId: previewTarget.threadId,
+                              label: previewTarget.label,
+                              ...(previewTarget.title === undefined
+                                ? {}
+                                : { title: previewTarget.title }),
+                              ...(previewTarget.fromAgents
+                                ? { onBackToAgents: () => openInspectorMode("agents") }
+                                : {}),
+                              onMaximize: () => {
+                                navigation.push("LinkedThread", {
+                                  viaEnvironmentId: previewTarget.viaEnvironmentId,
+                                  environmentId: previewTarget.environmentId,
+                                  threadId: previewTarget.threadId,
+                                  label: previewTarget.label,
+                                  ...(previewTarget.title === undefined
+                                    ? {}
+                                    : { title: previewTarget.title }),
+                                });
+                              },
+                            }}
+                          />
+                        </ThreadInspectorPreviewContext.Provider>
+                      );
+                    }
+                    return (
+                      <ThreadInspectorPreviewContext.Provider value={openFromPane}>
+                        <ThreadScreen
+                          key={`${previewTarget.environmentId}:${previewTarget.threadId}`}
+                          inspectorPreview={{
                             environmentId: previewTarget.environmentId,
                             threadId: previewTarget.threadId,
-                            label: previewTarget.label,
-                            ...(previewTarget.title === undefined
-                              ? {}
-                              : { title: previewTarget.title }),
+                            title: previewTarget.title,
+                            subtitle: "",
                             ...(previewTarget.fromAgents
                               ? { onBackToAgents: () => openInspectorMode("agents") }
                               : {}),
                             onMaximize: () => {
-                              navigation.push("LinkedThread", {
-                                viaEnvironmentId: previewTarget.viaEnvironmentId,
+                              navigation.push("Thread", {
                                 environmentId: previewTarget.environmentId,
                                 threadId: previewTarget.threadId,
-                                label: previewTarget.label,
-                                ...(previewTarget.title === undefined
-                                  ? {}
-                                  : { title: previewTarget.title }),
+                                title: previewTarget.title,
+                                subtitle: "",
                               });
                             },
                           }}
                         />
-                      );
-                    }
-                    return (
-                      <ThreadScreen
-                        key={`${previewTarget.environmentId}:${previewTarget.threadId}`}
-                        inspectorPreview={{
-                          environmentId: previewTarget.environmentId,
-                          threadId: previewTarget.threadId,
-                          title: previewTarget.title,
-                          subtitle: "",
-                          ...(previewTarget.fromAgents
-                            ? { onBackToAgents: () => openInspectorMode("agents") }
-                            : {}),
-                          onMaximize: () => {
-                            navigation.push("Thread", {
-                              environmentId: previewTarget.environmentId,
-                              threadId: previewTarget.threadId,
-                              title: previewTarget.title,
-                              subtitle: "",
-                            });
-                          },
-                        }}
-                      />
+                      </ThreadInspectorPreviewContext.Provider>
                     );
                   },
                 },
@@ -1380,7 +1394,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   return (
     <ThreadInspectorPreviewContext.Provider
-      value={canUseInspectorColumn ? openInspectorPreview : null}
+      value={canUseInspectorColumn ? openInspectorPreview : paneOpener}
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}

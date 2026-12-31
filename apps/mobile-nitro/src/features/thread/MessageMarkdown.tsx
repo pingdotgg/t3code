@@ -312,7 +312,10 @@ export function openThreadLink(
 ) {
   const ref = linkedThreadRef(link, via.environmentId);
   const state = navigation.getState();
-  const step = threadLinkStep(state.routes, state.index, ref);
+  // A thread in the inspector column is not on the stack, so its links stay in the column.
+  const inColumn =
+    openInspectorPreview !== null && threadLinkStep(state.routes, state.index, via) !== "stay";
+  const step = inColumn ? "push" : threadLinkStep(state.routes, state.index, ref);
   if (step === "stay") return;
   if (step === "pop") {
     navigation.goBack();

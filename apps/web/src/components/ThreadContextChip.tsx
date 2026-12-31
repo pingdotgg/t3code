@@ -37,7 +37,6 @@ const selectShellProjectId = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.projectId;
 const selectShellSideKind = (shell: EnvironmentThreadShell | null) =>
   shell === null ? "unlisted" : sideThreadKindOf(shell);
-/** A chip outside a conversation, such as in the composer, loads no thread to compare with. */
 const NO_HOST_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
 
 /**
@@ -51,7 +50,9 @@ function useOpensBeside(threadRef: ScopedThreadRef, panelRef: ScopedThreadRef | 
     selectShellSideKind,
   );
   const host =
-    panelRef?.environmentId === environmentId && panelRef.threadId !== threadId ? panelRef : null;
+    kind !== null && panelRef?.environmentId === environmentId && panelRef.threadId !== threadId
+      ? panelRef
+      : null;
   // The shell leaves out finished subagents, as host or as target. The host's loaded thread names
   // both its parent and the subagents it started.
   const relation = useAtomValue(
@@ -60,13 +61,14 @@ function useOpensBeside(threadRef: ScopedThreadRef, panelRef: ScopedThreadRef | 
       if (thread === null) return null;
       const { projection } = thread;
       if (projection.thread.lineage.parentThreadId === threadId) return "parent";
-      return projection.subagents.some((subagent) => subagent.childThreadId === threadId)
+      return kind === "unlisted" &&
+        projection.subagents.some((subagent) => subagent.childThreadId === threadId)
         ? "child"
         : null;
     },
   );
   if (host === null || relation === "parent") return false;
-  return kind === "unlisted" ? relation === "child" : kind !== null;
+  return kind !== "unlisted" || relation === "child";
 }
 
 export function ThreadContextChip(props: {
