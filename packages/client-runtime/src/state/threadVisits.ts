@@ -90,12 +90,13 @@ interface ThreadVisitTrackerHooks {
 }
 
 /**
- * The tracker both forms share. Viewing records the open; `update` runs whenever the shell, the
- * session generation or the viewing flag changes, and `stop` ends it.
+ * The tracker both forms share. The first view records the open; `update` runs whenever the shell,
+ * the session generation or the viewing flag changes, and `stop` ends it.
  */
 function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   const { ref } = hooks;
   let openPending = false;
+  // Windows share the ledger, so one that never showed the thread must not claim or release it.
   let openClaimed = false;
   // Dedupe per watermark: the shell updates again before the command's echo
   // lands. It also keeps a mark-unread on the open thread sticky, since the
@@ -223,9 +224,11 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   const onShell = (shell: VisitedShell | null) => {
     clearTimer();
     if (!hooks.viewing()) return;
+    // The first view is the open, even before the shell arrives or when the server cannot take
+    // opens, so recents follow it. A palette pick already sent the open with its query.
     if (!openClaimed) {
-      openPending = hooks.threadOpens.claim(ref.environmentId, ref.threadId, hooks.now());
       openClaimed = true;
+      openPending = hooks.threadOpens.claim(ref.environmentId, ref.threadId, hooks.now());
     }
     if (shell === null) return;
 
@@ -344,8 +347,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
 }
 
 /**
- * While mounted and `viewingAtom` holds, a tracker counts as the user viewing the thread: viewing it
- * records one open (which also feeds search ranking), and every shell update
+ * While mounted and `viewingAtom` holds, a tracker counts as the user viewing the thread: the first
+ * view records one open (which also feeds search ranking), and every shell update
  * after that advances the visit watermark, throttled while a run streams.
  */
 export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
