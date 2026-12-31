@@ -823,7 +823,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           );
           const candidate = alternates.find(
             (route, position) =>
-              results[position] === "ready" && usableIds.has(connectionRouteId(route.target)),
+              (results[position] === "ready" ||
+                (results[position] === "unchecked" && routeHttpBaseUrl(route) === null)) &&
+              usableIds.has(connectionRouteId(route.target)),
           );
           return candidate === undefined ? undefined : connectionRouteId(candidate.target);
         }),

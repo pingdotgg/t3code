@@ -13,13 +13,18 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
 import { connectionRouteId } from "./routes.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const RELAY = new RelayConnectionTarget({ environmentId, label: "Host" });
+const SSH = new SshConnectionTarget({
+  environmentId,
+  label: "Host",
+  connectionId: "ssh:environment-1",
+});
 const LEARNED = new BearerConnectionTarget({
   environmentId,
   label: "Host",
@@ -45,6 +50,10 @@ const LEARNED_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
   ),
   alternateRoutes: [{ target: RELAY, profile: Option.none() }],
   enabled: true,
+};
+const LEARNED_THEN_SSH_ENTRY: ConnectionCatalogEntry = {
+  ...LEARNED_THEN_RELAY_ENTRY,
+  alternateRoutes: [{ target: SSH, profile: Option.none() }],
 };
 
 it.effect("a resume does not adopt a route withdrawn while its replacement connected", () =>
@@ -197,4 +206,77 @@ it.effect("a direct route that stalls during setup is not blamed on T3 Connect",
       "Host did not respond during connection setup.",
     );
   }),
+);
+
+const uncheckedHttpOriginUpgrade = (
+  entry: ConnectionCatalogEntry,
+  fallback: RelayConnectionTarget | SshConnectionTarget,
+) =>
+  Effect.gen(function* () {
+    let dials = 0;
+    const session = {
+      client: {} as WsRpcProtocolClient,
+      initialConfig: Effect.never,
+      subscribeServerConfig: () => Stream.never,
+      ready: Effect.void,
+      probe: Effect.never,
+      socketOpened: Effect.void,
+      inboundFrames: Effect.succeed(0),
+      awaitingReply: Effect.succeed(false),
+      closed: Effect.never,
+    };
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(
+        Connectivity.Connectivity,
+        Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionDriver.ConnectionDriver,
+        ConnectionDriver.ConnectionDriver.of({
+          connect: (_entry, _reportProgress) =>
+            Effect.sync(() => {
+              dials += 1;
+              const target = dials === 1 ? LEARNED : fallback;
+              return {
+                prepared: {
+                  environmentId,
+                  label: "Host",
+                  httpBaseUrl:
+                    target === LEARNED ? "https://old.example.test" : "https://relay.example.test",
+                  socketUrl: "wss://host.example.test/ws",
+                  httpAuthorization: null,
+                  target,
+                },
+                session,
+                refusedRouteIds: [],
+              };
+            }),
+          // Relay has no HTTP origin to preflight, so the driver reports it as unchecked.
+          preflight: () => Effect.succeed("unchecked"),
+          checkHost: () => Effect.succeed("silent"),
+        }),
+      ),
+    );
+
+    const supervisor = yield* EnvironmentSupervisor.make(entry, {
+      initiallyDesired: true,
+    }).pipe(Effect.provide(dependencies));
+    yield* Effect.yieldNow;
+    expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
+
+    yield* supervisor.checkHttpOrigin!;
+    for (let turn = 0; turn < 10; turn += 1) yield* Effect.yieldNow;
+    expect(dials).toBe(2);
+  });
+
+it.effect("an HTTP origin check upgrades to an unchecked relay route", () =>
+  uncheckedHttpOriginUpgrade(LEARNED_THEN_RELAY_ENTRY, RELAY),
+);
+
+it.effect("an HTTP origin check upgrades to an unchecked SSH route", () =>
+  uncheckedHttpOriginUpgrade(LEARNED_THEN_SSH_ENTRY, SSH),
 );
