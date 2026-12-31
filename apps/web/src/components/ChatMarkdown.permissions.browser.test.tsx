@@ -16,10 +16,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 const state = vi.hoisted(() => ({
   allowed: true,
   terminalOperate: true,
-  preparedConnection: null as {
-    httpBaseUrl: string;
-    target?: { _tag: string; connectionId?: string };
-  } | null,
+  preparedConnection: null as { httpBaseUrl: string } | null,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   link: vi.fn(),
@@ -349,14 +346,51 @@ it("opens an IPv6 loopback link in the system browser through a forward", async 
   expect(state.openExternal).not.toHaveBeenCalledWith("http://[::1]:5173/docs?x=1#top");
 });
 
-it("falls back to a remote private address on desktop when port forwarding is not granted", async () => {
+const PRIVATE_NETWORK = "http://192.168.1.25:3773";
+const SSH_TUNNEL = "http://127.0.0.1:43123/";
+const RELAY = "https://remote.connect.t3.codes";
+
+it.each([
+  {
+    label: "at the private address without forwarding",
+    httpBaseUrl: PRIVATE_NETWORK,
+    terminalOperate: false,
+    href: "http://localhost:3000/docs?x=1#top",
+    opened: "http://192.168.1.25:3000/docs?x=1#top",
+  },
+  {
+    label: "directly for the environment's own asset over SSH",
+    httpBaseUrl: SSH_TUNNEL,
+    terminalOperate: true,
+    href: "http://127.0.0.1:43123/api/assets/report.html",
+    opened: "http://127.0.0.1:43123/api/assets/report.html",
+  },
+  {
+    label: "through a forward for an app on the SSH tunnel's port number",
+    httpBaseUrl: SSH_TUNNEL,
+    terminalOperate: true,
+    href: "http://127.0.0.1:43123/docs",
+    opened: "http://localhost:45000/docs",
+  },
+  {
+    label: "nowhere over SSH without forwarding",
+    httpBaseUrl: SSH_TUNNEL,
+    terminalOperate: false,
+    href: "http://localhost:3000/",
+    opened: null,
+  },
+  {
+    label: "nowhere over a relay without forwarding",
+    httpBaseUrl: RELAY,
+    terminalOperate: false,
+    href: "http://localhost:3000/",
+    opened: null,
+  },
+])("opens a remote loopback link $label", async (row) => {
   using _setup = setup();
-  state.terminalOperate = false;
-  state.preparedConnection = {
-    httpBaseUrl: "http://192.168.1.25:3773",
-    target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" },
-  };
-  await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");
+  state.terminalOperate = row.terminalOperate;
+  state.preparedConnection = { httpBaseUrl: row.httpBaseUrl };
+  await using screen = await renderMarkdown(`[App](${row.href})`);
   const stopNavigation = (event: Event) => event.preventDefault();
   window.addEventListener("click", stopNavigation);
   try {
@@ -364,91 +398,10 @@ it("falls back to a remote private address on desktop when port forwarding is no
   } finally {
     window.removeEventListener("click", stopNavigation);
   }
-  await vi.waitFor(() =>
-    expect(state.openExternal).toHaveBeenCalledWith("http://192.168.1.25:3000/docs?x=1#top"),
-  );
-});
-
-it.each([
-  { label: "without forwarding", terminalOperate: false },
-  { label: "with forwarding available", terminalOperate: true },
-])(
-  "opens an SSH environment's own loopback asset URL directly on desktop $label",
-  async ({ terminalOperate }) => {
-    using _setup = setup();
-    state.terminalOperate = terminalOperate;
-    state.preparedConnection = {
-      httpBaseUrl: "http://127.0.0.1:43123/",
-      target: { _tag: "SshConnectionTarget" },
-    };
-    await using screen = await renderMarkdown(
-      "[Report](http://127.0.0.1:43123/api/assets/report.html)",
-    );
-    const stopNavigation = (event: Event) => event.preventDefault();
-    window.addEventListener("click", stopNavigation);
-    try {
-      await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
-    } finally {
-      window.removeEventListener("click", stopNavigation);
-    }
-    await vi.waitFor(() =>
-      expect(state.openExternal).toHaveBeenCalledWith(
-        "http://127.0.0.1:43123/api/assets/report.html",
-      ),
-    );
-  },
-);
-
-it("forwards a non-asset localhost link even when its port matches the SSH environment tunnel", async () => {
-  using _setup = setup();
-  state.preparedConnection = {
-    httpBaseUrl: "http://127.0.0.1:43123/",
-    target: { _tag: "SshConnectionTarget" },
-  };
-  await using screen = await renderMarkdown("[App](http://localhost:43123/docs)");
-  const stopNavigation = (event: Event) => event.preventDefault();
-  window.addEventListener("click", stopNavigation);
-  try {
-    await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
-  } finally {
-    window.removeEventListener("click", stopNavigation);
-  }
-  await vi.waitFor(() =>
-    expect(state.openExternal).toHaveBeenCalledWith("http://localhost:45000/docs"),
-  );
-  expect(state.openExternal).not.toHaveBeenCalledWith("http://localhost:43123/docs");
-});
-
-it.each([
-  {
-    label: "SSH loopback tunnel",
-    connection: {
-      httpBaseUrl: "http://127.0.0.1:43123",
-      target: { _tag: "SshConnectionTarget" },
-    },
-  },
-  {
-    label: "relay host",
-    connection: {
-      httpBaseUrl: "https://remote.connect.t3.codes",
-      target: { _tag: "RelayConnectionTarget" },
-    },
-  },
-])(
-  "refuses to open remote localhost on desktop without forwarding over a $label",
-  async ({ connection }) => {
-    using _setup = setup();
-    state.terminalOperate = false;
-    state.preparedConnection = connection;
-    await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");
-    const stopNavigation = (event: Event) => event.preventDefault();
-    window.addEventListener("click", stopNavigation);
-    try {
-      await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
-    } finally {
-      window.removeEventListener("click", stopNavigation);
-    }
+  if (row.opened === null) {
     await expect.element(page.getByText("Unable to open in browser")).toBeVisible();
     expect(state.openExternal).not.toHaveBeenCalled();
-  },
-);
+  } else {
+    await vi.waitFor(() => expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(row.opened));
+  }
+});

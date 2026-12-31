@@ -1,12 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  isLocalLoopbackHost,
-  isMachineLocalUrlHost,
-  isWildcardHost,
-  normalizeHostname,
-} from "@t3tools/shared/hostClassification";
+import { isMachineLocalUrlHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { msg, useMessages } from "gt-react";
 
@@ -27,44 +22,27 @@ import {
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
 
-const urlPort = (url: URL): number => Number(url.port || (url.protocol === "https:" ? 443 : 80));
-
 /** The port of an http(s) URL on a loopback or wildcard host; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
     if (!isLoopbackHost(parsed.hostname) && !isWildcardHost(parsed.hostname)) return null;
-    return urlPort(parsed);
+    return Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
   } catch {
     return null;
   }
 }
 
 /**
- * Over an SSH forward the environment's own origin is a loopback port on this machine, and
- * signed asset URLs point at it. Restrict the direct bypass to `/api/assets/` so remote apps
- * that happen to share the tunnel port still go through port forwarding.
+ * Over SSH the environment's own origin is a loopback port that already reaches it from here. Only
+ * its asset URLs count: an app in the environment can listen on the same port number.
  */
-function isEnvironmentLoopbackAssetUrl(environmentId: EnvironmentId, url: string): boolean {
+function isEnvironmentAssetUrl(environmentId: EnvironmentId, url: string): boolean {
   const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
   if (!httpBaseUrl) return false;
-  try {
-    const parsed = new URL(url);
-    const base = new URL(httpBaseUrl);
-    if (parsed.protocol !== base.protocol) return false;
-    if (!isLocalLoopbackHost(parsed.hostname) || !isLocalLoopbackHost(base.hostname)) return false;
-    if (
-      parsed.hostname !== base.hostname &&
-      normalizeHostname(parsed.hostname) !== "localhost" &&
-      normalizeHostname(base.hostname) !== "localhost"
-    ) {
-      return false;
-    }
-    return urlPort(parsed) === urlPort(base) && parsed.pathname.startsWith("/api/assets/");
-  } catch {
-    return false;
-  }
+  const { origin, pathname } = new URL(url);
+  return origin === new URL(httpBaseUrl).origin && pathname.startsWith("/api/assets/");
 }
 
 /**
@@ -93,38 +71,35 @@ export function useOpenInSystemBrowser(
     const api = readLocalApi();
     if (!api) throw new Error(m(msg("Link opening is unavailable.")));
     const port = loopbackWebPort(url);
-    if (
-      environmentId === null ||
-      port === null ||
-      isEnvironmentLoopbackAssetUrl(environmentId, url)
-    ) {
+    if (environmentId === null || port === null || isEnvironmentAssetUrl(environmentId, url)) {
       await api.shell.openExternal(url);
       return;
     }
-    const unreachable = () =>
-      new Error(
+    if (isElectron && (locality === "local" || !tunnelsLoopback)) {
+      await api.shell.openExternal(url);
+      return;
+    }
+    if (forwardable) {
+      // Starting a forward runs the probe; only a confirmed local environment opens directly.
+      const forward = await forwardPort(environmentId, port, m);
+      await api.shell.openExternal(forwardedUrl(forward, url));
+      return;
+    }
+    // No forward: use the environment's own private address, or refuse.
+    let reachable: string | null = null;
+    try {
+      reachable = resolveReachableExternalServerUrl(environmentId, url);
+    } catch {
+      // Reported below.
+    }
+    // An SSH environment's address is this machine's end of its tunnel, not the environment.
+    if (reachable === null || (isElectron && isMachineLocalUrlHost(new URL(reachable).hostname))) {
+      throw new Error(
         m(
           msg`localhost:${{ port }} runs on another machine, and port forwarding isn't available for it right now.`,
         ),
       );
-    if (!isElectron || (!forwardable && locality !== "local" && tunnelsLoopback)) {
-      // No forward: use the environment's own private address, or refuse.
-      let reachable: string;
-      try {
-        reachable = resolveReachableExternalServerUrl(environmentId, url);
-      } catch {
-        throw unreachable();
-      }
-      if (isElectron && isMachineLocalUrlHost(new URL(reachable).hostname)) throw unreachable();
-      await api.shell.openExternal(reachable);
-      return;
     }
-    if (locality === "local" || !tunnelsLoopback) {
-      await api.shell.openExternal(url);
-      return;
-    }
-    // Starting a forward runs the probe; only a confirmed local environment opens directly.
-    const forward = await forwardPort(environmentId, port, m);
-    await api.shell.openExternal(forwardedUrl(forward, url));
+    await api.shell.openExternal(reachable);
   };
 }
