@@ -1531,7 +1531,7 @@ function ThreadListRowView(props: ThreadRowData) {
       threadGroups,
       resolve: m,
     });
-    return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
+    return denied ? [] : triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
   };
 
   const customButtons = hasDefaultThreadSwipes(context.threadSwipes)
