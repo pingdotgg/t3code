@@ -256,7 +256,13 @@ function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollA
       radius="none"
       scrollFade
       overflowEdgeThreshold={1}
-      aria-keyshortcuts="Space Shift+Space"
+      // A click focuses a list that fits too, and Space there still belongs to the composer.
+      render={(rootProps, { overflowYStart, overflowYEnd }) => (
+        <div
+          {...rootProps}
+          aria-keyshortcuts={overflowYStart || overflowYEnd ? "Space Shift+Space" : undefined}
+        />
+      )}
       className={cn("h-auto", scrollMaxHeight, className)}
       {...props}
     >
