@@ -391,13 +391,11 @@ export const make = Effect.gen(function* () {
     },
 
     getViewerPermissions: (input) =>
-      Effect.all(
-        [
-          api.getRepositoryPermission({ repository: input.repository }),
-          input.includeHead === true ? api.getPullRequest(input) : Effect.succeed(null),
-        ],
-        { concurrency: 2 },
-      ).pipe(
+      // The head comes last: approve and merge name no commit, so a push must not slip in between.
+      Effect.all([
+        api.getRepositoryPermission({ repository: input.repository }),
+        input.includeHead === true ? api.getPullRequest(input) : Effect.succeed(null),
+      ]).pipe(
         Effect.mapError(fail("getViewerPermissions")),
         Effect.map(([canWrite, pullRequest]) => ({
           ...bitbucketViewerPermissions({ canWrite }),

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
@@ -190,6 +192,7 @@ it.effect("reads diffstat and conflicts once per commit pair and retries a faile
     });
     let sourceCommit = "1111111";
     let conflictsFailing = false;
+    let permission = Effect.succeed(true);
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
@@ -229,9 +232,9 @@ it.effect("reads diffstat and conflicts once per commit pair and retries a faile
               return [build];
             }),
           getRepositoryPermission: () =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
               calls.push("permission");
-              return true;
+              return permission;
             }),
         }),
       ),
@@ -263,9 +266,16 @@ it.effect("reads diffstat and conflicts once per commit pair and retries a faile
     expect((yield* summary(input)).mergeability).toBe("conflicting");
     expect(called()).toEqual(["conflicts", "pullRequest", "statuses"]);
 
+    // A push while the permission read is out must count: the write itself names no commit.
+    const permitted = yield* Deferred.make<boolean>();
+    permission = Deferred.await(permitted);
+    const pinned = yield* Effect.forkChild(
+      provider.getViewerPermissions({ ...input, includeHead: true }),
+      { startImmediately: true },
+    );
     sourceCommit = "4444444";
-    const pinned = yield* provider.getViewerPermissions({ ...input, includeHead: true });
-    expect(pinned.headSha).toBe("4444444");
+    yield* Deferred.succeed(permitted, true);
+    expect((yield* Fiber.join(pinned)).headSha).toBe("4444444");
     expect(called()).toEqual(["permission", "pullRequest"]);
   }),
 );
