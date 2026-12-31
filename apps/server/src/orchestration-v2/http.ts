@@ -178,21 +178,24 @@ export const layer = HttpApiBuilder.group(
       lookup: (_threadId: ThreadId) =>
         Effect.sync(() => ({ lock: Semaphore.makeUnsafe(1), next: {} as SnapshotBatch })),
     });
-    const fullSnapshotBody = Effect.fnUntraced(function* (threadId: ThreadId) {
-      const reads = yield* RcMap.get(snapshotReads, threadId);
-      const batch = reads.next;
-      return yield* reads.lock.withPermit(
-        Effect.gen(function* () {
-          if (batch.body !== undefined) return batch.body;
-          // Requests waiting together can share the encoded rows. A later request must see
-          // writes made since this read began, so it joins the next batch.
-          yield* Effect.yieldNow;
-          if (reads.next === batch) reads.next = {};
-          batch.body = yield* loadThreadSnapshot(threadId);
-          return batch.body;
-        }),
-      );
-    }, Effect.scoped);
+    const sharedThreadSnapshotBody = Effect.fn("http.orchestration.sharedThreadSnapshotBody")(
+      function* (threadId: ThreadId) {
+        const reads = yield* RcMap.get(snapshotReads, threadId);
+        const batch = reads.next;
+        return yield* reads.lock.withPermit(
+          Effect.gen(function* () {
+            if (batch.body !== undefined) return batch.body;
+            // Requests waiting together can share the encoded rows. A later request must see
+            // writes made since this read began, so it joins the next batch.
+            yield* Effect.yieldNow;
+            if (reads.next === batch) reads.next = {};
+            batch.body = yield* loadThreadSnapshot(threadId);
+            return batch.body;
+          }),
+        );
+      },
+      Effect.scoped,
+    );
 
     const loadThreadSnapshotWindow = Effect.fn("http.orchestration.loadThreadSnapshotWindow")(
       function* (
@@ -256,7 +259,9 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const body = yield* fullSnapshotBody(args.params.threadId).pipe(traceLocalHandlerWork);
+          const body = yield* sharedThreadSnapshotBody(args.params.threadId).pipe(
+            traceLocalHandlerWork,
+          );
           return HttpServerResponse.stream(body, { contentType: "application/json" });
         }),
       )
