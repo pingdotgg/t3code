@@ -359,6 +359,7 @@ function settingsSections(input: {
             msg("Automatic updates"),
             msg("Status checks"),
             msg("Compact idle threads"),
+            msg("Compact snoozed threads"),
             msg({ context: "settings search keyword" })`provider accounts`,
             "codex",
             "claude",

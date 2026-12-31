@@ -8960,6 +8960,8 @@
   "8c1ea46356f640a8": "Decrease provider health check interval",
   "a36126c542953a4f": "Provider health check interval in seconds",
   "0992fd545f355637": "Increase provider health check interval",
+  "bc3ae71cded598c3": "Include snoozed Claude threads when compacting before the cache expires. They stay snoozed.",
+  "71be26188a9e829d": "Compact snoozed threads",
   "1a0c999db1e9896a": "Add provider",
   "1d487dc5b3bc2704": ["Enable ", ["name"]],
   "c5dc359ae97ce1e9": "Setup unavailable",

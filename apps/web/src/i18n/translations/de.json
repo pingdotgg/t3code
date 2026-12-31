@@ -9732,6 +9732,8 @@
   "8c1ea46356f640a8": "Intervall der Anbieter-Zustandsprüfung verringern",
   "a36126c542953a4f": "Intervall der Anbieter-Zustandsprüfung in Sekunden",
   "0992fd545f355637": "Intervall der Anbieter-Zustandsprüfung erhöhen",
+  "bc3ae71cded598c3": "Auch zurückgestellte Claude-Threads komprimieren, wenn vor Ablauf des Caches komprimiert wird. Sie bleiben zurückgestellt.",
+  "71be26188a9e829d": "Zurückgestellte Threads komprimieren",
   "1a0c999db1e9896a": "Anbieter hinzufügen",
   "1d487dc5b3bc2704": [["name"], " aktivieren"],
   "c5dc359ae97ce1e9": "Einrichtung nicht verfügbar",

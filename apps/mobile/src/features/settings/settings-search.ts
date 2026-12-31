@@ -243,6 +243,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Automatic updates"),
     msg("Status checks"),
     msg("Compact idle threads"),
+    msg("Compact snoozed threads"),
     msg({ context: "settings field, the program a provider runs" })`Command`,
     msg("Display name"),
     msg("Config folder"),

@@ -10179,6 +10179,8 @@
   "8c1ea46356f640a8": "Zmniejsz interwał sprawdzania kondycji dostawcy",
   "a36126c542953a4f": "Interwał sprawdzania kondycji dostawcy w sekundach",
   "0992fd545f355637": "Zwiększ interwał sprawdzania kondycji dostawcy",
+  "bc3ae71cded598c3": "Uwzględniaj uśpione wątki Claude przy kompaktowaniu przed wygaśnięciem pamięci podręcznej. Pozostają uśpione.",
+  "71be26188a9e829d": "Kompaktuj uśpione wątki",
   "1a0c999db1e9896a": "Dodaj dostawcę",
   "1d487dc5b3bc2704": ["Włącz ", ["name"]],
   "c5dc359ae97ce1e9": "Konfiguracja niedostępna",

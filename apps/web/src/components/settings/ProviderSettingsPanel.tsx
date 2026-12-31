@@ -909,6 +909,21 @@ export function EnvironmentProviderSettings({
           }
         />
         <CompactIdleThreadsRow />
+        <SettingsRow
+          {...searchableSetting("compact-snoozed-threads")}
+          settingKeys={["compactSnoozedThreads"]}
+          description={gt`Include snoozed Claude threads when compacting before the cache expires. They stay snoozed.`}
+          control={
+            <Switch
+              checked={settings.compactSnoozedThreads}
+              disabled={!canWriteSettings}
+              onCheckedChange={(checked) =>
+                updateSettings({ compactSnoozedThreads: Boolean(checked) })
+              }
+              aria-label={gt`Compact snoozed threads`}
+            />
+          }
+        />
       </SettingsSection>
 
       {isAddInstanceDialogOpen && !readOnly ? (

@@ -9541,6 +9541,8 @@
   "8c1ea46356f640a8": "Diminuer l’intervalle de vérification de l’état des fournisseurs",
   "a36126c542953a4f": "Intervalle de vérification de l’état des fournisseurs en secondes",
   "0992fd545f355637": "Augmenter l’intervalle de vérification de l’état des fournisseurs",
+  "bc3ae71cded598c3": "Inclut les fils Claude reportés lors du compactage avant l’expiration du cache. Ils restent reportés.",
+  "71be26188a9e829d": "Compacter les fils reportés",
   "1a0c999db1e9896a": "Ajouter un fournisseur",
   "1d487dc5b3bc2704": ["Activer ", ["name"]],
   "c5dc359ae97ce1e9": "Configuration indisponible",

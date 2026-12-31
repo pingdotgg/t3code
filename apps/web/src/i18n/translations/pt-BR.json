@@ -9446,6 +9446,8 @@
   "8c1ea46356f640a8": "Diminuir o intervalo de verificação dos provedores",
   "a36126c542953a4f": "Intervalo de verificação dos provedores em segundos",
   "0992fd545f355637": "Aumentar o intervalo de verificação dos provedores",
+  "bc3ae71cded598c3": "Inclui as threads do Claude adiadas ao compactar antes de o cache expirar. Elas continuam adiadas.",
+  "71be26188a9e829d": "Compactar threads adiadas",
   "1a0c999db1e9896a": "Adicionar provedor",
   "1d487dc5b3bc2704": ["Ativar ", ["name"]],
   "c5dc359ae97ce1e9": "Configuração indisponível",

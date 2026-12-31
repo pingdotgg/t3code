@@ -7152,6 +7152,7 @@
   "6dd647ab5f06aad0": "Launch arguments",
   "edc61db5a86061b3": "Auto-compact after",
   "7fd508716da071e1": "Compact idle threads",
+  "71be26188a9e829d": "Compact snoozed threads",
   "2516928ad554c376": "Could not refresh providers",
   "50528e41401a698f": "Sign-in method",
   "a1ec7bc698dcd42b": "Server URL",

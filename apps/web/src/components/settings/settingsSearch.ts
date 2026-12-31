@@ -885,6 +885,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
   },
   {
+    id: "compact-snoozed-threads",
+    title: msg("Compact snoozed threads"),
+    to: "/settings/providers",
+    scope: "environment-defaults",
+    searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
+  },
+  {
     id: "auto-settle-merged-threads",
     title: msg("Auto-settle merged threads"),
     to: "/settings/threads",
@@ -1967,7 +1974,12 @@ const SETTINGS_SUBSECTIONS = {
   },
   "providers-advanced": {
     title: msg("Advanced"),
-    rows: ["provider-auto-update", "provider-health-check-interval", "compact-idle-threads"],
+    rows: [
+      "provider-auto-update",
+      "provider-health-check-interval",
+      "compact-idle-threads",
+      "compact-snoozed-threads",
+    ],
   },
   "device-sources": {
     title: msg("Device sources"),

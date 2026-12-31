@@ -1,5 +1,6 @@
 import {
   autoUpdateTargets,
+  compactSnoozedTargets,
   idleCompactionOptions,
   idleCompactionShortLabel,
   idleCompactionTargets,
@@ -70,6 +71,12 @@ export function ProvidersAdvancedSection({
         write={(environment, mode) =>
           update(environment, idleCompactionPatch(current(environment), mode))
         }
+      />
+      <ScopedSettingSwitch
+        label={gt`Compact snoozed threads`}
+        description={gt`Before cache expires`}
+        targets={compactSnoozedTargets(online)}
+        write={(environment, on) => update(environment, { compactSnoozedThreads: on })}
       />
     </SettingsSection>
   );

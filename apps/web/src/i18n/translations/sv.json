@@ -9232,6 +9232,8 @@
   "8c1ea46356f640a8": "Minska intervall för leverantörens hälsokontroll",
   "a36126c542953a4f": "Intervall för leverantörens hälsokontroll i sekunder",
   "0992fd545f355637": "Öka intervall för leverantörens hälsokontroll",
+  "bc3ae71cded598c3": "Ta med snoozade Claude-trådar vid komprimering innan cachen går ut. De förblir snoozade.",
+  "71be26188a9e829d": "Komprimera snoozade trådar",
   "1a0c999db1e9896a": "Lägg till leverantör",
   "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
   "c5dc359ae97ce1e9": "Konfigurationen är inte tillgänglig",

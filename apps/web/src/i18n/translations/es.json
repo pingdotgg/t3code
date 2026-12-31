@@ -9485,6 +9485,8 @@
   "8c1ea46356f640a8": "Reducir el intervalo de comprobación de estado de proveedores",
   "a36126c542953a4f": "Intervalo de comprobación de estado de proveedores en segundos",
   "0992fd545f355637": "Aumentar el intervalo de comprobación de estado de proveedores",
+  "bc3ae71cded598c3": "Incluye los hilos de Claude pospuestos al compactar antes de que caduque la caché. Siguen pospuestos.",
+  "71be26188a9e829d": "Compactar hilos pospuestos",
   "1a0c999db1e9896a": "Añadir proveedor",
   "1d487dc5b3bc2704": ["Activar ", ["name"]],
   "c5dc359ae97ce1e9": "Configuración no disponible",
