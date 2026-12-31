@@ -1,7 +1,7 @@
 import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { markdownCodeRanges, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
@@ -64,6 +64,42 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+
+/** `items` must be in text order. */
+function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
+  text: string,
+  items: ReadonlyArray<T>,
+): T[] {
+  const last = items.at(-1);
+  if (!last) return [];
+  const lineEnd = text.indexOf("\n", last.end);
+  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
+  return excludeOverlappingRanges(items, markdownCodeRanges(source));
+}
+
+/** Skills named in Markdown source. In code, `$name` is a variable. */
+export function matchSkillMentions(text: string) {
+  return excludeMarkdownCode(
+    text,
+    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => ({
+      name: match[2] ?? "",
+      start: match.index + (match[1]?.length ?? 0),
+      end: match.index + match[0].length,
+    })),
+  );
+}
+
+/** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
+export function replaceSkillMentions(text: string, replace: (name: string) => string | undefined) {
+  let result = "";
+  let cursor = 0;
+  for (const { name, start, end } of matchSkillMentions(text)) {
+    result += text.slice(cursor, start) + (replace(name) ?? text.slice(start, end));
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
 const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
@@ -320,7 +356,7 @@ export function collectComposerInlineTokens(
   text: string,
   options: CollectComposerInlineTokensOptions = {},
 ): ReadonlyArray<ComposerInlineToken> {
-  const matches = collectMentionTokens(text);
+  const found = collectMentionTokens(text);
 
   if (/\p{Sc}/u.test(text)) {
     for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
@@ -332,7 +368,7 @@ export function collectComposerInlineTokens(
       }
       const start = (match.index ?? 0) + prefix.length;
       const end = start + fullMatch.length - prefix.length;
-      matches.push({
+      found.push({
         type: "skill",
         value,
         source: text.slice(start, end),
@@ -346,14 +382,23 @@ export function collectComposerInlineTokens(
     if (
       token.end === text.length &&
       text.slice(token.start, token.end) === token.source &&
-      !matches.some(
+      !found.some(
         (match) =>
           match.type === token.type && match.start === token.start && match.end === token.end,
       )
     ) {
-      matches.push(token);
+      found.push(token);
     }
   }
+
+  // Before the formula scan, which a text whose only tokens are variables in code then skips.
+  const matches = [
+    ...found.filter((token) => token.type !== "skill"),
+    ...excludeMarkdownCode(
+      text,
+      found.filter((token) => token.type === "skill"),
+    ),
+  ];
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
