@@ -4963,14 +4963,10 @@ function jsonStringifyForTool(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
-function commandInputFromClaudeTool(
-  toolName: string,
-  input: ClaudeNativeToolInput,
-  status?: OrchestrationV2TurnItem["status"],
-): string {
+function commandInputFromClaudeTool(toolName: string, input: ClaudeNativeToolInput): string {
   return (
     firstStringInputField(input, ["command", "cmd", "script"]) ??
-    (status === "running" && input.type === "record" && Object.keys(input.value).length === 0
+    (input.type === "record" && Object.keys(input.value).length === 0
       ? ""
       : `${toolName}: ${jsonStringifyForTool(claudeNativeToolInputValue(input))}`)
   );
@@ -9789,7 +9785,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {
                   ...itemBase,
                   type: "command_execution",
-                  input: commandInputFromClaudeTool(input.toolName, input.toolInput, input.status),
+                  input: commandInputFromClaudeTool(input.toolName, input.toolInput),
                   ...commandDescription(nativeToolInput),
                   ...claudeSavedOutput(input.output),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
