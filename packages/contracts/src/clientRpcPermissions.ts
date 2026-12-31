@@ -128,10 +128,12 @@ const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThread
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
 const decodeSettingsUpdate = Schema.decodeUnknownSync(
-  Schema.Struct({
-    patch: ClientServerSettingsPatch,
-    providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
-  }),
+  Schema.toType(
+    Schema.Struct({
+      patch: ClientServerSettingsPatch,
+      providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
+    }),
+  ),
 );
 
 export function clientRpcRequiredScopes(

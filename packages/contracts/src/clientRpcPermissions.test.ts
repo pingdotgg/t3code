@@ -1,8 +1,10 @@
+import * as Duration from "effect/Duration";
 import { describe, expect, it } from "vite-plus/test";
 
 import { AuthAccessWriteScope, AuthProvidersManageScope, AuthSettingsWriteScope } from "./auth.ts";
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
-import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { SecretProviderId } from "./secretReference.ts";
 import { WS_METHODS } from "./rpc.ts";
 
 const providerInstanceMutation = {
@@ -37,5 +39,36 @@ describe("client RPC permissions", () => {
         providerInstanceMutation,
       }),
     ).toEqual([AuthSettingsWriteScope, AuthProvidersManageScope]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.serverUpdateSettings, {
+        patch: {
+          backgroundActivity: {
+            overrides: { automaticGitFetchInterval: Duration.seconds(30) },
+          },
+        },
+      }),
+    ).toEqual([AuthSettingsWriteScope]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.serverUpdateSettings, {
+        patch: {},
+        providerInstanceMutation: {
+          operation: "upsert",
+          instanceId: ProviderInstanceId.make("codex_work"),
+          instance: {
+            driver: ProviderDriverKind.make("codex"),
+            environment: [
+              {
+                name: "OPENAI_API_KEY",
+                value: {
+                  provider: SecretProviderId.make("personal"),
+                  reference: "op://Private/OpenAI/credential",
+                },
+                sensitive: true,
+              },
+            ],
+          },
+        },
+      }),
+    ).toEqual([AuthProvidersManageScope]);
   });
 });
