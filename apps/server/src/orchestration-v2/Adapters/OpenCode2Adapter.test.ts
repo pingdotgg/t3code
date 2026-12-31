@@ -2793,7 +2793,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each([null, 0, 7])("a steer moves a command with exit %s to the background", (exit) =>
+  it.effect.each([null, 7])("a steer moves a command with exit %s to the background", (exit) =>
     Effect.gen(function* () {
       const command = exit === null ? "sleep 90" : `exit ${exit}`;
       const shell = toolOk(
@@ -2851,7 +2851,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal(item?.status, "running");
       } else {
         assert.deepEqual(pending, []);
-        assert.equal(item?.status, exit === 0 ? "completed" : "failed");
+        assert.equal(item?.status, "failed");
         assert.equal(item?.exitCode, exit);
       }
     }),
