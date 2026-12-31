@@ -322,6 +322,11 @@ function LinkRequestSheet(props: {
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
   const machine = machines.find((candidate) => candidate.environmentId === targetId);
   const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
+  const selectTarget = (next: string) => {
+    if (next !== selected) setAddress("");
+    setChoice(next);
+    setError(null);
+  };
   // The code field remounts empty for another target, so a code typed for an earlier one is
   // dropped during render rather than counted again when the user comes back to it.
   if (codedFor !== null && codedFor !== targetKey) setCodedFor(null);
@@ -460,10 +465,7 @@ function LinkRequestSheet(props: {
                 machine={machine}
                 selected={selected === machine.environmentId}
                 disabled={busy}
-                onPress={() => {
-                  setChoice(machine.environmentId);
-                  setError(null);
-                }}
+                onPress={() => selectTarget(machine.environmentId)}
               />
             )),
             <ChoiceRow
@@ -475,10 +477,7 @@ function LinkRequestSheet(props: {
               )}
               selected={selected === ANOTHER_ADDRESS}
               disabled={busy}
-              onPress={() => {
-                setChoice(ANOTHER_ADDRESS);
-                setError(null);
-              }}
+              onPress={() => selectTarget(ANOTHER_ADDRESS)}
             />,
           ]}
         </GroupedSection>
@@ -486,6 +485,7 @@ function LinkRequestSheet(props: {
       {needsAddress && item.url === undefined ? (
         <View layout={{ gap: 8 }}>
           <RequestField
+            key={targetId ?? target.kind}
             placeholder="https://machine.tailnet.ts.net"
             defaultValue={address}
             editable={!busy}
