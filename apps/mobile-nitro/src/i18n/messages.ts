@@ -1,4 +1,4 @@
-import { deviceFormattingLocale, resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
 import { initializeGT, m as gtM, setLocale, type M } from "gt-i18n";
 import { useSyncExternalStore } from "react";
 
@@ -48,7 +48,6 @@ export function ensureGTInitialized(): Promise<void> {
 const listeners = new Set<() => void>();
 let activeLocale = DEFAULT_LOCALE;
 let formattingLocale = DEFAULT_LOCALE;
-let deviceLocale: string | undefined;
 let requestedGeneration = 0;
 
 // Hermes is slow to re-hash plain `msg("...")` strings during 120fps scrolling. In English a plain
@@ -112,11 +111,6 @@ export function currentFormattingLocale(): string {
   return formattingLocale;
 }
 
-/** The device's first language, for numbers-only dates and times; undefined until launch reads it. */
-export function currentDeviceLocale(): string | undefined {
-  return deviceLocale;
-}
-
 /** Activates the saved `language` setting; "system" follows `systemLocales`, the device's order. */
 export async function applyLanguage(
   language: string,
@@ -128,8 +122,6 @@ export async function applyLanguage(
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
   );
-  // Set before the catalog loads so the first render already formats with it.
-  deviceLocale = deviceFormattingLocale(systemLocales);
   const generation = ++requestedGeneration;
   await ensureGTInitialized();
   await setLocale(selection.catalogLocale);

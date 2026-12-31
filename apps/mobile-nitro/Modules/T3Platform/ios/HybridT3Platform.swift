@@ -333,6 +333,15 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async { nil }
   }
 
+  func numericDatePattern() throws -> any Promise<String?> {
+    return .async {
+      guard Calendar.current.identifier == .gregorian else { return nil }
+      let formatter = DateFormatter()
+      formatter.dateStyle = .short
+      return formatter.dateFormat
+    }
+  }
+
   func pastedText() throws -> any Promise<String?> {
     return .async { @MainActor in UIPasteboard.general.string }
   }

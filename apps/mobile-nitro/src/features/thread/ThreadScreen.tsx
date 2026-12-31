@@ -99,6 +99,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useNumericDatePattern } from "../../i18n/numericDatePattern.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
@@ -2175,8 +2176,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [canQuoteBase, threadRef],
   );
 
+  const numericDatePattern = useNumericDatePattern();
   const actions = useMemo<TimelineActions>(
     () => ({
+      numericDatePattern,
       threadRef,
       workspaceRoot: cwd,
       canQuote,
@@ -2227,6 +2230,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       cwd,
       environmentId,
       foldExpansion,
+      numericDatePattern,
       openAgents,
       renderTemplate,
       threadId,

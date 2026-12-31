@@ -80,6 +80,7 @@
     "./update-servers": "./src/updateServers.ts",
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",
+    "./numeric-date-pattern": "./src/numericDatePattern.ts",
     "./model-search": "./src/modelSearch.ts",
     "./speech-model-search": "./src/speechModelSearch.ts",
     "./upload-progress": "./src/uploadProgress.ts",

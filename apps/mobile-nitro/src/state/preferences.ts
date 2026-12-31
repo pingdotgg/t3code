@@ -3,6 +3,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
+import { watchNumericDatePattern } from "../i18n/numericDatePattern.ts";
 import { t3Platform } from "../platform/native.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
@@ -55,6 +56,7 @@ function applyPreferences(raw: string | undefined): void {
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
   void applyLanguage(preferences.language, systemLocales());
+  watchNumericDatePattern();
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
 

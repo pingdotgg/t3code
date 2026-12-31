@@ -163,6 +163,12 @@ export declare class T3Platform extends HybridObject {
    */
   removeCacheFiles(path: string): Promise<void>;
 
+  /**
+   * iOS: the short date as the Date Format setting writes it, such as `d.M.yyyy`; undefined for a
+   * calendar other than Gregorian. Android: undefined. Off the JS thread.
+   */
+  numericDatePattern(): Promise<string | undefined>;
+
   /** The app's state: `active`, `inactive` or `background`. */
   getAppState(): string;
 

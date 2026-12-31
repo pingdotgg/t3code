@@ -407,6 +407,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
   }
 
+  override fun numericDatePattern(): Promise<String?> = Promise.resolved(null)
+
   override fun pastedText(): Promise<String?> =
     Promise.async {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

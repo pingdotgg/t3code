@@ -8,7 +8,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
+import {
+  createMessageTimeFormatter,
+  formatMessageTimestamp,
+} from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -87,7 +90,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { currentDeviceLocale, m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -171,6 +174,8 @@ export interface TimelineActions {
   readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
+  /** iOS's Date Format setting, for message dates; rows re-render when it changes. */
+  readonly numericDatePattern: string | undefined;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -224,19 +229,21 @@ function shortDateTimeFormat(): Intl.DateTimeFormat {
   return shortDateTime;
 }
 
-// The device's first language is named, not left to Hermes's default, so both mobile clients
-// write the same date on the same phone.
-let messageTimeLocale: string | undefined;
-let messageTime = createMessageTimeFormatter(undefined);
+let patternTime: { readonly pattern: string; readonly format: (iso: string) => string } | undefined;
 
-/** apps/mobile's message timestamp: time for today, with the day and month before that. */
-export function formatMessageTime(iso: string): string {
-  const locale = currentDeviceLocale();
-  if (messageTimeLocale !== locale) {
-    messageTimeLocale = locale;
-    messageTime = createMessageTimeFormatter(undefined, locale);
+/**
+ * apps/mobile's message timestamp: time for today, with the day and month before that, ordered by
+ * `numericDatePattern` (iOS's Date Format setting) when there is one.
+ */
+export function formatMessageTime(iso: string, numericDatePattern: string | undefined): string {
+  if (numericDatePattern === undefined) return formatMessageTimestamp(iso);
+  if (patternTime?.pattern !== numericDatePattern) {
+    patternTime = {
+      pattern: numericDatePattern,
+      format: createMessageTimeFormatter(undefined, undefined, numericDatePattern),
+    };
   }
-  return messageTime(iso);
+  return patternTime.format(iso);
 }
 
 // apps/mobile's workRowSymbolName.
@@ -695,7 +702,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef, toggleRow } = useActions();
+  const { threadRef, toggleRow, numericDatePattern } = useActions();
   const { message } = props.entry;
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
@@ -839,7 +846,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
               </Pressable>
             ) : null}
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-              {formatMessageTime(message.createdAt)}
+              {formatMessageTime(message.createdAt, numericDatePattern)}
             </Text>
             {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
@@ -856,7 +863,7 @@ const UserMessage = memo(function UserMessage(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, numericDatePattern } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -1023,7 +1030,7 @@ const UserMessage = memo(function UserMessage(props: {
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
+            {formatMessageTime(message.createdAt, numericDatePattern)}
           </Text>
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
@@ -1042,7 +1049,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate, numericDatePattern } =
+    useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -1117,7 +1125,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.updatedAt)}
+            {formatMessageTime(message.updatedAt, numericDatePattern)}
           </Text>
         </View>
       ) : null}

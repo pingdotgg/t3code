@@ -66,6 +66,14 @@ public final class T3NativeControlsModule: Module {
       ViewName("TitleMenuTapArea")
     }
 
+    // The short date as Settings > General > Language & Region > Date Format writes it.
+    AsyncFunction("numericDatePattern") { () -> String? in
+      guard Calendar.current.identifier == .gregorian else { return nil }
+      let formatter = DateFormatter()
+      formatter.dateStyle = .short
+      return formatter.dateFormat
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in
