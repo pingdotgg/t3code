@@ -1681,6 +1681,28 @@ it("a model picked for an existing thread reaches the server before any message 
   );
 });
 
+it("a queued follow-up without a model pick of its own follows the thread's model", async () => {
+  const history = threadWithHistory("thread-queued-follow-up", 1);
+  const thread = {
+    ...history,
+    runs: history.runs.map((run) => ({ ...run, status: "running" as const, completedAt: null })),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("follow up");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  const queued = await vi.waitFor(() => {
+    const command = dispatchedCommands().find((candidate) => candidate.type === "message.dispatch");
+    expect(command?.dispatchMode.type).toBe("queue_after_active");
+    return command!;
+  });
+  // The server resolves a queued message that names no model when it starts.
+  expect(queued.modelSelection).toBeUndefined();
+});
+
 const CLAUDE = ProviderInstanceId.make("claudeAgent");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 
