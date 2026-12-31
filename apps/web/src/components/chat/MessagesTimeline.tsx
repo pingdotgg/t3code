@@ -2155,8 +2155,12 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
       );
     };
     viewportDocument.addEventListener("selectionchange", update);
+    // A click can unfold a selected row without moving the selection. Counting the row keeps it
+    // mounted, so a long selection still copies what the row shows.
+    viewport.addEventListener("click", update);
     return () => {
       viewportDocument.removeEventListener("selectionchange", update);
+      viewport.removeEventListener("click", update);
       setRowIds([]);
     };
   }, [viewport]);

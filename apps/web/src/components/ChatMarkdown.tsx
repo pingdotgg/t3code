@@ -2318,7 +2318,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       >
         <Suspense
           fallback={
-            <pre {...props} className="invisible" aria-hidden>
+            // Not drawn, but still text: a copy made before the highlighter loads keeps the code.
+            <pre {...props} className="opacity-0">
               {children}
             </pre>
           }

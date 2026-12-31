@@ -1878,14 +1878,26 @@ describe("MessagesTimeline citations", () => {
     for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
   });
 
-  it.each(["copy", "drag", "find"] as const)(
+  // Each reader gets a language no earlier test loaded, so its code block is still loading
+  // when the rows mount.
+  it.each([
+    ["copy", "lua"],
+    ["drag", "ruby"],
+    ["find", "perl"],
+  ] as const)(
     "mounts a long selection's rows for %s, not when it is made",
-    async (reader) => {
+    async (reader, language) => {
       setup();
       const routeThreadKey = `environment-local:thread-long-${Math.random().toString(36).slice(2)}`;
       const entries = Array.from({ length: 300 }, (_, index) => [
         message(`Question ${index}`, {}, `long-user-${index}`),
-        message(`Marker[${index}] reply`, { role: "assistant" }, `long-assistant-${index}`),
+        message(
+          index === 200
+            ? `Marker[200] reply\n\n\`\`\`${language}\nfenced = 200\n\`\`\``
+            : `Marker[${index}] reply`,
+          { role: "assistant" },
+          `long-assistant-${index}`,
+        ),
       ]).flat();
       await using screen = await renderElement(
         <CitationFollowTimeline
@@ -1926,8 +1938,9 @@ describe("MessagesTimeline citations", () => {
 
       let text = "";
       if (reader === "copy") {
-        const readText = () => {
-          text = String(selection);
+        // The Markdown copy handler has written the clipboard by the time this runs.
+        const readText = (event: ClipboardEvent) => {
+          text = event.clipboardData!.getData("text/plain").replaceAll("\\[", "[");
         };
         document.addEventListener("copy", readText);
         await userEvent.copy();
@@ -1959,10 +1972,53 @@ describe("MessagesTimeline citations", () => {
         text = String(selection);
       }
       for (const index of [2, 150, 298]) expect(text).toContain(`Marker[${index}]`);
+      expect(text).toContain("fenced = 200");
       expect(selection.anchorNode).toBe(start);
       expect(reply(1)!.contains(selection.focusNode)).toBe(true);
     },
   );
+
+  it("keeps an unfolded message open in a selection that grows long", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-fold-${Math.random().toString(36).slice(2)}`;
+    const entries = [
+      ...Array.from({ length: 300 }, (_, index) => [
+        message(`Question ${index}`, {}, `fold-user-${index}`),
+        message(`Marker[${index}] reply`, { role: "assistant" }, `fold-assistant-${index}`),
+      ]).flat(),
+      message(
+        AGENT_MESSAGE,
+        { createdBy: "agent", senderThreadId: SENDER_THREAD_ID },
+        "fold-agent",
+      ),
+      message("Marker[300] reply", { role: "assistant" }, "fold-assistant-300"),
+    ];
+    await using screen = await renderElement(
+      <CitationFollowTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+      />,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const reply = (index: number) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-timeline-row-id="entry-fold-assistant-${index}"] p`,
+      );
+    await vi.waitFor(() => expect(reply(300)).not.toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: /Review finished/ }));
+    const selection = getSelection()!;
+    selection.setBaseAndExtent(reply(300)!.firstChild!, 6, reply(299)!.firstChild!, 2);
+
+    viewport.scrollTop = 0;
+    await vi.waitFor(() => expect(reply(1)).not.toBeNull());
+    await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
+    await vi.waitFor(() => expect(reply(1)!.contains(selection.focusNode)).toBe(true));
+    // Rows drawn after the selection settled show that it did not let go of the open message.
+    viewport.scrollTop = viewport.scrollHeight / 2;
+    await vi.waitFor(() => expect(reply(150)).not.toBeNull());
+    expect(String(selection)).toContain("drops the index before backfilling it");
+  });
 });
 
 describe("MessagesTimeline automation prompts", () => {

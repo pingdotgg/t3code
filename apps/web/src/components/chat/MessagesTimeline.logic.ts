@@ -790,6 +790,8 @@ export interface StableMessagesTimelineRowsState {
 export interface TimelineRowSpan {
   readonly first: number;
   readonly last: number;
+  /** The rows of the span that were mounted when the selection last changed. */
+  readonly mounted: ReadonlyArray<number>;
 }
 
 /** The longest selection whose rows all stay mounted while it is only selected. */
@@ -801,9 +803,8 @@ export function timelineRowSpan(
 ): TimelineRowSpan | null {
   if (rowIds.length === 0) return null;
   const selected = new Set(rowIds);
-  const first = rows.findIndex((row) => selected.has(row.id));
-  if (first < 0) return null;
-  return { first, last: rows.findLastIndex((row) => selected.has(row.id)) };
+  const mounted = rows.flatMap((row, index) => (selected.has(row.id) ? [index] : []));
+  return mounted.length === 0 ? null : { first: mounted[0]!, last: mounted.at(-1)!, mounted };
 }
 
 export function isLongTimelineRowSpan(span: TimelineRowSpan | null): boolean {
@@ -811,10 +812,11 @@ export function isLongTimelineRowSpan(span: TimelineRowSpan | null): boolean {
 }
 
 // Rows between the selected ones are covered too, even if not mounted right now. Mounting a
-// long span in one commit freezes the page, so it keeps only its ends until its text is needed.
+// long span in one commit freezes the page, so until its text is needed it keeps the rows that
+// are already mounted, which hold its ends and any state a row would lose by unmounting.
 export function timelineRowSpanIndices(span: TimelineRowSpan | null, whole: boolean): number[] {
   if (span === null) return [];
-  if (!whole && isLongTimelineRowSpan(span)) return [span.first, span.last];
+  if (!whole && isLongTimelineRowSpan(span)) return [...span.mounted];
   return Array.from({ length: span.last - span.first + 1 }, (_, i) => span.first + i);
 }
 
