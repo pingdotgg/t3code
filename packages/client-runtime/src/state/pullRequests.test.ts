@@ -1,10 +1,14 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
+  clearPullRequestDescriptionEditsEnvironment,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
+  finishPullRequestDescriptionSave,
+  pullRequestDescriptionEditAtom,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
@@ -595,4 +599,23 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
   expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [otherOrgLegacyRef] })).toBe(
     false,
   );
+});
+
+it("keeps description edits per environment and does not restore one cleared during its save", () => {
+  const registry = AtomRegistry.make();
+  const url = "https://github.com/owner/repo/pull/1";
+  const removed = EnvironmentId.make("removed");
+  const edit = pullRequestDescriptionEditAtom(removed, url);
+  const other = pullRequestDescriptionEditAtom(EnvironmentId.make("kept"), url);
+  registry.set(edit, { text: "Mine", saving: true });
+  registry.set(other, { text: "Theirs", saving: true });
+
+  clearPullRequestDescriptionEditsEnvironment(registry, removed);
+  finishPullRequestDescriptionSave(registry, edit, false);
+  expect(registry.get(edit)).toBeNull();
+
+  finishPullRequestDescriptionSave(registry, other, false);
+  expect(registry.get(other)).toEqual({ text: "Theirs", saving: false });
+  finishPullRequestDescriptionSave(registry, other, true);
+  expect(registry.get(other)).toBeNull();
 });

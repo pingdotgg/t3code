@@ -3,12 +3,16 @@ import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-reques
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
+import {
+  finishPullRequestDescriptionSave,
+  pullRequestDescriptionEditAtom,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { PullRequestComment } from "@t3tools/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, useGT, select } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { composerPullRequests } from "../../state/pull-requests";
@@ -52,7 +56,19 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [typed, setTyped] = useState<string | null>(null);
+  const registry = useContext(RegistryContext);
+  // A description outlives the sheet: swiping it away or going back keeps what was typed.
+  const editAtom = pullRequestDescriptionEditAtom(target.environmentId, pr?.url ?? "");
+  const edit = useAtomValue(editAtom);
+  const closed = useRef(false);
+  const draft = params.field === "body" ? (edit?.text ?? null) : typed;
+  const setDraft = (text: string) => {
+    if (params.field !== "body") return setTyped(text);
+    // The keyboard can deliver a correction after Save or Cancel, which must not bring it back.
+    if (closed.current || (edit === null && text === original)) return;
+    registry.set(editAtom, { text, saving: registry.get(editAtom)?.saving ?? false });
+  };
   const value = draft ?? original ?? "";
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
@@ -61,7 +77,8 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     onChangeValue: setDraft,
     support: params.field === "title" ? null : (pr?.capabilities ?? null),
   });
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const busy = sending || (params.field === "body" && edit?.saving === true);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const allowed =
@@ -95,8 +112,9 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   const unchanged = draft === null || draft === original;
   const invalid = !isPullRequestEditValueValid(params.field, value);
   const save = async () => {
-    if (!allowed || unchanged || invalid || inFlight.current) return;
+    if (!allowed || unchanged || invalid || busy || inFlight.current) return;
     inFlight.current = true;
+    if (params.field === "body") registry.set(editAtom, { text: value, saving: true });
     setBusy(true);
     setError(null);
     const result =
@@ -119,6 +137,9 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
           });
     inFlight.current = false;
     setBusy(false);
+    if (params.field === "body") {
+      finishPullRequestDescriptionSave(registry, editAtom, AsyncResult.isSuccess(result));
+    }
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
@@ -130,7 +151,10 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     }
     // updateComment refreshes the activity on its own; a title or body lives on the detail.
     if (params.field !== "comment") detail.refresh();
-    if (navigation.isFocused()) navigation.goBack();
+    if (navigation.isFocused()) {
+      closed.current = true;
+      navigation.goBack();
+    }
   };
   const title =
     params.field === "title"
@@ -141,6 +165,10 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   return (
     <PullRequestSheetContent
       busy={busy}
+      onCancel={() => {
+        closed.current = true;
+        if (params.field === "body") registry.set(editAtom, null);
+      }}
       title={title}
       subtitle={`#${params.number} · ${params.repository}`}
       footer={

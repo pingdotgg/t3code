@@ -165,7 +165,66 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
   expect(state.update).toHaveBeenCalledTimes(1);
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
+  // Unsaved text outlives the tab, so the next test would open with it.
+  await screen.getByRole("button", { name: "Cancel" }).click();
 });
+
+it("keeps an unsaved description when the tab is left and reopened, until it is cancelled", async () => {
+  setup();
+  const value = { ...detail, url: "https://github.com/owner/repo/pull/2", number: 2 };
+  {
+    await using screen = await render(value);
+    await screen.getByRole("button", { name: "Edit description" }).click();
+    await userEvent.fill(screen.container.querySelector("textarea")!, "Unsaved description");
+  }
+  {
+    await using other = await render({ ...value, url: "https://github.com/owner/repo/pull/3" });
+    expect(other.container.querySelector("textarea")).toBeNull();
+  }
+  {
+    await using screen = await render(value);
+    const textarea = screen.container.querySelector("textarea")!;
+    expect(textarea.value).toBe("Unsaved description");
+    // Coming back to a thread must not take typing away from its composer.
+    expect(document.activeElement).not.toBe(textarea);
+    await screen.getByRole("button", { name: "Cancel" }).click();
+    expect(screen.container.querySelector("textarea")).toBeNull();
+  }
+  await using screen = await render(value);
+  expect(screen.container.querySelector("textarea")).toBeNull();
+});
+
+it.each([true, false])(
+  "settles a description save that finishes after the tab was left (saved: %s)",
+  async (saved) => {
+    setup();
+    const value = { ...detail, url: `https://github.com/owner/repo/pull/settle-${saved}` };
+    const answer = Promise.withResolvers<unknown>();
+    state.update.mockReturnValue(answer.promise);
+    {
+      await using screen = await render(value);
+      await screen.getByRole("button", { name: "Edit description" }).click();
+      await userEvent.fill(screen.container.querySelector("textarea")!, "New description");
+      await screen.getByRole("button", { name: "Save" }).click();
+    }
+    await using screen = await render(value);
+    await expect.element(screen.getByRole("button", { name: "Saving..." })).toBeDisabled();
+    await act(async () =>
+      answer.resolve(
+        saved
+          ? { _tag: "Success", value: undefined }
+          : { _tag: "Failure", cause: new Error("offline") },
+      ),
+    );
+    if (saved) {
+      expect(screen.container.querySelector("textarea")).toBeNull();
+      return;
+    }
+    await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(screen.container.querySelector("textarea")!.value).toBe("New description");
+    await screen.getByRole("button", { name: "Cancel" }).click();
+  },
+);
 
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
   setup();

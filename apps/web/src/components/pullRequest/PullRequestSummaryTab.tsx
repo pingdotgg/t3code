@@ -1,7 +1,7 @@
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var, plural, part, select, type Msg } from "gt-react";
 import {
   memo,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -101,6 +102,10 @@ import {
   startDescriptionSave,
   type DescriptionDraft,
 } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  finishPullRequestDescriptionSave,
+  pullRequestDescriptionEditAtom,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
@@ -710,6 +715,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   });
   const canUpdate = useAtomValue(pullRequestEnvironment.update.permissionAtom(environmentId));
   const canEditDescription = canUpdate && canEditPullRequestChangeRequest(detail);
+  const registry = useContext(RegistryContext);
+  // Typed text outlives this tab, which unmounts when the reader switches panel tabs or threads.
+  const descriptionEditAtom = pullRequestDescriptionEditAtom(environmentId, detail.url);
+  const descriptionEdit = useAtomValue(descriptionEditAtom);
   // The editor keeps the body it opened from, so a failed save cannot reset what was typed.
   const [bodyScope, setBodyScope] = useState<{
     readonly url: string;
@@ -719,7 +728,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
   const description = descriptionDraftKept?.body ?? detail.body;
-  const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
+  const descriptionSaving =
+    (descriptionDraftKept?.saves ?? 0) > 0 || descriptionEdit?.saving === true;
   const descriptionSavesRunning = useRef(0);
   // Hosts can reuse comment ids across pull requests.
   const [commentScope, setCommentScope] = useState<{
@@ -793,7 +803,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
     onRevealSettled?.(revealUrl);
   });
-  const editingDescription = bodyScope?.url === detail.url;
+  const openedBody = bodyScope?.url === detail.url ? bodyScope.body : null;
+  const editingDescription = openedBody !== null || descriptionEdit !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
   useEffect(() => {
     revealSummary();
@@ -832,7 +843,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const saveBody = async (body: string) => {
     if (descriptionSaving) return;
     const savedPullRequestUrl = detail.url;
-    if (await saveDescription(body)) {
+    registry.set(descriptionEditAtom, { text: body, saving: true });
+    const saved = await saveDescription(body);
+    finishPullRequestDescriptionSave(registry, descriptionEditAtom, saved);
+    if (saved) {
       setBodyScope((current) => (current?.url === savedPullRequestUrl ? null : current));
     }
   };
@@ -1155,7 +1169,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           {editingDescription ? (
             <PullRequestMarkdownEditor
               allowEmpty
-              value={bodyScope.body}
+              autoFocus={openedBody !== null}
+              value={descriptionEdit?.text ?? openedBody ?? description}
               cwd={detail.workspaceRoot}
               environmentId={environmentId}
               completionScope={completionScope}
@@ -1178,7 +1193,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               )}`}
               saving={descriptionSaving}
               onSave={(body) => void saveBody(body)}
-              onCancel={() => setBodyScope(null)}
+              onDraftChange={(text) => registry.set(descriptionEditAtom, { text, saving: false })}
+              onCancel={() => {
+                setBodyScope(null);
+                registry.set(descriptionEditAtom, null);
+              }}
             />
           ) : (
             <div className="flex items-start gap-1" data-pr-description>
