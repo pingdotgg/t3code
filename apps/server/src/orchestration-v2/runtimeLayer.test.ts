@@ -6830,6 +6830,39 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     });
   });
 
+  const failRunAndAwaitUsageLimitObserved = Effect.fn(
+    "runtimeLayerTest.failRunAndAwaitUsageLimitObserved",
+  )(function* (
+    run: OrchestrationV2Run,
+    resetAt: string | null,
+    messageIds: ReadonlyArray<MessageId>,
+  ) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const afterSequence = yield* orchestrator.getThreadEventSequence(run.threadId);
+    yield* failRun(run, resetAt);
+    for (const messageId of messageIds) {
+      const observed = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: run.threadId,
+          afterSequence,
+          eventType: "message.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "message.updated" &&
+              stored.event.payload.id === messageId &&
+              stored.event.payload.usageLimitObserved === true,
+          ),
+          Stream.runHead,
+        );
+      assert.isTrue(
+        Option.isSome(observed),
+        `usage-limit marker was not persisted for ${messageId}`,
+      );
+    }
+  });
+
   const queueFollowUp = Effect.fn("runtimeLayerTest.queueFollowUp")(function* (
     name: string,
     queuedModelSelection: ModelSelection,
@@ -6975,7 +7008,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           });
         }
         if (scenario.usageLimited && scenario.followsThreadOnLimit) {
-          yield* failRun(activeRun, null);
+          yield* failRunAndAwaitUsageLimitObserved(activeRun, null, [queuedRun.userMessageId]);
         } else {
           const now = yield* DateTime.now;
           yield* events.write({
@@ -7024,7 +7057,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         "usage-limit-model-change-resume",
         modelSelection,
       );
-      yield* failRun(activeRun, null);
+      yield* failRunAndAwaitUsageLimitObserved(activeRun, null, [queuedRun.userMessageId]);
       yield* orchestrator.dispatch({
         type: "thread.model-selection.set",
         commandId: CommandId.make(`${threadId}:change-model`),
@@ -7084,7 +7117,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           ?.followsThreadSelectionOnUsageLimit,
       );
 
-      yield* failRun(activeRun, null);
+      yield* failRunAndAwaitUsageLimitObserved(activeRun, null, [
+        queuedRun.userMessageId,
+        secondMessageId,
+      ]);
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       for (const run of [queuedRun, secondRun]) {
@@ -7135,7 +7171,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         creationSource: "web",
       });
 
-      yield* failRun(activeRun, "2099-01-01T00:00:00.000Z");
+      yield* failRunAndAwaitUsageLimitObserved(activeRun, "2099-01-01T00:00:00.000Z", [
+        queuedRun.userMessageId,
+        laterMessageId,
+      ]);
       yield* orchestrator.dispatch({
         type: "thread.model-selection.set",
         commandId: CommandId.make(`${threadId}:recover-on-alternate`),
@@ -7181,7 +7220,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         "usage-limit-later-provider-run",
         modelSelection,
       );
-      yield* failRun(activeRun, null);
+      yield* failRunAndAwaitUsageLimitObserved(activeRun, null, [queuedRun.userMessageId]);
       const now = yield* DateTime.now;
       const { thread } = yield* orchestrator.getThreadProjection(threadId);
       yield* events.write({
@@ -7233,7 +7272,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         "text-queue-edit",
         modelSelection,
       );
-      yield* failRun(activeRun, null);
+      yield* failRunAndAwaitUsageLimitObserved(activeRun, null, [queuedRun.userMessageId]);
       yield* orchestrator.dispatch({
         type: "queued-run.edit",
         commandId: CommandId.make(`${threadId}:edit-text`),
@@ -7272,7 +7311,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         "explicit-queue-edit",
         modelSelection,
       );
-      yield* failRun(activeRun, null);
+      yield* failRunAndAwaitUsageLimitObserved(activeRun, null, [queuedRun.userMessageId]);
       const explicitSelection = {
         instanceId: alternateInstanceId,
         model: "gpt-5.4",
