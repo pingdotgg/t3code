@@ -9681,10 +9681,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               record();
             }),
             () =>
-              client.raw.request("thread/resume", {
-                threadId,
-                ...withListenerOwner(params, sent.loadId),
-              }),
+              client.raw
+                .request("thread/resume", {
+                  threadId,
+                  ...withListenerOwner(params, sent.loadId),
+                })
+                .pipe(
+                  // Codex's refusal shows that the earlier ones ended, whatever its recovery does.
+                  Effect.tapError((cause) =>
+                    Effect.sync(() => {
+                      if (!isCodexAppServerRequestError(cause) || isCodexOverloadedError(cause))
+                        return;
+                      for (const other of others()) {
+                        if (other.order < sent.order) other.inFlight = false;
+                      }
+                    }),
+                  ),
+                ),
             () =>
               Effect.suspend(() => {
                 sent.inFlight = false;

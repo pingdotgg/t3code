@@ -1945,6 +1945,47 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { refusal: "session x is archived", code: -32600, renamed: 1 },
+    { refusal: "Server overloaded; retry later.", code: -32001, renamed: 0 },
+  ])(
+    "renames held by a lost resume are sent: $renamed, when a later one is refused with $refusal",
+    ({ refusal, code, renamed }) =>
+      Effect.gen(function* () {
+        let resumes = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `refused-resume-renames-${renamed}`,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (method === "thread/unarchive") {
+                return Effect.fail(
+                  codexRpcError(method, -32001, "Server overloaded; retry later."),
+                );
+              }
+              if (method !== "thread/resume") return fallback();
+              return (resumes += 1) === 1
+                ? Effect.never
+                : Effect.fail(codexRpcError(method, code, refusal));
+            },
+          },
+        });
+        const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+        const lost = yield* thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("121 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(lost)));
+        yield* other.applyTitle("New title");
+        yield* Effect.flip(thread.resume());
+        yield* TestClock.adjust("1 second");
+        assert.equal(
+          controller.requests().filter(({ method }) => method === "thread/name/set").length,
+          renamed,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("an older resume's answer clears the count, and a later one ends the lost ones", () =>
     Effect.gen(function* () {
       const late = yield* Deferred.make<void>();
