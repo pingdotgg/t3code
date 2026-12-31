@@ -221,7 +221,7 @@ function LinkRowImpl({
       {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
       {status === null ? (
         <span
-          className={cn("inline-flex items-center justify-center", PULL_REQUEST_ROW_GLYPH_CLASS)}
+          className={cn("inline-flex items-center justify-start", PULL_REQUEST_ROW_GLYPH_CLASS)}
         >
           <PullRequestGlyph.pullRequest
             aria-label={gt`Waiting for host state`}

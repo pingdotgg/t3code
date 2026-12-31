@@ -45,7 +45,7 @@ export function PullRequestRowGlyph({
 }) {
   return (
     <span
-      className={cn("flex flex-col items-center gap-0.5", PULL_REQUEST_ROW_GLYPH_CLASS, className)}
+      className={cn("flex flex-col items-start gap-0.5", PULL_REQUEST_ROW_GLYPH_CLASS, className)}
     >
       <span className="inline-flex items-center gap-0.5">
         <PullRequestStateGlyph state={state} isDraft={isDraft} />
