@@ -827,6 +827,8 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
   yield* Effect.addFinalizer(() => stopper.stop());
   const exited = yield* Deferred.make<void>();
   yield* Effect.forkIn(Deferred.await(exited), scope);
+  const closed = yield* Deferred.make<void>();
+  let stderr = "";
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   const client = yield* Effect.acquireRelease(
     Effect.sync(
@@ -840,6 +842,10 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
             workingDirectory: input.cwd,
             env: runtimeEnvironment(input.environment),
             onProcessSpawn: (child) => {
+              child.stderr?.on("data", (chunk) => {
+                stderr = (stderr + String(chunk)).slice(-8192);
+              });
+              child.once("close", () => Deferred.doneUnsafe(closed, Effect.void));
               child.once("exit", (_code, signal) =>
                 Deferred.doneUnsafe(exited, stopper.stop(signal === "SIGKILL")),
               );
@@ -864,6 +870,23 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       ),
   );
   yield* copilotCall("start", () => client.start()).pipe(
+    // The SDK can reject with a bare EPIPE before the CLI's stderr arrives, so read what it printed.
+    Effect.catchIf(
+      (error) => error.reason === "request_failed",
+      (error) =>
+        Deferred.await(closed).pipe(
+          Effect.timeout("2 seconds"),
+          Effect.orElseSucceed(() => undefined),
+          Effect.flatMap(() => {
+            const reason = failureReason(stderr);
+            return reason === "request_failed"
+              ? Effect.fail(error)
+              : Effect.fail(
+                  new CopilotSdkError({ operation: error.operation, reason, cause: error.cause }),
+                );
+          }),
+        ),
+    ),
     Effect.catchIf(
       (error) => error.reason === "unsupported_version",
       ({ operation, reason, cause }) =>
