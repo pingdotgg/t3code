@@ -14,21 +14,25 @@ export async function pickThemeFile(): Promise<{
   const endHandoff = beginForegroundHandoff();
   let result: Awaited<ReturnType<typeof getDocumentAsync>>;
   try {
-    // Import a readable cache copy because FileSystem may not read provider URIs directly.
-    result = await getDocumentAsync({ multiple: false, copyToCacheDirectory: true });
+    // Read the provider URI directly so an oversized selection is never copied in full.
+    result = await getDocumentAsync({ multiple: false, copyToCacheDirectory: false });
   } finally {
     endHandoff();
   }
   const file = result.canceled ? undefined : result.assets[0];
   if (file === undefined) return null;
   try {
-    const { File } = await import("expo-file-system");
-    const copy = new File(file.uri);
-    // The copy's own size: Android's picker leaves out a size the file's app does not report.
-    if (copy.size > MAX_THEME_FILE_BYTES) {
-      throw new Error(m(msg("This file is too large to be a theme.")));
+    const { File, FileMode } = await import("expo-file-system");
+    const reader = new File(file.uri).open(FileMode.ReadOnly);
+    try {
+      const bytes = await reader.readBytes(MAX_THEME_FILE_BYTES + 1);
+      if (bytes.byteLength > MAX_THEME_FILE_BYTES) {
+        throw new Error(m(msg("This file is too large to be a theme.")));
+      }
+      return { name: file.name, text: new TextDecoder().decode(bytes) };
+    } finally {
+      reader.close();
     }
-    return { name: file.name, text: await copy.text() };
   } finally {
     await removePickerCacheFiles([file.uri]);
   }
