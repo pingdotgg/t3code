@@ -265,7 +265,7 @@ export const layer = (
         call("debugger.attach", () => debuggerApi.attach({ tabId }, "1.3")).pipe(
           // This extension's own attachment outlives a restart of its worker.
           Effect.catchIf(
-            (error) => /already attached/i.test(error.message),
+            (error) => error.failure === "alreadyAttached",
             () =>
               call("debugger.detach", () => debuggerApi.detach({ tabId })).pipe(
                 Effect.andThen(call("debugger.attach", () => debuggerApi.attach({ tabId }, "1.3"))),
@@ -294,6 +294,7 @@ export const layer = (
               new AutomationFailure({
                 tag: "PreviewAutomationUnavailableError",
                 message: `The browser's debugger could not attach to the tab: ${error.message}`,
+                cause: error,
               }),
           ),
           Effect.timeoutOrElse({ duration: ATTACH_TIMEOUT, orElse: () => Effect.fail(NO_ANSWER) }),

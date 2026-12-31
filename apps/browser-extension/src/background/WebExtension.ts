@@ -171,21 +171,70 @@ export const buffered = <Args extends ReadonlyArray<unknown>>(
   };
 };
 
+const FAILURES = {
+  tabGone: "the tab is closed",
+  pageGone: "the page navigated or closed before it answered",
+  errorPage: "the tab shows the browser's own error page, so the site did not load",
+  noAccess: "the browser lets no extension into this page",
+  alreadyAttached: "another debugger, such as the developer tools, has the tab",
+  notAttached: "the debugger let go of the tab",
+  noDialog: "the page shows no dialog",
+  notPlainData: "the value is not plain data; return something JSON can hold",
+  tabsBusy: "the user is moving a tab; try again",
+} as const;
+
+// A browser rejects with prose alone, so the kind of failure is read from it, in one place.
+// Chromium's words, then Firefox's where they differ. Safari's go unrecognised.
+const FAILURE_PATTERNS: ReadonlyArray<readonly [keyof typeof FAILURES, RegExp]> = [
+  ["alreadyAttached", /already attached/i],
+  ["notAttached", /debugger is not attached|detached while handling/i],
+  ["tabGone", /no tab with (?:given )?id|invalid tab id/i],
+  ["errorPage", /showing error page/i],
+  ["pageGone", /navigated or closed|frame .*was removed|destroyed before query/i],
+  ["noAccess", /cannot access|cannot attach|cannot be scripted|missing host permission/i],
+  ["noDialog", /no dialog is showing/i],
+  ["notPlainData", /reference chain is too long|couldn't be returned by value/i],
+  ["tabsBusy", /tabs cannot be edited right now/i],
+];
+
 export class WebExtensionError extends Schema.TaggedError<WebExtensionError>()(
   "WebExtensionError",
-  { api: Schema.String, message: Schema.String, cause: Schema.Defect() },
-) {}
+  {
+    /** The API or debugger command that was called. */
+    api: Schema.String,
+    failure: Schema.Literals([
+      "tabGone",
+      "pageGone",
+      "errorPage",
+      "noAccess",
+      "alreadyAttached",
+      "notAttached",
+      "noDialog",
+      "notPlainData",
+      "tabsBusy",
+      "other",
+    ]),
+    cause: Schema.Defect(),
+  },
+) {
+  static fromCause(api: string, cause: unknown) {
+    const text = cause instanceof Error ? cause.message : String(cause);
+    const failure = FAILURE_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
+    return new WebExtensionError({ api, failure, cause });
+  }
+
+  override get message(): string {
+    return this.failure === "other"
+      ? `${this.api} failed.`
+      : `${this.api} failed: ${FAILURES[this.failure]}.`;
+  }
+}
 
 /** Calls a WebExtension API that returns a promise; its rejection is the typed failure. */
 export const call = <A>(api: string, run: () => Promise<A>) =>
   Effect.tryPromise({
     try: run,
-    catch: (cause) =>
-      new WebExtensionError({
-        api,
-        message: cause instanceof Error ? cause.message : String(cause),
-        cause,
-      }),
+    catch: (cause) => WebExtensionError.fromCause(api, cause),
   });
 
 /** Every firing of a browser event, for as long as the stream runs. */
