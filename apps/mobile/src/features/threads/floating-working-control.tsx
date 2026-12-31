@@ -1,5 +1,10 @@
+import {
+  formatBackgroundWorkPillText,
+  type BackgroundWorkPillPresentation,
+} from "@t3tools/client-runtime/state/thread-execution";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { GlassContainer, GlassView } from "expo-glass-effect";
-import { useGT, plural, part } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, {
@@ -20,10 +25,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
 import { ShimmeringWorkContent } from "./thread-work-log";
+import { useVisibleElapsedClock } from "./use-visible-second-clock";
 
 const CONTROL_HEIGHT = 44;
 const CONTROL_GAP = 10;
@@ -60,6 +67,7 @@ const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_I
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
 
 export function FloatingWorkingControl(props: {
+  readonly environmentId: EnvironmentId;
   readonly colorScheme: "light" | "dark";
   readonly status: FloatingWorkingStatus | null;
   readonly extensionStatus?: { readonly label: string; readonly onPress: () => void } | null;
@@ -67,6 +75,8 @@ export function FloatingWorkingControl(props: {
   readonly browserPreview: { readonly count: number; readonly onPress: () => void } | null;
   readonly showScrollToEnd: boolean;
   readonly onScrollToEnd: () => void;
+  readonly backgroundWork?: BackgroundWorkPillPresentation | null;
+  readonly onOpenBackground?: () => void;
   readonly queuedCount: number;
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
@@ -87,9 +97,12 @@ export function FloatingWorkingControl(props: {
       : props.status?.kind === "stop" && props.status.action !== null
         ? [props.status.action]
         : [];
+  const [backgroundWidth, setBackgroundWidth] = useState(0);
   const hasQueue = props.queuedCount > 0;
   const hasPreview = props.devicePreview !== null || props.browserPreview !== null;
   const [previewWidth, setPreviewWidth] = useState(0);
+  const backgroundWork = props.backgroundWork ?? null;
+  const hasBackground = backgroundWork !== null && props.onOpenBackground !== undefined;
   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
   const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
   const availableLabelWidth = Math.max(
@@ -98,6 +111,7 @@ export function FloatingWorkingControl(props: {
       reservedWidth -
       (actions.length > 0 ? actionWidth : 0) -
       (hasQueue ? queueWidth : 0) -
+      (hasBackground ? backgroundWidth : 0) -
       (hasPreview ? previewWidth : 0),
   );
   const labelWidth = Math.max(
@@ -135,7 +149,7 @@ export function FloatingWorkingControl(props: {
     capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
   };
   const hasStatus = props.status !== null;
-  const hasCapsule = hasStatus || hasQueue || hasPreview;
+  const hasCapsule = hasStatus || hasQueue || hasBackground || hasPreview;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
   useEffect(() => {
     if (!hasStatus) {
@@ -157,14 +171,22 @@ export function FloatingWorkingControl(props: {
   }
 
   const previewCompact =
-    hasStatus || hasQueue || (props.devicePreview !== null && props.browserPreview !== null);
+    hasStatus ||
+    hasBackground ||
+    hasQueue ||
+    (props.devicePreview !== null && props.browserPreview !== null);
   const statusInteractive =
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
     props.status?.kind === "child-input" ||
     props.status?.kind === "goal";
   const capsuleInteractive =
-    statusInteractive || extensionStatus !== null || actions.length > 0 || hasQueue || hasPreview;
+    statusInteractive ||
+    extensionStatus !== null ||
+    actions.length > 0 ||
+    hasQueue ||
+    hasBackground ||
+    hasPreview;
   const statusContent =
     props.status !== null ? (
       <View
@@ -247,6 +269,15 @@ export function FloatingWorkingControl(props: {
           ) : null}
         </View>
       ) : null}
+      {backgroundWork !== null && props.onOpenBackground !== undefined ? (
+        <BackgroundWorkSegment
+          environmentId={props.environmentId}
+          work={backgroundWork}
+          hasPreceding={hasStatus || hasPreview}
+          onPress={props.onOpenBackground}
+          onLayout={(event) => setBackgroundWidth(settleWidth(event.nativeEvent.layout.width))}
+        />
+      ) : null}
       {hasQueue ? (
         <Pressable
           accessibilityRole="button"
@@ -263,7 +294,9 @@ export function FloatingWorkingControl(props: {
           style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
           className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
         >
-          {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
+          {hasStatus || hasPreview || hasBackground ? (
+            <View className="absolute left-0 h-4 w-px bg-border" />
+          ) : null}
           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
           <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
             {gt`${plural(
@@ -547,6 +580,38 @@ function StatusLabelRow(props: {
         </View>
       )}
     </Animated.View>
+  );
+}
+
+function BackgroundWorkSegment(props: {
+  readonly environmentId: EnvironmentId;
+  readonly work: BackgroundWorkPillPresentation;
+  readonly hasPreceding: boolean;
+  readonly onPress: () => void;
+  readonly onLayout: (event: LayoutChangeEvent) => void;
+}) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const nowMs = useVisibleElapsedClock(props.environmentId, props.work.startedAtMs);
+  const text = formatBackgroundWorkPillText(props.work, nowMs, m, locale);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.work.accessibilityLabel}
+      onPress={props.onPress}
+      onLayout={props.onLayout}
+      className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
+    >
+      {props.hasPreceding ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
+      <SymbolView
+        name={props.work.waiting ? "circle.dashed.inset.filled" : "circle.dashed"}
+        size={13}
+        tintColorClassName="accent-foreground"
+      />
+      <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+        {text}
+      </Text>
+    </Pressable>
   );
 }
 

@@ -8339,5 +8339,10 @@
   "090873a9148d7a14": "Använd högst 48 tecken.",
   "e16b34af251301d1": "Ett annat tema har redan det namnet.",
   "b1735c6043d3add0": ["Ange en färg, till exempel ", ["example"], "."],
-  "3bc863e1b606f92e": "Klistra in JSON"
+  "3bc863e1b606f92e": "Klistra in JSON",
+  "44468ca616fdbfad": ["Väntar · ", ["duration"]],
+  "c3ee22bedac22db7": ["Kör · ", ["duration"]],
+  "9bd9931c913fc285": ["Väntar · ", ["count"]],
+  "6719e8754ea6493a": ["Kör · ", ["count"]],
+  "8e87a705b94895b2": "Pågår"
 }

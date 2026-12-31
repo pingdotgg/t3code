@@ -93,6 +93,8 @@ import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
+  makeBackgroundWorkTurnItemsSelector,
+  presentBackgroundWorkPill,
   threadLimitRecoveryOwnsSnooze,
   compactBackgroundWorkLabels,
   splitPendingBackgroundWork,
@@ -220,6 +222,7 @@ import { pendingThreadCreationMessage } from "../../state/pending-thread-creatio
 import {
   useQuietThreadStructure,
   useQuietVisibleTurnItemsValue,
+  useThreadStructureValue,
   useTimelineVisibleTurnItems,
 } from "../../state/use-thread-detail";
 import {
@@ -294,6 +297,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
   readonly sideChats?: ReadonlyArray<EnvironmentThreadShell>;
   readonly onCloseSideChats?: (() => void) | undefined;
+  readonly onShowBackground?: (() => void) | undefined;
   readonly onCloseBackground?: (() => void) | undefined;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
@@ -909,6 +913,20 @@ function ThreadDetailBody(
   };
   const tasks = props.selectedThread.pendingBackgroundTasks;
   const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
+  const selectBackgroundTurnItems = useMemo(
+    () => makeBackgroundWorkTurnItemsSelector(tasks),
+    [tasks],
+  );
+  const backgroundTurnItems = useThreadStructureValue(
+    props.onShowBackground !== undefined && background !== null
+      ? props.selectedThreadDetailRef
+      : null,
+    selectBackgroundTurnItems,
+  );
+  const backgroundPill =
+    props.onShowBackground !== undefined && contentPresentationKind === "ready"
+      ? presentBackgroundWorkPill(tasks, backgroundTurnItems, messages)
+      : null;
   const extensionStatus = props.extensionStatuses?.length
     ? {
         label: `Pi · ${props.extensionStatuses.map((status) => status.text).join(" · ")}`,
@@ -1120,7 +1138,11 @@ function ThreadDetailBody(
   })();
   const showWorkingControl = floatingStatus !== null;
   const showFloatingStatus =
-    showWorkingControl || queuedCount > 0 || devicePreviewCount > 0 || browserTabCount > 0;
+    showWorkingControl ||
+    queuedCount > 0 ||
+    backgroundPill !== null ||
+    devicePreviewCount > 0 ||
+    browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
   const rowsRef = selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
   // A palette message result opens the thread at that message: earlier
@@ -2052,6 +2074,7 @@ function ThreadDetailBody(
               >
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                   <FloatingWorkingControl
+                    environmentId={props.environmentId}
                     colorScheme={isDarkMode ? "dark" : "light"}
                     status={floatingStatus}
                     extensionStatus={
@@ -2072,6 +2095,11 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    backgroundWork={backgroundPill}
+                    onOpenBackground={() => {
+                      Keyboard.dismiss();
+                      props.onShowBackground?.();
+                    }}
                     queuedCount={queuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();

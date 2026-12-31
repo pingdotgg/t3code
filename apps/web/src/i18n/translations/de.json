@@ -13532,5 +13532,9 @@
   "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]],
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
-  "2b2a670d42a82cb0": "Ausgeschaltet"
+  "2b2a670d42a82cb0": "Ausgeschaltet",
+  "44468ca616fdbfad": ["Wartet · ", ["duration"]],
+  "c3ee22bedac22db7": ["Läuft · ", ["duration"]],
+  "9bd9931c913fc285": ["Wartet · ", ["count"]],
+  "6719e8754ea6493a": ["Läuft · ", ["count"]]
 }

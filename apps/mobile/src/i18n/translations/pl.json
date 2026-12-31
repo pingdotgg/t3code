@@ -9215,5 +9215,10 @@
   "090873a9148d7a14": "Użyj najwyżej 48 znaków.",
   "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
   "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
-  "3bc863e1b606f92e": "Wklej JSON"
+  "3bc863e1b606f92e": "Wklej JSON",
+  "44468ca616fdbfad": ["Oczekiwanie · ", ["duration"]],
+  "c3ee22bedac22db7": ["Działa · ", ["duration"]],
+  "9bd9931c913fc285": ["Oczekiwanie · ", ["count"]],
+  "6719e8754ea6493a": ["Działa · ", ["count"]],
+  "8e87a705b94895b2": "W toku"
 }

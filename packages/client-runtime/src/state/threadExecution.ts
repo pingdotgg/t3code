@@ -43,7 +43,7 @@ import {
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -1114,6 +1114,80 @@ export function splitPendingBackgroundWork(
       resolve,
     ),
   };
+}
+
+export interface BackgroundWorkPillPresentation {
+  readonly waiting: boolean;
+  readonly count: number;
+  readonly accessibilityLabel: string;
+  readonly startedAtMs: number | null;
+}
+
+type BackgroundWorkTurnItemCandidate = Pick<ThreadStructureTurnItem, "id" | "type"> & {
+  readonly nativeItemRef?: { readonly nativeId: string | null } | null;
+  readonly subagentId?: string;
+};
+
+/** Finds the latest turn item matching a pending background task, by item id, native id, or subagent id. */
+export function findBackgroundWorkTurnItem<Item extends BackgroundWorkTurnItemCandidate>(
+  task: Pick<OrchestrationV2PendingBackgroundTask, "taskId" | "itemId" | "nativeItemId">,
+  turnItems: ReadonlyArray<Item>,
+): Item | undefined {
+  const itemKey = task.nativeItemId ?? task.taskId;
+  return turnItems.findLast((candidate) =>
+    task.itemId === undefined
+      ? candidate.id === itemKey ||
+        candidate.nativeItemRef?.nativeId === itemKey ||
+        (candidate.type === "subagent" && candidate.subagentId === task.taskId)
+      : candidate.id === task.itemId,
+  );
+}
+
+/**
+ * Compact status pill for non-user-action background work while the full background bar is
+ * collapsed on mobile. Shows live elapsed time only for a single task, matching web's activity row.
+ */
+export function presentBackgroundWorkPill(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  turnItems: ReadonlyArray<
+    BackgroundWorkTurnItemCandidate & Pick<ThreadStructureTurnItem, "startedAt">
+  >,
+  resolve: M = mSource,
+): BackgroundWorkPillPresentation | null {
+  const backgroundTasks = tasks.filter((task) => task.needsUserAction !== true);
+  const presentation = presentPendingBackgroundWork(backgroundTasks, resolve);
+  if (presentation === null) return null;
+  const only = backgroundTasks.length === 1 ? backgroundTasks[0] : undefined;
+  const onlyItem = only === undefined ? undefined : findBackgroundWorkTurnItem(only, turnItems);
+  const startedAtMs =
+    onlyItem?.startedAt == null ? null : DateTime.toEpochMillis(onlyItem.startedAt);
+  return {
+    waiting: presentation.waiting,
+    count: presentation.items.length,
+    accessibilityLabel: presentation.title,
+    startedAtMs,
+  };
+}
+
+export function formatBackgroundWorkPillText(
+  pill: BackgroundWorkPillPresentation,
+  nowMs: number,
+  resolve: M = mSource,
+  locale?: string,
+): string {
+  if (pill.startedAtMs !== null) {
+    const duration = formatLiveDuration(Math.max(0, nowMs - pill.startedAtMs), resolve, locale);
+    return pill.waiting
+      ? resolve(msg`Waiting · ${{ duration }}`)
+      : resolve(msg`Running · ${{ duration }}`);
+  }
+  if (pill.count > 1) {
+    const count = pill.count;
+    return pill.waiting
+      ? resolve(msg`Waiting · ${{ count }}`)
+      : resolve(msg`Running · ${{ count }}`);
+  }
+  return pill.waiting ? resolve(msg("Waiting")) : resolve(msg("Running"));
 }
 
 const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);

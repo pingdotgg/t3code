@@ -13238,5 +13238,9 @@
   "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sem permissão para alterar",
-  "2b2a670d42a82cb0": "Desativado"
+  "2b2a670d42a82cb0": "Desativado",
+  "44468ca616fdbfad": ["Aguardando · ", ["duration"]],
+  "c3ee22bedac22db7": ["Executando · ", ["duration"]],
+  "9bd9931c913fc285": ["Aguardando · ", ["count"]],
+  "6719e8754ea6493a": ["Executando · ", ["count"]]
 }

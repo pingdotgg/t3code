@@ -1690,6 +1690,11 @@ function ThreadRouteContent(
         selectedThreadDetailRef={selectedThreadDetailRef}
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
+        onShowBackground={
+          canShowBackground && activity?.kind !== "background"
+            ? () => setActivity({ thread: routeThreadIdentity, kind: "background" })
+            : undefined
+        }
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}

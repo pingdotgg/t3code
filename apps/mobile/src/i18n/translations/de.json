@@ -8733,5 +8733,10 @@
   "090873a9148d7a14": "Verwende höchstens 48 Zeichen.",
   "e16b34af251301d1": "Ein anderes Design hat diesen Namen.",
   "b1735c6043d3add0": ["Gib eine Farbe ein, zum Beispiel ", ["example"], "."],
-  "3bc863e1b606f92e": "JSON einfügen"
+  "3bc863e1b606f92e": "JSON einfügen",
+  "44468ca616fdbfad": ["Wartet · ", ["duration"]],
+  "c3ee22bedac22db7": ["Läuft · ", ["duration"]],
+  "9bd9931c913fc285": ["Wartet · ", ["count"]],
+  "6719e8754ea6493a": ["Läuft · ", ["count"]],
+  "8e87a705b94895b2": "Läuft"
 }

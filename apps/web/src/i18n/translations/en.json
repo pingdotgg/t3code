@@ -12750,5 +12750,9 @@
   "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
   "e093287cf174e3bb": "No permission to change it",
-  "2b2a670d42a82cb0": "Turned off"
+  "2b2a670d42a82cb0": "Turned off",
+  "44468ca616fdbfad": ["Waiting · ", ["duration"]],
+  "c3ee22bedac22db7": ["Running · ", ["duration"]],
+  "9bd9931c913fc285": ["Waiting · ", ["count"]],
+  "6719e8754ea6493a": ["Running · ", ["count"]]
 }
