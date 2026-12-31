@@ -3183,6 +3183,8 @@
   "3e18133e696d7e8c": "Klistra in som text",
   "f68ff0d3f701cb10": "Spara privat",
   "be8d454af1a073e6": "Nyckeln togs bort från ditt utkast. Klistra in den igen för att försöka på nytt.",
+  "caa7eab3d2b45bf3": [["environment"], " är inte ansluten."],
+  "db403fb62a8e472f": "Återanslut eller välj en annan plats för transkribering i Röstinställningar.",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],

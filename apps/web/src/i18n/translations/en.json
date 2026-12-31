@@ -3718,6 +3718,7 @@
   "a14781cd50458095": "Apple Speech is not available on this Mac.",
   "7e735a3b67b2254b": "No model matches your language. Choose a model or change the language in Voice settings.",
   "9fd5212336a33d65": "Could not load transcription models. Check the connection and try again.",
+  "db403fb62a8e472f": "Reconnect it, or choose another place to transcribe in Voice settings.",
   "9e9ada12d7c7276a": "Voice input is not available",
   "f53cbd95b3fd5650": "The model downloaded, but this environment could not select it. Try again.",
   "e6a7b5c15491a5bc": "The model is not ready. Try downloading it again.",
