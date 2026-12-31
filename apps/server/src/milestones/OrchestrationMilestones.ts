@@ -55,7 +55,7 @@ const make = Effect.gen(function* () {
   const isNew = (at: DateTime.Utc | string) =>
     DateTime.isGreaterThanOrEqualTo(typeof at === "string" ? DateTime.makeUnsafe(at) : at, since);
   /** Each thread's waiting guest messages, so a resolution is told once and a closed link is seen. */
-  const guestPending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
+  let guestPending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
 
   const envelope = (
     id: string,
@@ -239,8 +239,19 @@ const make = Effect.gen(function* () {
   const start: OrchestrationMilestones["Service"]["start"] = Effect.fn(
     "OrchestrationMilestones.start",
   )(function* () {
+    // Resume at the snapshot's sequence so a resolution during startup cannot fall between reads.
+    const snapshot = yield* projections.getPendingGuestSnapshot().pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Reading pending guest requests failed", { cause }),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (snapshot) guestPending = snapshot.pending;
+    const events = snapshot
+      ? engine.streamDomainEventsFrom(snapshot.snapshotSequence)
+      : engine.streamDomainEvents;
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, handle).pipe(
+      Stream.runForEach(events, handle).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration milestone stream failed", { cause }),
         ),
