@@ -63,6 +63,7 @@ import {
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
+  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
@@ -217,6 +218,7 @@ import {
   isBrowserPreviewFile,
   openFileInPreview,
   openUrlInPreview,
+  resolvePreviewAssetUrl,
   BrowserPreviewUnavailableError,
   isBrowserSettingsReadError,
 } from "../browser/openFileInPreview";
@@ -1110,6 +1112,36 @@ function useChatMarkdownState(
       openPreview,
     });
   };
+  const openMarkdownFileInSystemBrowser = async (
+    path: string,
+  ): Promise<AtomCommandResult<void, unknown>> => {
+    const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
+    if (!threadRef || preparedConnection === null) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new BrowserPreviewUnavailableError({
+            message: gt`Environment is not connected.`,
+          }),
+        ),
+      );
+    }
+    const assetResult = await resolvePreviewAssetUrl({
+      threadRef,
+      filePath: path,
+      workspaceRoot: cwd,
+      httpBaseUrl: preparedConnection.httpBaseUrl,
+      createAssetUrl,
+    });
+    if (assetResult._tag === "Failure") {
+      return AsyncResult.failure(assetResult.cause);
+    }
+    try {
+      await openInSystemBrowser(assetResult.value);
+      return AsyncResult.success(undefined);
+    } catch (cause) {
+      return AsyncResult.failure(Cause.fail(cause));
+    }
+  };
   const findWorkspaceFileMatch = async (fileLinkMeta: MarkdownFileLinkMeta) => {
     const workspaceRelativePath = fileLinkMeta.workspaceLookupPath;
     if (
@@ -1370,6 +1402,11 @@ function useChatMarkdownState(
         onOpenInBrowser={
           canPreviewFiles && isBrowserPreviewFile(fileLinkMeta.filePath)
             ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
+            : undefined
+        }
+        onOpenInSystemBrowser={
+          threadRef !== undefined && isBrowserPreviewFile(fileLinkMeta.filePath)
+            ? () => openMarkdownFileInSystemBrowser(fileLinkMeta.filePath)
             : undefined
         }
       >

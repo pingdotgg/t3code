@@ -114,6 +114,40 @@ export async function openUrlInPreview<E>(input: {
   });
 }
 
+export async function resolvePreviewAssetUrl<AssetError>(input: {
+  readonly threadRef: ScopedThreadRef;
+  readonly filePath: string;
+  readonly workspaceRoot: string | undefined;
+  readonly httpBaseUrl: string;
+  readonly createAssetUrl: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly resource: AssetResource };
+  }) => Promise<AtomCommandResult<AssetCreateUrlResult, AssetError>>;
+}): Promise<AtomCommandResult<string, AssetError>> {
+  const insideWorkspace =
+    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
+  const assetResult = await input.createAssetUrl({
+    environmentId: input.threadRef.environmentId,
+    input: {
+      resource: {
+        _tag: insideWorkspace ? "workspace-file" : "media-file",
+        threadId: input.threadRef.threadId,
+        path: input.filePath,
+      },
+    },
+  });
+  if (assetResult._tag === "Failure") {
+    return AsyncResult.failure(assetResult.cause);
+  }
+  const assetUrl = resolveAssetUrl(input.httpBaseUrl, assetResult.value.relativeUrl);
+  if (assetUrl === null) {
+    return AsyncResult.failure(
+      Cause.die(new Error("The environment returned an invalid asset URL.")),
+    );
+  }
+  return AsyncResult.success(assetUrl);
+}
+
 export async function openFileInPreview<AssetError, PreviewError>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
@@ -143,30 +177,13 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   }
   const hostRef = rightPanelHostRef(input.threadRef);
   const openPanel = startPanelOpen();
-  const insideWorkspace =
-    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
-  const assetResult = await input.createAssetUrl({
-    environmentId: input.threadRef.environmentId,
-    input: {
-      resource: {
-        _tag: insideWorkspace ? "workspace-file" : "media-file",
-        threadId: input.threadRef.threadId,
-        path: input.filePath,
-      },
-    },
-  });
+  const assetResult = await resolvePreviewAssetUrl(input);
   if (assetResult._tag === "Failure") {
     return AsyncResult.failure(assetResult.cause);
   }
-  const assetUrl = resolveAssetUrl(input.httpBaseUrl, assetResult.value.relativeUrl);
-  if (assetUrl === null) {
-    return AsyncResult.failure(
-      Cause.die(new Error("The environment returned an invalid asset URL.")),
-    );
-  }
   return openUrlInPreview({
     threadRef: hostRef,
-    url: assetUrl,
+    url: assetResult.value,
     openPreview: input.openPreview,
     openPanel,
   });
