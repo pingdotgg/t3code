@@ -96,6 +96,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
@@ -3830,9 +3831,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopeGroups.length,
     projectGroups.length,
   );
-  const handleNewThreadClick = (event?: ReactMouseEvent) => {
-    const scopedProjectRef = resolveScopedNewThreadProjectRef({
-      shiftKey: event?.shiftKey ?? false,
+  const scopedNewThreadProjectRef = (shiftKey: boolean) =>
+    resolveScopedNewThreadProjectRef({
+      shiftKey,
       scopedProjectGroups:
         hasEnvironmentFilter && scopeGroups.length === 1
           ? scopeGroups
@@ -3841,6 +3842,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : scopedProjectGroups,
       viewed,
     });
+  const projectPickerOpenedOnPress = useRef(false);
+  // Opens the picker on the press, like the menu next to the button.
+  const handleNewThreadPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    projectPickerOpenedOnPress.current =
+      event.pointerType === "mouse" &&
+      event.button === 0 &&
+      // Screen readers send a mouse press without pressure before their click.
+      event.pressure > 0 &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !isMobile &&
+      !canReuseCurrentProject &&
+      !scopedNewThreadProjectRef(false);
+    if (!projectPickerOpenedOnPress.current) return;
+    // Lets the search field take focus without first focusing the button.
+    event.preventDefault();
+    openCommandPalette({ open: "new-thread-in" });
+  };
+  const handleNewThreadClick = (event?: ReactMouseEvent) => {
+    if (event && event.detail > 0 && projectPickerOpenedOnPress.current) return;
+    const scopedProjectRef = scopedNewThreadProjectRef(event?.shiftKey ?? false);
     if (scopedProjectRef) {
       if (isMobile) setOpenMobile(false);
       void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
@@ -3919,6 +3941,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
+              onNewThreadPointerDown={handleNewThreadPointerDown}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}

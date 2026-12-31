@@ -1,4 +1,12 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import {
   dispatchCommandPalette,
@@ -19,6 +27,28 @@ const LazyCommandPaletteDialog = lazy(() =>
   })),
 );
 
+/**
+ * Hands focus back when code focuses the page behind the open palette; the dialog holds the rest.
+ * `inert` would do this too, but Chromium restyles everything under it before the palette paints.
+ */
+function useKeepFocusInPalette(open: boolean, pageRef: RefObject<HTMLElement | null>) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for DOM focus entering the page behind the palette, from before the palette paints
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    if (!open || !page) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const from = event.relatedTarget;
+      if (from instanceof HTMLElement && !page.contains(from)) from.focus({ preventScroll: true });
+      if (event.target instanceof HTMLElement) event.target.blur();
+    };
+    page.addEventListener("focusin", onFocusIn);
+    // Keys typed while the palette's code loads must not reach the page.
+    const active = page.ownerDocument.activeElement;
+    if (active instanceof HTMLElement && page.contains(active)) active.blur();
+    return () => page.removeEventListener("focusin", onFocusIn);
+  }, [open, pageRef]);
+}
+
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
   const state = useCommandPaletteStore();
@@ -31,6 +61,8 @@ export function CommandPalette({ children }: { children: ReactNode }) {
     dispatchCommandPalette({ _tag: "OpenChildSearch", mode, context });
   const composerHandleRef = useRef<ChatComposerHandle | null>(null);
   const submenuEscapeRef = useRef<(() => boolean) | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  useKeepFocusInPalette(state.open, pageRef);
 
   return (
     <ComposerHandleContext value={composerHandleRef}>
@@ -70,11 +102,11 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           }
         }}
       >
-        <div className="contents" inert={state.open}>
+        <div ref={pageRef} className="contents">
           {children}
         </div>
         {dialogMounted ? (
-          <Suspense fallback={null}>
+          <Suspense fallback={state.open ? <div className="fixed inset-0 z-50" /> : null}>
             <LazyCommandPaletteDialog
               mode={state.mode}
               session={state.session}

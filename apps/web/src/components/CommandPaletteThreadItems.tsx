@@ -149,12 +149,13 @@ type PaletteActiveThread = {
  */
 function useThreadActionItems(input: {
   readonly activeThread: PaletteActiveThread | null;
+  readonly enabled: boolean;
   readonly runThread: (thread: SidebarThreadSummary) => Promise<void>;
 }) {
-  const { activeThread, runThread } = input;
+  const { activeThread, enabled, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = usePaletteThreadShells();
+  const threads = usePaletteThreadShells(enabled);
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,
@@ -222,10 +223,12 @@ function useThreadActionItems(input: {
  */
 export function useCommandPaletteThreadItems(input: {
   readonly activeThread: PaletteActiveThread | null;
+  /** False builds no rows, for a view that shows no threads. */
+  readonly enabled: boolean;
   readonly threadSearchQuery: string;
   readonly hasInteractedWithResults?: boolean;
 }) {
-  const { activeThread, threadSearchQuery, hasInteractedWithResults = false } = input;
+  const { activeThread, enabled, threadSearchQuery, hasInteractedWithResults = false } = input;
   const messages = useMessages();
   const navigate = useNavigate();
   const messageSearch = useConnectedThreadSearch(threadSearchQuery);
@@ -267,7 +270,7 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const threadItems = useThreadActionItems({ activeThread, runThread });
+  const threadItems = useThreadActionItems({ activeThread, enabled, runThread });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>

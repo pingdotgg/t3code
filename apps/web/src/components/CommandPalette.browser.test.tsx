@@ -116,6 +116,23 @@ function makeSearchableThreads(count: number) {
 }
 
 describe("CommandPalette open intents", () => {
+  it("keeps typing in the search when code focuses the page behind it", async () => {
+    setup();
+    await using screen = await render(
+      <CommandPalette>
+        <input aria-label="Behind" />
+      </CommandPalette>,
+    );
+    const behind = screen.getByRole("textbox", { name: "Behind" }).element() as HTMLInputElement;
+    const search = page.getByRole("combobox");
+    openCommandPalette();
+    await expect.element(search).toHaveFocus();
+    await userEvent.keyboard("ab");
+    behind.focus();
+    await userEvent.keyboard("cd");
+    await expect.element(search).toHaveValue("abcd");
+  });
+
   it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");
