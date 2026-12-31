@@ -9,6 +9,7 @@ import {
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
 import { markdownCodeRanges } from "@t3tools/shared/markdownLinks";
+import { expandedAssistantCitationRanges } from "@t3tools/shared/assistantCitations";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
@@ -147,6 +148,7 @@ const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 import { PiProviderCapabilities } from "./capabilities.ts";
 /** pi-subagents batches an idle parent's completion wake for up to 1 s by default. */
 const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
+const encodePiJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 
@@ -799,17 +801,36 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const id = `t3-prompt-${nextPromptId++}`;
         const message = String(prompt.record["message"]);
         const ownText = message.slice(prompt.inlineContextLength ?? 0);
+        const citations = expandedAssistantCitationRanges(ownText).map(
+          ({ start, end, comments }) => ({
+            start,
+            end,
+            comments: comments.map((text) => ({
+              text,
+              code: markdownCodeRanges(text)
+                .filter(({ start, end }) => /\p{Sc}/u.test(text.slice(start, end)))
+                .flatMap(({ start, end }) => [start, end]),
+            })),
+          }),
+        );
         const code = /\p{Sc}/u.test(ownText)
           ? markdownCodeRanges(ownText).filter(({ start, end }) =>
               /\p{Sc}/u.test(ownText.slice(start, end)),
             )
           : [];
-        if (prompt.inlineContextLength !== undefined || code.length > 0) {
+        const citationContext =
+          citations.length === 0 ? undefined : encodeURIComponent(encodePiJsonString(citations));
+        if (
+          prompt.inlineContextLength !== undefined ||
+          code.length > 0 ||
+          citationContext !== undefined
+        ) {
           const args = [
-            prompt.inlineContextLength ?? 0,
-            message.length,
-            ...code.flatMap(({ start, end }) => [start, end]),
+            String(prompt.inlineContextLength ?? 0),
+            String(message.length),
+            ...code.flatMap(({ start, end }) => [String(start), String(end)]),
           ];
+          if (citationContext !== undefined) args.push("--citations", citationContext);
           // Pi runs an extension command before it reads the next record, so no reply is awaited.
           yield* connection.send({
             type: "prompt",

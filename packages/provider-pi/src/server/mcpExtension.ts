@@ -12,7 +12,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { Type } from "typebox";
-import { expandedAssistantCitationRanges } from "@t3tools/shared/assistantCitations";
 import { piMcpConfig } from "./mcpExtensionSource.ts";
 
 const ANTHROPIC_FAST_MODE_MODELS = new Set<string>(piMcpConfig.ANTHROPIC_FAST_MODE_MODELS);
@@ -24,6 +23,13 @@ const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set<string>(piMcpConfig.FILE_CHANGE_TOOLS);
 
 type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+
+type InlineCitationComment = { readonly text: string; readonly code: number[] };
+type InlineCitationRange = {
+  readonly start: number;
+  readonly end: number;
+  readonly comments: InlineCitationComment[];
+};
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
@@ -44,6 +50,44 @@ type McpTool = {
 function env(name: string): string | undefined {
   const value = process.env[name];
   return value && value.length > 0 ? value : undefined;
+}
+
+function parseInlineCitationRanges(value: string | undefined): InlineCitationRange[] {
+  if (value === undefined) return [];
+  try {
+    const parsed: unknown = JSON.parse(decodeURIComponent(value));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((range): InlineCitationRange[] => {
+      const record =
+        typeof range === "object" && range !== null
+          ? (range as Record<string, unknown>)
+          : undefined;
+      if (
+        record === undefined ||
+        typeof record.start !== "number" ||
+        typeof record.end !== "number" ||
+        !Array.isArray(record.comments)
+      )
+        return [];
+      const comments = record.comments.flatMap((comment): InlineCitationComment[] => {
+        const commentRecord =
+          typeof comment === "object" && comment !== null
+            ? (comment as Record<string, unknown>)
+            : undefined;
+        if (
+          commentRecord === undefined ||
+          typeof commentRecord.text !== "string" ||
+          !Array.isArray(commentRecord.code) ||
+          commentRecord.code.some((offset: unknown) => typeof offset !== "number")
+        )
+          return [];
+        return [{ text: commentRecord.text, code: commentRecord.code as number[] }];
+      });
+      return [{ start: record.start, end: record.end, comments }];
+    });
+  } catch {
+    return [];
+  }
 }
 
 function runtimeMode(): RuntimeMode {
@@ -355,12 +399,24 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Mentions in inline handoff history are history, not this turn's skill, and `$name` in code is a
   // variable. T3 parses the code, as start and end offsets after the history. Both are for the next
   // input only, and only if no other extension changed its length, or they could hide a skill.
-  let inlineContext: { length: number; promptLength: number; code: number[] } | undefined;
+  let inlineContext:
+    | { length: number; promptLength: number; code: number[]; citations: InlineCitationRange[] }
+    | undefined;
   pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
     description: "Tell T3 Code's skill loader which parts of the next prompt name no skill",
     handler: async (args) => {
-      const [length = 0, promptLength = 0, ...code] = args.trim().split(" ").map(Number);
-      inlineContext = { length, promptLength, code };
+      const parts = args.trim().split(" ");
+      const citationMarker = parts.indexOf("--citations");
+      const numeric = citationMarker === -1 ? parts : parts.slice(0, citationMarker);
+      const [length = 0, promptLength = 0, ...code] = numeric.map(Number);
+      inlineContext = {
+        length,
+        promptLength,
+        code,
+        citations: parseInlineCitationRanges(
+          citationMarker === -1 ? undefined : parts[citationMarker + 1],
+        ),
+      };
     },
   });
 
@@ -371,25 +427,27 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     inlineContext = undefined;
     const ownText = event.text.slice(context?.length ?? 0);
     const code = context?.code ?? [];
-    const citationRanges = expandedAssistantCitationRanges(ownText);
+    const citationRanges = context?.citations ?? [];
     if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    const loadMentions = async (text: string, citationComment = false) => {
+    const loadMentions = async (
+      text: string,
+      codeRanges: number[] = [],
+      skipCitationRanges = false,
+    ) => {
       let passed = 0;
       for (const match of text.matchAll(PI_SKILL_MENTION_PATTERN)) {
         if (
-          !citationComment &&
+          skipCitationRanges &&
           citationRanges.some(({ start, end }) => match.index >= start && match.index < end)
-        ) {
+        )
           continue;
-        }
         // Inside a range, an odd number of its sorted boundaries has passed.
-        while (!citationComment && code[passed] !== undefined && code[passed]! <= match.index)
-          passed++;
-        if (!citationComment && passed % 2 === 1) continue;
+        while (codeRanges[passed] !== undefined && codeRanges[passed]! <= match.index) passed++;
+        if (passed % 2 === 1) continue;
         // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
         const token = match[1] ?? "";
         let end = token.length;
@@ -410,10 +468,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         }
       }
     };
-    await loadMentions(ownText);
-    for (const comment of citationRanges.flatMap(({ comments }) => comments)) {
-      await loadMentions(comment, true);
-    }
+    await loadMentions(ownText, code, true);
+    for (const { comments } of citationRanges)
+      for (const { text, code: commentCode } of comments) await loadMentions(text, commentCode);
     if (blocks.length === 0) return;
     return {
       action: "transform",

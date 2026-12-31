@@ -1057,6 +1057,43 @@ describe("Pi skill references", () => {
     }
   });
 
+  it("does not load skills mentioned in markdown code inside citation comments", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-citation-"));
+    try {
+      const skills = ["deploy", "review"].map((name) => ({
+        name: `skill:${name}`,
+        source: "skill",
+        sourceInfo: { path: NodePath.join(directory, `${name}.md`) },
+      }));
+      for (const { name, sourceInfo } of skills)
+        await NodeFSP.writeFile(sourceInfo.path, `Instructions for ${name}`);
+      const hook = await loadInputHook(skills);
+      const comment = "Why did you mention `$review`? Please use $deploy.";
+      const codeStart = comment.indexOf("`");
+      const codeEnd = comment.indexOf("`", codeStart + 1) + 1;
+      const text = `Earlier answer\n\n<assistant_citations>\n${JSON.stringify([
+        { citation: { comment } },
+      ])}\n</assistant_citations>`;
+      const citationStart = text.indexOf("\n\n<assistant_citations>");
+      await hook.setInlineContext(
+        `0 ${text.length} --citations ${encodeURIComponent(
+          JSON.stringify([
+            {
+              start: citationStart,
+              end: text.length,
+              comments: [{ text: comment, code: [codeStart, codeEnd] }],
+            },
+          ]),
+        )}`,
+      );
+      const result = await hook({ text }, { ui: { notify: assert.fail } });
+      assert.include(result?.text ?? "", "Instructions for skill:deploy");
+      assert.notInclude(result?.text ?? "", "Instructions for skill:review");
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true });
+    }
+  });
+
   it("leaves unknown references and native skill commands for Pi", async () => {
     const hook = await loadInputHook([
       { name: "skill:alpha", source: "skill", sourceInfo: { path: "/unused" } },
