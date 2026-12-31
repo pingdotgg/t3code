@@ -13,6 +13,8 @@ import {
   RpcScopeAuthorization,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,
+  WsPeerLinksSubscribeThreadRpc,
+  WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
@@ -144,11 +146,12 @@ const ThreadStreamItem = withThreadStreamItemIdTable(
 
 /**
  * `WsRpcGroup` as the client decodes it: shell stream thread updates reuse unchanged decodes, and
- * thread snapshots read visible rows without the codec.
+ * thread snapshots, a linked environment's too, read visible rows without the codec.
  */
 export const WsRpcClientGroup = WsRpcGroup.omit(
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,
   ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+  WS_METHODS.peerLinksSubscribeThread,
 )
   .add(
     WsOrchestrationV2SubscribeShellRpc.setSuccess(
@@ -156,6 +159,9 @@ export const WsRpcClientGroup = WsRpcGroup.omit(
     ),
     WsOrchestrationV2SubscribeThreadRpc.setSuccess(
       RpcSchema.Stream(ThreadStreamItem, WsOrchestrationV2SubscribeThreadRpc.successSchema.error),
+    ),
+    WsPeerLinksSubscribeThreadRpc.setSuccess(
+      RpcSchema.Stream(ThreadStreamItem, WsPeerLinksSubscribeThreadRpc.successSchema.error),
     ),
   )
   .middleware(RpcScopeAuthorization);

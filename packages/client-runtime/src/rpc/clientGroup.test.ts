@@ -5,6 +5,7 @@ import {
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Predicate from "effect/Predicate";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
@@ -211,20 +212,24 @@ describe("WsRpcClientGroup thread stream", () => {
     return JSON.stringify(encodeContract([{ ...snapshot, idTable: true }, ...rest]));
   };
 
-  it("reads visible rows of an opening thread without a codec pass per row", () => {
-    // The codec trims every id it decodes; the rest of the chunk is the same in both.
-    // The first decode may also check a driver that the second one reuses.
-    const trims = [6, 60].map((count) => {
-      const wire = JSON.parse(compactIds(openingChunk(wireRows(count))));
-      using trim = vi.spyOn(String.prototype, "trim");
-      decodeClient(wire);
-      return trim.mock.calls.length;
-    });
-    expect(
-      trims[1]! - trims[0]!,
-      "ids the codec decoded in 54 added visible rows",
-    ).toBeLessThanOrEqual(0);
-  });
+  it.each([ORCHESTRATION_V2_WS_METHODS.subscribeThread, WS_METHODS.peerLinksSubscribeThread])(
+    "%s reads visible rows of an opening thread without a codec pass per row",
+    (method) => {
+      const decode = chunkDecoder(method);
+      // The codec trims every id it decodes; the rest of the chunk is the same in both.
+      // The first decode may also check a driver that the second one reuses.
+      const trims = [6, 60].map((count) => {
+        const wire = JSON.parse(compactIds(openingChunk(wireRows(count))));
+        using trim = vi.spyOn(String.prototype, "trim");
+        decode(wire);
+        return trim.mock.calls.length;
+      });
+      expect(
+        trims[1]! - trims[0]!,
+        "ids the codec decoded in 54 added visible rows",
+      ).toBeLessThanOrEqual(0);
+    },
+  );
 
   it("decodes thread chunks exactly as the contract does", () => {
     const outcome = (decode: (wire: unknown) => unknown, chunk: string) => {
