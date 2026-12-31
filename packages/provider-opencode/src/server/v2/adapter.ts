@@ -5296,7 +5296,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         message.type === "synthetic" && stringField(message.metadata, "source") === "subagent";
       // OpenCode stores a finished subagent's report whether or not T3 was listening. Only a thread
       // whose subagent ended during the gap pays for these reads.
-      const readReports = Effect.fnUntraced(function* (root: ThreadState) {
+      const readReports = Effect.fn("OpenCode2Adapter.readReports")(function* (root: ThreadState) {
         const wanted = new Map<ThreadState, Array<SubagentCall>>();
         // A server that exited took its unfinished subagents with it.
         if (serverExited) return [];
@@ -5374,6 +5374,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       });
       type Found = Effect.Success<ReturnType<typeof readReports>>;
+      // The helpers below do no I/O and run under the event lock inside reconcile's span.
       const applied = new Map<string, PendingReport | undefined>();
       // History holds these reports, so OpenCode already delivered them and no wake waits on them.
       const applyReport = Effect.fnUntraced(function* (
