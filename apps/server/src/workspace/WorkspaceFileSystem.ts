@@ -1,7 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 
 import type {
   FilesystemEntryMetadata,
@@ -231,36 +230,15 @@ async function restoreStart(
   }
 }
 
-// Where a second copy cannot be made or swapped in, the save still goes through in place.
-const NO_SWAP = new Set([
-  "EACCES",
-  "EBUSY",
-  "EDQUOT",
-  "EINVAL",
-  "ENAMETOOLONG",
-  "ENOSPC",
-  "ENOTSUP",
-  "EOPNOTSUPP",
-  "EPERM",
-  "EROFS",
-  "EXDEV",
-]);
-
-class ChangedDuringSave extends Schema.TaggedError<ChangedDuringSave>()("ChangedDuringSave", {}) {}
-
-const isChangedDuringSave = Schema.is(ChangedDuringSave);
-
-// Writes a copy beside the file and renames it over, so a killed server leaves the old text.
-// False means the file was left as it was.
+// Writes a copy beside the file and renames it over, so a killed server leaves the old text whole.
+// Every failure comes before the rename and leaves the file as it was, for the caller to write in place.
 async function swapContents(
   filePath: string,
   contents: string | Uint8Array,
   original: NodeFS.Stats,
-): Promise<boolean> {
-  const copyPath = NodePath.join(
-    NodePath.dirname(filePath),
-    `.t3-${SecureRandom.uuidV4Unsafe()}.tmp`,
-  );
+  keepsChanges: boolean,
+): Promise<"swapped" | "changed" | "unavailable"> {
+  const copyPath = `${filePath}.t3-${SecureRandom.uuidV4Unsafe()}.tmp`;
   let copied = false;
   try {
     const copy = await NodeFSP.open(copyPath, "wx", 0o600);
@@ -272,6 +250,7 @@ async function swapContents(
         await copy.chown(original.uid, original.gid);
       }
       await copy.chmod(original.mode & 0o7777);
+      // Some file systems commit the rename before the data, and a power cut then empties the file.
       await copy.sync();
     } finally {
       await copy.close();
@@ -280,45 +259,63 @@ async function swapContents(
       if (error.code === "ENOENT") return null;
       throw error;
     });
+    const sameFile = current?.dev === original.dev && current.ino === original.ino;
     if (
-      current?.dev !== original.dev ||
-      current.ino !== original.ino ||
-      current.size !== original.size ||
-      current.mtimeMs !== original.mtimeMs
+      keepsChanges &&
+      (!sameFile || current.size !== original.size || current.mtimeMs !== original.mtimeMs)
     ) {
-      throw new ChangedDuringSave({});
+      return "changed";
+    }
+    // A chmod, chown or hard link made meanwhile, which the copy lacks.
+    if (
+      sameFile &&
+      (current.mode !== original.mode ||
+        current.uid !== original.uid ||
+        current.gid !== original.gid ||
+        current.nlink !== original.nlink)
+    ) {
+      return "unavailable";
     }
     await NodeFSP.rename(copyPath, filePath);
     copied = false;
-    return true;
-  } catch (error) {
-    if (NO_SWAP.has((error as NodeJS.ErrnoException).code ?? "")) return false;
-    throw error;
+    return "swapped";
+  } catch {
+    return "unavailable";
   } finally {
     if (copied) await NodeFSP.unlink(copyPath).catch(() => undefined);
   }
 }
 
-// Falls back to writing in place: a full disk still takes a save that does not grow the file, and
-// hard links stay. `compared` is the text just read from the file, which saves reading it again.
-async function replaceContents(
-  filePath: string,
-  contents: string | Uint8Array,
-  compared: ProjectReadFileResult | null,
-): Promise<void> {
-  const handle = await NodeFSP.open(
+const openForSave = (filePath: string) =>
+  NodeFSP.open(
     filePath,
     // No O_TRUNC: a write that fails partway has to leave the old text.
     // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
     NodeFS.constants.O_RDWR | NodeFS.constants.O_CREAT | (NodeFS.constants.O_NOFOLLOW ?? 0),
   );
+
+// Falls back to writing in place: a full disk still takes a save that does not grow the file, and
+// hard links stay. `compared` is the text just read from the file, which saves reading it again.
+// False means that `keepsChanges` was set and another program changed the file, which stays as it is.
+async function replaceContents(
+  filePath: string,
+  contents: string | Uint8Array,
+  compared: ProjectReadFileResult | null,
+  keepsChanges: boolean,
+): Promise<boolean> {
+  // Opened before the swap too: a rename would replace a file that may not be written.
+  let handle = await openForSave(filePath);
   try {
     const original = await handle.stat();
-    const { size } = original;
     // A rename would split a hard-linked file in two.
-    if (size > 0 && original.isFile() && original.nlink === 1) {
-      if (await swapContents(filePath, contents, original)) return;
+    if (original.size > 0 && original.isFile() && original.nlink === 1) {
+      // Windows refuses to rename over a file that is open.
+      await handle.close();
+      const swap = await swapContents(filePath, contents, original, keepsChanges);
+      if (swap !== "unavailable") return swap === "swapped";
+      handle = await openForSave(filePath);
     }
+    const { size } = await handle.stat();
     const length = Buffer.byteLength(contents);
     const overwritten =
       compared?.byteLength === size
@@ -338,6 +335,7 @@ async function replaceContents(
       });
       throw error;
     }
+    return true;
   } finally {
     await handle.close();
   }
@@ -873,29 +871,31 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* Effect.tryPromise({
+    const keepsChanges = input.ifRevisions !== undefined;
+    const written = yield* Effect.tryPromise({
       try: () =>
         base64
           ? // `compared` holds base64 text here, not what is in the file.
-            replaceContents(realTargetPath, decodeBase64(input.contents), null)
-          : replaceContents(realTargetPath, contents, compared),
+            replaceContents(realTargetPath, decodeBase64(input.contents), null, keepsChanges)
+          : replaceContents(realTargetPath, contents, compared, keepsChanges),
       catch: (cause) =>
-        isChangedDuringSave(cause)
-          ? new WorkspaceFileChangedError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            })
-          : new WorkspaceFileSystemOperationError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-              operationPath: realTargetPath,
-              operation: "write-file",
-              cause,
-            }),
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: realTargetPath,
+          operationPath: realTargetPath,
+          operation: "write-file",
+          cause,
+        }),
       // An interrupted write goes on in the OS, so the lock is kept until it is done.
     }).pipe(Effect.uninterruptible);
+    if (!written) {
+      return yield* new WorkspaceFileChangedError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+      });
+    }
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.
