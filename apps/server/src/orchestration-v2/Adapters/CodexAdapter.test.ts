@@ -1545,7 +1545,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("does not use a session's policy for a replacement login awaiting discovery", () =>
+  it.effect("keeps the session policy for a confirmed renewal but not a replacement login", () =>
     Effect.gen(function* () {
       let login = { account: "first" };
       const { thread, controller } = yield* openCodexHarness({
@@ -1559,10 +1559,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               : fallback(),
         },
       });
+      // Rewriting auth.json creates a new login object even for the same account and workspace.
+      login = { account: "first" };
+      yield* thread.turn("Continue after renewal.");
       login = { account: "second" };
       const error = yield* Effect.flip(thread.turn("Continue."));
       assert.instanceOf(error.cause, ProviderSetupError);
-      assert.isFalse(controller.requests().some((r) => r.method === "turn/start"));
+      assert.lengthOf(
+        controller.requests().filter((r) => r.method === "turn/start"),
+        1,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

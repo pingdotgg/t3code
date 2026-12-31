@@ -232,10 +232,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           const draft = yield* checkCodexProviderStatus(
             effective.config,
             (probeInput) =>
-              probeCodexAppServerProvider({
-                ...probeInput,
-                previousRuntimeAccess: runtimeAccess(effective.revision),
-              }).pipe(
+              probeCodexAppServerProvider(probeInput).pipe(
                 Effect.tap((probed: CodexAppServerProviderSnapshot) =>
                   Effect.sync(() => {
                     probe = probed;
@@ -243,7 +240,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                 ),
               ),
             effective.environment,
-            managedAuth,
+            { managedAuth, runtimeAccess: () => runtimeAccess(effective.revision) },
           ).pipe(Effect.provideService(Scope.Scope, providerScope));
           const credentials = yield* runtime.auth.access;
           // Another server can replace the saved profile while the native probe runs.

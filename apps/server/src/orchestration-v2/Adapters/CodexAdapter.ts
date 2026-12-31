@@ -2940,9 +2940,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // A running app-server can retain the previous login after auth.json changes.
             access =
               readAccess(resolvedRuntime?.revision) ??
-              (usageLogin === adapterOptions.usageLogin?.()
-                ? codexRuntimeAccess(response)
-                : undefined);
+              (isUsageLoginCurrent() ? codexRuntimeAccess(response) : undefined);
           }
           if (!access) {
             return yield* new ProviderSetupError({

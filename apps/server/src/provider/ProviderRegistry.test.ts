@@ -792,7 +792,7 @@ it.layer(
       }),
     );
 
-    it.effect("keeps Codex's built-in slash commands when the app-server probe fails", () =>
+    it.effect("keeps Codex's commands and known mode limits when the app-server probe fails", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
         const { binaryPath } = yield* writeFakeCodexCli(
@@ -800,9 +800,12 @@ it.layer(
         );
         const settings = decodeCodexSettings({ binaryPath });
 
-        const status = yield* checkCodexProviderStatus(settings);
+        const status = yield* checkCodexProviderStatus(settings, undefined, undefined, {
+          runtimeAccess: () => ({ supportedRuntimeModes: ["full-access"] }),
+        });
 
         assert.strictEqual(status.status, "error");
+        assert.deepStrictEqual(status.supportedRuntimeModes, ["full-access"]);
         assert.deepStrictEqual(
           status.slashCommands.map((command) => command.name),
           ["compact", "goal", "feedback"],

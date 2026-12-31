@@ -1305,22 +1305,21 @@ function accountProbeStatus(
 
 export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(function* (
   codexSettings: CodexSettings,
-  probe: (input: {
-    readonly probeTimeoutMs: number;
-    readonly binaryPath: string;
-    readonly homePath?: string;
-    readonly launchArgs?: string;
-    readonly cwd: string;
-    readonly environment?: NodeJS.ProcessEnv;
-    readonly skipNativeUsage?: boolean;
-    readonly startupWorkScope: Scope.Scope;
-  }) => Effect.Effect<
+  probe: (
+    input: Parameters<typeof probeCodexAppServerProvider>[0],
+  ) => Effect.Effect<
     CodexAppServerProviderSnapshot,
     CodexErrors.CodexAppServerError,
     ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
-  managedAuth?: ServerProvider["auth"],
+  {
+    managedAuth,
+    runtimeAccess,
+  }: {
+    readonly managedAuth?: ServerProvider["auth"];
+    readonly runtimeAccess?: () => CodexRuntimeAccess | undefined;
+  } = {},
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1362,6 +1361,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     ...(managedAuth ? { skipNativeUsage: true } : {}),
     // The provider's scope, not the probe's: it outlives this check and closes on shutdown.
     startupWorkScope: yield* Scope.Scope,
+    previousRuntimeAccess: runtimeAccess?.(),
   }).pipe(
     // Process teardown can outlast the work budget without discarding a completed snapshot.
     Effect.timeoutOption(Duration.millis(probeTimeoutMs)),
@@ -1369,10 +1369,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     Effect.result,
   );
 
-  if (Result.isFailure(probeResult)) {
-    const error = probeResult.failure;
-    const installed = !isCodexAppServerSpawnError(error);
-    const version = installed
+  const error = Result.isFailure(probeResult) ? probeResult.failure : undefined;
+  const installed = !error || !isCodexAppServerSpawnError(error);
+  const fallbackVersion =
+    error && installed
       ? yield* probeCodexCliVersion({
           binaryPath: codexSettings.binaryPath,
           homePath: codexSettings.homePath,
@@ -1380,47 +1380,41 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           environment: resolvedEnvironment,
         })
       : null;
+  const snapshot = Result.isSuccess(probeResult)
+    ? Option.getOrUndefined(probeResult.success)
+    : undefined;
+  // Read the current login after the version fallback. A failed probe cannot clear known limits.
+  const supportedRuntimeModes = (snapshot ? snapshot.runtimeAccess : runtimeAccess?.())
+    ?.supportedRuntimeModes;
+  const presentation = supportedRuntimeModes
+    ? { ...CODEX_PRESENTATION, supportedRuntimeModes }
+    : CODEX_PRESENTATION;
+  const noMode = supportedRuntimeModes?.length === 0;
+  if (!snapshot) {
     return buildServerProvider({
-      presentation: CODEX_PRESENTATION,
+      presentation,
       enabled: codexSettings.enabled,
       checkedAt,
-      models: emptyModels,
+      models: noMode ? [] : emptyModels,
       skills: [],
       slashCommands: CODEX_SLASH_COMMANDS,
       probe: {
         installed,
-        version,
+        version: fallbackVersion,
         status: "error",
         auth: { status: "unknown" },
-        message: installed
-          ? `Codex app-server provider probe failed: ${error.message}.`
-          : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Command.` +
-            (codexSettings.binaryPath === "codex"
-              ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
-              : " Make sure the configured executable exists and can be run."),
+        message: !error
+          ? "Timed out while checking Codex app-server provider status."
+          : installed
+            ? `Codex app-server provider probe failed: ${error.message}.`
+            : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Command.` +
+              (codexSettings.binaryPath === "codex"
+                ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
+                : " Make sure the configured executable exists and can be run."),
       },
     });
   }
 
-  if (Option.isNone(probeResult.success)) {
-    return buildServerProvider({
-      presentation: CODEX_PRESENTATION,
-      enabled: codexSettings.enabled,
-      checkedAt,
-      models: emptyModels,
-      skills: [],
-      slashCommands: CODEX_SLASH_COMMANDS,
-      probe: {
-        installed: true,
-        version: null,
-        status: "error",
-        auth: { status: "unknown" },
-        message: "Timed out while checking Codex app-server provider status.",
-      },
-    });
-  }
-
-  const snapshot = probeResult.success.value;
   const accountStatus = managedAuth
     ? { status: "ready" as const, auth: managedAuth, message: undefined }
     : accountProbeStatus(
@@ -1448,8 +1442,6 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           });
 
   // Some callers treat an empty list like an older server that didn't report any limits.
-  const supportedRuntimeModes = snapshot.runtimeAccess?.supportedRuntimeModes;
-  const noMode = supportedRuntimeModes?.length === 0;
   const message = noMode
     ? CODEX_NO_RUNTIME_MODES
     : (accountStatus.message ??
@@ -1457,9 +1449,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         ? "Codex did not return its model catalog in time."
         : undefined));
   return buildServerProvider({
-    presentation: supportedRuntimeModes
-      ? { ...CODEX_PRESENTATION, supportedRuntimeModes }
-      : CODEX_PRESENTATION,
+    presentation,
     enabled: codexSettings.enabled,
     checkedAt,
     models: noMode

@@ -347,14 +347,13 @@ export const CodexDriver: ProviderDriver<
             (input) =>
               Effect.gen(function* () {
                 const checked = login;
-                const probed: CodexAppServerProviderSnapshot = yield* probeCodexAppServerProvider({
-                  ...input,
-                  previousRuntimeAccess: checked.runtimeAccess,
-                });
+                const probed: CodexAppServerProviderSnapshot =
+                  yield* probeCodexAppServerProvider(input);
                 checked.runtimeAccess = probed.runtimeAccess;
                 return probed;
               }),
             processEnv,
+            { runtimeAccess: () => login.runtimeAccess },
           ).pipe(Effect.provideService(Scope.Scope, providerScope)),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),

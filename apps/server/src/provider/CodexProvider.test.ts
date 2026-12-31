@@ -472,6 +472,18 @@ it.effect("reports a policy that leaves no compatible Codex access mode", () =>
     assert.deepEqual(provider.models, []);
     assert.equal(provider.status, "error");
     assert.include(provider.message, "sandbox and reviewer");
+
+    const refresh = yield* checkCodexProviderStatus(
+      { ...defaultCodexSettings, customModels: ["private-model"] },
+      () => Effect.never,
+      {},
+      { runtimeAccess: () => runtimeAccess },
+    ).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 minute");
+    const timedOut = yield* Fiber.join(refresh);
+    assert.include(timedOut.message, "Timed out");
+    assert.deepEqual(timedOut.supportedRuntimeModes, []);
+    assert.deepEqual(timedOut.models, []);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
