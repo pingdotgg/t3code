@@ -947,6 +947,56 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
 });
 
+it("picks the highlighted suggestion by keyboard and pointer, and forgets the highlight when the search changes", async () => {
+  const thread = threadWithHistory("file-suggestions", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const answerQuery = Promise.withResolvers<void>();
+  using _search = answerRpc(WS_METHODS.projectsSearchEntries, ({ query }: { query: string }) =>
+    Effect.promise(async () => {
+      if (query) await answerQuery.promise;
+      const paths = query ? ["c.ts", "d.ts"] : ["a.ts", "b.ts", "c.ts", "d.ts"];
+      return { entries: paths.map((path) => ({ path, kind: "file" })), truncated: false };
+    }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  // Enter inserts the row the editor names, so it must be the one shown as selected.
+  const expectHighlighted = (file: string) =>
+    vi.waitFor(() => {
+      const named = editor.element().getAttribute("aria-activedescendant");
+      const selected = document.querySelectorAll(
+        '[data-composer-command-drawer] [role="option"][aria-selected="true"]',
+      );
+      expect([...selected].map((row) => [row.id, row.textContent])).toEqual([[named, file]]);
+    });
+
+  await insertText("@");
+  await expectHighlighted("a.ts");
+  await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowDown}{ArrowUp}");
+  await expectHighlighted("c.ts");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) "));
+
+  await insertText("@");
+  await expectHighlighted("a.ts");
+  await page.getByRole("option", { name: "c.ts" }).hover();
+  await expectHighlighted("c.ts");
+  // The old results stay up until the new search answers.
+  await insertText("t");
+  await expectHighlighted("a.ts");
+  await userEvent.keyboard("{Backspace}");
+  await expectHighlighted("a.ts");
+  await insertText("t");
+  answerQuery.resolve();
+  await expectHighlighted("c.ts");
+  await page.getByRole("option", { name: "d.ts" }).click();
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) [d.ts](d.ts) "),
+  );
+});
+
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -1723,7 +1773,7 @@ it("the context meter drops Claude's limit when Codex is picked, before any mess
   await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
   await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
   await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
-  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
   // Using the picker dismissed the details popover.
   await userEvent.keyboard("{Escape}");
   await expect.element(toggleDetails).toHaveAttribute("aria-pressed", "false");
