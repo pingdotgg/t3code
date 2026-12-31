@@ -46,6 +46,7 @@ export interface QueuedRunEdit {
   readonly modelSelection?: ModelSelection;
   readonly followsThreadSelection?: boolean;
   readonly followsThreadSelectionOnUsageLimit?: boolean;
+  readonly usageLimitObserved?: boolean;
   readonly modelSelectionPicked?: true;
   readonly runId: RunId;
   readonly messageId: MessageId;
@@ -68,6 +69,29 @@ export const getQueuedRunEdit = queuedRunEdits.get;
 
 export function recordQueuedRunEditModelPick(threadKey: string): void {
   queuedRunEdits.update(threadKey, (edit) => ({ ...edit, modelSelectionPicked: true }));
+}
+
+export function observeQueuedRunEditUsageLimit(
+  threadKey: string,
+  threadModelSelection: ModelSelection,
+): void {
+  const edit = queuedRunEdits.get(threadKey);
+  if (!edit?.followsThreadSelectionOnUsageLimit || edit.usageLimitObserved) return;
+  const followsThread = edit.modelSelectionPicked !== true;
+  if (followsThread) {
+    updateComposerDraftSettings(queuedEditDraftKey(threadKey, edit.runId), {
+      modelSelection: threadModelSelection,
+    });
+  }
+  queuedRunEdits.update(threadKey, (current) =>
+    current?.runId === edit.runId
+      ? {
+          ...current,
+          usageLimitObserved: true,
+          ...(followsThread ? { modelSelection: threadModelSelection } : {}),
+        }
+      : current,
+  );
 }
 
 export function shouldSendQueuedEditModelSelection(input: {

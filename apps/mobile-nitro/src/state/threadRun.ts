@@ -42,7 +42,7 @@ import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
@@ -282,6 +282,7 @@ const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
 });
 
 const NO_EDIT = Atom.make<QueuedRunEdit | null>(null);
+const NO_THREAD = Atom.make(null);
 const editAtomFamily = Atom.family((key: string) =>
   Atom.make((get) => get(queuedRunEdits.atom)[key] ?? null),
 );
@@ -311,7 +312,38 @@ export function clearQueuedEditExitNotice(ref: ThreadRef) {
 }
 
 export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
-  return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
+  const edit = useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
+  const thread = useAtomValue(
+    ref === null ? NO_THREAD : environmentThreadDetails.quietThreadAtom(ref),
+  );
+  const message = edit
+    ? thread?.projection.messages.find(({ id }) => id === edit.messageId)
+    : undefined;
+  useEffect(() => {
+    if (
+      ref === null ||
+      !edit?.followsThreadSelectionOnUsageLimit ||
+      edit.usageLimitObserved ||
+      message?.usageLimitObserved !== true
+    ) {
+      return;
+    }
+    const modelSelection = thread?.projection.thread.modelSelection;
+    if (modelSelection) observeQueuedRunEditUsageLimit(ref, modelSelection);
+  }, [edit, message?.usageLimitObserved, ref, thread]);
+  return edit;
+}
+
+export function observeQueuedRunEditUsageLimit(ref: ThreadRef, modelSelection: ModelSelection) {
+  queuedRunEdits.update(threadKey(ref), (current) =>
+    current?.followsThreadSelectionOnUsageLimit && !current.usageLimitObserved
+      ? {
+          ...current,
+          usageLimitObserved: true,
+          ...(current.pickedModel === undefined ? { modelSelection } : {}),
+        }
+      : current,
+  );
 }
 
 export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | null): boolean {

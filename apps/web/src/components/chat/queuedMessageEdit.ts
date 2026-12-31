@@ -18,6 +18,7 @@ import type {
   ResponseContextRecord,
   ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
@@ -37,6 +38,7 @@ import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,
   composerTargetKey,
+  queuedRunEditDraftId,
   terminalContextDedupKey,
   useComposerDraftStore,
   type ComposerFileAttachment,
@@ -80,6 +82,7 @@ export interface EditingQueuedRun {
   readonly originalModelSelection?: ModelSelection;
   readonly followsThreadSelection: boolean;
   readonly followsThreadSelectionOnUsageLimit: boolean;
+  readonly usageLimitObserved?: boolean;
   readonly modelSelectionPicked?: true;
   readonly originalAttachments: ReadonlyArray<ChatAttachment>;
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
@@ -96,10 +99,48 @@ export const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   label: "web-queued-run-edits",
 });
 
-export function recordQueuedEditModelPick(target: ComposerThreadTarget): void {
-  if (typeof target === "string") return;
-  queuedRunEdits.update(scopedThreadKey(target), (edit) =>
-    edit.followsThreadSelectionOnUsageLimit ? { ...edit, modelSelectionPicked: true } : edit,
+export function recordQueuedEditModelPick(
+  threadRef: ScopedThreadRef,
+  draftTarget: ComposerThreadTarget,
+): void {
+  const key = scopedThreadKey(threadRef);
+  queuedRunEdits.update(key, (edit) => {
+    if (
+      !edit.followsThreadSelectionOnUsageLimit ||
+      (typeof draftTarget === "string" &&
+        draftTarget !== queuedRunEditDraftId(threadRef, edit.runId)) ||
+      (typeof draftTarget !== "string" && scopedThreadKey(draftTarget) !== key)
+    ) {
+      return edit;
+    }
+    return { ...edit, modelSelectionPicked: true };
+  });
+}
+
+export function observeQueuedEditUsageLimit(
+  threadRef: ScopedThreadRef,
+  threadModelSelection: ModelSelection,
+): void {
+  const key = scopedThreadKey(threadRef);
+  const edit = queuedRunEdits.get(key);
+  if (!edit?.followsThreadSelectionOnUsageLimit || edit.usageLimitObserved) return;
+  const followsThread = edit.modelSelectionPicked !== true;
+  if (followsThread) {
+    useComposerDraftStore
+      .getState()
+      .setModelSelection(queuedRunEditDraftId(threadRef, edit.runId), threadModelSelection, {
+        explicit: true,
+        replaceOptions: true,
+      });
+  }
+  queuedRunEdits.update(key, (current) =>
+    current?.runId === edit.runId
+      ? {
+          ...current,
+          usageLimitObserved: true,
+          ...(followsThread ? { originalModelSelection: threadModelSelection } : {}),
+        }
+      : current,
   );
 }
 

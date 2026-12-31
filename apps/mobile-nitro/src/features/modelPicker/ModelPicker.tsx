@@ -79,6 +79,7 @@ import {
   type ComposerSettings,
   composerSettingsAtom,
   environmentProjects,
+  environmentThreadDetails,
   environmentThreadShells,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
@@ -153,6 +154,9 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
   const queuedEdit = useQueuedRunEdit(ref);
+  const thread = useAtomValue(
+    ref ? environmentThreadDetails.quietThreadAtom(ref) : NO_THREAD_DETAIL,
+  );
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
@@ -168,6 +172,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const selection: ModelSelection | null =
     (queuedEdit
       ? (queuedEditModelForDisplay(queuedEdit) ??
+        thread?.projection.thread.modelSelection ??
         shell?.modelSelection ??
         queuedEdit.modelSelection)
       : settings.modelSelection) ??
@@ -196,6 +201,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
 }
 const lastModelSelectionOf = (preferences: Preferences) => preferences.lastModelSelection;
 const NO_SHELL = Atom.make(null);
+const NO_THREAD_DETAIL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 

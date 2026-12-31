@@ -21454,9 +21454,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             !modelSelectionsEqual(run.modelSelection, projection.thread.modelSelection),
         );
         if (usageLimitedQueue) {
-          yield* mapDispatchError(command)(
-            startNextQueuedRun(command.threadId, { userStarted: true }),
-          );
+          yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
         }
       }
     }

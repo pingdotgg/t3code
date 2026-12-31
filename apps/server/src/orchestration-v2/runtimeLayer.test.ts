@@ -6991,14 +6991,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             ],
           });
         }
-        if (scenario.usageLimited && scenario.followsThreadOnLimit) {
-          assert.equal(
-            (yield* orchestrator.getThreadProjection(threadId)).messages.find(
-              (message) => message.id === queuedRun.userMessageId,
-            )?.usageLimitObserved,
-            true,
-          );
-        }
         if (scenario.usageLimited) {
           yield* orchestrator.dispatch({
             type: "thread.model-selection.set",
@@ -7012,6 +7004,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           commandId: CommandId.make(`${threadId}:resume`),
           threadId,
         });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).messages.find(
+            (message) => message.id === queuedRun.userMessageId,
+          )?.usageLimitObserved,
+          scenario.usageLimited && scenario.followsThreadOnLimit ? true : undefined,
+        );
         const resumed = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.id === queuedRun.id,
         );
@@ -7061,9 +7059,30 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         createdBy: "user",
         creationSource: "web",
       });
-      const secondRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
-        (run) => run.userMessageId === secondMessageId,
-      )!;
+      const thirdMessageId = MessageId.make(`${threadId}:queued-pinned`);
+      const pinnedSelection = {
+        ...modelSelection,
+        model: "pinned-model",
+      } satisfies ModelSelection;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:queued-pinned`),
+        threadId,
+        messageId: thirdMessageId,
+        text: "Explicitly pinned queued follow-up",
+        attachments: [],
+        modelSelection: pinnedSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queuedProjection = yield* orchestrator.getThreadProjection(threadId);
+      const secondRun = queuedProjection.runs.find((run) => run.userMessageId === secondMessageId)!;
+      const pinnedRun = queuedProjection.runs.find((run) => run.userMessageId === thirdMessageId)!;
+      assert.isUndefined(
+        queuedProjection.messages.find((message) => message.id === pinnedRun.userMessageId)
+          ?.followsThreadSelectionOnUsageLimit,
+      );
 
       yield* failRun(activeRun, null);
 
@@ -7075,6 +7094,84 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           true,
         );
       }
+      assert.isUndefined(
+        projection.messages.find((message) => message.id === pinnedRun.userMessageId)
+          ?.usageLimitObserved,
+      );
+    }),
+  );
+
+  it.effect("does not bypass a future reset when a model change exposes a pinned queue head", () =>
+    Effect.gen(function* () {
+      const { orchestrator, events, threadId, activeRun, queuedRun } = yield* queueFollowUp(
+        "usage-limit-reset-pinned-head",
+        modelSelection,
+      );
+      const pinnedMessageId = MessageId.make(`${threadId}:queued-pinned`);
+      const pinnedSelection = { ...modelSelection, model: "pinned-model" } satisfies ModelSelection;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:queued-pinned`),
+        threadId,
+        messageId: pinnedMessageId,
+        text: "Pinned follow-up",
+        attachments: [],
+        modelSelection: pinnedSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const laterMessageId = MessageId.make(`${threadId}:queued-later`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:queued-later`),
+        threadId,
+        messageId: laterMessageId,
+        text: "Later dynamic follow-up",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      yield* failRun(activeRun, "2099-01-01T00:00:00.000Z");
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:recover-on-alternate`),
+        threadId,
+        modelSelection: alternateModelSelection,
+      });
+      const afterAlternatePick = yield* orchestrator.getThreadProjection(threadId);
+      const recoveredRun = afterAlternatePick.runs.find((run) => run.id === queuedRun.id)!;
+      assert.equal(recoveredRun.status, "starting");
+      assert.equal(recoveredRun.providerInstanceId, alternateInstanceId);
+
+      const now = yield* DateTime.now;
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:recovered-run-completed`),
+            type: "run.updated",
+            threadId,
+            runId: recoveredRun.id,
+            occurredAt: now,
+            payload: { ...recoveredRun, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      const afterRecovery = yield* orchestrator.getThreadProjection(threadId);
+      const pinnedRun = afterRecovery.runs.find((run) => run.userMessageId === pinnedMessageId)!;
+      assert.equal(pinnedRun.status, "queued");
+
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:change-model-again`),
+        threadId,
+        modelSelection: { ...alternateModelSelection, model: "gpt-5.6" },
+      });
+      const afterModelChange = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(afterModelChange.runs.find((run) => run.id === pinnedRun.id)?.status, "queued");
     }),
   );
 

@@ -931,7 +931,85 @@ it.each([false, true])(
   },
 );
 
-it("shows a conditional queued edit's own model without pinning it on a text-only save", async () => {
+it.each([false, true])(
+  "shows the queued model independently from save intent (usage limit observed: %s)",
+  async (usageLimitObserved) => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [
+        {
+          id: MessageId.make("message-1"),
+          followsThreadSelectionOnUsageLimit: true,
+          ...(usageLimitObserved ? { usageLimitObserved: true } : {}),
+        },
+      ]),
+    );
+    await beginChangedEdit(hook);
+
+    const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
+    expect(draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")]?.model).toBe(
+      usageLimitObserved ? "current-model" : "gpt-5.4",
+    );
+    expect(draft?.modelSelectionExplicit).toBe(true);
+
+    const displayedSelection =
+      draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")] ??
+      savedContent("").modelSelection;
+    await requireHook(hook).saveEdit(
+      { ...savedContent("changed"), modelSelection: displayedSelection },
+      () => {},
+    );
+
+    expect(mocks.editQueuedRun.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        input: expect.not.objectContaining({ modelSelection: expect.anything() }),
+      }),
+    );
+  },
+);
+
+it("updates a live queued edit when the usage-limit marker arrives", async () => {
+  const { hook } = setup();
+  mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+  const screen = await render(
+    view(THREAD_A, "queued", hook, [
+      {
+        id: MessageId.make("message-1"),
+        followsThreadSelectionOnUsageLimit: true,
+      },
+    ]),
+  );
+  await beginChangedEdit(hook);
+
+  await screen.rerender(
+    view(THREAD_A, "queued", hook, [
+      {
+        id: MessageId.make("message-1"),
+        followsThreadSelectionOnUsageLimit: true,
+        usageLimitObserved: true,
+      },
+    ]),
+  );
+  const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
+  const displayedSelection =
+    draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")] ??
+    savedContent("").modelSelection;
+  expect(displayedSelection.model).toBe("current-model");
+  await requireHook(hook).saveEdit(
+    { ...savedContent("changed"), modelSelection: displayedSelection },
+    () => {},
+  );
+
+  expect(mocks.editQueuedRun.mock.calls[0]?.[0]).toEqual(
+    expect.objectContaining({
+      input: expect.not.objectContaining({ modelSelection: expect.anything() }),
+    }),
+  );
+  await screen.unmount();
+});
+
+it("does not pin a mobile-queued model for web's implicit fast-mode off value", async () => {
   const { hook } = setup();
   mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
   await using _screen = await render(
@@ -944,11 +1022,16 @@ it("shows a conditional queued edit's own model without pinning it on a text-onl
   );
   await beginChangedEdit(hook);
 
-  const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
-  expect(draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")]?.model).toBe("gpt-5.4");
-  expect(draft?.modelSelectionExplicit).toBe(true);
-
-  await requireHook(hook).saveEdit(savedContent("changed"), () => {});
+  await requireHook(hook).saveEdit(
+    {
+      ...savedContent("changed"),
+      modelSelection: {
+        ...savedContent("").modelSelection,
+        options: [{ id: "fastMode", value: false }],
+      },
+    },
+    () => {},
+  );
 
   expect(mocks.editQueuedRun.mock.calls[0]?.[0]).toEqual(
     expect.objectContaining({
@@ -969,7 +1052,7 @@ it("pins an explicitly reselected queued model even when it matches the original
     ]),
   );
   await beginChangedEdit(hook);
-  await act(() => recordQueuedEditModelPick(THREAD_A));
+  await act(() => recordQueuedEditModelPick(THREAD_A, queuedRunEditDraftId(THREAD_A, RUN)));
 
   await requireHook(hook).saveEdit(savedContent("changed"), () => {});
 

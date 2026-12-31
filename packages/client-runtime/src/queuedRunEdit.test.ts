@@ -63,7 +63,7 @@ describe("pinnedQueuedEditModel", () => {
 });
 
 describe("queuedEditModelForDisplay", () => {
-  it("shows the queued model until a usage limit makes it follow the thread", () => {
+  it("shows a conditional queued model until a usage limit makes it follow the thread", () => {
     expect(
       queuedEditModelForDisplay({
         modelSelection: MODEL,
@@ -77,6 +77,27 @@ describe("queuedEditModelForDisplay", () => {
         followsThreadSelection: false,
         followsThreadSelectionOnUsageLimit: true,
         usageLimitObserved: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("keeps an explicitly picked model displayed after the limit is observed", () => {
+    expect(
+      queuedEditModelForDisplay({
+        modelSelection: MODEL,
+        followsThreadSelection: false,
+        followsThreadSelectionOnUsageLimit: true,
+        usageLimitObserved: true,
+        pickedModel: MODEL,
+      }),
+    ).toEqual(MODEL);
+  });
+
+  it("uses the thread selection for unconditional followers", () => {
+    expect(
+      queuedEditModelForDisplay({
+        modelSelection: MODEL,
+        followsThreadSelection: true,
       }),
     ).toBeUndefined();
   });

@@ -15,6 +15,7 @@ import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   beginQueuedRunEdit,
   getQueuedRunEdit,
+  observeQueuedRunEditUsageLimit,
   queuedEditDraftKey,
   recordQueuedRunEditModelPick,
   resolveQueuedEditPayload,
@@ -107,6 +108,59 @@ it("pins an explicitly reselected original model for a usage-limit-following edi
       modelSelectionPicked: getQueuedRunEdit(threadKey)?.modelSelectionPicked,
     }),
   ).toBe(true);
+});
+
+it("updates an open usage-limit-following edit when the marker arrives without overriding a pick", () => {
+  const threadKey = "thread-model-observed";
+  const original: ModelSelection = {
+    instanceId: ProviderInstanceId.make("provider"),
+    model: "model-a",
+  };
+  const current: ModelSelection = {
+    instanceId: ProviderInstanceId.make("provider"),
+    model: "model-b",
+  };
+  const queuedEdit = {
+    ...edit([]),
+    followsThreadSelectionOnUsageLimit: true,
+    modelSelection: original,
+  };
+  beginQueuedRunEdit(
+    threadKey,
+    queuedEdit,
+    Atom.make([{ id: queuedEdit.runId, status: "queued" }]),
+  );
+
+  observeQueuedRunEditUsageLimit(threadKey, current);
+  expect(getQueuedRunEdit(threadKey)).toMatchObject({
+    usageLimitObserved: true,
+    modelSelection: current,
+  });
+
+  const pickedThreadKey = "thread-model-observed-picked";
+  beginQueuedRunEdit(
+    pickedThreadKey,
+    { ...queuedEdit, runId: RunId.make("run-picked") },
+    Atom.make([{ id: RunId.make("run-picked"), status: "queued" }]),
+  );
+  recordQueuedRunEditModelPick(pickedThreadKey);
+  observeQueuedRunEditUsageLimit(pickedThreadKey, current);
+  expect(getQueuedRunEdit(pickedThreadKey)).toMatchObject({
+    usageLimitObserved: true,
+    modelSelection: original,
+    modelSelectionPicked: true,
+  });
+});
+
+it("keeps usage-limit follow intent for text-only edits and pins changed or explicit picks", () => {
+  const base = {
+    followsThreadSelectionOnUsageLimit: true,
+    hasModelSelection: true,
+    modelSelectionChanged: false,
+  };
+  expect(shouldSendQueuedEditModelSelection(base)).toBe(false);
+  expect(shouldSendQueuedEditModelSelection({ ...base, modelSelectionChanged: true })).toBe(true);
+  expect(shouldSendQueuedEditModelSelection({ ...base, modelSelectionPicked: true })).toBe(true);
 });
 
 function context(attachmentIds: ReadonlyArray<string>): OrchestrationMessageContext {

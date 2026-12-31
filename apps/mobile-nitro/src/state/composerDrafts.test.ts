@@ -353,6 +353,7 @@ const {
   beginQueuedRunEdit,
   composerDraftKey,
   installMovedThreadDrafts,
+  observeQueuedRunEditUsageLimit,
   saveQueuedRunEdit,
   selectComposerModel,
 } = await import("./threadRun.ts");
@@ -492,6 +493,24 @@ it("pins the displayed model when explicitly reselected in a usage-limit-followi
 
   expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
   expect(savedEditInput.current).toMatchObject({ modelSelection: threadModel });
+});
+
+it("updates a live queued edit after observing its usage limit without pinning a text-only save", async () => {
+  const target = { ...ref, threadId: ThreadId.make("model-observed") };
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("message-observed"),
+    originalText: "original",
+    existingAttachments: [],
+    modelSelection: threadModel,
+    followsThreadSelection: false,
+    followsThreadSelectionOnUsageLimit: true,
+  });
+
+  observeQueuedRunEditUsageLimit(target, pickedModel);
+  expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
+
+  expect(savedEditInput.current).not.toHaveProperty("modelSelection");
 });
 
 it("returns the picked model with the edit's text when the run starts", () => {

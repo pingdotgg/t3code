@@ -1,10 +1,11 @@
 import { getMessages, useMessages, msg } from "gt-react";
-import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
+  queuedEditModelForDisplay,
   queuedRunEditBlockedReason,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
@@ -82,6 +83,7 @@ import {
   draftContextRecords,
   hydrateQueuedEditContext,
   isQueuedFileAttachment,
+  observeQueuedEditUsageLimit,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
   queuedRunEdits,
@@ -268,6 +270,21 @@ export function useQueuedRunEdit(input: {
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
+  const editedMessage = editing
+    ? serverProjection?.messages.find((message) => message.id === editing.messageId)
+    : undefined;
+  const latestUsageLimitObserved = editedMessage?.usageLimitObserved === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the external composer draft aligned with a usage-limit marker received while its queued edit remains open.
+  useEffect(() => {
+    if (
+      editing?.followsThreadSelectionOnUsageLimit &&
+      latestUsageLimitObserved &&
+      !editing.usageLimitObserved &&
+      serverProjection?.thread.modelSelection
+    ) {
+      observeQueuedEditUsageLimit(routeThreadRef, serverProjection.thread.modelSelection);
+    }
+  }, [editing, latestUsageLimitObserved, routeThreadRef, serverProjection?.thread.modelSelection]);
 
   const imageResources = (editing?.existingAttachments ?? [])
     .filter((attachment) => attachment.type === "image")
@@ -361,16 +378,26 @@ export function useQueuedRunEdit(input: {
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const followsThreadSelectionOnUsageLimit = message?.followsThreadSelectionOnUsageLimit === true;
-    const originalModelSelection = followsThreadSelection
-      ? serverProjection?.thread.modelSelection
-      : run?.modelSelection;
+    const usageLimitObserved = message?.usageLimitObserved === true;
+    const queuedModelSelection = run?.modelSelection ?? serverProjection?.thread.modelSelection;
+    const originalModelSelection =
+      queuedModelSelection === undefined
+        ? undefined
+        : (queuedEditModelForDisplay({
+            modelSelection: queuedModelSelection,
+            followsThreadSelection,
+            followsThreadSelectionOnUsageLimit,
+            usageLimitObserved,
+          }) ??
+          serverProjection?.thread.modelSelection ??
+          queuedModelSelection);
     if (!resume) {
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
       store.setPrompt(target, hydrated.text);
-      if (run && !followsThreadSelection)
-        store.setModelSelection(target, run.modelSelection, {
+      if (originalModelSelection && !followsThreadSelection)
+        store.setModelSelection(target, originalModelSelection, {
           explicit: true,
           replaceOptions: true,
         });
@@ -409,6 +436,7 @@ export function useQueuedRunEdit(input: {
         originalText,
         followsThreadSelection,
         followsThreadSelectionOnUsageLimit,
+        usageLimitObserved,
         ...(originalModelSelection ? { originalModelSelection } : {}),
         originalAttachments: request.attachments,
         existingAttachments,
@@ -658,7 +686,7 @@ export function useQueuedRunEdit(input: {
       );
     const selectedModelChanged =
       editing.originalModelSelection !== undefined &&
-      !modelSelectionsEqual(content.modelSelection, editing.originalModelSelection);
+      !draftModelPickMatchesThread(content.modelSelection, editing.originalModelSelection);
     const sendModelSelection = editing.followsThreadSelectionOnUsageLimit
       ? editing.modelSelectionPicked === true || selectedModelChanged
       : draftBeforeSave?.modelSelectionExplicit === true ||

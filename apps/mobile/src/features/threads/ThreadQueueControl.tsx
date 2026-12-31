@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
+  queuedEditModelForDisplay,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
@@ -206,6 +207,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (action === "edit") {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
+      const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
+      const queuedModelSelection = queuedEditModelForDisplay({
+        modelSelection: entry.run.modelSelection,
+        followsThreadSelection: entry.message?.followsThreadSelection === true,
+        followsThreadSelectionOnUsageLimit:
+          entry.message?.followsThreadSelectionOnUsageLimit === true,
+        usageLimitObserved: entry.message?.usageLimitObserved === true,
+      });
+      const threadModelSelection = thread?.projection.thread.modelSelection;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
@@ -213,13 +223,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           runId,
           messageId: entry.messageId,
           originalText: entry.text,
-          modelSelection: entry.message?.followsThreadSelection
-            ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                .thread.modelSelection ?? entry.run.modelSelection)
-            : entry.run.modelSelection,
+          modelSelection: queuedModelSelection ?? threadModelSelection ?? entry.run.modelSelection,
           followsThreadSelection: entry.message?.followsThreadSelection === true,
           followsThreadSelectionOnUsageLimit:
             entry.message?.followsThreadSelectionOnUsageLimit === true,
+          usageLimitObserved: entry.message?.usageLimitObserved === true,
           existingAttachments: entry.attachments,
           ...(entry.context ? { context: entry.context } : {}),
         },

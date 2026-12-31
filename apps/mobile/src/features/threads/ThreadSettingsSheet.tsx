@@ -90,7 +90,11 @@ import {
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
-import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
+import {
+  activeComposerDraftKey,
+  observeQueuedRunEditUsageLimit,
+  useQueuedRunEdit,
+} from "../../state/queued-run-edit";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -1389,6 +1393,22 @@ export function ExistingThreadSettingsRouteScreen({
   const reportedModelSelection = useThreadReportedModelSelection(selectedThreadDetailRef);
   const threadKey = scopedThreadKey(route.params.environmentId, route.params.threadId);
   const queuedRunEdit = useQueuedRunEdit(threadKey);
+  const usageLimitObserved =
+    queuedRunEdit !== null &&
+    structure?.projection.messages.some(
+      (message) => message.id === queuedRunEdit.messageId && message.usageLimitObserved === true,
+    ) === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the external composer draft aligned with a usage-limit marker received while its queued edit remains open.
+  useEffect(() => {
+    if (
+      queuedRunEdit?.followsThreadSelectionOnUsageLimit &&
+      usageLimitObserved &&
+      !queuedRunEdit.usageLimitObserved &&
+      structure?.projection.thread.modelSelection
+    ) {
+      observeQueuedRunEditUsageLimit(threadKey, structure.projection.thread.modelSelection);
+    }
+  }, [queuedRunEdit, structure, threadKey, usageLimitObserved]);
   // A queued edit can end while the sheet is open; the prompt then belongs to the thread's draft.
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
   const draftSettings = useComposerDraftSettings(draftKey);

@@ -199,7 +199,14 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         shownSelection.instanceId === instanceId &&
         shownSelection.model === resolvedModel)
     ) {
-      if (resolvedModel) recordQueuedEditModelPick(composerDraftTarget);
+      if (resolvedModel && activeThread)
+        recordQueuedEditModelPick(
+          {
+            environmentId: activeThread.environmentId,
+            threadId: activeThread.id,
+          },
+          composerDraftTarget,
+        );
       // Re-picking the shown model keeps its options and saves it again if that save failed.
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
       if (options?.focusComposer !== false) scheduleComposerFocus();
@@ -245,7 +252,13 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    recordQueuedEditModelPick(composerDraftTarget);
+    recordQueuedEditModelPick(
+      {
+        environmentId: activeThread.environmentId,
+        threadId: activeThread.id,
+      },
+      composerDraftTarget,
+    );
     setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
       explicit: true,
       replaceOptions: true,
