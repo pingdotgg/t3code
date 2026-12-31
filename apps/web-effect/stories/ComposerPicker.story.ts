@@ -889,3 +889,72 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "an ACP agent keeps its chosen provider when another model is picked, as apps/web (#61289)",
+  () => {
+    const agent = ProviderInstanceId.make("agent");
+    const providerChoice = {
+      id: "provider",
+      label: "Provider",
+      type: "select" as const,
+      options: [
+        { id: "openai", label: "OpenAI" },
+        { id: "anthropic", label: "Anthropic" },
+      ],
+    };
+    const model = (slug: string) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: { optionDescriptors: [providerChoice] },
+    });
+    const option = (slug: string) => ({
+      provider: agent,
+      providerLabel: "Agent",
+      model: slug,
+      modelLabel: slug,
+    });
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        provider: agent,
+        model: "alpha",
+        modelSelectionOptions: [{ id: "provider", value: "anthropic" }],
+        modelOptions: [option("alpha"), option("beta")],
+      });
+      yield* play.click(Locator.attr("data-chat-provider-model-picker", "true"));
+      yield* play.type(HtmlLocator.label("Search models"), "beta");
+      yield* play.keydown(HtmlLocator.label("Search models"), "Enter");
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "SelectedModel"),
+        [
+          ComposerEvents.SelectedModel({
+            provider: agent,
+            model: "beta",
+            options: [{ id: "provider", value: "anthropic" }],
+          }),
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: {
+            serverConfig: {
+              providers: [
+                replay,
+                provider({
+                  instanceId: "agent",
+                  driver: "acpRegistry",
+                  displayName: "Agent",
+                  models: [model("alpha"), model("beta")],
+                }),
+              ],
+            },
+          },
+        }),
+      ),
+    );
+  },
+);

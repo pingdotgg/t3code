@@ -130,7 +130,11 @@ import {
   isUsageLimitsCommand,
   USAGE_LIMITS_COMMAND,
 } from "@t3tools/shared/usageLimits";
-import { isClaudeUltrathinkPrompt, trimMessageText } from "@t3tools/shared/model";
+import {
+  isClaudeUltrathinkPrompt,
+  normalizeSelectionOptions,
+  trimMessageText,
+} from "@t3tools/shared/model";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
   providerSkillHasFile,
@@ -9128,7 +9132,22 @@ const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string)
   // apps/web's rememberedOptions: a picked model starts with the traits last chosen for it.
   const key = modelKey(provider, model);
   const remembered = $.model.stickyOptions[key];
-  const options = $.model.optionsByModel[key] ?? remembered ?? [];
+  const picked = $.model.optionsByModel[key] ?? remembered ?? [];
+  // apps/web's normalizeSelectionOptions: the model's own options, and an ACP agent keeps the
+  // provider chosen for the shown model.
+  const catalogProvider = findCatalogProvider(viewOf($).catalog, provider);
+  const descriptors = catalogProvider?.models.find((entry) => entry.slug === model)?.descriptors;
+  const options =
+    normalizeSelectionOptions(
+      { instanceId: provider, model, ...(picked.length > 0 ? { options: [...picked] } : {}) },
+      catalogProvider?.driver,
+      descriptors === undefined ? undefined : { optionDescriptors: descriptors },
+      {
+        instanceId: $.props.provider,
+        model: $.props.model,
+        options: [...optionsFor($.model, $.props)],
+      },
+    ).options ?? [];
   // apps/web focuses the composer after a pick, which opens a resting one.
   const step = $.evolve({
     ...(remembered === undefined || $.model.optionsByModel[key] !== undefined
