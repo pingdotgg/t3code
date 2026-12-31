@@ -535,7 +535,11 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
+  // A per-thread choice survives settling the parent. Request IDs rotate across retries.
+  explicitResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
+  /** Automatic resumes of this run that a server crash cut before the provider accepted them. */
+  crashedResumes: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
@@ -1236,6 +1240,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
+  /** Questions a linked task left open when its run ended. Their answers start new work. */
+  openQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   status: Schema.Literals([
     "idle",
     "pending",
@@ -4462,6 +4468,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
     remoteResultRunId: Schema.optional(RunId),
+    openQuestionRequestIds: OrchestrationV2Subagent.fields.openQuestionRequestIds,
     /**
      * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either
      * sets `remoteChild.stoppedThere` on a task this report completes. On a task already
