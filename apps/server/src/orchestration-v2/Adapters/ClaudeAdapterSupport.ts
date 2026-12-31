@@ -241,6 +241,7 @@ export interface ClaudeAgentSdkQuerySession {
   }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
+  /** Whether Claude has a `CLAUDE_CODE_OAUTH_TOKEN`, or undefined when it did not answer. */
   readonly hasOAuthToken?: Effect.Effect<boolean | undefined>;
   readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
   readonly listPermissionRules: Effect.Effect<
