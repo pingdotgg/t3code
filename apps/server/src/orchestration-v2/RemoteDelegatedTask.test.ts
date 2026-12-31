@@ -402,7 +402,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
             Effect.gen(function* () {
               if (!settled && input.commandType === "delegated_task.remote.complete") {
                 settled = true;
-                // The parent's checkpoint lands after the result read its run.
+                // The parent's turn ends after the result read its run.
                 yield* commit({
                   commandId: CommandId.make("command:checkpoint:settles-mid-result"),
                   threadId: parent.threadId,
@@ -445,6 +445,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         { status: after.status, completedAt: after.completedAt, checkpointId: after.checkpointId },
         { status: "completed", completedAt: now, checkpointId },
       );
+      assert.deepEqual(after.delegatedCompletion?.delivery?.taskIds, [task.id]);
     }),
   );
 });

@@ -13598,6 +13598,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    // A turn's end is written outside this lock, so the commit keeps that run's latest state.
     return task.runId ?? undefined;
   });
 
