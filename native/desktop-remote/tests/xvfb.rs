@@ -569,6 +569,34 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
 }
 
 #[test]
+fn keeps_a_shortcut_queued_behind_text_whole() {
+    let Some(xvfb) = Xvfb::start() else { return };
+    let connection = xvfb.connect();
+    let control = Keys::read(&connection).keycode(CONTROL_LEFT);
+    let heard = Heard::start(&xvfb);
+    let mut helper = xvfb.helper();
+
+    let characters = 2000;
+    let text = format!(r#"{{"type":"text","text":"{}"}}"#, "a".repeat(characters));
+    // One write, so the helper has the shortcut waiting behind text it has yet to type out.
+    helper.send(&[&[
+        mouse("move", 20, 20, "none", 0),
+        key("down", "Control", "ControlLeft", 2),
+        text,
+        key("down", "s", "KeyS", 2),
+        key("up", "s", "KeyS", 2),
+        key("up", "Control", "ControlLeft", 0),
+    ]
+    .join("\n")]);
+    let pressed = heard.until(
+        "Control comes up",
+        |event| matches!(event, Event::KeyRelease(key) if key.detail == control),
+    );
+    // Control, the text and the S: let go of ahead of the S, Control would make it a letter.
+    assert_eq!(pressed, 1 + characters + 1);
+}
+
+#[test]
 fn drops_input_while_paused_and_releases_what_was_held() {
     let Some(xvfb) = Xvfb::start() else { return };
     let connection = xvfb.connect();
