@@ -1206,6 +1206,41 @@ describe("/usage-limits", () => {
     expect(added.map((account) => account.label)).toEqual(["Accounts · oss"]);
     expect(added[0]).not.toHaveProperty("resetCreditInput");
     expect(added[0]?.limits).not.toHaveProperty("resetCredits");
+
+    // Two hubs of other machines hold one login: the newest reading is listed, in either order.
+    const older = { ...limits, checkedAt: "2026-09-03T10:00:00.000Z" };
+    for (const readings of [
+      [older, limits],
+      [limits, older],
+    ]) {
+      const twoHubs = foreignUsageLimitSources(
+        EnvironmentId.make("here"),
+        new Map(
+          readings.map((usageLimits, index) => [
+            EnvironmentId.make(`there-${index}`),
+            {
+              usageLimitSources: hubs.map((hub) => ({
+                ...hub,
+                accounts: [
+                  { id: "b", driver: selected.driver, email: "b@example.com", usageLimits },
+                ],
+              })),
+            },
+          ]),
+        ),
+      );
+      const listed = collectPooledUsageLimits(
+        selected.instanceId,
+        [selected],
+        [],
+        twoHubs,
+        now,
+        null,
+      );
+      expect(listed!.accounts.slice(1).map((account) => account.limits.checkedAt)).toEqual([
+        limits.checkedAt,
+      ]);
+    }
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {

@@ -1346,6 +1346,13 @@ export function collectProviderUsageLimits(
 const newer = <Reading extends { readonly checkedAt: string }>(left: Reading, right: Reading) =>
   Date.parse(right.checkedAt) > Date.parse(left.checkedAt) ? right : left;
 
+/** The newest successful reading, or the newest failed one when none succeeded. */
+const freshest = (best: ServerProviderUsageLimits, next: ServerProviderUsageLimits) => {
+  const usable = limitsNotice(next) === null;
+  if (usable !== (limitsNotice(best) === null)) return usable ? next : best;
+  return newer(best, next);
+};
+
 /**
  * The hubs only other environments read, without reset credits: one cannot be given back, and its
  * account id may name another login by now. The newest copy of a hub decides which accounts exist.
@@ -1390,11 +1397,7 @@ export function foreignUsageLimitSources(
                 other.workspaceId === account.workspaceId,
             )
             .map((other) => other.usageLimits)
-            .reduce((best, next) => {
-              const usable = limitsNotice(next) === null;
-              if (usable !== (limitsNotice(best) === null)) return usable ? next : best;
-              return newer(best, next);
-            }, account.usageLimits);
+            .reduce(freshest, account.usageLimits);
           return { ...account, usageLimits };
         }),
       },
@@ -1436,18 +1439,21 @@ export function collectPooledUsageLimits(
     resolveKey(logins.get(row.id)!) ?? row.id;
   const shown = new Set(report?.accounts.map(rowKey));
   const unread = (row: UsageLimitsReport["accounts"][number]) => limitsNotice(row.limits) !== null;
-  const rows = [...others.accounts]
-    .sort((left, right) => Number(unread(left)) - Number(unread(right)))
-    .filter((row) => {
-      const key = rowKey(row);
-      if (shown.has(key)) return false;
-      shown.add(key);
-      return true;
-    });
-  if (rows.length === 0) return report;
+  const rows = new Map<string, UsageLimitsReport["accounts"][number]>();
+  for (const row of [...others.accounts].sort(
+    (left, right) => Number(unread(left)) - Number(unread(right)),
+  )) {
+    const key = rowKey(row);
+    const listed = rows.get(key);
+    // Two hubs can hold one login. Its place in the list stays, so rows do not jump on a refresh.
+    if (shown.has(key) || (listed && freshest(listed.limits, row.limits) === listed.limits))
+      continue;
+    rows.set(key, row);
+  }
+  if (rows.size === 0) return report;
   return {
     createdAt: others.createdAt,
-    accounts: [...(report?.accounts ?? []), ...rows],
+    accounts: [...(report?.accounts ?? []), ...rows.values()],
     notices: report?.notices ?? [],
   };
 }
