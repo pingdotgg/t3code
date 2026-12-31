@@ -1,12 +1,13 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PlanStep,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -49,6 +50,8 @@ interface ActiveTool {
   readonly startedAt: DateTime.Utc;
   readonly start: CopilotToolCall["start"];
   proposedDiff?: string;
+  /** Stop found its approval unanswered, so it never ran. */
+  stoppedAwaitingApproval?: boolean;
   streamedOutput: string;
 }
 
@@ -334,13 +337,16 @@ export function makeCopilotProjection(options: {
       startedAt: tool.startedAt,
       completedAt: status === "running" ? null : now,
     });
+    const item = copilotToolItem(itemBase({ ...tool, lane, nodeId, status, now }), {
+      start: tool.start,
+      complete,
+      proposedDiff: tool.proposedDiff,
+      streamedOutput: tool.streamedOutput,
+    });
     yield* emitItem(
-      copilotToolItem(itemBase({ ...tool, lane, nodeId, status, now }), {
-        start: tool.start,
-        complete,
-        proposedDiff: tool.proposedDiff,
-        streamedOutput: tool.streamedOutput,
-      }),
+      status === "interrupted" && tool.stoppedAwaitingApproval === true
+        ? { ...item, toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+        : item,
     );
   });
 
@@ -361,6 +367,12 @@ export function makeCopilotProjection(options: {
     lane.tools.set(start.toolCallId, tool);
     yield* writeTool(lane, tool, "running");
   });
+
+  /** A tool with output already ran and is asking again, so it stays unmarked. */
+  const markStoppedAwaitingApproval = (lane: CopilotLane, toolCallId: string) => {
+    const tool = lane.tools.get(toolCallId);
+    if (tool !== undefined && tool.streamedOutput.length === 0) tool.stoppedAwaitingApproval = true;
+  };
 
   /** Shows an edit while the user decides whether to allow it. */
   const proposeEdit = Effect.fnUntraced(function* (
@@ -597,6 +609,8 @@ export function makeCopilotProjection(options: {
       startedAt: task.startedAt,
       completedAt: task.completedAt,
     });
+    // Emit before child records so the resumed run can adopt the child thread.
+    yield* emit({ type: "subagent.updated", driver: COPILOT_PROVIDER, subagent: task });
     yield* emit({
       type: "node.updated",
       driver: COPILOT_PROVIDER,
@@ -618,7 +632,6 @@ export function makeCopilotProjection(options: {
         completedAt: task.completedAt,
       },
     });
-    yield* emit({ type: "subagent.updated", driver: COPILOT_PROVIDER, subagent: task });
     yield* emitItem({
       id: subagent.turnItemId,
       threadId: parent.threadId,
@@ -767,24 +780,32 @@ export function makeCopilotProjection(options: {
   /** Continues a finished agent in its own thread, for the work `prompt` gives it. */
   const reopenSubagent = Effect.fnUntraced(function* (
     finished: CopilotSubagent,
+    parent: CopilotLane,
     promptEventId: string,
     prompt: string,
   ) {
     const key = `${finished.lane.key}:${promptEventId}`;
+    const now = yield* DateTime.now;
     const subagent: CopilotSubagent = {
       ...finished,
+      parent,
       background: true,
       reopened: true,
       // The new work can number its tool calls from zero again, but follows the old in order.
       lane: { ...makeLane({ ...finished.lane, key }), ordinals: finished.lane.ordinals },
       task: {
         ...finished.task,
+        runId: parent.runId,
+        parentNodeId: parent.rootNodeId,
         status: "running",
         result: null,
+        startedAt: now,
         completedAt: null,
-        updatedAt: yield* DateTime.now,
+        updatedAt: now,
       },
     };
+    // Adopts the child into the new run, which drops the prompt if it arrives first.
+    yield* writeSubagent(subagent);
     const promptId = `${key}:prompt`;
     yield* emitPrompt(
       subagent.parent,
@@ -793,7 +814,6 @@ export function makeCopilotProjection(options: {
       prompt,
       laneOrdinal(subagent.lane, promptId),
     );
-    yield* writeSubagent(subagent);
     return subagent;
   });
 
@@ -821,6 +841,7 @@ export function makeCopilotProjection(options: {
     completeText,
     startTool,
     proposeEdit,
+    markStoppedAwaitingApproval,
     completeTool,
     appendToolOutput,
     appendBackgroundOutput,

@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type FileDiffFoldChoices,
+  isFileDiffCollapsed,
+  withFileDiffFold,
+} from "@t3tools/client-runtime/pull-request-diff-fold";
+import {
   pullRequestReviewKey,
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
@@ -13,6 +18,7 @@ import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -41,9 +47,6 @@ import { guideFocusedRows } from "@t3tools/client-runtime/review-guide-tour";
 import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 
-/** Files opened or closed by hand; the rest follow their viewed mark (viewed files start closed). */
-type FoldChoices = ReadonlyMap<string, boolean>;
-
 /** apps/mobile's PullRequestFile route: the whole diff in the native surface, opened at `path`. */
 export function PullRequestDiffScreen() {
   const theme = useTheme();
@@ -67,12 +70,19 @@ export function PullRequestDiffScreen() {
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
-  const [folds, setFolds] = useState<FoldChoices>(new Map());
+  const [folds, setFolds] = useState<FileDiffFoldChoices>(() => new Map());
+  // The file the diff was opened at stays open, even if its Viewed mark loads late, until marked here.
+  const [markedTargetId, setMarkedTargetId] = useState<string | null>(null);
   // The head the shown diff was read at; line comments anchor to it, as in apps/mobile.
   const scopeKey = pullRequestReviewKey(params);
   const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail?.headSha ?? null });
-  if (diffHead.scopeKey !== scopeKey || (diffHead.sha === null && detail?.headSha))
+  if (diffHead.scopeKey !== scopeKey) {
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
+    setFolds(new Map());
+    setMarkedTargetId(null);
+  } else if (diffHead.sha === null && detail?.headSha) {
+    setDiffHead({ scopeKey, sha: detail.headSha });
+  }
   const staleDiff = Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
   const parsed = withoutTestFiles(diff.parsed, hideTests);
   const baseData = useMemo(
@@ -100,26 +110,27 @@ export function PullRequestDiffScreen() {
   const canCommentOnDiff =
     permissions.canInlineComment && !staleDiff && !diff.pending && diff.error === null;
 
-  const reload = () => {
+  const reload = async () => {
     if (resetOnReload) navigation.setParams(resetOnReload);
     // The host keeps each file's revision for a while and would answer a changed file as viewed.
-    void runAtomCommand(
+    await runAtomCommand(
       appAtomRegistry,
       pullRequests.invalidate,
       { environmentId: pullRequest.environmentId, input: { reference: pullRequest.input } },
       { reportFailure: false },
-    ).finally(() => {
-      diff.refresh();
-      appAtomRegistry.refresh(pullRequests.activity(pullRequest));
-      // Set with the diff refresh, not before it: until then the old rows are still on screen and
-      // must stay marked stale so a tap cannot anchor a comment to them under the new head.
-      const head = AsyncResult.getOrElse(
-        appAtomRegistry.get(pullRequests.detail(pullRequest)),
-        () => null,
-      )?.headSha;
-      setDiffHead({ scopeKey, sha: head ?? null });
-    });
+    );
+    const refreshed = diff.refresh();
+    appAtomRegistry.refresh(pullRequests.activity(pullRequest));
+    // Set with the diff refresh, not before it: until then the old rows are still on screen and
+    // must stay marked stale so a tap cannot anchor a comment to them under the new head.
+    const head = AsyncResult.getOrElse(
+      appAtomRegistry.get(pullRequests.detail(pullRequest)),
+      () => null,
+    )?.headSha;
+    setDiffHead({ scopeKey, sha: head ?? null });
+    await refreshed;
   };
+  const pull = usePullRefresh(reload);
   const commentOnLine = (rowId: string) => {
     const row = data.rows.find((entry) => entry.id === rowId);
     const file = data.files.find((entry) => entry.id === row?.fileId);
@@ -165,6 +176,7 @@ export function PullRequestDiffScreen() {
 
   const targetPath = params.path || null;
   const target = targetPath ? data.files.find((file) => file.path === targetPath) : undefined;
+  const heldOpenId = target?.id === markedTargetId ? null : target?.id;
   const needsTargetPage =
     targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
   const { loadMore } = diff;
@@ -175,20 +187,32 @@ export function PullRequestDiffScreen() {
     if (needsNextPage) loadMore();
   }, [loadMore, needsNextPage]);
   const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
+  const startsFolded = useAtomValue(preferencesAtom, (p) => p.diffFilesCollapsed);
   const collapsedIds = data.files
-    .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
+    .filter((file) =>
+      isFileDiffCollapsed(
+        file.id,
+        null,
+        folds,
+        file.id !== heldOpenId && (startsFolded || viewedIds.includes(file.id)),
+      ),
+    )
     .map((file) => file.id);
   const focusedRowIds = useMemo(
     () => guideFocusedRows(data.rows, target?.id, params.focus).map((row) => row.id),
     [data.rows, target?.id, params.focus],
   );
   // Android counts only the rows it draws, iOS every row.
-  const countedRows =
-    Platform.OS === "android"
-      ? data.rows.filter((row) => row.kind === "file" || !collapsedIds.includes(row.fileId ?? ""))
-      : data.rows;
-  const focusIndex =
-    focusedRowIds.length === 0 ? -1 : countedRows.findIndex((row) => row.id === focusedRowIds[0]);
+  const focusIndex = (() => {
+    const firstFocusedRowId = focusedRowIds[0];
+    if (firstFocusedRowId === undefined) return -1;
+    if (Platform.OS !== "android")
+      return data.rows.findIndex((row) => row.id === firstFocusedRowId);
+    const collapsed = new Set(collapsedIds);
+    return data.rows
+      .filter((row) => row.kind === "file" || !collapsed.has(row.fileId ?? ""))
+      .findIndex((row) => row.id === firstFocusedRowId);
+  })();
   // Native scrolls to its first row again whenever rows or folds change, so it is dropped once the
   // reader scrolls away from where it was shown, or picks, folds or marks a file.
   const [focusShown, setFocusShown] = useState(false);
@@ -210,7 +234,7 @@ export function PullRequestDiffScreen() {
   const scrollToChangedFile = (fileId: string) => {
     setSelectedFileId(fileId);
     setFocusShown(true);
-    setFolds((current) => new Map(current).set(fileId, false));
+    setFolds((current) => withFileDiffFold(current, fileId, false));
     handle.current?.scrollToFile(fileId);
   };
   const jumpToFile = () => {
@@ -296,7 +320,7 @@ export function PullRequestDiffScreen() {
               : []),
             { id: "files", title: m(msg("Jump to file")), systemImage: "list.bullet" },
           ],
-          onSelect: (id) => (id === "reload" ? reload() : jumpToFile()),
+          onSelect: (id) => (id === "reload" ? void reload() : jumpToFile()),
         }}
         filters={{
           items: [
@@ -339,27 +363,30 @@ export function PullRequestDiffScreen() {
           onVisibleRowRange={dropFocusOnScroll}
           onToggleFile={(fileId) => {
             if (focusIndex >= 0) setFocusShown(true);
-            setFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)));
+            setFolds((current) =>
+              withFileDiffFold(current, fileId, !collapsedIds.includes(fileId)),
+            );
           }}
           {...(viewed.supported
             ? {
                 onToggleViewedFile: (fileId: string) => {
                   const file = data.files.find((entry) => entry.id === fileId);
-                  if (file === undefined) return;
+                  if (file === undefined || !viewed.canToggle) return;
                   if (focusIndex >= 0) setFocusShown(true);
-                  // Marking a file viewed closes it, as on the host.
-                  setFolds((current) => {
-                    const next = new Map(current);
-                    next.delete(fileId);
-                    return next;
-                  });
+                  // Marking a file viewed closes it, as on the host, and unmarking opens it again.
+                  const opens = startsFolded && viewedIds.includes(fileId);
+                  setFolds((current) =>
+                    withFileDiffFold(current, fileId, opens ? false : undefined),
+                  );
+                  if (fileId === target?.id) setMarkedTargetId(fileId);
                   void viewed.toggle(file.path);
                 },
               }
             : {})}
           onPressLine={commentOnLine}
           onToggleComment={openComment}
-          onPullToRefresh={reload}
+          refreshing={pull.refreshing}
+          onPullToRefresh={pull.onRefresh}
         />
       )}
     </View>

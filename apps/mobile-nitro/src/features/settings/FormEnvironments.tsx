@@ -37,6 +37,7 @@ export function FormEnvironments<Environment extends MatrixEnvironment>(props: {
         return (
           <ChoiceRow
             key={environment.environmentId}
+            multiple
             title={environment.label}
             icon={MACHINE_SYMBOLS[environment.machine]}
             {...(note === null ? {} : { description: m(note) })}

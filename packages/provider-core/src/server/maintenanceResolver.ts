@@ -14,9 +14,14 @@ import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { compareSemverVersions, satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
+import {
+  CommandResolutionCache,
+  resolveCommandPath,
+  resolveSpawnCommand,
+} from "@t3tools/shared/shell";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -29,6 +34,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -1194,6 +1200,10 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
     if (!brewPath) {
       return null;
     }
+    // A `version :latest` cask has no release to compare, so there is nothing to look up.
+    const isUnversionedCask = normalizeCommandPath(context.realCommandPath).includes(
+      `/caskroom/${homebrew.name.toLowerCase()}/latest/`,
+    );
     const args =
       homebrew.kind === "cask" ? ["upgrade", "--cask", homebrew.name] : ["upgrade", homebrew.name];
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
@@ -1207,33 +1217,37 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
         updateCommand: ["brew", ...args].join(" "),
         // Brew's release can lag npm; only its own channel can say what upgrade installs.
         latestVersion: null,
-        lookupLatestVersion: runProbe(
-          brewPath,
-          ["info", "--json=v2", homebrew.name],
-          context.env,
-        ).pipe(
-          Effect.map((info) => (info ? parseHomebrewLatestVersion(info, homebrew) : null)),
-          Effect.provideContext(services),
-        ),
       }),
-      // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
-      // does first. Every keg of this brew shares the one update lock, hence the one key.
-      refreshLatestVersionSource: {
-        key: ["homebrew-update", brewPath].join("\0"),
-        lockKey: HOMEBREW_UPDATE_LOCK_KEY,
-        run: Effect.gen(function* () {
-          // Brew reports the opt-out itself, since brew.env can set it too.
-          const config = yield* runProbe(brewPath, ["config"], context.env);
-          if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
-          yield* runProbe(
-            brewPath,
-            ["update", "--auto-update"],
-            context.env,
-            [0],
-            HOMEBREW_UPDATE_TIMEOUT_MS,
-          );
-        }).pipe(Effect.provideContext(services)),
-      },
+      ...(isUnversionedCask
+        ? {}
+        : {
+            lookupLatestVersion: runProbe(
+              brewPath,
+              ["info", "--json=v2", homebrew.name],
+              context.env,
+            ).pipe(
+              Effect.map((info) => (info ? parseHomebrewLatestVersion(info, homebrew) : null)),
+              Effect.provideContext(services),
+            ),
+            // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
+            // does first. Every keg of this brew shares the one update lock, hence the one key.
+            refreshLatestVersionSource: {
+              key: ["homebrew-update", brewPath].join("\0"),
+              lockKey: HOMEBREW_UPDATE_LOCK_KEY,
+              run: Effect.gen(function* () {
+                // Brew reports the opt-out itself, since brew.env can set it too.
+                const config = yield* runProbe(brewPath, ["config"], context.env);
+                if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
+                yield* runProbe(
+                  brewPath,
+                  ["update", "--auto-update"],
+                  context.env,
+                  [0],
+                  HOMEBREW_UPDATE_TIMEOUT_MS,
+                );
+              }).pipe(Effect.provideContext(services)),
+            },
+          }),
     };
   },
 );
@@ -1554,7 +1568,8 @@ export const makeCachedProviderMaintenanceResolution = Effect.fn(
   const cache = yield* Cache.make({
     capacity: 1,
     timeToLive: MAINTENANCE_CAPABILITIES_CACHE_TTL,
-    lookup: () => resolve,
+    // A fresh check must see installers added or removed since the last PATH lookup.
+    lookup: () => resolve.pipe(Effect.provideService(CommandResolutionCache, new Map())),
   });
   const cached = Cache.get(cache, undefined);
   return (options?: { readonly fresh?: boolean }) =>
@@ -1599,6 +1614,7 @@ export function createProviderVersionAdvisory(input: {
   readonly driver: ProviderDriverKind;
   readonly currentVersion: string | null;
   readonly latestVersion?: string | null;
+  readonly checkFailed?: boolean;
   readonly checkedAt?: string | null;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
 }): ServerProviderVersionAdvisory {
@@ -1621,24 +1637,45 @@ export function createProviderVersionAdvisory(input: {
       null,
     canUpdate: capabilities.update !== null || capabilities.managedUpdate !== undefined,
     canInstallVersion: makeTargetedProviderUpdateAction(capabilities, "0.0.0") !== null,
+    ...(input.checkFailed ? { checkFailed: true } : {}),
     checkedAt: input.checkedAt ?? null,
     message: advisory.message,
   };
 }
+
+/**
+ * Asks a vendor for its latest version, or null without an answer. A dropped or stalled request
+ * gets one immediate second try; a refusal such as a 403 does not, since it would repeat.
+ */
+export const lookUpLatestVersion = <E, R>(
+  request: Effect.Effect<string | null, E, R>,
+): Effect.Effect<string | null, never, R> =>
+  request.pipe(
+    // The deadline covers the body too: headers can arrive before it stalls.
+    Effect.timeout(LATEST_VERSION_TIMEOUT_MS),
+    Effect.retry({
+      times: 1,
+      while: (error) =>
+        Cause.isTimeoutError(error) ||
+        (HttpClientError.isHttpClientError(error) &&
+          (error.reason._tag === "TransportError" ||
+            // A connection lost mid-body is a DecodeError too; only bad JSON is a SyntaxError.
+            (error.reason._tag === "DecodeError" && !(error.reason.cause instanceof SyntaxError)))),
+    }),
+    Effect.orElseSucceed(() => null),
+  );
 
 const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (packageName: string) {
   const client = yield* HttpClient.HttpClient;
   const request = HttpClientRequest.get(
     `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`,
   ).pipe(HttpClientRequest.setHeader("accept", "application/json"));
-  // The deadline covers the body too: headers can arrive before the JSON stalls.
-  const payload = yield* client.execute(request).pipe(
+  return yield* client.execute(request).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(NpmLatestVersionResponse)),
-    Effect.timeoutOption(LATEST_VERSION_TIMEOUT_MS),
-    Effect.orElseSucceed(() => Option.none()),
+    Effect.map((payload) => nonEmptyString(payload.version)),
+    lookUpLatestVersion,
   );
-  return Option.isSome(payload) ? nonEmptyString(payload.value.version) : null;
 });
 
 /**
@@ -1663,45 +1700,38 @@ export function latestProviderVersionCacheKeys(
   );
 }
 
+/** The package whose npm registry entry answers when this install's own installer cannot. */
+const npmFallbackPackage = (capabilities: ProviderMaintenanceCapabilities) =>
+  capabilities.latestVersion === undefined ? capabilities.packageName : null;
+
 export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
-  options?: { readonly fallbackToStale?: boolean },
 ) {
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const installerKey = installerLatestVersionKey(maintenanceCapabilities);
-  const canFallBackToNpm =
-    maintenanceCapabilities.latestVersion === undefined &&
-    maintenanceCapabilities.packageName !== null;
   if (installerKey && maintenanceCapabilities.lookupLatestVersion) {
     const installable = yield* latestVersions.cached(
       installerKey,
       maintenanceCapabilities.lookupLatestVersion,
-      // When npm is a live fallback (such as bun without npm CLI on PATH), null means
-      // "fall through to npm" rather than "reuse a stale installer answer".
-      { fallbackToStale: options?.fallbackToStale === true && !canFallBackToNpm },
     );
     if (installable !== null) return installable;
   }
-  if (maintenanceCapabilities.latestVersion !== undefined) {
-    return maintenanceCapabilities.latestVersion;
-  }
-  const packageName = maintenanceCapabilities.packageName;
-  if (!packageName) {
-    return null;
-  }
+  const npmPackage = npmFallbackPackage(maintenanceCapabilities);
+  return npmPackage
+    ? yield* latestVersions.cached(npmPackage, fetchNpmLatestVersion(npmPackage))
+    : (maintenanceCapabilities.latestVersion ?? null);
+});
 
-  const npmLatest = yield* latestVersions.cached(packageName, fetchNpmLatestVersion(packageName));
-  if (npmLatest !== null) return npmLatest;
-  // When both live lookups fail, prefer installer history over stale npm history so an older
-  // npm fallback entry cannot mask a newer known installer version.
-  if (options?.fallbackToStale === true) {
-    if (installerKey) {
-      const staleInstallable = yield* latestVersions.lastKnown(installerKey);
-      if (staleInstallable !== null) return staleInstallable;
-    }
-    return yield* latestVersions.lastKnown(packageName);
-  }
-  return null;
+const lastKnownProviderVersion = Effect.fn("lastKnownProviderVersion")(function* (
+  capabilities: ProviderMaintenanceCapabilities,
+) {
+  const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+  // Installer history goes first so an older npm entry cannot mask a newer installer version.
+  const installerKey = installerLatestVersionKey(capabilities);
+  const installable = installerKey ? yield* latestVersions.lastKnown(installerKey) : null;
+  if (installable !== null) return installable;
+  const npmPackage = npmFallbackPackage(capabilities);
+  return npmPackage ? yield* latestVersions.lastKnown(npmPackage) : null;
 });
 
 export const invalidateLatestProviderVersion = Effect.fn("invalidateLatestProviderVersion")(
@@ -1746,15 +1776,22 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
     };
   }
 
-  const latestVersion = yield* resolveLatestProviderVersion(capabilities, {
-    fallbackToStale: options?.fallbackToStale !== false,
-  });
+  const liveVersion = yield* resolveLatestProviderVersion(capabilities);
+  const latestVersion =
+    liveVersion === null && options?.fallbackToStale !== false
+      ? yield* lastKnownProviderVersion(capabilities)
+      : liveVersion;
+  // An install T3 Code has no source to ask about was never checked, which is not a failure.
+  const canCheck = Boolean(
+    installerLatestVersionKey(capabilities) || npmFallbackPackage(capabilities),
+  );
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
       driver: snapshot.driver,
       currentVersion,
       latestVersion,
+      checkFailed: canCheck && liveVersion === null,
       checkedAt: DateTime.formatIso(yield* DateTime.now),
       maintenanceCapabilities: capabilities,
     }),

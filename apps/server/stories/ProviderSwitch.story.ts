@@ -37,8 +37,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
   const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
 
-  const askToDelete = (t: ThreadId): ProviderEventBuilder => {
-    const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
+  const askToDelete = (t: ThreadId, id = "ask"): ProviderEventBuilder => {
+    const request = Provider.userInputRequest(t, { id, responseMode: "message" });
     const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
     return {
       ...request,
@@ -159,6 +159,36 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect(
+    "[#63779] the answer to the chat's own question quotes a scheduled report only beside a typed reply",
+    () => {
+      const t = Thread.ref("chat-ask");
+      const refused = Provider.startError("rate limit exceeded", { refusedBeforePrompt: true });
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(askToDelete(t, "first")),
+        Story.emit(askToDelete(t, "second")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "check the branches", daily)),
+        Story.turnStarts(t, /check the branches/),
+        Story.emit(Provider.assistantMessage(t, "REPORT_1")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.respond(t, "first", { answers: { q: "Yes" } })),
+        Story.call(codex.startTurn, {
+          threadId: t,
+          text: /^(?![\s\S]*REPORT_1)[\s\S]*Delete these\?\nYes$/,
+        }),
+        Story.fail(codex.startTurn, refused),
+        Story.when(Thread.send(t, "yes")),
+        Story.call(codex.startTurn, { threadId: t, text: /REPORT_1[\s\S]*yes$/ }),
+        Story.fail(codex.startTurn, refused),
+        // The unsent "yes" goes along with this answer and may be about the report.
+        Story.when(Thread.respond(t, "second", { answers: { q: "Yes" } })),
+        Story.turnStarts(t, /REPORT_1[\s\S]*Delete these\?\nYes$/),
+      );
+    },
+  );
+
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(
@@ -237,6 +267,88 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.runs(t1, ["completed", "completed", "completed"]),
     );
   });
+
+  it.effect("[#65727] Stop settles old-provider work while a new-provider turn waits", () => {
+    const thread = Thread.ref("stop-during-provider-handoff");
+    return story(
+      Story.runningTurn(thread, "start background work"),
+      Story.emit(Provider.commandItem(thread, { id: "cmd:background", command: "vp run dev" })),
+      Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+
+      Story.when(Thread.stop(thread)),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+
+      Story.when(
+        Thread.send(thread, "continue on the new provider", { modelSelection: claudeModel }),
+      ),
+      Story.projection(thread, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "starting");
+        assert.notEqual(runs[0]?.providerThreadId, runs.at(-1)?.providerThreadId);
+      }),
+
+      Story.succeed(Provider.interruptTurn),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.equal(turnItems.find((item) => item.id === "cmd:background")?.status, "interrupted");
+      }),
+
+      Story.call(codex.unloadThread, { threadId: thread }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(thread, /continue on the new provider/, {
+        provider: claude,
+        model: "claude-sonnet-4-6",
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed"]),
+    );
+  });
+
+  it.effect(
+    "[#65727] Stop reaches roster-only work on the previous provider after a handoff",
+    () => {
+      let claudeBusy = true;
+      const handoff = Story.make({
+        name: "stop-roster-during-handoff",
+        defaultModel: claudeModel,
+        providers: {
+          claude: {
+            driver: "claudeAgent",
+            capabilities: {
+              sessions: {
+                supportsRuntimeModeSwitchInSession: false,
+                supportsMultipleProviderThreadsPerSession: false,
+              },
+            },
+            hasPendingBackgroundWork: Effect.sync(() => claudeBusy),
+          },
+          codex: { driver: "codex" },
+        },
+      });
+      const thread = Thread.ref("stop-roster-during-handoff");
+      return handoff(
+        Story.runningTurn(thread, "start background work"),
+        Story.emit(
+          Provider.backgroundTasks(thread, [{ taskId: "nested-child", kind: "subagent" }]),
+        ),
+        Story.when(
+          Thread.queue(thread, "continue on another provider", { modelSelection: codexModel }),
+        ),
+        Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+        Story.turnStarts(thread, /continue on another provider/, {
+          provider: handoff.providers.codex,
+        }),
+        Story.when(Thread.stop(thread)),
+        Story.turnInterrupts(thread, { provider: handoff.providers.codex }),
+        Story.call(handoff.providers.claude.interruptTurn, {
+          threadId: thread,
+        }),
+        Story.projection(thread, () => {
+          claudeBusy = false;
+        }),
+        Story.succeed(handoff.providers.claude.interruptTurn),
+        Story.shell(thread, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+      );
+    },
+  );
 
   it.effect(
     "[#64439] the handoff ends its sources with the model used right before the switch",

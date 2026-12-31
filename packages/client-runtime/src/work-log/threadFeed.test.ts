@@ -31,6 +31,7 @@ import {
   buildThreadFeed,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
+  formatLiveThoughtPreview,
   resolveWorkRowCopyText,
   workEntryRowLabel,
   threadFeedCompactionLabels,
@@ -188,6 +189,7 @@ it("finds a cited HTML preview by its tool item id", () => {
       feed,
       presented: deriveThreadFeedPresentation(feed, null, new Set()),
       latestRun: null,
+      display: { toolCallVisibility: "showAll" },
     });
   expect(step(item.id)).toMatchObject({ _tag: "show", entry: { itemId: item.id } });
   expect(step("not-loaded")).toEqual({ _tag: "load" });
@@ -208,6 +210,7 @@ it("finds a cited HTML preview by its tool item id", () => {
       feed: longFeed,
       presented: deriveThreadFeedPresentation(longFeed, null, new Set()),
       latestRun: null,
+      display: { toolCallVisibility: "showAll" },
     }),
   ).toMatchObject({ _tag: "unfold", fold: { runId } });
 });
@@ -498,6 +501,36 @@ it("folds settled subagent wakes into the response that launched them", () => {
   const rows = deriveThreadFeedPresentation(separated, latestRun("completed"), new Set());
   expect(rows.some((row) => row.id.includes("unrelated"))).toBe(true);
   expect(rows.some((row) => row.id.includes("final"))).toBe(true);
+
+  // With the Labs toggle on, pull request updates join too, and only replaced ones fold.
+  const watched = feedFor([
+    inRun("watch", {
+      ...base("watch-notice", at(12), 8),
+      type: "notification",
+      source: { kind: "monitor" },
+      outcome: "updated",
+      summary: "#1: new comments",
+    }),
+    reply("watch-update", "watch", 13, 9),
+  ]);
+  const shown = (foldBackgroundUpdates: boolean) =>
+    deriveThreadFeedPresentation(
+      watched,
+      latestRun("completed"),
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, foldBackgroundUpdates },
+    ).map((entry) => entry.id);
+  const has = (ids: string[], id: string) => ids.some((entry) => entry.includes(id));
+  expect(has(shown(false), "watch-update")).toBe(true);
+  expect(has(shown(true), "launched")).toBe(true);
+  expect(has(shown(true), "final")).toBe(true);
+  for (const hidden of ["ack-a", "watch-notice", "watch-update"]) {
+    expect(has(shown(true), hidden)).toBe(false);
+  }
 });
 
 it("keeps a long answer visible when a delegated task wakes the run after it", () => {
@@ -559,6 +592,11 @@ it("keeps a long answer visible when a delegated task wakes the run after it", (
     },
     new Set(),
   ).map((entry) => entry.id);
+  expect(ids.filter((id) => id.startsWith("run-fold:"))).toEqual([
+    "run-fold:run-1",
+    "run-fold:wake",
+  ]);
+  expect(ids[ids.indexOf("run-fold:wake") - 1]).toContain("review-done");
   expect(ids.some((id) => id.includes("summary"))).toBe(true);
   expect(ids.some((id) => id.includes("status"))).toBe(true);
   expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
@@ -3252,7 +3290,8 @@ it.each([false, true])(
 
 it("caps live thought previews while preserving reasoning detail", () => {
   const at = "2026-06-20T00:00:02.000Z";
-  const text = "Considering the pending approval\n".repeat(100);
+  const text = "Considering the pending approval\n".repeat(500);
+  expect(formatLiveThoughtPreview(" ".repeat(10_000) + text)).toBe(formatLiveThoughtPreview(text));
   const thought: OrchestrationV2TurnItem = {
     ...base("long-thought", at, 1),
     type: "reasoning",
