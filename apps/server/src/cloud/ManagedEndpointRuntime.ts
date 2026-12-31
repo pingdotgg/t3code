@@ -633,7 +633,9 @@ export const make = Effect.gen(function* () {
             tunnelId: connector.config.tunnelId,
             tunnelName: connector.config.tunnelName,
           });
-          const deferRecovery = !registered && (yield* waitingForRootCa(connector));
+          // Buffered output can report registration during the restart backoff.
+          const deferRecovery =
+            (yield* waitingForRootCa(connector)) && !(yield* Deferred.isDone(connector.registered));
           if (!deferRecovery) yield* offerRecovery(connector.config);
           const replacement = yield* reconcileConfig(desiredConfig);
           if (deferRecovery && replacement.status === "failed") {
