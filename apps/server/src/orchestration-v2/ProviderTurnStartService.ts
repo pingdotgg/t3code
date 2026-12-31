@@ -27,6 +27,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyCodexManagedError,
@@ -774,15 +775,27 @@ export const layer: Layer.Layer<
         ),
         loadRunInterruptReason: () =>
           projectionStore
-            .getThreadRecords(input.threadId, ["turnItems"], {
+            .getThreadRecords(input.threadId, ["turnItems", "providerTurns", "runtimeRequests"], {
               turnItemTypes: ["run_interrupt_request"],
               turnItemStatuses: ["completed"],
               turnItemRunIds: [input.runId],
+              providerTurnAttemptId: input.attemptId,
+              runtimeRequestStatuses: ["resolved"],
             })
             .pipe(
-              Effect.map(({ turnItems }) => {
+              Effect.map(({ turnItems, providerTurns, runtimeRequests }) => {
                 const request = turnItems.find((item) => item.type === "run_interrupt_request");
-                return request?.type === "run_interrupt_request" ? request.message : undefined;
+                if (request?.type === "run_interrupt_request") return request.message;
+                // Claude and Codex end the turn when a tool approval is cancelled, so the person
+                // stopped it. Cancelling a form or a question only answers that.
+                const cancelled = runtimeRequests.some(
+                  ({ providerTurnId, decision, kind }) =>
+                    decision === "cancel" &&
+                    kind !== "mcp-elicitation" &&
+                    kind !== "user_input" &&
+                    providerTurns.some((turn) => turn.id === providerTurnId),
+                );
+                return cancelled ? RUN_STOPPED_BY_USER_REASON : undefined;
               }),
               // A missed Stop request leaves a `closeSessionOnStop` session open.
               Effect.retry({ times: 2 }),
