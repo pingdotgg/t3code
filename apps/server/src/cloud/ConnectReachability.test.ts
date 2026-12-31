@@ -52,6 +52,7 @@ const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   connector: connected,
   endpoint: null,
   edgeReachable: null,
+  edgeErrors: [],
   exitNode: null,
   connectorStalled: false,
   ...overrides,
@@ -89,7 +90,7 @@ const reachabilityLayer = (
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
-    readonly probe?: (host: string) => true | string[];
+    readonly probe?: (host: string) => true | ReadonlyArray<string>;
     readonly runtimeConfig?: string;
     readonly requestRecovery?: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["requestRecovery"];
   } = {},

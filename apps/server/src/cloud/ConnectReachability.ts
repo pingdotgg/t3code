@@ -85,7 +85,8 @@ export interface ReachabilityFacts {
   readonly connector: ManagedEndpointRuntime.ConnectorFacts | null;
   readonly endpoint: EndpointProbe | null;
   readonly edgeReachable: boolean | null;
-  readonly edgeError?: string;
+  /** Distinct errors from the edge hosts that did not connect. */
+  readonly edgeErrors: ReadonlyArray<string>;
   readonly exitNode: TailscaleExitNode | null;
   /** The edge has been reachable without a tunnel connection for STALLED_CONNECTOR_AFTER. */
   readonly connectorStalled: boolean;
@@ -154,11 +155,11 @@ export function classifyReachability(
   ) {
     return fail(
       "edge_unreachable",
-      `The T3 Code server could not reach Cloudflare on TCP port ${TUNNEL_EDGE_PORT} (${facts.edgeError || "UNKNOWN"}).`,
+      `The T3 Code server could not reach Cloudflare on TCP port ${TUNNEL_EDGE_PORT} (${facts.edgeErrors.join(", ")}).`,
       exitNode
         ? `tailscale set --exit-node=   (or allow outbound ${TUNNEL_EDGE_PORT} on that network)`
-        : "Check this machine's network, DNS, and firewall settings.",
-      exitNodeHint(exitNode),
+        : `Allow outbound TCP and UDP port ${TUNNEL_EDGE_PORT}, or turn off the VPN or firewall that blocks it.`,
+      exitNodeHint(exitNode) ?? "A VPN, proxy, or firewall may block it.",
     );
   }
   if (status === 502) {
@@ -171,7 +172,7 @@ export function classifyReachability(
   if (facts.connectorStalled) {
     return fail(
       "connector_not_ready",
-      `The T3 Code server reached Cloudflare on TCP port ${TUNNEL_EDGE_PORT}, but cloudflared has not connected for at least 3 minutes.`,
+      `The T3 Code server reached Cloudflare on TCP port ${TUNNEL_EDGE_PORT}, but cloudflared has not connected for over 3 minutes.`,
       "Check relay-client.ndjson in T3 Code's logs folder. If it shows no error, check any antivirus or proxy that inspects TLS.",
       "Cloudflare may be rejecting the tunnel, or this machine may be stuck verifying Cloudflare's certificate.",
     );
@@ -301,19 +302,23 @@ const NOT_FOUND_CODES = new Set(["ENOTFOUND", "EAI_NONAME", "EBUSY"]);
 
 const DnsJsonAnswer = Schema.Struct({ Status: Schema.Number });
 
-type TcpResult = true | string[];
+/** `true` when connected, otherwise why it failed. */
+type TcpResult = true | ReadonlyArray<string>;
+
 const canOpenTcp = (host: string, port: number) =>
   Effect.callback<TcpResult>((resume) => {
     const socket = NodeNet.connect({ host, port });
-    const finish = (connected: TcpResult) => {
+    const finish = (result: TcpResult) => {
       socket.destroy();
-      resume(Effect.succeed(connected));
+      resume(Effect.succeed(result));
     };
     socket.setTimeout(Duration.toMillis(EDGE_CONNECT_TIMEOUT), () => finish(["probe timed out"]));
     socket.once("connect", () => finish(true));
-    socket.once("error", (err) => {
-      const errors = err instanceof AggregateError && err.errors.length ? err.errors : [err];
-      finish(errors.map((e: NodeJS.ErrnoException) => e.code ?? "UNKNOWN"));
+    socket.once("error", (error) => {
+      // Node tries every address of a host and reports the failures together.
+      const errors: ReadonlyArray<NodeJS.ErrnoException> =
+        error instanceof AggregateError && error.errors.length > 0 ? error.errors : [error];
+      finish(errors.map(({ code }) => code ?? "UNKNOWN"));
     });
     return Effect.sync(() => socket.destroy());
   });
@@ -509,6 +514,7 @@ const make = Effect.gen(function* () {
       connector,
       endpoint,
       edgeReachable: null,
+      edgeErrors: [],
       exitNode: null,
       connectorStalled: false,
     };
@@ -530,18 +536,20 @@ const make = Effect.gen(function* () {
     const probeEdge = Effect.forEach(TUNNEL_EDGE_HOSTS, (host) => openTcp(host, TUNNEL_EDGE_PORT), {
       concurrency: "unbounded",
     });
-    const [results, exitNode] = yield* Effect.all(
+    const [edgeResults, exitNode] = yield* Effect.all(
       [
         needsEdgeProbe ? probeEdge : Effect.succeed(null),
         endpointUsesExitNode ? readExitNode : Effect.succeed(null),
       ],
       { concurrency: 2 },
     );
-    const edgeReachable = results && results.includes(true);
+    const edgeReachable = edgeResults && edgeResults.includes(true);
     return {
       ...facts,
       edgeReachable,
-      edgeError: edgeReachable ? "" : [...new Set(results?.flat())].sort().join(", "),
+      edgeErrors: [
+        ...new Set(edgeResults?.flatMap((result) => (result === true ? [] : result))),
+      ].sort(),
       // An unreachable edge names the exit node in its fix.
       exitNode: endpointUsesExitNode || edgeReachable !== false ? exitNode : yield* readExitNode,
     };
