@@ -58,10 +58,14 @@ export function EnvironmentRoutesList({
 }) {
   const saved = connectionRoutes(environment.entry);
   const savedIds = saved.map((route) => connectionRouteId(route.target));
-  const [pending, setPending] = useState<ReadonlyArray<string> | null>(null);
-  const shownPending = pendingRouteOrder(pending, savedIds);
-  // Dropped during render so a stale order never outlives the save it was for.
-  if (pending !== null && shownPending === null) setPending(null);
+  const [pending, setPending] = useState<{
+    readonly order: ReadonlyArray<string>;
+    readonly saving: boolean;
+  } | null>(null);
+  const shownPending = pendingRouteOrder(pending?.order ?? null, savedIds);
+  // Dropped during render so a stale order never outlives the save it was for. Until that save is
+  // answered, a match can still be undone by an earlier move that is also being saved.
+  if (pending !== null && !pending.saving && shownPending === null) setPending(null);
   const order: Array<string> = shownPending === null ? savedIds : [...shownPending];
   const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
   const routes = order.flatMap((id) => byId.get(id) ?? []);
@@ -120,9 +124,12 @@ ${{ address }}`,
 
   const moveRoute = (from: number, to: number) => {
     const next = arrayMove(order, from, to);
-    setPending(next);
+    setPending({ order: next, saving: true });
     void reorder({ environmentId: environment.environmentId, routeIds: next }).then((result) => {
-      if (result._tag === "Failure") setPending(null);
+      setPending((current) => {
+        if (current?.order !== next) return current;
+        return result._tag === "Failure" ? null : { order: next, saving: false };
+      });
     });
   };
 
