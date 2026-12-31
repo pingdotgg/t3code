@@ -205,7 +205,10 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       Story.runs(t1, ["completed", "rolled_back", "rolled_back"]),
 
       Story.when(Thread.send(t1, "list them")),
-      Story.turnStarts(t1, /remember apple(?![\s\S]*remember (?:plum|pear))[\s\S]*list them/),
+      Story.turnStarts(
+        t1,
+        /^(?![\s\S]*remember (?:plum|pear))[\s\S]*remember apple[\s\S]*list them/,
+      ),
       Story.projection(t1, (p) => {
         assert.notEqual(p.providerThreads[0]?.nativeThreadRef?.nativeId, recovered);
       }),

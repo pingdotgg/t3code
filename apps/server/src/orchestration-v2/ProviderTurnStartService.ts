@@ -472,6 +472,7 @@ const nativeSessionMissesKeptTurns = (
           handoff.toProviderThreadId === providerThread.id &&
           handoff.delivery === undefined &&
           ContextHandoffService.isRecoverySummary(handoff) &&
+          handoff.coveredRunOrdinals.to >= ordinalOf(kept) &&
           runsById.get(handoff.targetRunId)?.status !== "rolled_back",
       )
     )
