@@ -12,6 +12,7 @@ import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2RemoteTaskChild,
+  OrchestrationV2StartFailure,
   OrchestrationV2Subagent,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -636,6 +637,7 @@ const make = Effect.gen(function* () {
     answer?: {
       readonly runId: RunId;
       readonly executedModel: string | undefined;
+      readonly startFailure: OrchestrationV2StartFailure | undefined;
       readonly openQuestionRequestIds: ReadonlyArray<RuntimeRequestId>;
     },
   ) {
@@ -652,6 +654,7 @@ const make = Effect.gen(function* () {
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(answer === undefined ? {} : { remoteResultRunId: answer.runId }),
         ...(answer?.executedModel === undefined ? {} : { executedModel: answer.executedModel }),
+        ...(answer?.startFailure === undefined ? {} : { startFailure: answer.startFailure }),
         ...(answer === undefined || answer.openQuestionRequestIds.length === 0
           ? {}
           : { openQuestionRequestIds: answer.openQuestionRequestIds }),
@@ -904,7 +907,8 @@ const make = Effect.gen(function* () {
       newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, probeSuccess));
     const reply = error ?? found.reply;
     const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
+    const startFailure = error?.startFailure;
+    if (reply === undefined) return { text: undefined, executedModel, startFailure };
     let text = reply.text ?? "";
     let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
@@ -923,6 +927,7 @@ const make = Effect.gen(function* () {
     return {
       text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
       executedModel,
+      startFailure,
     };
   });
 
@@ -1275,7 +1280,11 @@ const make = Effect.gen(function* () {
         const reply =
           owner?.result == null
             ? yield* lastReply(scope, remote, runId, status === "failed", status === "completed")
-            : { text: owner.result, executedModel: owner.executedModel };
+            : {
+                text: owner.result,
+                executedModel: owner.executedModel,
+                startFailure: owner.startFailure,
+              };
         yield* complete(
           parentThreadId,
           taskId,
@@ -1286,6 +1295,7 @@ const make = Effect.gen(function* () {
           {
             runId,
             executedModel: reply.executedModel,
+            startFailure: reply.startFailure,
             openQuestionRequestIds: waited.pendingQuestionRequestIds ?? [...questions],
           },
         );

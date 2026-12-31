@@ -139,7 +139,7 @@ const layerLaunches = <E, R>(
     Layer.provide(SqlitePersistence.layerMemory),
   );
 
-/** Work that was already accepted: only a block its provider reported refuses it. */
+/** Work that was already accepted: only a distant quota reset refuses it. */
 const acceptedStart = (id: string, instanceId: ProviderInstanceId, model: string) => ({
   threadId: ThreadId.make(`thread:${id}`),
   instanceId,
@@ -246,10 +246,13 @@ it.effect("an exhausted model outlasts the short account hold reported with it",
         modelCooldown: { model: "limited", resetAt, accountResetAt: short },
       },
     );
-    const acquire = (model: string) =>
-      launches.acquire(RunAttemptId.make(model), acceptedStart(model, instance, model));
+    const acquire = (model: string, newLaunch = false) =>
+      launches.acquire(RunAttemptId.make(model), {
+        ...acceptedStart(model, instance, model),
+        newLaunch,
+      });
     const refusals = Effect.forEach(["limited", "other"], (model) =>
-      Effect.map(Effect.flip(acquire(model)), (error) => error.refusal),
+      Effect.map(Effect.flip(acquire(model, true)), (error) => error.refusal),
     );
     const limited = { reason: "model_usage_limit", retryAt: resetAt } as const;
     assert.deepEqual(yield* refusals, [limited, { reason: "usage_limit", retryAt: short }]);
@@ -695,12 +698,12 @@ it.effect("an endpoint without usage windows holds the refused model to its rese
           },
           { timedRetries: new Map(), model: "other" },
         );
-        const acquire = (model: string) =>
-          launches.acquire(
-            RunAttemptId.make(`${instanceId}:${model}`),
-            acceptedStart(`${instanceId}:${model}`, instanceId, model),
-          );
-        assert.deepEqual((yield* Effect.flip(acquire("other"))).refusal, {
+        const acquire = (model: string, newLaunch = false) =>
+          launches.acquire(RunAttemptId.make(`${instanceId}:${model}`), {
+            ...acceptedStart(`${instanceId}:${model}`, instanceId, model),
+            newLaunch,
+          });
+        assert.deepEqual((yield* Effect.flip(acquire("other", true))).refusal, {
           reason: instanceId === direct.instanceId ? "usage_limit" : "model_usage_limit",
           retryAt: DateTime.formatIso(DateTime.add(now, reset)),
         });
@@ -863,22 +866,22 @@ it.effect("a hub refill releases a held model before the reset it reported", () 
         { timedRetries: new Map(), model: "gpt-a" },
       );
       yield* TestClock.adjust(1);
-      const start = (model: string) =>
+      const start = (model: string, newLaunch = false) =>
         launches
-          .acquire(
-            RunAttemptId.make(`hub:${model}`),
-            acceptedStart(`hub:${model}`, instanceId, model),
-          )
+          .acquire(RunAttemptId.make(`hub:${model}`), {
+            ...acceptedStart(`hub:${model}`, instanceId, model),
+            newLaunch,
+          })
           .pipe(
             Effect.flatMap(({ valid }) => valid),
             Effect.scoped,
           );
       const refused = { reason: "model_usage_limit", retryAt: DateTime.formatIso(reset) } as const;
       yield* hub(0, reset, "gpt-b");
-      assert.deepInclude(yield* Effect.flip(start("gpt-a")), refused);
+      assert.deepInclude(yield* Effect.flip(start("gpt-a", true)), refused);
       assert.isTrue(yield* start("gpt-b"));
       yield* hub(100, reset);
-      assert.deepInclude(yield* Effect.flip(start("gpt-a")), refused);
+      assert.deepInclude(yield* Effect.flip(start("gpt-a", true)), refused);
       yield* hub(0, reset);
       assert.isTrue(yield* start("gpt-a"));
     }).pipe(Effect.provide(layer));

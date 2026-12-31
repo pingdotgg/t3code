@@ -997,6 +997,47 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     );
   });
 
+  it.effect("a quiet follow-up refused before its prompt is sent wakes the parent", () => {
+    const parent = Thread.ref("prompt-refused-parent");
+    const child = Thread.ref("prompt-refused-child");
+    return noContinueStory(
+      Story.runningTurn(parent, "Delegate the work"),
+      Story.when(
+        Thread.delegate(parent, "Do the work", { as: child, completionWake: "settled_only" }),
+      ),
+      Story.turnStarts(child, /Do the work/),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.when(
+        Thread.send(child, "Also lint", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("prompt-refused-peer"),
+        }),
+      ),
+      Story.call(Provider.startTurn, { threadId: child, text: /Also lint/ }),
+      Story.fail(
+        Provider.startTurn,
+        (call) =>
+          new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: call.driver,
+            threadId: call.threadId,
+            providerThreadId: call.providerThreadId,
+            runId: call.runId,
+            cause: new Error("The saved model is no longer offered."),
+            refusedBeforePrompt: true,
+          }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(child, ({ runs, turnItems }) => {
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.equal(runs[1]?.status, "failed");
+        assert.equal(error?.startFailure?.stage, "prompt-refused");
+        assert.equal(error?.startFailure?.attemptId, runs[1]?.activeAttemptId);
+      }),
+    );
+  });
+
   it.effect(
     "a usage limit met while starting fails the task at once and stops the next one",
     () => {

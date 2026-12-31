@@ -26,6 +26,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2StartFailure,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   RUN_STOPPED_BY_USER_REASON,
@@ -45,7 +46,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -521,6 +521,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly willRetry?: boolean;
     /** A delegated launch's first start, as opposed to a retry or a resend of accepted work. */
     readonly newLaunch?: boolean;
+    readonly onWaiting?: DelegateLaunches.LaunchRequest["onWaiting"];
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -902,6 +903,34 @@ export const layer: Layer.Layer<
       };
     };
 
+    const describeStartFailure = Effect.fn("ProviderTurnStartService.describeStartFailure")(
+      function* (input: {
+        readonly run: OrchestrationV2Run;
+        readonly stage: string;
+        readonly attemptId: RunAttemptId;
+        readonly refusal?: OrchestrationV2LaunchRefusal | undefined;
+      }): Effect.fn.Return<OrchestrationV2StartFailure> {
+        const { run, stage, attemptId, refusal } = input;
+        const taskId = yield* projectionStore.getThread(run.threadId).pipe(
+          Effect.map(
+            ({ lineage, forkedFrom }) =>
+              run.delegatedTaskId ??
+              (lineage.relationshipToParent === "subagent" && forkedFrom?.type === "node"
+                ? forkedFrom.nodeId
+                : undefined),
+          ),
+          // The failure is written even when its task cannot be named.
+          Effect.orElseSucceed(() => undefined),
+        );
+        return {
+          stage,
+          attemptId,
+          ...(taskId === undefined ? {} : { taskId }),
+          ...(refusal === undefined ? {} : { refusal }),
+        };
+      },
+    );
+
     const writeBeforeStart = Effect.fn("orchestrationV2.providerTurnStart.writeBeforeStart")(
       function* (input: {
         readonly run: OrchestrationV2Run;
@@ -935,24 +964,12 @@ export const layer: Layer.Layer<
         const started = input.startedAt === undefined ? {} : { startedAt: input.startedAt };
         const startFailure =
           input.item.type === "error" && status === "failed" && run.startedAt === null
-            ? {
+            ? yield* describeStartFailure({
+                run,
                 stage: input.signal,
                 attemptId: attempt.id,
-                ...(yield* projectionStore.getThread(run.threadId).pipe(
-                  Effect.map((thread) => {
-                    const taskId =
-                      run.delegatedTaskId ??
-                      (thread.lineage.relationshipToParent === "subagent" &&
-                      thread.forkedFrom?.type === "node"
-                        ? thread.forkedFrom.nodeId
-                        : undefined);
-                    return taskId === undefined ? {} : { taskId };
-                  }),
-                  // The failure is written even when its task cannot be named.
-                  Effect.orElseSucceed(() => ({})),
-                )),
-                ...(input.refusal === undefined ? {} : { refusal: input.refusal }),
-              }
+                refusal: input.refusal,
+              })
             : undefined;
         const item: OrchestrationV2TurnItem = {
           id: idAllocator.derive.runSignalTurnItem({ runId, signal: input.signal }),
@@ -1596,8 +1613,7 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
-      let startedSignIn: Effect.Effect<DelegateLaunches.StartedSignIn | undefined> =
-        Effect.undefined;
+      let startedSignIn: DelegateLaunches.StartedSignIn | undefined;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1628,7 +1644,7 @@ export const layer: Layer.Layer<
               {
                 timedRetries: new Map(),
                 model: run.modelSelection.model,
-                startedSignIn: yield* startedSignIn,
+                startedSignIn,
               },
             );
           }
@@ -2071,13 +2087,9 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
-      // Only a failure needs this, and reading it can touch settings files, so the start never waits.
-      const signInRead = yield* launches
-        .signIn(run.providerInstanceId, run.modelSelection.model)
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      startedSignIn = Effect.map(Fiber.await(signInRead), (exit) =>
-        Exit.isSuccess(exit) ? exit.value : undefined,
-      );
+      // Reading the sign-in can touch settings files, so only a delegated start does.
+      if (admissionValid !== undefined)
+        startedSignIn = yield* launches.signIn(run.providerInstanceId, run.modelSelection.model);
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -4368,6 +4380,10 @@ export const layer: Layer.Layer<
         session: deliverySession,
         startedSignIn,
         run: runningRun,
+        startFailureFor: (error) =>
+          run.startedAt === null && refusedBeforePrompt(error)
+            ? describeStartFailure({ run, stage: "prompt-refused", attemptId: attempt.id })
+            : Effect.undefined,
         rootNode: runningRootNode,
         checkpointScope,
         providerThread: { ...runningProviderThread, pendingBackgroundTasks },
@@ -4526,6 +4542,7 @@ export const layer: Layer.Layer<
                     Effect.orElseSucceed(() => null),
                   ),
                 newLaunch: input.newLaunch === true,
+                onWaiting: input.onWaiting,
               });
             }
           }

@@ -13551,6 +13551,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : {}),
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
+      ...(command.startFailure === undefined ? {} : { startFailure: command.startFailure }),
       completedAt: now,
       updatedAt: now,
     };
@@ -19455,7 +19456,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           parentThreadId,
         );
       // Its sender was told it was accepted, and nothing else reports that it never started.
-      const neverStarted = terminalStatus === "failed" && childRun.startedAt === null;
+      const neverStarted =
+        terminalStatus === "failed" &&
+        (childRun.startedAt === null ||
+          childResult.turnItems.some(
+            (item) =>
+              item.runId === childRun.id &&
+              item.type === "error" &&
+              item.startFailure !== undefined,
+          ));
       const task: OrchestrationV2Subagent =
         joined || (neverStarted && isQuietFollowup(recordedTask, childControls.thread))
           ? { ...recordedTask, completionWake: "always" }

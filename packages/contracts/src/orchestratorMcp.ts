@@ -674,6 +674,7 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   type: Schema.String,
   fileOperation: Schema.optional(OrchestrationV2FileOperation),
   status: OrchestrationV2TurnItemStatus,
+  startFailure: Schema.optional(OrchestrationV2StartFailure),
   title: Schema.NullOr(Schema.String),
   /** A provider description appears on the first text page only. */
   commandDescription: Schema.optional(Schema.String),

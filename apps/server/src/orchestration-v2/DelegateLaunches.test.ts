@@ -153,13 +153,9 @@ describe("DelegateLaunches", () => {
         const expected = { reason, retryAt: at(3_600_000) };
         assert.deepEqual(yield* refusal(launches.reserve(launch("new"))), expected);
         assert.deepEqual(yield* refusal(launches.acquire(attempt("new"), launch("new"))), expected);
-        // Accepted work that starts again is told the same.
-        assert.deepEqual(
-          yield* refusal(
-            launches.acquire(attempt("again"), { ...launch("again"), newLaunch: false }),
-          ),
-          expected,
-        );
+        // Accepted work waits for its provider, but not an hour for a quota.
+        const again = launches.acquire(attempt("again"), { ...launch("again"), newLaunch: false });
+        if (reason !== "provider_rate_limit") assert.deepEqual(yield* refusal(again), expected);
         const sibling = yield* Effect.exit(
           launches.reserve({ ...launch("sibling"), model: "haiku" }),
         );
@@ -170,6 +166,36 @@ describe("DelegateLaunches", () => {
         const { valid } = yield* launches.acquire(attempt("later"), launch("later"));
         assert.isTrue(yield* valid);
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { block: "a provider's retry delay", hit: observe({}, { retryDelayMs: 10_000 }) },
+    {
+      block: "a short quota reset",
+      hit: observe({ class: "usage_limit", code: null, resetAt: at(10_000) }),
+    },
+  ])("accepted work waits out $block and then starts", ({ hit }) =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      yield* hit;
+      const waiting: Array<boolean> = [];
+      const starts = yield* Effect.forEach(
+        ["a", "b"],
+        (name) =>
+          launches.acquire(attempt(name), {
+            ...launch(name),
+            newLaunch: false,
+            onWaiting: (next) => Effect.sync(() => void waiting.push(next)),
+          }),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkScoped);
+      yield* TestClock.adjust(9_999);
+      assert.isUndefined(starts.pollUnsafe());
+      assert.deepEqual(waiting, [true, true]);
+      yield* TestClock.adjust(1);
+      for (const { valid } of yield* Fiber.join(starts)) assert.isTrue(yield* valid);
+      assert.deepEqual(waiting, [true, true, false, false]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("launches requested together cannot take more places than there are", () =>
@@ -352,6 +378,7 @@ describe("DelegateLaunches", () => {
   const layerSignIn = (
     auth: () => ServerProvider["auth"],
     usageLimitKeyForCwd?: ProviderInstance["usageLimitKeyForCwd"],
+    usageLimits?: ServerProvider["usageLimits"],
   ) => {
     const driver = ProviderDriverKind.make("claudeAgent");
     let reads = 0;
@@ -365,6 +392,7 @@ describe("DelegateLaunches", () => {
           instanceId,
           driver,
           auth: auth(),
+          usageLimits,
           checkedAt: at(++reads),
         })),
       },
@@ -411,6 +439,43 @@ describe("DelegateLaunches", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([
+    { window: "five_hour", reason: "usage_limit", siblingModelBlocked: true },
+    { window: "seven_day_opus", reason: "model_usage_limit", siblingModelBlocked: false },
+  ] as const)(
+    "a usage check alone refuses a launch while $window is spent",
+    ({ window, reason, siblingModelBlocked }) =>
+      Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const start = (name: string, model = "opus") =>
+          Effect.scoped(launches.reserve({ ...launch(name), model }));
+        assert.deepEqual(yield* refusal(start("new")), { reason, retryAt: at(3_600_000) });
+        const sibling = yield* Effect.exit(start("sibling", "haiku"));
+        assert.equal(Exit.isFailure(sibling), siblingModelBlocked);
+        yield* TestClock.adjust("1 hour");
+        yield* start("later");
+      }).pipe(
+        Effect.provide(
+          layerSignIn(
+            () => ({ status: "authenticated", type: "max", email: "a@example.com" }),
+            undefined,
+            {
+              checkedAt: at(0),
+              windows: [
+                {
+                  id: window,
+                  kind: "weekly",
+                  label: window,
+                  usedPercent: 100,
+                  resetsAt: at(3_600_000),
+                },
+              ],
+            },
+          ),
+        ),
+      ),
   );
 
   it.effect("gives up on a sign-in that changes on every check, and says so", () => {

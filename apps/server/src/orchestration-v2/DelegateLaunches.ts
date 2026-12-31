@@ -38,6 +38,11 @@ const BACKOFF_MS = 2_000;
 // Spacing starts after a rate limit is part of starting. Anything longer is a queue the
 // requester cannot see, so the launch is refused with its reason instead.
 const MAX_PACING_MS = 2 * BACKOFF_MS;
+// Accepted work waits out a short quota reset. Longer waits belong to the usage-limit recovery
+// worker, where the user can see and cancel the resume.
+const MAX_QUOTA_WAIT_MS = 5 * 60_000;
+// A refill or another sign-in can end a quota wait before its reset.
+const QUOTA_RECHECK_MS = 30_000;
 // Pacing alone is bounded by time. This bounds a sign-in that changes again on every check.
 const MAX_ADMISSIONS = 5;
 /** Agents that may start at once on one account, or within the observation window on any. */
@@ -185,15 +190,17 @@ function transition(
     : { ...state, limit: state.limit + 1 };
 }
 
-interface LaunchRequest {
+export interface LaunchRequest {
   /** The thread the agent runs in. It has one start at a time, so it names the start. */
   readonly threadId: ThreadId;
   readonly instanceId: ProviderInstanceId;
   readonly model?: string | undefined;
   /** Where it runs, when known: a checkout can use a credential of its own. */
   readonly cwd?: Effect.Effect<string | null | undefined> | undefined;
-  /** Work that was already accepted is refused only for a block its provider reported. */
+  /** Work that was already accepted waits for a block to end, unless a quota resets much later. */
   readonly newLaunch: boolean;
+  /** Told when accepted work begins and stops waiting. */
+  readonly onWaiting?: ((waiting: boolean) => Effect.Effect<void>) | undefined;
 }
 
 /** An agent on its way to its provider: from the accepted request, through worktree setup and boot. */
@@ -382,6 +389,22 @@ function modelReset({ modelResets }: Account, model: string | undefined) {
   return reset;
 }
 
+/** When the allowances that the latest usage check shows as spent reset, or 0. */
+function checkedResets(
+  provider: ServerProvider | undefined,
+  model: string | undefined,
+  now: number,
+) {
+  const resets = { account: 0, model: 0 };
+  const resetOf = (report: UsageReport, scope: string | null) =>
+    Date.parse(exhaustedUsageWindow(report, now, scope)?.resetsAt ?? "") || 0;
+  for (const report of provider ? usageReports(provider) : []) {
+    resets.account = Math.max(resets.account, resetOf(report, null));
+    if (model) resets.model = Math.max(resets.model, resetOf(report, model));
+  }
+  return resets;
+}
+
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
@@ -393,8 +416,8 @@ export class DelegateLaunches extends Context.Service<
       request: LaunchRequest,
     ) => Effect.Effect<void, DelegateLaunchRefusedError, Scope.Scope>;
     /**
-     * Admits an execution now or fails with the reason, using its reserved place if it has one.
-     * It never waits for a block to end.
+     * Admits an execution or fails with the reason, using its reserved place if it has one.
+     * A new launch never waits for a block to end.
      */
     readonly acquire: (
       attemptId: RunAttemptId,
@@ -840,22 +863,36 @@ const make = Effect.gen(function* () {
   /** Decides one launch and takes its place in the same step, so no other launch can take it too. */
   const admit = Effect.fn("DelegateLaunches.admit")(function* (
     request: LaunchRequest,
-    held: { start?: Start },
+    held: { start?: Start; readonly quotaWaitUntil: number },
     paced: number,
     attemptId?: RunAttemptId,
   ) {
     const { threadId, instanceId, model, cwd, newLaunch } = request;
     if (newLaunch) yield* dropEndedStarts();
-    const { key, provider } = yield* accountKey(instanceId, undefined, cwd);
+    const listed =
+      newLaunch && providers
+        ? (yield* providers.getProviders).find((entry) => entry.instanceId === instanceId)
+        : undefined;
+    const { key, provider } = yield* accountKey(instanceId, listed, cwd);
     const now = yield* Clock.currentTimeMillis;
     refresh(now);
     const accountId = launchKey(key, model);
     const account = accountFor(accountId);
     if (provider) updateLogin(account, provider);
     // Both can apply. The later one says when this launch can start.
-    const quotaReset = account.quota?.reset ?? 0;
-    const reset = modelReset(account, model);
-    if (Math.max(quotaReset, reset) > now)
+    let quotaReset = account.quota?.reset ?? 0;
+    let reset = modelReset(account, model);
+    if (newLaunch) {
+      // Nothing has to fail first: a usage check can already show the allowance as spent.
+      const checked = checkedResets(provider, model, now);
+      quotaReset = Math.max(quotaReset, checked.account);
+      reset = Math.max(reset, checked.model);
+    }
+    const waits = !newLaunch && attemptId !== undefined;
+    const spentUntil = Math.max(quotaReset, reset);
+    if (waits && spentUntil > now && spentUntil <= held.quotaWaitUntil)
+      return { recheckIn: Math.min(spentUntil - now, QUOTA_RECHECK_MS) };
+    if (spentUntil > now)
       return yield* reset > quotaReset
         ? refuse(request, "model_usage_limit", reset)
         : refuse(request, "usage_limit", quotaReset);
@@ -869,7 +906,7 @@ const make = Effect.gen(function* () {
         ? blockedUntil
         : Math.max(blockedUntil, (moved ? undefined : reserved?.opensAt) ?? pressure.nextAt);
     const wait = opensAt - now;
-    if (wait > 0 && paced + wait > MAX_PACING_MS)
+    if (!waits && wait > 0 && paced + wait > MAX_PACING_MS)
       return yield* refuse(
         request,
         opensAt > blockedUntil ? "capacity" : "provider_rate_limit",
@@ -897,11 +934,13 @@ const make = Effect.gen(function* () {
     start.opensAt = attemptId === undefined && pressure.phase !== "healthy" ? opensAt : undefined;
     if (attemptId !== undefined)
       account.launches.set(attemptId, { threadId, launchedAt: opensAt, phase: "granted" });
-    return { account, wait, opensAt };
+    return { account, wait };
   });
 
   const holdStart = Effect.gen(function* () {
-    const held: { start?: Start } = {};
+    const held: { start?: Start; readonly quotaWaitUntil: number } = {
+      quotaWaitUntil: (yield* Clock.currentTimeMillis) + MAX_QUOTA_WAIT_MS,
+    };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         if (held.start) held.start.holds--;
@@ -927,17 +966,31 @@ const make = Effect.gen(function* () {
       let admissions = 0;
       let paced = 0;
       let account: Account | undefined;
+      let waiting = false;
+      const setWaiting = (next: boolean) =>
+        Effect.suspend(() => {
+          if (request.newLaunch || waiting === next) return Effect.void;
+          waiting = next;
+          return request.onWaiting?.(next) ?? Effect.void;
+        });
       const admission = Effect.gen(function* () {
         account?.launches.delete(attemptId);
-        const admitted = yield* admit(request, held, paced, attemptId);
+        let admitted = yield* admit(request, held, paced, attemptId);
+        while (admitted.recheckIn !== undefined) {
+          yield* setWaiting(true);
+          yield* Effect.sleep(admitted.recheckIn);
+          admitted = yield* admit(request, held, paced, attemptId);
+        }
         account = admitted.account;
-        paced += admitted.wait;
-        // Something withdrew every admission so far. Without a rate limit it was the account.
-        if (++admissions > MAX_ADMISSIONS)
-          return yield* admitted.wait > 0
-            ? refuse(request, "provider_rate_limit", admitted.opensAt)
-            : refuse(request, "account_changed");
-        if (admitted.wait > 0) yield* Effect.sleep(admitted.wait);
+        if (admitted.wait > 0) {
+          paced += admitted.wait;
+          yield* setWaiting(true);
+          yield* Effect.sleep(admitted.wait);
+        } else if (++admissions > MAX_ADMISSIONS) {
+          // Nothing blocked it, yet every admission so far was withdrawn. That was the account.
+          return yield* refuse(request, "account_changed");
+        }
+        yield* setWaiting(false);
       });
       yield* admission;
       const valid = Effect.gen(function* () {

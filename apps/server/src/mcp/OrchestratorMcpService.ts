@@ -1805,6 +1805,9 @@ function timelineItem(
     type: input.row.item.type,
     ...(operation === undefined ? {} : { fileOperation: operation }),
     status: input.row.item.status,
+    ...(input.row.item.type === "error" && input.row.item.startFailure !== undefined
+      ? { startFailure: input.row.item.startFailure }
+      : {}),
     title: input.row.item.title,
     ...(description === undefined
       ? {}
@@ -2763,7 +2766,7 @@ const make = Effect.gen(function* () {
         : (childControls.runs.find((run) => run.id === resultTransfer?.sourcePoint.runId) ??
           childRun);
     const startFailure =
-      status === "failed" && executionRun?.startedAt === null
+      status === "failed" && executionRun !== undefined
         ? (yield* threadManagement
             .getThreadRecords(task.childThreadId, ["turnItems"], {
               turnItemRunIds: [executionRun.id],
@@ -2953,6 +2956,9 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
+      ...(status !== "failed" || task.startFailure === undefined
+        ? {}
+        : { startFailure: task.startFailure }),
       options: task.modelSelection?.options ?? [],
       summary: task.result,
       resultContextTransferId: null,

@@ -23,6 +23,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
+  OrchestrationV2StartFailure,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestratorMcpThreadReadInput } from "@t3tools/contracts/orchestratorMcp";
@@ -128,6 +129,7 @@ interface BoxThread {
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
   readonly reply: Ref.Ref<string | null>;
   readonly error: Ref.Ref<string | null>;
+  readonly startFailure: Ref.Ref<OrchestrationV2StartFailure | undefined>;
   /** A later run's reply, after the task's own, as a follow-up message would leave. */
   readonly laterReply: Ref.Ref<string | null>;
   /** The reply of the wake for the later run's delegated work. */
@@ -183,6 +185,7 @@ const makeBoxThread = Effect.gen(function* () {
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
     error: yield* Ref.make<string | null>(null),
+    startFailure: yield* Ref.make<OrchestrationV2StartFailure | undefined>(undefined),
     laterReply: yield* Ref.make<string | null>(null),
     nestedReply: yield* Ref.make<string | null>(null),
     nestedRunId: yield* Ref.make(boxWakeRunId),
@@ -507,6 +510,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         const wakeReply = yield* Ref.get(thread.nestedReply);
         const wakeRunId = yield* Ref.get(thread.nestedRunId);
         const error = yield* Ref.get(thread.error);
+        const startFailure = yield* Ref.get(thread.startFailure);
         // One item per page, with errors available only in the activity view.
         const replies = (
           (yield* Ref.get(thread.timeline)) ?? [
@@ -589,6 +593,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                       code: null,
                       retryable: null,
                     },
+                    ...(startFailure === undefined ? {} : { startFailure }),
                   }
                 : {
                     ...baseItem,
@@ -1801,6 +1806,12 @@ it.effect("reports the failed remote run's error instead of its earlier reply", 
       yield* Ref.set(thread.reply, "Working before the provider failed.");
       const error = "Provider failed: authentication expired on the destination.";
       yield* Ref.set(thread.error, error);
+      const startFailure = {
+        stage: "launch-refused",
+        attemptId: RunAttemptId.make("attempt:box"),
+        refusal: { reason: "usage_limit", retryAt: "2099-01-01T00:00:00.000Z" },
+      } as const;
+      yield* Ref.set(thread.startFailure, startFailure);
       yield* Ref.set(thread.status, "failed");
       yield* Deferred.succeed(thread.finished, undefined);
       expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
@@ -1813,6 +1824,7 @@ it.effect("reports the failed remote run's error instead of its earlier reply", 
         summary: error,
         latestTerminalStatus: "failed",
         latestTerminalSummary: null,
+        startFailure,
       });
       const offered = yield* SubscriptionRef.changes(offers).pipe(
         Stream.filter((seen) => seen.some((offer) => offer.threadId === parentThreadId)),

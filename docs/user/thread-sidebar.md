@@ -47,7 +47,7 @@ Change the rules in **Settings → Threads** or choose the thread title → **Au
 
 Choose **Resume** in an empty composer after reset. If the provider gives a reset time, choose **Resume at reset** or **Snooze until reset**. Set defaults in **Settings → Threads**. Choose **Cancel auto-resume** to stop retries.
 
-- **Delegated work** doesn’t start while a limit with a known reset time applies. The parent receives the limit and reset time right away. If the provider gives no reset time, the parent doesn’t get one, and new work may start after a short delay. Settling or archiving the parent prevents automatic retries of its local subagents. A **Resume at reset** choice on the child still applies. Cancel a task you’ve replaced so it stays stopped.
+- **New delegated work** doesn’t start while a limit with a known reset time applies. The parent receives the limit and reset time right away. A follow-up that was already queued can wait up to five minutes for the reset. If the provider gives no reset time, the parent doesn’t get one, and new work may start after a short delay. Settling or archiving the parent prevents automatic retries of its local subagents. A **Resume at reset** choice on the child still applies. Cancel a task you’ve replaced so it stays stopped.
 - **Workflow steps** follow the workflow’s retry policy. You can still choose **Resume at reset** on a specific step.
 
 ## Side chats

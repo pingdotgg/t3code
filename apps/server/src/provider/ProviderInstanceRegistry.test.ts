@@ -721,7 +721,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             ...refusal,
             failure: {
               ...refusal.failure,
-              resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 4 })),
+              resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
             },
           },
           workspace,

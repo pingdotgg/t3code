@@ -92,7 +92,11 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean; readonly newLaunch?: boolean },
+    options?: {
+      readonly willRetry: boolean;
+      readonly newLaunch?: boolean;
+      readonly onWaiting?: DelegateLaunches.LaunchRequest["onWaiting"];
+    },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -135,9 +139,11 @@ export const layerExecutor: Layer.Layer<
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
-      newLaunch = false,
+      admission: Pick<DelegateLaunches.LaunchRequest, "newLaunch" | "onWaiting"> = {
+        newLaunch: false,
+      },
     ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, newLaunch }).pipe(
+      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, ...admission }).pipe(
         Effect.catchCauseIf(
           (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
           (cause) =>
@@ -292,7 +298,10 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "provider-turn.start":
-            return startRun(effect, effect.request.runId, willRetry, options?.newLaunch).pipe(
+            return startRun(effect, effect.request.runId, willRetry, {
+              newLaunch: options?.newLaunch === true,
+              onWaiting: options?.onWaiting,
+            }).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -847,6 +856,7 @@ const retryWhile =
       // oxlint-disable-next-line t3code/no-unbounded-retry -- an unsettled row blocks its thread until restart, so this waits out the lock or the full disk
       Effect.retry(settlement, { schedule: settlementRetrySchedule, while: waitsOut }),
     );
+const retryWhileLocked = retryWhile(isLocked);
 const retryWhileLockedOrFull = retryWhile(isLockedOrFull);
 
 type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
@@ -1036,6 +1046,17 @@ export const layerWithOptions = (
                 effect.request.type === "provider-turn.start" &&
                 effect.request.delegate === "launch" &&
                 effect.attemptCount === 1,
+              ...(effect.request.type === "provider-turn.start" &&
+              effect.attemptCount === 1 &&
+              effect.commandId === `command:restart-resend:${effect.request.runId}`
+                ? {
+                    // Holds a place in its lane, so it does not wait for disk space.
+                    onWaiting: (waiting: boolean) =>
+                      retryWhileLocked(
+                        outbox.setResendWaiting({ effectId: effect.id, workerId, waiting }),
+                      ).pipe(Effect.orDie),
+                  }
+                : {}),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
@@ -1171,7 +1192,7 @@ const DEFAULT_EFFECT_LANE_OPTIONS: Record<EffectOutbox.EffectLane, Orchestration
     // with nobody told why. `DelegateLaunches` lets fewer start than this and refuses the rest at
     // once, so there is always room to claim the next.
     delegates: {
-      concurrency: 1,
+      concurrency: DelegateLaunches.MAX_HELD_STARTS + 1,
       hardCap: DelegateLaunches.MAX_HELD_STARTS + 1,
       slotWait: Duration.seconds(30),
     },
@@ -1200,19 +1221,36 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         const override = options.lanes?.[lane];
         const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
+        // Most servers rarely delegate, so one claimer serves each of these lanes and an empty lane
+        // sleeps until it is woken. Slots bound its executions as workers do in the other lanes.
+        const onDemand = lane === "delegates" || lane === "resumed-delegates";
+        const slots = yield* Semaphore.make(config.concurrency);
         const runWorker = Effect.gen(function* () {
           while (true) {
             // Masked so the permit always passes to the forked attempt, which releases it on exit.
             const outcome = yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 yield* restore(hardSemaphore.take(1));
+                if (onDemand) yield* restore(slots.take(1));
+                let holdsSlot = onDemand;
+                const freeSlot = Effect.suspend(() => {
+                  if (!holdsSlot) return Effect.void;
+                  holdsSlot = false;
+                  return slots.release(1);
+                });
                 const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
                 yield* restore(
                   worker
                     .runOnce({
                       lane,
-                      ...(lane === "delegates"
-                        ? { onClaimed: Deferred.succeed(slot, "worked") }
+                      ...(onDemand
+                        ? {
+                            onClaimed: Deferred.succeed(slot, "worked").pipe(
+                              Effect.andThen(
+                                freeSlot.pipe(Effect.delay(config.slotWait), Effect.forkIn(scope)),
+                              ),
+                            ),
+                          }
                         : {}),
                     })
                     .pipe(
@@ -1228,6 +1266,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                     hardSemaphore
                       .release(1)
                       .pipe(
+                        Effect.andThen(freeSlot),
                         Effect.andThen(
                           Deferred.succeed(slot, Exit.isSuccess(exit) ? exit.value : "idle"),
                         ),
@@ -1263,11 +1302,15 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                   Effect.logWarning(
                     "Failed to read the next orchestration effect deadline",
                     cause,
-                  ).pipe(Effect.as(Option.none<DateTime.Utc>())),
+                  ).pipe(Effect.as(undefined)),
                 ),
               );
+            if (onDemand && nextClaimableAt !== undefined && Option.isNone(nextClaimableAt)) {
+              yield* worker.awaitWork(lane);
+              continue;
+            }
             const now = DateTime.toEpochMillis(yield* DateTime.now);
-            const sleepMs = Option.match(nextClaimableAt, {
+            const sleepMs = Option.match(nextClaimableAt ?? Option.none(), {
               onNone: () => livenessPollIntervalMs,
               onSome: (availableAt) => {
                 const untilAvailable = DateTime.toEpochMillis(availableAt) - now;
@@ -1282,7 +1325,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         });
 
         return yield* Effect.all(
-          Array.from({ length: config.concurrency }, () => runWorker),
+          Array.from({ length: onDemand ? 1 : config.concurrency }, () => runWorker),
           {
             concurrency: "unbounded",
             discard: true,

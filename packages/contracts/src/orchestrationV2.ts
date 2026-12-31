@@ -1217,6 +1217,33 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+/** Why T3 did not send a delegated launch to its provider. */
+export const OrchestrationV2LaunchRefusalReason = Schema.Literals([
+  "usage_limit",
+  "model_usage_limit",
+  "provider_rate_limit",
+  "capacity",
+  "account_changed",
+]);
+export type OrchestrationV2LaunchRefusalReason = typeof OrchestrationV2LaunchRefusalReason.Type;
+
+export const OrchestrationV2LaunchRefusal = Schema.Struct({
+  reason: OrchestrationV2LaunchRefusalReason,
+  /** When it can start. Absent when that is not known. */
+  retryAt: Schema.optionalKey(IsoDateTime),
+});
+export type OrchestrationV2LaunchRefusal = typeof OrchestrationV2LaunchRefusal.Type;
+
+/** Where a run ended when it failed before its provider started a turn. Holds no diagnostic text. */
+export const OrchestrationV2StartFailure = Schema.Struct({
+  /** The startup step that failed, such as `launch-refused` or `provider-session-open-failure`. */
+  stage: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  attemptId: RunAttemptId,
+  taskId: Schema.optionalKey(NodeId),
+  refusal: Schema.optionalKey(OrchestrationV2LaunchRefusal),
+});
+export type OrchestrationV2StartFailure = typeof OrchestrationV2StartFailure.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1237,6 +1264,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   modelSelection: Schema.optional(ModelSelection),
   executedModel: Schema.optional(Schema.String),
+  /** Why a linked task's run never started. A local child's own thread has it. */
+  startFailure: Schema.optional(OrchestrationV2StartFailure),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
@@ -2111,33 +2140,6 @@ export const OrchestrationV2ProviderRetry = Schema.Struct({
   retryDelayMs: Schema.NullOr(NonNegativeInt),
 });
 export type OrchestrationV2ProviderRetry = typeof OrchestrationV2ProviderRetry.Type;
-
-/** Why T3 did not send a delegated launch to its provider. */
-export const OrchestrationV2LaunchRefusalReason = Schema.Literals([
-  "usage_limit",
-  "model_usage_limit",
-  "provider_rate_limit",
-  "capacity",
-  "account_changed",
-]);
-export type OrchestrationV2LaunchRefusalReason = typeof OrchestrationV2LaunchRefusalReason.Type;
-
-export const OrchestrationV2LaunchRefusal = Schema.Struct({
-  reason: OrchestrationV2LaunchRefusalReason,
-  /** When it can start. Absent when that is not known. */
-  retryAt: Schema.optionalKey(IsoDateTime),
-});
-export type OrchestrationV2LaunchRefusal = typeof OrchestrationV2LaunchRefusal.Type;
-
-/** Where a run ended when it failed before its provider started a turn. Holds no diagnostic text. */
-export const OrchestrationV2StartFailure = Schema.Struct({
-  /** The startup step that failed, such as `launch-refused` or `provider-session-open-failure`. */
-  stage: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
-  attemptId: RunAttemptId,
-  taskId: Schema.optionalKey(NodeId),
-  refusal: Schema.optionalKey(OrchestrationV2LaunchRefusal),
-});
-export type OrchestrationV2StartFailure = typeof OrchestrationV2StartFailure.Type;
 
 export const OrchestrationV2UserMessageInputIntent = Schema.Literals([
   "turn_start",
@@ -4505,6 +4507,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     status: Schema.Literals(["completed", "failed", "cancelled", "interrupted"]),
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
+    startFailure: OrchestrationV2Subagent.fields.startFailure,
     remoteResultRunId: Schema.optional(RunId),
     openQuestionRequestIds: OrchestrationV2Subagent.fields.openQuestionRequestIds,
     /**
