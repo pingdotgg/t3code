@@ -520,6 +520,8 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           PullRequests.expectHostStats(ORIGIN_HOST, {
             reportedState: { reference, state: "closed", isDraft: true },
           }),
+          PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "detail", input: reference }]),
+          PullRequests.expectAtom("detail", { projectId: "project-1", title: "github title" }),
         );
       },
     );
@@ -897,6 +899,55 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       },
     );
 
+    it.effect("shows the server's held detail only until the host answers", () => {
+      const held = makeDetail({ title: "Held title", updatedAt: "2026-10-26T09:00:00Z" });
+      const cached = {
+        host: ORIGIN_HOST,
+        keyPrefix: "environment-data:pull-requests:detail",
+        input: ACTION_REFERENCE,
+      };
+      const detail = [{ kind: "detail", as: "detail", input: ACTION_REFERENCE }] as const;
+      return Story.make({ name: "pr-held-detail-until-answer", hosts: [ORIGIN_HOST] })(
+        ...connectOrigin({
+          refreshStream: "silent",
+          heldDetail: held,
+          detail: makeDetail({ title: "New title", updatedAt: "2026-10-27T10:00:00Z" }),
+          listRow: makeListEntry({ title: "New title", updatedAt: "2026-10-27T10:00:00Z" }),
+          gateDetailOnRead: 2,
+        }),
+        PullRequests.openClient({ clearCache: true }),
+        PullRequests.mount(ORIGIN_HOST, detail, { load: "none" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "detail"),
+        PullRequests.expectAtom("detail", { waiting: true, value: held }, { raw: true }),
+        PullRequests.expectClientState({ queryCacheExcludes: "Held title" }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "detail"),
+        PullRequests.awaitAtom("detail", "resultSuspend"),
+        PullRequests.expectAtom("detail", { title: "New title" }),
+        Story.settle(4),
+        PullRequests.expectClientState({
+          queryCacheEntry: { ...cached, match: { title: "New title" } },
+        }),
+
+        PullRequests.openClient({ clearCache: true }),
+        PullRequests.configureHost(ORIGIN_HOST, { gateDetailOnRead: 4 }),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "list", as: "list", input: { state: "open" } }]),
+        PullRequests.mount(ORIGIN_HOST, detail, { load: "none" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "detail"),
+        PullRequests.expectAtom("detail", { _tag: "Initial" }, { raw: true }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "detail"),
+
+        PullRequests.openClient({ clearCache: true }),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          failFreshDetail: new PullRequestOperationError({ operation: "get", detail: "refused" }),
+        }),
+        PullRequests.mount(ORIGIN_HOST, detail),
+        PullRequests.expectAtom("detail", { _tag: "Failure", waiting: false }, { raw: true }),
+        PullRequests.expectAtom("detail", held),
+        Story.settle(4),
+        PullRequests.expectClientState({ queryCacheExcludes: "Held title" }),
+      );
+    });
+
     it.effect("keeps action reply state when a pre-mutation detail refresh settles late", () =>
       Story.make({
         name: "pr-stale-pre-mutation-refresh-guard",
@@ -905,7 +956,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         ...connectOrigin({
           refreshStream: "silent",
           detail: makeDetail({ state: "open", isDraft: false, observedAt: 100 }),
-          gateDetailOnRead: 2,
+          gateDetailOnRead: 3,
           runActionReply: "summary-reply",
           actionReply: ACTION_REPLY,
         }),
@@ -1158,7 +1209,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
               heldEntries: [{ title: expected }],
             }),
             PullRequests.expectEntries("retained", [{ title: expected }]),
-            PullRequests.expectHostStats(ORIGIN_HOST, { totalReads: 3 }),
+            PullRequests.expectHostStats(ORIGIN_HOST, { totalReads: 4 }),
           ];
         }),
       ),
@@ -1420,7 +1471,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
             { kind: "detail", as: "detail", input: simpleRef },
             { kind: "activity", as: "activity", input: simpleRef },
           ],
-          { load: "getResult" },
+          { load: "getResultSuspend" },
         ),
         PullRequests.unmount("detail"),
         PullRequests.unmount("activity"),
@@ -1604,7 +1655,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.awaitStreamSubscription(ORIGIN_HOST, "refresh", 1),
         PullRequests.expectHostStats(ORIGIN_HOST, {
           refreshSubscribedInputs: [{ scoped: true }],
-          detailByNumber: { 1: 1, 2: 1 },
+          detailByNumber: { 1: 2, 2: 2 },
           activity: 1,
           listByProject: { [p1]: 1, [p2]: 1 },
           listStats: 1,
@@ -1617,7 +1668,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           ["detail1", "detail2", "activity", "listP1", "listP2", "listStats"],
         ),
         PullRequests.expectHostStats(ORIGIN_HOST, {
-          detailByNumber: { 1: 2, 2: 2 },
+          detailByNumber: { 1: 3, 2: 3 },
           activity: 2,
           listByProject: { [p1]: 1, [p2]: 1 },
           listStats: 2,
@@ -1630,7 +1681,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           ["detail1", "detail2", "activity", "listP1", "listP2", "listStats"],
         ),
         PullRequests.expectHostStats(ORIGIN_HOST, {
-          detailByNumber: { 1: 2, 2: 2 },
+          detailByNumber: { 1: 3, 2: 3 },
           activity: 2,
           listByProject: { [p1]: 1, [p2]: 2 },
           listStats: 2,
@@ -1652,7 +1703,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           ["detail1", "detail2", "activity", "listP1", "listP2", "listStats"],
         ),
         PullRequests.expectHostStats(ORIGIN_HOST, {
-          detailByNumber: { 1: 3, 2: 2 },
+          detailByNumber: { 1: 4, 2: 3 },
           activity: 3,
           listByProject: { [p1]: 2, [p2]: 2 },
           listStats: 3,
@@ -1667,7 +1718,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           "listStats",
         ]),
         PullRequests.expectHostStats(ORIGIN_HOST, {
-          detailByNumber: { 1: 4, 2: 3 },
+          detailByNumber: { 1: 5, 2: 4 },
           activity: 4,
           listByProject: { [p1]: 3, [p2]: 3 },
           listStats: 4,
@@ -1714,7 +1765,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           ),
           PullRequests.expectHostStats(ORIGIN_HOST, {
             listByProject: { [p1]: 2, [p2]: 2, [p3]: 1 },
-            crossDetail: 1,
+            crossDetail: 2,
             activity: 1,
           }),
 
@@ -1726,7 +1777,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           ),
           PullRequests.expectHostStats(ORIGIN_HOST, {
             listByProject: { [p1]: 2, [p2]: 2, [p3]: 1 },
-            crossDetail: 2,
+            crossDetail: 3,
             activity: 2,
           }),
         ),
@@ -1753,6 +1804,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
             const isStack = pair === "stack-detail";
             const standaloneKey = isStack ? "stack" : "activity";
             const revealerKey = isStack ? "crossDetail" : "preview";
+            const revealerReads = isStack ? 2 : 1;
             return [
               PullRequests.resetTraces(),
               PullRequests.openClient({ clearCache: true }),
@@ -1785,7 +1837,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
                   ? { kind: "detail", as: "revealer", input: crossRef }
                   : { kind: "previewCard", as: "revealer", input: crossRef },
               ]),
-              PullRequests.expectHostStats(ORIGIN_HOST, { [revealerKey]: 1 }),
+              PullRequests.expectHostStats(ORIGIN_HOST, { [revealerKey]: revealerReads }),
 
               PullRequests.publishRefresh(
                 ORIGIN_HOST,
@@ -1795,7 +1847,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
               ),
               PullRequests.expectHostStats(ORIGIN_HOST, {
                 [standaloneKey]: 2,
-                [revealerKey]: 1,
+                [revealerKey]: revealerReads,
               }),
 
               PullRequests.publishRefresh(
@@ -1806,7 +1858,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
               ),
               PullRequests.expectHostStats(ORIGIN_HOST, {
                 [standaloneKey]: 3,
-                [revealerKey]: 2,
+                [revealerKey]: revealerReads + 1,
               }),
             ];
           }),

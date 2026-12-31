@@ -317,6 +317,7 @@ const defaultHostConfig = (traceLabel: string) => {
     routingIdentity,
     summary: makeSummary(),
     detail: makeDetail(),
+    heldDetail: null as PullRequestDetail | null,
     preview: makePreview(),
     listRow: makeListEntry(),
     stack: null as PullRequestStack | null,
@@ -325,6 +326,7 @@ const defaultHostConfig = (traceLabel: string) => {
     unsupportedRouting: false,
     providerUnsupportedRouting: false,
     failSummary: null as PullRequestOperationError | null,
+    failFreshDetail: null as PullRequestOperationError | null,
     failMutation: null as PullRequestOperationError | null,
     failRunActionOnExpectedAccountId: null as {
       readonly expectedAccountId: string;
@@ -698,8 +700,11 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
       const payload = (request.payload ?? {}) as {
         readonly number?: number;
         readonly repository?: string;
+        readonly allowStale?: boolean;
       };
       recordRead("detail", "detail");
+      if (payload.allowStale === false && cfg.failFreshDetail !== null)
+        return failPr(socket, request.id, cfg.failFreshDetail);
       if (cfg.crossRepo !== null && payload.repository === cfg.crossRepo.repository) {
         sim.counts.crossDetail += 1;
         return replyOk(
@@ -718,7 +723,7 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
       }
       if (payload.number !== undefined) incMap(sim.counts.detailByNumber, payload.number);
       const snapshot: PullRequestDetail = {
-        ...cfg.detail,
+        ...(payload.allowStale === false ? cfg.detail : (cfg.heldDetail ?? cfg.detail)),
         ...(payload.number !== undefined && cfg.detail.number === 1 && payload.number !== 1
           ? { number: payload.number }
           : {}),

@@ -572,19 +572,21 @@ function PullRequestMessage(props: Rows["message"]) {
   const m = useMessages();
   const { settings, ...message } = props;
   return (
-    <ListMessage
-      {...message}
-      {...(settings === undefined
-        ? {}
-        : {
-            actionLabel: m(msg("Open settings")),
-            onAction: () =>
-              openAppLink({
-                kind: "settings",
-                screen: { name: "SourceControlProvider", ...settings },
-              }),
-          })}
-    />
+    <View layout={{ paddingBottom: 32 }}>
+      <ListMessage
+        {...message}
+        {...(settings === undefined
+          ? {}
+          : {
+              actionLabel: m(msg("Open settings")),
+              onAction: () =>
+                openAppLink({
+                  kind: "settings",
+                  screen: { name: "SourceControlProvider", ...settings },
+                }),
+            })}
+      />
+    </View>
   );
 }
 
@@ -884,12 +886,9 @@ export function PullRequestScreen() {
     return () => clearInterval(timer);
   }, [pollChecks, pollMs, target]);
 
-  const detailError =
-    detailResult._tag === "Failure" && baseDetail === null
-      ? formatQueryError(detailResult.cause)
-      : null;
+  const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
   const settingsProvider =
-    detailResult._tag === "Failure" && baseDetail === null
+    detailResult._tag === "Failure"
       ? pullRequestAuthenticationSettingsProvider(Cause.squash(detailResult.cause))
       : undefined;
   const settings = useMemo(
@@ -994,30 +993,8 @@ export function PullRequestScreen() {
       }
     };
 
-    if (pr === null) {
-      if (identity === null) {
-        return submit([
-          detailError
-            ? {
-                type: "message",
-                key: "message",
-                data: {
-                  icon: "exclamationmark.triangle",
-                  title: m(
-                    msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
-                  ),
-                  detail: detailError,
-                  ...settings,
-                },
-              }
-            : { type: "loading", key: "loading", data: { summary: null } },
-        ]);
-      }
-      const items: Array<ListItem<Rows>> = [
-        { type: "header", key: "header", data: { pr: identity, section } },
-      ];
-      if (detailError) {
-        items.push({
+    const errorRow: ListItem<Rows> | null = detailError
+      ? {
           type: "message",
           key: "message",
           data: {
@@ -1028,7 +1005,18 @@ export function PullRequestScreen() {
             detail: detailError,
             ...settings,
           },
-        });
+        }
+      : null;
+
+    if (pr === null) {
+      if (identity === null) {
+        return submit([errorRow ?? { type: "loading", key: "loading", data: { summary: null } }]);
+      }
+      const items: Array<ListItem<Rows>> = [
+        { type: "header", key: "header", data: { pr: identity, section } },
+      ];
+      if (errorRow) {
+        items.push(errorRow);
       } else if (section === "overview") {
         items.push({ type: "loading", key: "loading", data: { summary: identity } });
         appendChangedFiles(items, "changedFiles" in identity ? identity.changedFiles : undefined);
@@ -1045,6 +1033,7 @@ export function PullRequestScreen() {
     }
 
     const items: Array<ListItem<Rows>> = [{ type: "header", key: "header", data: { pr, section } }];
+    if (errorRow) items.push(errorRow);
     if (section === "overview") {
       if (stackState.stack !== null)
         items.push({

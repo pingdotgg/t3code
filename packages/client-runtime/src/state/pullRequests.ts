@@ -1599,13 +1599,45 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   );
   const detailLabel = "environment-data:pull-requests:detail";
   const detailPersistence = persistQuery(PullRequestDetailSchema);
+  const listedNewer = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    input: PullRequestRef,
+    held: PullRequestDetail,
+  ) =>
+    [...registry.getNodes().keys()].some(
+      (node) =>
+        typeof node !== "string" &&
+        detailObservers.has(node) &&
+        editableReaders.get(node)?.environmentId === environmentId &&
+        Option.exists(loadedValue<PullRequestListResult>(registry, node), ({ entries }) =>
+          entries.some(
+            (row) =>
+              samePullRequest(row, input) &&
+              comparePullRequestSummaries(
+                { state: row.state, updatedAt: row.updatedAt },
+                { state: held.state, updatedAt: held.updatedAt },
+              ) < 0,
+          ),
+        ),
+    );
   const detail = normalizePullRequestQuery(
     actionPatchedQuery(
-      createEnvironmentRpcQueryAtomFamily(runtime, {
+      createEnvironmentQueryAtomFamily(runtime, {
         label: detailLabel,
         persistence: detailPersistence,
-        tag: WS_METHODS.pullRequestsDetail,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
+        execute: Effect.fnUntraced(function* (input: PullRequestRef, emit, previous) {
+          const fresh = routedRequest(WS_METHODS.pullRequestsDetail, {
+            ...input,
+            allowStale: false,
+          });
+          if (input.allowStale === false || Option.isSome(previous)) return yield* fresh;
+          const held = yield* routedRequest(WS_METHODS.pullRequestsDetail, input);
+          const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          const registry = yield* AtomRegistry.AtomRegistry;
+          if (!listedNewer(registry, target.environmentId, input, held)) yield* emit(held);
+          return yield* fresh;
+        }),
         staleTimeMs: 60_000,
         // No server event reports an edit made on the host, and never final: a merged pull
         // request's title and description stay editable. Longer than the server's 60 s detail

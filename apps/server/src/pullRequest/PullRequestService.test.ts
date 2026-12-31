@@ -182,13 +182,18 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   Effect.gen(function* () {
     let body = "Old description";
     let held: string | undefined;
+    let hostReads = 0;
     const service = yield* makeService({
       projects: [
         project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.sync(() => hostedChangeRequest((held ??= body))),
+          getChangeRequest: () =>
+            Effect.sync(() => {
+              hostReads += 1;
+              return hostedChangeRequest((held ??= body));
+            }),
           forgetChangeRequestReads: () =>
             Effect.sync(() => {
               held = undefined;
@@ -206,7 +211,10 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
     assert.strictEqual((yield* service.detail(ref)).body, "Old description");
     body = "New description";
     yield* TestClock.adjust("61 seconds");
+    const shown = yield* service.detail({ ...ref, allowStale: undefined });
+    assert.strictEqual(shown.body, "Old description");
     assert.strictEqual((yield* service.detail(ref)).body, "New description");
+    assert.strictEqual(hostReads, 2);
   }),
 );
 
