@@ -1571,7 +1571,8 @@ export const make = Effect.gen(function* () {
         .pipe(
           Stream.takeUntilEffect((event) =>
             event._tag === "Remove"
-              ? fs.exists(directory).pipe(Effect.map((exists) => !exists))
+              ? // Windows denies access to a directory it is still deleting, which `fs.exists` fails on.
+                isDir(directory).pipe(Effect.map((exists) => !exists))
               : Effect.succeed(false),
           ),
           Stream.filter((event) => path.basename(event.path) === name && event._tag !== "Remove"),
