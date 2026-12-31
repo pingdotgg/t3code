@@ -966,7 +966,19 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       ? null
       : {
           active: "details",
-          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}:${busy === "state" ? 1 : 0}`,
+          revision: JSON.stringify([
+            detail.displayKey,
+            detail.title,
+            detail.state,
+            detail.author,
+            detail.createdAt,
+            detail.closedAt,
+            detail.labels,
+            detail.assignees,
+            detail.linkedPullRequests,
+            access,
+            busy === "state",
+          ]),
           panes: [
             {
               key: "details",

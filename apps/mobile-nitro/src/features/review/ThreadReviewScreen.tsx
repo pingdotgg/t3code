@@ -484,13 +484,15 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   };
   const filesRevision = useMemo(
     () =>
-      JSON.stringify([
-        sectionKey,
-        data.files.map((file) => [file.id, file.path, file.additions, file.deletions]),
-        [...viewed].toSorted(),
-        selectedFileId,
-      ]),
-    [sectionKey, data.files, viewed, selectedFileId],
+      canUseInspector
+        ? JSON.stringify([
+            sectionKey,
+            data.files.map((file) => [file.id, file.path, file.additions, file.deletions]),
+            [...viewed],
+            selectedFileId,
+          ])
+        : "",
+    [canUseInspector, sectionKey, data.files, viewed, selectedFileId],
   );
   const inspectorConfig: SplitInspectorConfig | null =
     !canUseInspector || data.files.length === 0
