@@ -848,12 +848,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           );
         const emit = (value: A, timestamp?: number) =>
           Effect.sync(() =>
-            get.setSelf(
-              AsyncResult.success(
-                share(value),
-                timestamp === undefined ? { waiting: true } : { waiting: true, timestamp },
-              ),
-            ),
+            get.setSelf(AsyncResult.success(share(value), { waiting: true, timestamp })),
           ).pipe(
             // A value set while the atom builds wins over the build's own
             // result, so a query that then settled synchronously would stay
@@ -955,6 +950,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           ) {
             return cached.value;
           }
+          // The disk does not record the value's age; stamped now, it would outrank live reads.
           if (Option.isNone(previous) && Option.isSome(cached)) yield* emit(cached.value, 0);
           // Readers must not wait on the disk: web saves one IndexedDB row per listed PR's stats.
           // The save ends with the query, so a removed environment's cache stays cleared.
