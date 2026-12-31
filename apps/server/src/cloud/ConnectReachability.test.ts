@@ -36,6 +36,7 @@ const connected = {
   origin: null,
   protocol: "quic",
   connectedOrConfiguredAt: Effect.succeed(0),
+  tunnelChanged: Effect.succeed(false),
 };
 const notConnected = {
   pid: 1,
@@ -44,6 +45,7 @@ const notConnected = {
   origin: null,
   protocol: null,
   connectedOrConfiguredAt: Effect.succeed(0),
+  tunnelChanged: Effect.succeed(false),
 };
 const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   managedTunnelConfigured: true,
@@ -248,6 +250,33 @@ describe("ConnectReachability latest result", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("keeps a failure across cloudflared restarts until the tunnel changes", () => {
+    let changed = false;
+    const layer = reachabilityLayer(
+      Effect.die("unexpected HTTP request"),
+      () => Effect.succeed(false),
+      {
+        connector: {
+          ...notConnected,
+          tunnelChanged: Effect.sync(() => changed),
+        },
+        probe: () => ["ECONNREFUSED"],
+      },
+    );
+    return Effect.gen(function* () {
+      const reachability = yield* ConnectReachability.ConnectReachability;
+      const failed = yield* reachability.check;
+      expect(failed).toMatchObject({ cause: "edge_unreachable" });
+      const restarted = { configured: true, connectorPid: notConnected.pid + 1 };
+      expect(Option.getOrNull(yield* reachability.latest(restarted))).toEqual(failed);
+      expect(
+        Option.getOrNull(yield* reachability.latest({ configured: true, connectorPid: null })),
+      ).toEqual(failed);
+      changed = true;
+      expect(Option.isNone(yield* reachability.latest(restarted))).toBe(true);
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 // undici wraps getaddrinfo's error in `TypeError: fetch failed`. glibc behind
