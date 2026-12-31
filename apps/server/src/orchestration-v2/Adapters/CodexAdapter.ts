@@ -9651,6 +9651,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             );
           // Set by each send: Codex may unload the thread before a resend.
           const sent: NativeResume = { threadId, order: 0, loadId: "", inFlight: false };
+          const beginStartup = () => {
+            const startedLoad = beginMcpStartupLoad(threadId);
+            if (startedLoad !== undefined) sent.startedLoad = startedLoad;
+          };
           const others = () =>
             [...nativeResumes].filter((other) => other !== sent && other.threadId === threadId);
           // Codex runs a thread's resumes in order, so its answer to this one shows that the earlier
@@ -9672,8 +9676,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               sent.loadId = recorded ?? unansweredLoadIds.get(threadId) ?? String(++loadSequence);
               unansweredLoadIds.set(threadId, sent.loadId);
               // MCP startup is reported before the resume is answered.
-              const startedLoad = beginMcpStartupLoad(threadId);
-              if (startedLoad !== undefined) sent.startedLoad = startedLoad;
+              beginStartup();
             }),
             () =>
               client.raw.request("thread/resume", {
@@ -9776,7 +9779,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             withLoadDeadline("thread/resume", threadId, (fiber) => {
               if (!nativeResumes.has(sent)) return Fiber.interrupt(fiber);
               // Unanswered, it may have loaded the thread, so a later resume keeps its settings.
-              if (sent.inFlight) record();
+              // The thread may have closed since it was sent, which ended its MCP startup.
+              if (sent.inFlight) {
+                beginStartup();
+                record();
+              }
               sent.lost = fiber;
               return Effect.void;
             }),

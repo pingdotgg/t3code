@@ -3879,6 +3879,23 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         hangResume = false;
       }
 
+      // A thread that closes while its resume waits gets a new load at the deadline.
+      yield* thread.resume();
+      hangResume = true;
+      hung.length = 0;
+      const late = yield* thread
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* controller.emitNotification("thread/closed", { threadId: native });
+      yield* TestClock.adjust("121 seconds");
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(late)));
+      yield* report(native, "failed");
+      assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+      yield* Deferred.fail(hung[0]!, codexRpcError("thread/resume", -32603, "refused"));
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+      hangResume = false;
+
       // A refused resume of a loaded thread leaves its load alone, also after a stopped one.
       yield* thread.resume();
       hangResume = true;
