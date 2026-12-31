@@ -38,9 +38,20 @@ it.each<[text: string, states: number[], expected: string]>([
   ["There are no errors, sorry, warnings.", [0, 0, 0, 11, 13, 0], "There are no warnings."],
   ["It's not Monday, sorry, Tuesday.", [0, 0, 11, 13, 0], "It's not Tuesday."],
   [
-    "Don't use staging, sorry, production this week.",
-    [0, 0, 11, 13, 0, 0, 0],
-    "Don't use production this week.",
+    "Don't give guests, sorry, contractors the admin role.",
+    [0, 0, 11, 13, 0, 0, 0, 0],
+    "Don't give contractors the admin role.",
+  ],
+  [
+    "Ship it on Friday, not today, sorry, tomorrow.",
+    [0, 0, 0, 0, 0, 11, 13, 0],
+    "Ship it on Friday, not tomorrow.",
+  ],
+  ["It's not staging, sorry, production.", [0, 0, 11, 13, 0], "It's not production."],
+  [
+    "We're not going to staging, sorry, production this week.",
+    [0, 0, 0, 0, 11, 13, 0, 0, 0],
+    "We're not going to production this week.",
   ],
   [
     "Don't stop, uh, open the log, sorry, open the config.",
@@ -75,6 +86,8 @@ it.each<[text: string, states: number[]]>([
     [0, 0, 0, 11, 12, 12, 12, 13, 0, 0, 0],
   ],
   ["Don't let Sam restart the server, sorry, stop the server.", [0, 0, 0, 0, 11, 12, 13, 0, 0, 0]],
+  ["We're not merging it, sorry, closing it.", [0, 0, 11, 12, 13, 0, 0]],
+  ["Don't push it to main, sorry, open a pull request.", [0, 0, 0, 0, 11, 13, 0, 0, 0, 0]],
   ["Let's not merge it, sorry, close it.", [0, 0, 11, 12, 13, 0, 0]],
   ["When asked about Redis, no, Memcached was installed.", [0, 0, 0, 11, 13, 0, 0, 0]],
 ])("keeps a no that negates, answers or is quoted: %s", (text, states) => {

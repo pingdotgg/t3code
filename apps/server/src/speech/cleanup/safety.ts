@@ -558,25 +558,28 @@ function repeatedMask(
 }
 
 /** What an object opens with: "restart it", "open the file" */
-const OBJECT =
-  /^(?:an?|her|him|his|it|its|me|my|our|that|the|their|them|these|this|those|us|you|your)$/;
-/** "This week" and "the next time" say when, so "production this week" has no verb. */
-const TIME_OR_MANNER =
-  /^(?:an?|my|our|that|the (?:first|last|next|same|whole)|this|this (?:coming|whole)|your) (?:afternoon|day|evening|hour|month|morning|night|quarter|sprint|time|way|week|weekend|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)$/;
+const OBJECT = /^(?:an?|her|him|his|it|its|me|my|our|the|their|them|these|those|us|you|your)$/;
+/** Verbs people dictate to an agent. An unknown word is taken for a corrected value. */
+const VERB =
+  /^(?:add|ask|build|call|change|check|close|commit|create|delete|deploy|drop|edit|fix|give|install|keep|leave|make|merge|message|move|open|push|put|read|rebase|remove|rename|restart|revert|run|send|set|show|skip|start|stop|tell|test|update|use|write)$/;
 const FUNCTION_WORD =
   /^(?:about|after|an?|and|any|as|at|before|by|every|for|from|he|her|his|i|in|into|it|its|my|of|on|onto|or|our|she|some|that|the|their|these|they|this|those|to|until|we|with|you|your)$/;
 const ADVERB = /^(?:also|even|ever|just|maybe|only|please|then|.+[^p]ly)$/;
 /** What can stand between a "don't" and its verb: nothing, "want to", "think we should" */
 const LEADS_TO_VERB =
   /^(?:(?:(?:able|afford|allowed|can|could|go(?:ing|t)|ha(?:d|s|ve)|he|i|intend(?:ed)?|it|like|meant?|need(?:ed|s)?|plan(?:ned|ning|s)?|ready|reason|she|should|supposed|sure|they|think|to|try(?:ing)?|want(?:ed|s)?|we|would|you) )*(?:can|could|gonna|should|to|wanna|would) )?$/;
+/** What can also stand before a value: "going to Paris", "let new users" */
+const MAY_LEAD_TO_VALUE = /^(?:(?:.* )?going to|let (?:(?:my|our|the|your) )?\S+) $/;
 
 /** What a "don't" is followed by when its instruction still lacks a word: "want to", "let Sam" */
 const UNFINISHED =
   /^(?:let (?:(?:my|our|the|your) )?\S+|(?:.* )?(?:an?|and|at|can|could|for|from|gonna|he|i|into|my|of|or|our|she|should|the|their|they|think|to|wanna|want|we|with|would|your))?$/;
 
-/** "is not", "isn't" and "it's not" deny a value: "It's not Monday, sorry, Tuesday" */
-const BE = /^(?:am|are|be|been|is|was|were|(?!let's).+'(?:m|re|s))$/;
+/** "Do not" and "let's not" need a verb. "Not Monday" and "it's not staging" deny a value. */
+const AUXILIARY =
+  /^(?:better|can|could|did|do|does|let's|may|might|must|shall|should|to|will|would|.+'(?:d|ll))$/;
 const NOT_BE = /^(?:ai|are|is|was|were)n't$/;
+const PERSON_IS = /^(?:i'm|(?:he|she)'s|(?:they|we|you)'re)$/;
 
 /** Whether the next verb would inherit a "don't": "don't use Redis, sorry, use Postgres". */
 function carriesNegation(
@@ -586,18 +589,21 @@ function carriesNegation(
   start: number,
   end: number,
 ): boolean {
-  // "Just text him" has its verb after the adverb.
-  const skip = (from: number) => {
-    let i = from;
-    while (i < words.length && (actions[i] === "filler" || ADVERB.test(apostrophe(words[i]!))))
-      i += 1;
+  const isNot = (word: string) => isNegation(word) && word !== "without";
+  // The bound keeps a long line without punctuation linear.
+  const from = Math.max(0, start - 24);
+  if (!words.slice(from, start).some((word) => isNot(apostrophe(word)))) return false;
+  // "Just text him" has its verb after the adverb. The bound is for a run of them.
+  const skip = (first: number) => {
+    const last = Math.min(words.length, first + 8);
+    let i = first;
+    while (i < last && (actions[i] === "filler" || ADVERB.test(apostrophe(words[i]!)))) i += 1;
     return i;
   };
   const at = (i: number) => apostrophe(words[i] ?? "");
-  const isNot = (word: string) => isNegation(word) && word !== "without";
   // "Don't stop, uh, open the log" starts a new instruction, "don't let Sam, uh, open it" does not.
-  const startsInstruction = (from: number) => {
-    let i = from;
+  const startsInstruction = (first: number) => {
+    let i = first;
     while (i < start && actions[i] !== "keep") i += 1;
     i = skip(i);
     return (
@@ -606,9 +612,8 @@ function carriesNegation(
       !UNFINISHED.test(clause.slice(clause.findLastIndex(isNot) + 1).join(" "))
     );
   };
-  // The bound keeps a long line without punctuation linear.
   const clause: string[] = [];
-  for (let i = Math.max(0, start - 24); i < start; i += 1) {
+  for (let i = from; i < start; i += 1) {
     if (actions[i] !== "keep") continue;
     const word = apostrophe(words[i]!);
     if (!ADVERB.test(word)) clause.push(word);
@@ -624,41 +629,45 @@ function carriesNegation(
   const not = clause.findLastIndex(isNot);
   if (not < 0) return false;
   const to = skip(end);
-  const after = skip(to + 1);
   const [first, next] = [at(start), at(to)];
   // "She's not in Berlin, sorry, in Paris"
   if (FUNCTION_WORD.test(first) && FUNCTION_WORD.test(next)) return false;
-  // "Text him" and "use Postgres", unlike "Rome." and "Kyoto, this spring"
-  const instructs = /^[a-z'’]+$/.test(words[to] ?? "") && after < words.length;
   // The tagger can take the "to" along: "don't want [to push to main, sorry,] push to develop".
   const lead = [...clause.slice(not + 1), first === "to" ? "to " : ""].join(" ");
-  const deniesValue =
-    lead === "" &&
-    !first.endsWith("ing") &&
-    (clause[not] === "no" || NOT_BE.test(clause[not]!) || BE.test(clause[not - 1] ?? ""));
-  // "I'm not going to Paris, sorry, Rome" corrects a place.
+  const old = first === "to" ? start + 1 : start;
+  const takesObject = (i: number) =>
+    /^[a-z'’]+$/.test(words[i] ?? "") && OBJECT.test(at(skip(i + 1)));
+  const swapsVerbs = VERB.test(at(old)) || VERB.test(next) || takesObject(old) || takesObject(to);
+  const [negation, before] = [clause[not]!, clause[not - 1] ?? ""];
+  // "We're not merging it, sorry, closing it", unlike "it's not staging, sorry, production"
+  const swapsGerunds =
+    first.endsWith("ing") &&
+    next.endsWith("ing") &&
+    (takesObject(start) || takesObject(to) || PERSON_IS.test(before));
+  const governsVerb =
+    lead !== "" ||
+    swapsGerunds ||
+    (negation === "not" && AUXILIARY.test(before)) ||
+    (negation === "never" && swapsVerbs) ||
+    negation === "cannot" ||
+    (negation.endsWith("n't") && !NOT_BE.test(negation));
   const losesVerb =
-    !deniesValue && LEADS_TO_VERB.test(lead) && (instructs || !lead.includes("going to "));
-  // "Don't let Sam restart the server, sorry, stop the server"
+    governsVerb &&
+    // "I can't Monday, sorry, Tuesday" and "I can't today, sorry, tomorrow"
+    !startsUppercaseLetter(words[old]!) &&
+    !/^(?:now|today|tomorrow|tonight)$/.test(first) &&
+    (LEADS_TO_VERB.test(lead) || MAY_LEAD_TO_VALUE.test(lead)) &&
+    (swapsVerbs || !MAY_LEAD_TO_VALUE.test(lead));
+  // "Don't push it to main, sorry, open a pull request"
   const addsVerb =
-    instructs &&
-    !FUNCTION_WORD.test(next) &&
-    actions.slice(start, end).includes("correction") &&
-    OBJECT.test(at(after)) &&
-    ![2, 3].some((n) =>
-      TIME_OR_MANNER.test(
-        words
-          .slice(after, after + n)
-          .map(apostrophe)
-          .join(" "),
-      ),
-    );
+    VERB.test(next) && takesObject(to) && actions.slice(start, end).includes("correction");
+  const repeatsLead = !FUNCTION_WORD.test(next) && clause.slice(not).includes(next);
   return (
-    (losesVerb || addsVerb || clause.slice(not).includes(next)) &&
+    (losesVerb || addsVerb || repeatsLead) &&
     // "Don't um open", "don't open the, open the file" and "can't ren, rename" lose nothing.
     words.slice(start, end).some((word, k) => {
-      const old = apostrophe(word);
-      return actions[start + k] !== "filler" && !repeated[k] && !next.startsWith(old);
+      const removed = apostrophe(word);
+      return actions[start + k] !== "filler" && !repeated[k] && !next.startsWith(removed);
     })
   );
 }
@@ -733,7 +742,7 @@ export function enforce(
       start === 0 || states[start - 1]! < CORRECTION_START || actions[start - 1] !== "keep";
     const repeated = repeatedMask(words, actions, start, end);
     let veto =
-      carriesNegation(words, actions, repeated, start, end) ||
+      (kind !== "filler" && carriesNegation(words, actions, repeated, start, end)) ||
       clauseFinalActually(words, actions, start, end) ||
       clauseBoundaryRepeat(words, start, end);
     for (let i = start; i < end && !veto; i += 1) {
