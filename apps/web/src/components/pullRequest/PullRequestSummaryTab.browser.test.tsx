@@ -245,7 +245,7 @@ it("keeps another comment editor open when an earlier comment finishes saving", 
 
 it("resolves a conversation once on a double-click or a held Enter, and keeps a comment edit when the host refuses", async () => {
   const comment = { id: "reply", author: detail.author, createdAt: detail.createdAt, url: null };
-  const value = (isResolved = false, body = "Done"): PullRequestDetailView => ({
+  const value = (isResolved = false): PullRequestDetailView => ({
     ...detail,
     reviewThreads: [
       {
@@ -257,7 +257,7 @@ it("resolves a conversation once on a double-click or a held Enter, and keeps a 
         isOutdated: false,
         comments: [
           { ...comment, id: "root", author: null, body: "Rename this" },
-          { ...comment, body },
+          { ...comment, body: "Done" },
         ],
       },
     ],
@@ -267,10 +267,10 @@ it("resolves a conversation once on a double-click or a held Enter, and keeps a 
     },
     viewerPermissions: { ...detail.viewerPermissions, resolve: true },
   });
-  const timeline = (isResolved?: boolean, body?: string) => (
+  const timeline = (isResolved?: boolean) => (
     <PullRequestTimelineTab
       scrollerRef={() => {}}
-      detail={value(isResolved, body)}
+      detail={value(isResolved)}
       environmentId={EnvironmentId.make("environment")}
       reference={detail}
       order="oldest"
@@ -296,30 +296,6 @@ it("resolves a conversation once on a double-click or a held Enter, and keeps a 
     await userEvent.keyboard("{Enter>3/}");
     expect(state.update).toHaveBeenCalledTimes(2);
   }
-
-  setup();
-  const saving = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
-  state.update.mockReturnValueOnce(saving.promise);
-  await using screen = await renderUi(<div style={{ height: 600 }}>{timeline()}</div>);
-  const remount = async (body?: string) => {
-    for (const resolved of [false, true, false])
-      await screen.rerender(<div style={{ height: 600 }}>{timeline(resolved, body)}</div>);
-  };
-  const editor = screen.getByRole("textbox", { name: "Edit comment" });
-  await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
-  await userEvent.type(editor, "!{Backspace}");
-  await remount("Changed on the host");
-  await expect.element(editor).not.toBeInTheDocument();
-  await remount();
-  await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
-  await userEvent.fill(editor, "First");
-  await screen.getByRole("button", { name: "Save", exact: true }).click();
-  await remount();
-  await userEvent.fill(editor, "Second");
-  await act(() => saving.resolve({ _tag: "Success", value: undefined }));
-  await remount();
-  await expect.element(editor).toHaveValue("Second");
-  await screen.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {

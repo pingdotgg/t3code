@@ -119,33 +119,6 @@ it("lays a pending right-to-left comment out right to left, as its editor did", 
   await expect.element(body).toHaveAttribute("dir", "rtl");
 });
 
-it("resolves a conversation once on a double-click or a held Enter", async () => {
-  const onToggleResolved = vi.fn();
-  await using screen = await render(
-    <ReviewThreadCard
-      thread={thread}
-      workspaceRoot="/workspace"
-      canReply={false}
-      canResolve
-      canReact={false}
-      environmentId={EnvironmentId.make("environment")}
-      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
-      completionScope={null}
-      pending={false}
-      onReply={async () => true}
-      onLoadMore={async () => null}
-      canEditComment={() => false}
-      onEditComment={async () => false}
-      onToggleResolved={onToggleResolved}
-      onReacted={() => {}}
-    />,
-  );
-  await screen.getByRole("button", { name: "Resolve", exact: true }).dblClick();
-  expect(onToggleResolved).toHaveBeenCalledOnce();
-  await userEvent.keyboard("{Enter>3/}");
-  expect(onToggleResolved).toHaveBeenCalledTimes(2);
-});
-
 it("keeps the indentation of a reply that opens with indented code", async () => {
   const onReply = vi.fn(async () => true);
   await using screen = await render(
