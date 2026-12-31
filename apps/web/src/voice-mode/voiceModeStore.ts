@@ -320,9 +320,11 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
       const session = current.session();
       listeningOwner = current.ownerKey();
       if (session) followDictation(session, listeningOwner);
+      // Attempts count from one each time voice mode turns on, so they cannot tell two times apart.
+      const watching = releaseWatchers;
       void current.startDictation().finally(() => {
         const live = liveHost(current);
-        if (!live) return;
+        if (!live || releaseWatchers !== watching) return;
         const latest = live.session();
         if (latest && latest !== session) followDictation(latest, live.ownerKey());
         dispatch({
@@ -364,6 +366,9 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
           return;
         }
       }
+      // An earlier reading plays on while this reply waits for its words, and its end would open the
+      // microphone.
+      readAloudController.stop();
       void readAloudController.start(effect.readId, effect.markdown, settings).then(() => {
         if (liveHost(current))
           dispatch({
