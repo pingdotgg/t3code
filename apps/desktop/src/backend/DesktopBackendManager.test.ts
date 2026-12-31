@@ -267,6 +267,85 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
+  it.effect("interrupts configuration resolution when the backend is stopped", () =>
+    Effect.gen(function* () {
+      const configStarted = yield* Deferred.make<void>();
+      const releaseConfig = yield* Deferred.make<void>();
+      let configInterrupted = false;
+      let spawnCount = 0;
+      const instance = yield* makeTestInstance({
+        configResolve: Deferred.succeed(configStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseConfig)),
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              configInterrupted = true;
+            }),
+          ),
+          Effect.as(baseConfig),
+        ),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => {
+            spawnCount += 1;
+            return Effect.succeed(makeProcess());
+          }),
+        ),
+      });
+
+      const startFiber = yield* instance.start.pipe(Effect.forkChild);
+      yield* Deferred.await(configStarted);
+
+      const waiterResult = yield* Deferred.make<boolean>();
+      const waiter = yield* instance.waitForReady(Duration.seconds(15)).pipe(
+        Effect.flatMap((ready) => Deferred.succeed(waiterResult, ready)),
+        Effect.forkChild,
+      );
+      yield* instance.stop();
+      yield* Fiber.join(startFiber);
+
+      assert.isTrue(configInterrupted);
+      assert.equal(spawnCount, 0);
+      assert.isFalse((yield* instance.snapshot).desiredRunning);
+      yield* Fiber.join(waiter);
+      assert.isFalse(yield* Deferred.await(waiterResult));
+    }),
+  );
+
+  it.effect("retries a configuration failure from the initial start", () =>
+    Effect.gen(function* () {
+      const attempts = yield* Ref.make(0);
+      const spawned = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        configResolve: Ref.updateAndGet(attempts, (count) => count + 1).pipe(
+          Effect.flatMap((attempt) =>
+            attempt === 1
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "WSL",
+                    method: "resolve",
+                  }),
+                )
+              : Effect.succeed(baseConfig),
+          ),
+        ),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Deferred.succeed(spawned, undefined).pipe(
+              Effect.andThen(Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+            ),
+          ),
+        ),
+      });
+
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.millis(500));
+      yield* Deferred.await(spawned);
+      assert.equal(yield* Ref.get(attempts), 2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("a polled backend is ready only once its listener answers as this launch", () =>
     Effect.gen(function* () {
       const answersAsLaunch = yield* Ref.make(false);
