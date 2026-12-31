@@ -1,21 +1,31 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no free-space API.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no synchronous API.
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Error mapping is synchronous.
+import * as NodePath from "node:path";
 
 import * as Predicate from "effect/Predicate";
 
 export const SQLITE_FULL = 13;
-// SQLITE_IOERR and SQLITE_CANTOPEN: Windows also reports a full disk this way, but so do other faults.
+// SQLITE_IOERR and SQLITE_CANTOPEN: macOS and Windows also report a full disk this way, but so do other faults.
 const AMBIGUOUS_SQLITE_CODES = new Set([10, 14]);
 // More than SQLite needs to open a database, because a failed start gives some space back.
-const MIN_FREE_BYTES = 1024 * 1024;
+const PROBE_BYTES = 1024 * 1024;
 
-const isNearlyFull = (directory: string): boolean => {
+// A real write, because a full APFS volume still reports about 20 MB free.
+const isWriteRefusedAsFull = (directory: string): boolean => {
+  const probe = NodePath.join(directory, ".disk-full-probe");
+  let full = false;
   try {
-    const disk = NodeFS.statfsSync(directory);
-    return disk.blocks > 0 && disk.bsize > 0 && disk.bavail * disk.bsize < MIN_FREE_BYTES;
-  } catch {
-    return false;
+    NodeFS.writeFileSync(probe, Buffer.alloc(PROBE_BYTES), { flush: true });
+  } catch (error) {
+    full = Predicate.isObject(error) && "code" in error && error.code === "ENOSPC";
   }
+  try {
+    NodeFS.rmSync(probe, { force: true });
+  } catch {
+    // The next probe overwrites it.
+  }
+  return full;
 };
 
 /** Whether `error` or one of its causes came from the disk that holds `directory` being full. */
@@ -29,7 +39,7 @@ export const isDiskFullError = (error: unknown, directory: string): boolean => {
       // node:sqlite reports extended codes whose low byte is the primary code.
       const code = cause.errcode & 0xff;
       if (code === SQLITE_FULL) return true;
-      if (AMBIGUOUS_SQLITE_CODES.has(code) && isNearlyFull(directory)) return true;
+      if (AMBIGUOUS_SQLITE_CODES.has(code) && isWriteRefusedAsFull(directory)) return true;
     }
     cause = "cause" in cause ? cause.cause : undefined;
   }
