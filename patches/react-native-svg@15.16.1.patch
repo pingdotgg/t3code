@@ -323,7 +323,7 @@ index 5fe876b22ec20890ab561d2315c56d29646491bb..edfff3fc88ee2ea1cae42dc3d23024e5
            return list;
          }
 diff --git a/android/src/main/java/com/horcrux/svg/SvgView.java b/android/src/main/java/com/horcrux/svg/SvgView.java
-index f04da14fcbc42f05e36839f71256363528169f0b..d02ececb4af562a59a3c26e70ef1102692763d0a 100644
+index f04da14fcbc42f05e36839f71256363528169f0b..bbdf675dd9ef974deb4db223a3650273bf4f7967 100644
 --- a/android/src/main/java/com/horcrux/svg/SvgView.java
 +++ b/android/src/main/java/com/horcrux/svg/SvgView.java
 @@ -60,6 +60,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
@@ -344,7 +344,7 @@ index f04da14fcbc42f05e36839f71256363528169f0b..d02ececb4af562a59a3c26e70ef11026
      return bitmap;
    }
 
-@@ -299,7 +299,33 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+@@ -299,7 +299,43 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
      return mCanvas.getMatrix();
    }
 
@@ -358,6 +358,16 @@ index f04da14fcbc42f05e36839f71256363528169f0b..d02ececb4af562a59a3c26e70ef11026
 +    RectF result = new RectF();
 +    mFilterToBitmap.mapRect(result, bounds);
 +    return result;
++  }
++
++  // The canvas also carries the transforms around a nested SVG. Client rects must not.
++  Matrix getMatrixInSvg(Canvas canvas) {
++    Matrix matrix = new Matrix(canvas.getMatrix());
++    Matrix bitmapToSvg = new Matrix();
++    if (mFilterToBitmap != null && mFilterToBitmap.invert(bitmapToSvg)) {
++      matrix.postConcat(bitmapToSvg);
++    }
++    return matrix;
 +  }
 +
 +  // Filters read the backdrop from the bitmap being drawn, including for nested SVGs and exports.
@@ -379,7 +389,7 @@ index f04da14fcbc42f05e36839f71256363528169f0b..d02ececb4af562a59a3c26e70ef11026
      mRendered = true;
      mCanvas = canvas;
      Matrix mViewBoxMatrix = new Matrix();
-@@ -352,7 +378,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+@@ -352,7 +388,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
      Bitmap bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
 
      clearChildCache();
@@ -388,7 +398,7 @@ index f04da14fcbc42f05e36839f71256363528169f0b..d02ececb4af562a59a3c26e70ef11026
      clearChildCache();
      this.invalidate();
      ByteArrayOutputStream stream = new ByteArrayOutputStream();
-@@ -366,7 +392,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+@@ -366,7 +402,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
      Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
 
      clearChildCache();
@@ -536,6 +546,19 @@ index fdf5cb2a063ad4578ae99b563f428636a848d4d9..7cd3afcab6c4728cb5e27324410fdeb6
        } catch (IllegalArgumentException e) {
          mAlignmentBaseline = AlignmentBaseline.baseline;
        }
+diff --git a/android/src/main/java/com/horcrux/svg/UseView.java b/android/src/main/java/com/horcrux/svg/UseView.java
+index 4cf18c282a5d7f116cfa992fa3e2f795908ec078..afb026d419a3bbc6636265b225c05307c9b36433 100644
+--- a/android/src/main/java/com/horcrux/svg/UseView.java
++++ b/android/src/main/java/com/horcrux/svg/UseView.java
+@@ -90,7 +90,7 @@ class UseView extends RenderableView {
+     // TODO: replace getMatrix with mCTM when it will be fixed
+     RectF clientRect = new RectF();
+     this.getPath(canvas, paint).computeBounds(clientRect, true);
+-    canvas.getMatrix().mapRect(clientRect);
++    getSvgView().getMatrixInSvg(canvas).mapRect(clientRect);
+     this.setClientRect(clientRect);
+ 
+     template.restoreCanvas(canvas, count);
 diff --git a/apple/Filters/RNSVGFilter.mm b/apple/Filters/RNSVGFilter.mm
 index 105065508d660f845c15b293c67abdd949a863af..a81db8a9dbc50cb22ca74ddf3fbc5cfbe90b5c06 100644
 --- a/apple/Filters/RNSVGFilter.mm
