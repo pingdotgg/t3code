@@ -16,6 +16,7 @@ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import type { DesktopWaylandOutputWorkerData } from "./DesktopWaylandOutputWorker.ts";
 import { trimmedString, xdgBaseDirectory } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
+import { hasGpuZygote } from "./DesktopExitChildren.ts";
 import {
   appImageUrlHandlerPath,
   executableLinkPath,
@@ -58,19 +59,12 @@ function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron
 
 // Linux GPU processes are forked by a zygote that Chromium never replaces. Once it dies every launch
 // fails, and Chromium retries thousands of times a second. Only an unsandboxed GPU process launches
-// without it, so a single failure, which a live zygote can recover from, must not give up the sandbox.
-function launchGpuWithoutZygoteAfterRepeatedFailure(): void {
-  let lastLaunchFailed = false;
-  const onChildProcessGone = (_event: Electron.Event, details: Electron.Details) => {
-    if (details.type !== "GPU") return;
-    const launchFailed = details.reason === "launch-failed";
-    if (launchFailed && lastLaunchFailed) {
-      Electron.app.off("child-process-gone", onChildProcessGone);
-      Electron.app.commandLine.appendSwitch("disable-gpu-sandbox");
-    }
-    lastLaunchFailed = launchFailed;
-  };
-  Electron.app.on("child-process-gone", onChildProcessGone);
+// without it. While it lives a launch can still recover, so failures alone must not drop the sandbox.
+function launchGpuWithoutDeadZygote(_event: Electron.Event, details: Electron.Details): void {
+  if (details.type !== "GPU" || details.reason !== "launch-failed") return;
+  if (hasGpuZygote(process.pid)) return;
+  Electron.app.off("child-process-gone", launchGpuWithoutDeadZygote);
+  Electron.app.commandLine.appendSwitch("disable-gpu-sandbox");
 }
 
 // Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
@@ -188,7 +182,7 @@ export const make = Effect.gen(function* () {
       linux !== null && isX11UrlLaunch(ElectronProtocol.getDesktopScheme(linux.isDevelopment));
 
     if (linux !== null) {
-      launchGpuWithoutZygoteAfterRepeatedFailure();
+      Electron.app.on("child-process-gone", launchGpuWithoutDeadZygote);
       restoreAccessibilityBridgeAfterReady();
       if (x11UrlLaunch) completeX11StartupOnFirstShow();
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({

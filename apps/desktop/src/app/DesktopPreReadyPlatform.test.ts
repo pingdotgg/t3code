@@ -57,6 +57,7 @@ vi.mock("electron", () => ({
 
 vi.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
+  readdirSync: () => ["1"],
   existsSync: () => false,
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
@@ -248,31 +249,41 @@ describe("DesktopPreReadyPlatform", () => {
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
 
-  it.effect("gives up the GPU sandbox only after two GPU launch failures in a row", () => {
-    getSwitchValueMock.mockReturnValue("");
-    return Effect.scoped(
-      Effect.gen(function* () {
-        yield* Layer.build(
-          DesktopPreReadyPlatform.layer.pipe(
-            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-            Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "/xdg" })),
-          ),
-        );
-        const gpuGone = (reason: string) => {
-          for (const [name, listener] of appOnMock.mock.calls) {
-            if (name === "child-process-gone") listener({}, { type: "GPU", reason });
-          }
-        };
-        const sandboxDisabled = () =>
-          appendSwitchMock.mock.calls.some(([name]) => name === "disable-gpu-sandbox");
+  it.effect(
+    "gives up the GPU sandbox only when the zygote that launches GPU processes is dead",
+    () => {
+      getSwitchValueMock.mockReturnValue("");
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(
+            DesktopPreReadyPlatform.layer.pipe(
+              Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+              Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "/xdg" })),
+            ),
+          );
+          const failGpuLaunch = () => {
+            for (const [name, listener] of appOnMock.mock.calls) {
+              if (name === "child-process-gone")
+                listener({}, { type: "GPU", reason: "launch-failed" });
+            }
+          };
+          const sandboxDisabled = () =>
+            appendSwitchMock.mock.calls.some(([name]) => name === "disable-gpu-sandbox");
+          let gpuZygoteTitle = "/opt/t3code --type=zygote --no-zygote-sandbox";
+          readFileSyncMock.mockImplementation((path: string) => {
+            if (path.endsWith("/children")) return "41 42 ";
+            if (path === "/proc/41/cmdline") return "/opt/t3code --type=zygote";
+            return path === "/proc/42/cmdline" ? gpuZygoteTitle : "{}";
+          });
 
-        gpuGone("launch-failed");
-        gpuGone("killed");
-        gpuGone("launch-failed");
-        assert.isFalse(sandboxDisabled());
-        gpuGone("launch-failed");
-        assert.isTrue(sandboxDisabled());
-      }),
-    );
-  });
+          failGpuLaunch();
+          failGpuLaunch();
+          assert.isFalse(sandboxDisabled());
+          gpuZygoteTitle = "";
+          failGpuLaunch();
+          assert.isTrue(sandboxDisabled());
+        }),
+      );
+    },
+  );
 });
