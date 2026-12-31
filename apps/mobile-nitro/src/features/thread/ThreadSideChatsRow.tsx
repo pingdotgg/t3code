@@ -26,7 +26,7 @@ export function ThreadSideChatsRow(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
-  const { sideChats } = props;
+  const { sideChats, onClose } = props;
   if (sideChats.length === 0) return null;
 
   const items = sideChats.map((sideChat) => {
@@ -49,7 +49,7 @@ export function ThreadSideChatsRow(props: {
         >
           <Pressable
             onPress={() => {
-              props.onClose?.();
+              onClose?.();
               if (openInspectorPreview !== null) {
                 openInspectorPreview({
                   type: "thread",

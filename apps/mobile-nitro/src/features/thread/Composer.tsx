@@ -689,6 +689,8 @@ export function appendComposerTemplate(
   if (prompt === null) editor?.setSelection(current.length, current.length);
 }
 
+const NO_KEPT_ATTACHMENTS: ReturnType<typeof keptQueuedEditAttachments> = [];
+
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export const Composer = memo(function Composer(props: {
   readonly threadRef: ScopedThreadRef;
@@ -1091,7 +1093,8 @@ export const Composer = memo(function Composer(props: {
       });
   };
 
-  const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
+  const keptAttachments =
+    queuedEdit === null ? NO_KEPT_ATTACHMENTS : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const summary = useModelSummary(picks.current, picks.selection);
   const acceptsAudio =

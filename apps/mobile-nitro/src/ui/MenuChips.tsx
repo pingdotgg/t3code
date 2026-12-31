@@ -1,5 +1,14 @@
 import type { NavigationFilter } from "app-t3uikit";
-import { Children, cloneElement, Fragment, isValidElement, type ReactNode } from "react";
+import {
+  Children,
+  cloneElement,
+  createContext,
+  Fragment,
+  isValidElement,
+  type ReactNode,
+  useContext,
+  useMemo,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -166,6 +175,12 @@ const CHIP_ROW_LAYOUT = {
   marginBottom: 10,
 };
 
+const ChipNodesContext = createContext<ReadonlyMap<string, ReactNode>>(new Map());
+
+function ChipContent(props: { readonly chipKey: string }) {
+  return useContext(ChipNodesContext).get(props.chipKey) ?? null;
+}
+
 function flattenChipChildren(children: ReactNode, prefix = ""): ReactNode[] {
   return Children.toArray(children).flatMap((child) =>
     isValidElement<{ readonly children?: ReactNode }>(child) && child.type === Fragment
@@ -179,19 +194,33 @@ function flattenChipChildren(children: ReactNode, prefix = ""): ReactNode[] {
 /** A sideways-scrolling row of chips, inset from the screen edges. */
 export function ChipRow(props: { readonly children: ReactNode; readonly inset?: number }) {
   const inset = props.inset ?? 16;
-  const items = flattenChipChildren(props.children).map((node, index) => ({
-    key: isValidElement(node) && node.key !== null ? String(node.key) : String(index),
-    node,
-  }));
+  const nodes = new Map(
+    flattenChipChildren(props.children).map((node, index) => [
+      isValidElement(node) && node.key !== null ? String(node.key) : String(index),
+      node,
+    ]),
+  );
+  const keysSignature = [...nodes.keys()].join("\0");
+  // Chip content flows through context, so typing in a list's search field rebinds no native cells.
+  const items = useMemo(
+    () =>
+      (keysSignature === "" ? [] : keysSignature.split("\0")).map((key) => ({
+        key,
+        node: <ChipContent chipKey={key} />,
+      })),
+    [keysSignature],
+  );
 
   return (
-    <HorizontalChipList
-      items={items}
-      gap={8}
-      estimatedItemSize={96}
-      contentPadding={{ left: inset, right: inset }}
-      layout={CHIP_ROW_LAYOUT}
-    />
+    <ChipNodesContext.Provider value={nodes}>
+      <HorizontalChipList
+        items={items}
+        gap={8}
+        estimatedItemSize={96}
+        contentPadding={{ left: inset, right: inset }}
+        layout={CHIP_ROW_LAYOUT}
+      />
+    </ChipNodesContext.Provider>
   );
 }
 

@@ -5,6 +5,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
+import { useLayoutEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
@@ -346,48 +347,58 @@ export function AttachmentStrip(props: {
   readonly onPreview: (id: string) => void;
   readonly onPreviewQueued: (attachment: ChatAttachment) => void;
 }) {
-  if (props.attachments.length === 0 && props.queued.length === 0) return null;
-  const height = [...props.queued, ...props.attachments].every(
+  const { environmentId, attachments, queued, enabled } = props;
+  // The composer renders on every keystroke with new callbacks. Reading them on press keeps the
+  // tiles below unchanged, so typing rebinds no native cells.
+  const latest = useRef(props);
+  useLayoutEffect(() => {
+    latest.current = props;
+  });
+  const height = [...queued, ...attachments].every(
     (attachment) => voiceMessageDuration(attachment) !== null,
   )
     ? VOICE_HEIGHT
     : TILE;
   const items = [
-    ...props.queued.map((attachment) => ({
+    ...queued.map((attachment) => ({
       key: `queued:${attachment.id}`,
       node: (
         <View layout={{ height }}>
           <View layout={tileLayout(attachment)}>
-            <Pressable onPress={() => props.onPreviewQueued(attachment)}>
-              <QueuedTile environmentId={props.environmentId} attachment={attachment} />
+            <Pressable onPress={() => latest.current.onPreviewQueued(attachment)}>
+              <QueuedTile environmentId={environmentId} attachment={attachment} />
             </Pressable>
-            {props.enabled ? (
+            {enabled ? (
               <RemoveButton
                 name={attachment.name}
-                onPress={() => props.onRemoveQueued(attachment.id)}
+                onPress={() => latest.current.onRemoveQueued(attachment.id)}
               />
             ) : null}
           </View>
         </View>
       ),
     })),
-    ...props.attachments.map((attachment) => ({
+    ...attachments.map((attachment) => ({
       key: `draft:${attachment.id}`,
       node: (
         <View layout={{ height }}>
           <View layout={tileLayout(attachment)}>
-            <Pressable onPress={() => props.onPreview(attachment.id)}>
-              <DraftTile environmentId={props.environmentId} attachment={attachment} />
+            <Pressable onPress={() => latest.current.onPreview(attachment.id)}>
+              <DraftTile environmentId={environmentId} attachment={attachment} />
             </Pressable>
-            <UploadBadge environmentId={props.environmentId} attachment={attachment} />
-            {props.enabled ? (
-              <RemoveButton name={attachment.name} onPress={() => props.onRemove(attachment.id)} />
+            <UploadBadge environmentId={environmentId} attachment={attachment} />
+            {enabled ? (
+              <RemoveButton
+                name={attachment.name}
+                onPress={() => latest.current.onRemove(attachment.id)}
+              />
             ) : null}
           </View>
         </View>
       ),
     })),
   ];
+  if (items.length === 0) return null;
   return <HorizontalChipList items={items} gap={10} estimatedItemSize={TILE} layout={{ height }} />;
 }
 

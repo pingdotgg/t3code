@@ -25,42 +25,27 @@ function buildChipRows(items: ReadonlyArray<HorizontalChipItem>, gap: number) {
 }
 
 /**
- * A sideways-scrolling native List of keyed nodes. Uses a horizontal List because Starlight
- * constrains ScrollViewContent to the viewport width, and defers container height shrinks by one
- * frame so taller departing cells unmount before the list clips them.
+ * A sideways-scrolling native List of keyed nodes, because Starlight caps ScrollViewContent at the
+ * viewport width. A new node rebinds its native cell synchronously, so callers that render on every
+ * keystroke must keep their nodes stable.
  */
 export function HorizontalChipList(props: {
   readonly items: ReadonlyArray<HorizontalChipItem>;
   readonly gap: number;
   readonly estimatedItemSize: number;
   readonly contentPadding?: ComponentProps<typeof List>["contentPadding"];
-  readonly layout: ComponentProps<typeof List>["layout"];
+  readonly layout: ComponentProps<typeof List>["layout"] & { readonly height: number };
 }) {
   const { items, gap } = props;
-  const targetHeight = typeof props.layout?.height === "number" ? props.layout.height : undefined;
-  const [renderedHeight, setRenderedHeight] = useState(targetHeight);
-  if (
-    targetHeight !== renderedHeight &&
-    (targetHeight === undefined || renderedHeight === undefined || targetHeight > renderedHeight)
-  ) {
-    setRenderedHeight(targetHeight);
-  }
-  const effectiveHeight =
-    targetHeight !== undefined && renderedHeight !== undefined && targetHeight < renderedHeight
-      ? renderedHeight
-      : targetHeight;
-
+  const targetHeight = props.layout.height;
+  // Shrinks one frame late, so a taller cell that is leaving unmounts before the list clips it.
+  const [height, setHeight] = useState(targetHeight);
+  if (targetHeight > height) setHeight(targetHeight);
   useEffect(() => {
-    if (
-      targetHeight === undefined ||
-      renderedHeight === undefined ||
-      targetHeight >= renderedHeight
-    ) {
-      return;
-    }
-    const frame = requestAnimationFrame(() => setRenderedHeight(targetHeight));
+    if (targetHeight >= height) return;
+    const frame = requestAnimationFrame(() => setHeight(targetHeight));
     return () => cancelAnimationFrame(frame);
-  }, [renderedHeight, targetHeight]);
+  }, [height, targetHeight]);
 
   const [rows] = useState(() => {
     const source = new ListDataSource<HorizontalChipRows>({
@@ -86,11 +71,7 @@ export function HorizontalChipList(props: {
       estimatedItemSize={props.estimatedItemSize}
       contentPadding={props.contentPadding}
       // List's default flex: 1 would override a fixed height inside a column.
-      layout={{
-        flex: undefined,
-        ...props.layout,
-        ...(effectiveHeight === undefined ? {} : { height: effectiveHeight }),
-      }}
+      layout={{ flex: undefined, ...props.layout, height }}
     />
   );
 }
