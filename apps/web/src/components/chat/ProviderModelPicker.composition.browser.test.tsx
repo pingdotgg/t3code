@@ -15,17 +15,21 @@ import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { ModelEsque } from "./providerIconUtils";
 
 const instanceId = ProviderInstanceId.make("codex");
+const secondaryInstanceId = ProviderInstanceId.make("claudeAgent");
 
 function Picker({
   keybindings = [],
   additionalModels = [],
+  secondaryModels = [],
   onToggleModel,
 }: {
   keybindings?: ResolvedKeybindingsConfig;
   additionalModels?: readonly ModelEsque[];
+  secondaryModels?: readonly ModelEsque[];
   onToggleModel?: (instance: ProviderInstanceId, model: string) => void;
 }) {
   const [model, setModel] = useState("original");
+  const instanceIds = secondaryModels.length > 0 ? [instanceId, secondaryInstanceId] : [instanceId];
   return (
     <>
       <output aria-label="Selected model">{model}</output>
@@ -34,10 +38,11 @@ function Picker({
         activeInstanceId={instanceId}
         model={model}
         lockedProvider={null}
-        instanceEntries={deriveProviderInstanceEntries([
-          {
-            instanceId,
-            driver: ProviderDriverKind.make("codex"),
+        instanceEntries={deriveProviderInstanceEntries(
+          instanceIds.map((id) => ({
+            instanceId: id,
+            driver: ProviderDriverKind.make(id),
+            ...(id === secondaryInstanceId ? { displayName: "Secondary provider" } : {}),
             enabled: true,
             installed: true,
             version: null,
@@ -47,8 +52,8 @@ function Picker({
             models: [],
             slashCommands: [],
             skills: [],
-          },
-        ])}
+          })),
+        )}
         keybindings={keybindings}
         modelOptionsByInstance={
           new Map([
@@ -60,6 +65,7 @@ function Picker({
                 ...additionalModels,
               ],
             ],
+            [secondaryInstanceId, secondaryModels],
           ])
         }
         settingLabel="Fallback model"
@@ -110,12 +116,18 @@ it("keeps composition, modified and repeated keys out of model selection and dis
   await expect.element(search).not.toBeInTheDocument();
 });
 
-it("supports keyboard and wheel selection beyond the initially rendered rows", async () => {
+it("keeps the active option in view across reopening, searching, and switching providers", async () => {
   const additionalModels = Array.from({ length: 60 }, (_, index) => ({
     slug: `catalog-${index}`,
     name: `Catalog model ${index}`,
   }));
-  await using screen = await render(<Picker additionalModels={additionalModels} />);
+  const secondaryModels = additionalModels.slice(0, 24).map((model, index) => ({
+    ...model,
+    name: `Secondary model ${index}`,
+  }));
+  await using screen = await render(
+    <Picker additionalModels={additionalModels} secondaryModels={secondaryModels} />,
+  );
   const trigger = screen.getByRole("button", { name: "Fallback model: Original model" });
   (trigger.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
@@ -149,8 +161,21 @@ it("supports keyboard and wheel selection beyond the initially rendered rows", a
   await expect.element(search).toHaveFocus();
   await expect.element(laterOption).toBeInViewport();
   await expect.element(search).toHaveAttribute("aria-activedescendant", laterOption.element().id);
+
+  await search.fill("Catalog model");
+  const firstResult = listbox.getByRole("option", { name: /^Catalog model 0 ,/ });
+  await expect.element(firstResult).toBeInViewport();
+  await search.fill("");
   await userEvent.wheel(listbox, { delta: { y: 10_000 } });
   const lastOption = listbox.getByRole("option", { name: /^Catalog model 59 ,/ });
+  await expect.element(lastOption).toBeInViewport();
+
+  await page.getByRole("button", { name: "Secondary provider", exact: true }).click();
+  await expect
+    .element(listbox.getByRole("option", { name: /^Secondary model 0 ,/ }))
+    .toBeInViewport();
+  await page.getByRole("button", { name: "Codex", exact: true }).click();
+  await userEvent.wheel(listbox, { delta: { y: 10_000 } });
   await expect.element(lastOption).toBeInViewport();
   await lastOption.click();
   await expect.element(search).not.toBeInTheDocument();

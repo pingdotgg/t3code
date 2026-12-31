@@ -1,5 +1,5 @@
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
-import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { useLegendListRef, useResetLegendListScroll } from "~/hooks/useLegendListRef";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type ResolvedKeybindingsConfig,
@@ -283,12 +283,16 @@ function ModelPickerList({
   listRef,
   itemKeys,
   selection,
+  searchQuery,
+  providerTab,
   extraData,
   renderItem,
 }: {
   listRef: RefObject<LegendListRef | null>;
   itemKeys: ReadonlyArray<string>;
   selection: string | readonly string[] | null;
+  searchQuery: string;
+  providerTab: ProviderInstanceId | "favorites";
   extraData: unknown;
   renderItem: (props: { item: string; index: number }) => ReactNode;
 }) {
@@ -316,6 +320,7 @@ function ModelPickerList({
     setShowBottomScrollFade(!metrics.isAtEnd);
   };
   const scrollRef = useLegendListRef(listRef, updateScrollFades);
+  useResetLegendListScroll(listRef, searchQuery, providerTab);
 
   return (
     <div
@@ -1206,6 +1211,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
               selection={comboboxSelection}
+              searchQuery={searchQuery}
+              providerTab={selectedInstanceId}
               extraData={modelListExtraData}
               renderItem={({ item: modelKey, index }) => {
                 if (legacySection?.key === modelKey) {

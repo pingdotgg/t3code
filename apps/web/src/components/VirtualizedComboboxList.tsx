@@ -1,14 +1,7 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import {
-  type ReactNode,
-  type RefObject,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type ReactNode, type RefObject, useRef, useState, useSyncExternalStore } from "react";
 
-import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { useLegendListRef, useResetLegendListScroll } from "~/hooks/useLegendListRef";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { ComboboxListVirtualized } from "./ui/combobox";
@@ -189,25 +182,7 @@ function VirtualizedComboboxListInner({
     overflows: estimatedContentHeight > MAX_LIST_HEIGHT,
   });
 
-  const prevSearchRef = useRef((searchQuery ?? "").trim());
-
-  // LegendList runs its data-change layout in a microtask during commit, so schedule scroll
-  // resets after that microtask to act on the updated item count.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes LegendList scroll offset to top after its data-change microtask when the search query changes
-  useLayoutEffect(() => {
-    const nextSearch = (searchQuery ?? "").trim();
-    const prevSearch = prevSearchRef.current;
-    prevSearchRef.current = nextSearch;
-    if (nextSearch === prevSearch) return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      void listRef.current?.scrollToOffset({ offset: 0, animated: false });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [listRef, searchQuery]);
+  useResetLegendListScroll(listRef, searchQuery);
 
   const updateMetrics = useStableCallback(() => {
     const metrics = listRef.current?.getState();
