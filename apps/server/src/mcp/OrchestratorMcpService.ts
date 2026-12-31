@@ -2999,7 +2999,7 @@ const make = Effect.gen(function* () {
 
   const resolveScheduledTaskBaseRef = Effect.fn(
     "OrchestratorMcpService.resolveScheduledTaskBaseRef",
-  )(function* (cwd: string) {
+  )(function* (cwd: string, startFromOrigin: boolean) {
     const remoteName = yield* gitDriver
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
@@ -3014,6 +3014,8 @@ const make = Effect.gen(function* () {
         : [remoteDefault, ...conventional]) {
         // Launch resolves a bare name through a local branch's upstream, or else assumes `origin`.
         if (yield* refExists(cwd, `refs/remotes/${remoteName}/${branch}`)) {
+          // Without a fetch, the remote-tracking branch can be older than the local one.
+          if (!startFromOrigin && (yield* refExists(cwd, `refs/heads/${branch}`))) return branch;
           return `${remoteName}/${branch}`;
         }
       }
@@ -3031,17 +3033,13 @@ const make = Effect.gen(function* () {
     project: Effect.Success<ReturnType<typeof requireProject>>,
     defaults: Effect.Success<ReturnType<typeof projectDefaults>>,
   ) {
-    if (defaults.defaultWorktreeBaseBranch !== null) {
-      return {
-        type: "worktree" as const,
-        baseRef: defaults.defaultWorktreeBaseBranch,
-        startFromOrigin: defaults.newWorktreesStartFromOrigin,
-      };
-    }
+    const startFromOrigin = defaults.newWorktreesStartFromOrigin;
     return {
       type: "worktree" as const,
-      baseRef: yield* resolveScheduledTaskBaseRef(project.workspaceRoot),
-      startFromOrigin: true,
+      baseRef:
+        defaults.defaultWorktreeBaseBranch ??
+        (yield* resolveScheduledTaskBaseRef(project.workspaceRoot, startFromOrigin)),
+      startFromOrigin,
     };
   });
 
