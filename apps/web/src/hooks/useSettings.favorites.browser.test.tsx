@@ -96,6 +96,7 @@ import {
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
   useToggleEnvironmentModelFavorite,
+  useEnvironmentModelPreferences,
 } from "./useSettings";
 
 const primaryId = EnvironmentId.make("primary");
@@ -126,9 +127,24 @@ function FavoriteEditor({
   onClicked: (pending: Promise<void>) => void;
 }) {
   const toggle = useToggleEnvironmentModelFavorite(environmentId);
+  const { favorites } = useEnvironmentModelPreferences(environmentId);
+  const favorite = favorites.some((row) => row.provider === provider && row.model === model);
   const onClick = () => toggle(provider, model);
   toggles.push(onClick);
-  return <button onClick={() => onClicked(onClick())}>Toggle favorite</button>;
+  return (
+    <button aria-pressed={favorite} onClick={() => onClicked(onClick())}>
+      Toggle favorite
+    </button>
+  );
+}
+
+function connectionState(phase: "offline" | "connected", generation: number) {
+  return AsyncResult.success<SupervisorConnectionState>({
+    ...AVAILABLE_CONNECTION_STATE,
+    desired: true,
+    phase,
+    generation,
+  });
 }
 
 async function setup() {
@@ -142,6 +158,12 @@ async function setup() {
   let pendingClick: Promise<void> | undefined;
   for (const id of [primaryId, remoteId]) {
     state.settings.set(id, Atom.make<ServerSettings | null>(initialSettings));
+    state.connections.set(
+      id,
+      Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(
+        connectionState("connected", 1),
+      ),
+    );
     durable.set(id, initialSettings);
   }
   state.persist.mockReset().mockImplementation(
@@ -193,6 +215,8 @@ async function setup() {
           }}
         />,
       ),
+    starred: () =>
+      screen!.container.querySelector("button")!.getAttribute("aria-pressed") === "true",
     click(): Promise<void> {
       screen!.container.querySelector("button")!.click();
       return pendingClick!;
@@ -202,7 +226,68 @@ async function setup() {
 }
 
 describe("environment favorite toggles", () => {
-  it.each([false])(
+  it("shows a star before the reply and keeps it until the config catches up", async () => {
+    await using fixture = await setup();
+    await fixture.mount();
+    const save = fixture.click();
+    await act(async () => {});
+    expect(fixture.starred()).toBe(true);
+    fixture.writes[0]!.finish();
+    await save;
+    await fixture.mount(remoteId);
+    expect(fixture.starred()).toBe(false);
+    await fixture.mount();
+    expect(fixture.starred()).toBe(true);
+    await act(() => fixture.registry.set(settingsAtom(primaryId), fixture.durable.get(primaryId)!));
+    await act(() => fixture.registry.set(settingsAtom(primaryId), initialSettings));
+    expect(fixture.starred()).toBe(false);
+  });
+
+  it("replays only the last choice after a disconnect even with the picker closed", async () => {
+    await using fixture = await setup();
+    const { registry, click, mount, writes, durable } = fixture;
+    const connection = state.connections.get(primaryId)!;
+    const setPhase = (phase: "offline" | "connected", generation: number) =>
+      registry.set(connection, connectionState(phase, generation));
+    await mount();
+    state.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()));
+    await act(click);
+    expect(fixture.starred()).toBe(true);
+    setPhase("offline", 1);
+    await act(click);
+    expect(fixture.starred()).toBe(false);
+    expect(state.persist).toHaveBeenCalledTimes(1);
+    await fixture.show(null);
+
+    // The server received the first press but its response never made it back.
+    const other = { provider, model: "another" };
+    const snapshot = { ...initialSettings, favorites: [{ provider, model }, other] };
+    durable.set(primaryId, snapshot);
+    registry.set(settingsAtom(primaryId), snapshot);
+    await act(() => setPhase("connected", 2));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.patch.setModelFavorites).toEqual([{ provider, model, favorite: false }]);
+    await mount();
+    expect(fixture.starred()).toBe(false);
+    await act(() => writes[0]!.finish());
+    expect(durable.get(primaryId)!.favorites).toEqual([other]);
+    await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
+    await act(() => setPhase("connected", 3));
+    expect(writes).toHaveLength(1);
+  });
+
+  it("rolls back a rejected write without retrying it", async () => {
+    await using fixture = await setup();
+    await fixture.mount();
+    const save = fixture.click();
+    await act(async () => {});
+    expect(fixture.starred()).toBe(true);
+    fixture.writes[0]!.finish(false);
+    await act(() => save);
+    expect(fixture.starred()).toBe(false);
+  });
+
+  it.each([false, true])(
     "toggles twice before any server echo when initially favorited=%s",
     async (initiallyFavorited) => {
       await using fixture = await setup();
@@ -221,9 +306,14 @@ describe("environment favorite toggles", () => {
       ]);
       writes[0]!.finish();
       await first;
+      const stale = durable.get(primaryId)!;
       writes[1]!.finish();
       await second;
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
+      await act(() => registry.set(settingsAtom(primaryId), stale));
+      expect(fixture.starred()).toBe(initiallyFavorited);
+      await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
+      expect(fixture.starred()).toBe(initiallyFavorited);
     },
   );
 });

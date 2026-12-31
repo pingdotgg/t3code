@@ -1,4 +1,9 @@
 import {
+  pendingModelFavoritesAtom,
+  pickerFavorites,
+  togglePickerFavorite,
+} from "@t3tools/client-runtime/state/model-favorites";
+import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
@@ -13,9 +18,8 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  modelFavoriteChanges,
   modelPreferencesMigrationPatch,
   resolveModelFavoriteSlug,
   resolveModelPreferences,
@@ -32,15 +36,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Haptics from "expo-haptics";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  createContext,
-  use,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, use, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -383,9 +379,7 @@ function ThreadSettingsSessionProvider(
     props.environmentId ? environmentCatalog.stateAtom(props.environmentId) : null,
   ).data;
   const connectionGeneration = connection?.phase === "connected" ? connection.generation : null;
-  const pendingFavorites = useRef(
-    new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
-  );
+  const pendingFavorites = useAtomValue(pendingModelFavoritesAtom(props.environmentId));
   const isApplied = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
     option.selection.model === props.selectedModel.model;
@@ -443,7 +437,7 @@ function ThreadSettingsSessionProvider(
   // A favorite saved under an alias sits on its catalog row, in the catalog the rows come from.
   const catalogProviders = serverConfigForCwd(config, props.cwd)?.providers ?? [];
   const favoriteKeys = new Set(
-    modelFavorites.map((favorite) =>
+    pickerFavorites(modelFavorites, pendingFavorites, catalogProviders).map((favorite) =>
       modelFavoriteKey(favorite.provider, resolveModelFavoriteSlug(catalogProviders, favorite)),
     ),
   );
@@ -458,59 +452,21 @@ function ThreadSettingsSessionProvider(
             ?.providerKey ??
           providerGroups[0]?.providerKey ??
           FAVORITES_SECTION_KEY);
-  const toggleFavorite = async (option: ModelOption) => {
+  const toggleFavorite = (option: ModelOption) => {
     const environmentId = props.environmentId;
     if (!favoritesLoaded || !environmentId) return;
-    const currentConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
-    const currentSettings = currentConfig?.settings;
-    if (!currentSettings) return;
-    const providers = serverConfigForCwd(currentConfig, props.cwd)?.providers ?? [];
-    const row = { provider: option.selection.instanceId, model: option.slug };
-    const favorites = resolveModelPreferences(currentSettings, {
-      favorites: legacyFavorites,
-    }).favorites;
-    const key = JSON.stringify([environmentId, option.selection.instanceId, option.slug]);
-    const previous = pendingFavorites.current.get(key);
-    const previousFavorite =
-      previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
-        ? previous.favorite
-        : favorites.some(
-            (favorite) =>
-              favorite.provider === row.provider &&
-              resolveModelFavoriteSlug(providers, favorite) === row.model,
-          );
-    const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
-    pendingFavorites.current.set(key, pending);
     setRailChoice(rail);
     void Haptics.selectionAsync();
-    const result = await saveSettings({
-      environmentId: environmentId,
-      input: {
-        patch: {
-          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),
-          ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
-        },
-      },
+    void togglePickerFavorite({
+      registry,
+      environmentId,
+      settingsAtom: serverEnvironment.settingsValueAtom(environmentId),
+      connectionAtom: environmentCatalog.stateAtom(environmentId),
+      providers: catalogProviders,
+      legacyFavorites,
+      row: { provider: option.selection.instanceId, model: option.slug },
+      save: (patch) => saveSettings({ environmentId, input: { patch } }),
     });
-    if (
-      AsyncResult.isSuccess(result) &&
-      registry.get(environmentServerConfigsAtom).get(environmentId)?.settings.favorites ===
-        currentSettings.favorites
-    ) {
-      pending.pending = false;
-    }
-    if (pending.pending && pendingFavorites.current.get(key) === pending) {
-      if (
-        previous &&
-        !previous.pending &&
-        registry.get(environmentServerConfigsAtom).get(environmentId)?.settings.favorites ===
-          previous.settings.favorites
-      ) {
-        pendingFavorites.current.set(key, previous);
-      } else {
-        pendingFavorites.current.delete(key);
-      }
-    }
   };
   const [searchQuery, setSearchQuery] = useState("");
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
