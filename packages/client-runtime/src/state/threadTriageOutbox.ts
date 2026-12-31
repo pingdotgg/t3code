@@ -22,7 +22,11 @@ import {
   type PendingThreadTriages,
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
-import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
+import {
+  EnvironmentRpcUnavailableError,
+  isLostTransportCause,
+  isRpcClientError,
+} from "../rpc/client.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
@@ -302,16 +306,24 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     ),
   ).pipe(Effect.forkScoped);
 
+  // Undos pressed so far. A send can be lost after its undo looked for a stored change.
+  const undos = new Map<string, number>();
+  const undoKey = (thread: ScopedThreadRef, type: PendingThreadTriage["action"]["type"]) =>
+    JSON.stringify([thread.environmentId, thread.threadId, type]);
+
   const queue = Effect.fn("ThreadTriageOutbox.queue")(function* (
     environmentId: EnvironmentId,
     thread: OrchestrationV2ThreadShell,
     action: PendingThreadTriage["action"],
     queuedAt: DateTime.Utc,
+    lost: boolean,
+    isUndone: () => boolean,
   ) {
     const commandId = CommandId.make(yield* random.uuidV4());
     const stored = yield* update((current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
+      if (lost && isUndone()) return current;
       // One change per thread. A snooze cannot replace a settle, which online it keeps.
       return action.type === "snooze" && current.find(sameThread)?.action.type === "settle"
         ? current
@@ -324,24 +336,31 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               action,
               queuedAt,
               seen: seenState(thread),
-              attempted: current.some(
-                (entry) =>
-                  sameThread(entry) &&
-                  entry.action.type === action.type &&
-                  entry.attempted !== false,
-              ),
+              attempted:
+                lost ||
+                current.some(
+                  (entry) =>
+                    sameThread(entry) &&
+                    entry.action.type === action.type &&
+                    entry.attempted !== false,
+                ),
             },
           ];
     });
     return stored.some((entry) => entry.commandId === commandId) ? commandId : undefined;
   });
 
-  /** Sends `send`, or queues the action on the device when its environment is not connected. */
+  /**
+   * Sends `send`, or queues the action on the device when its environment is not connected or the
+   * connection drops before the reply. The server may have applied it then: replay compares first.
+   */
   const queueWhenOffline = Effect.fn("ThreadTriageOutbox.queueWhenOffline")(function* <
     A extends { readonly sequence: number },
     E,
     R,
   >(thread: ScopedThreadRef, action: PendingThreadTriage["action"], send: Effect.Effect<A, E, R>) {
+    const key = undoKey(thread, action.type);
+    const undosBefore = undos.get(key);
     // Read before sending: the change is judged against what the user saw when acting.
     const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
@@ -349,9 +368,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     return yield* send.pipe(
       // The server now has a newer decision than the action queued before this send.
       Effect.tap(() => forget(priorCommandId)),
-      Effect.catchIf(
-        (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
-        (unavailable) =>
+      Effect.catchCauseIf(
+        (cause) => isTransient(cause),
+        (cause) =>
           Effect.gen(function* () {
             const queuedAt = yield* DateTime.now;
             if (
@@ -359,10 +378,20 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               row === undefined ||
               applyQueuedTriage(row, action, queuedAt) === row
             ) {
-              return yield* unavailable;
+              return yield* Effect.failCause(cause);
             }
-            const queued = yield* Effect.exit(queue(thread.environmentId, row, action, queuedAt));
-            if (Exit.isFailure(queued) || queued.value === undefined) return yield* unavailable;
+            const queued = yield* Effect.exit(
+              queue(
+                thread.environmentId,
+                row,
+                action,
+                queuedAt,
+                isLostTransportCause(cause),
+                () => undos.get(key) !== undosBefore,
+              ),
+            );
+            if (Exit.isFailure(queued) || queued.value === undefined)
+              return yield* Effect.failCause(cause);
             // If the shell turned live before this local write landed, wake its replay now.
             const restarts = replayRestarts.get(thread.environmentId);
             if (
@@ -391,6 +420,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     cancels: PendingThreadTriage["action"]["type"],
     send: Effect.Effect<A, E, R>,
   ) {
+    const key = undoKey(thread, cancels);
+    undos.set(key, (undos.get(key) ?? 0) + 1);
     const live = (yield* shellState(thread.environmentId)).status === "live";
     const isTarget = (entry: PendingThreadTriage) =>
       entry.environmentId === thread.environmentId &&
