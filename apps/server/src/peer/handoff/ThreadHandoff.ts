@@ -8,15 +8,19 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
+  isCompactionCommandMessage,
   isMovedThreadId,
   linkOriginIsFenced,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  ORCHESTRATOR_MCP_TITLE_MAX_LENGTH,
   OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpImportedSender,
   type OrchestratorMcpThreadImportInput,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
@@ -38,6 +42,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
+import { trimToCodeUnits } from "@t3tools/shared/String";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -57,7 +62,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
-import { isPeerTransportFailure } from "../PeerMcpClient.ts";
+import { fromLinkError, isPeerTransportFailure } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -151,6 +156,11 @@ const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 const CONTEXT_LEFT_NOTICE =
   " Context attached to earlier messages, such as review comments and terminal excerpts, did not arrive because T3 Code on this machine is older. Ask the user for it if you need it.";
 
+const importTitle = (title: string): string =>
+  trimToCodeUnits(title, ORCHESTRATOR_MCP_TITLE_MAX_LENGTH) ||
+  // One grapheme can exceed the limit, and the import refuses an empty title.
+  title.trim().slice(0, ORCHESTRATOR_MCP_TITLE_MAX_LENGTH).toWellFormed().trimEnd();
+
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
   const slug = (from ?? "")
@@ -237,6 +247,8 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
   }
   return reports;
 };
+
+type MoveDestination = Pick<OrchestrationV2ThreadHandoff, "environmentId" | "label">;
 
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
@@ -534,9 +546,47 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /** Who sent a prompt the user did not type, as `destination` can name them. */
+  const senderFor = Effect.fnUntraced(function* (
+    item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+    destination: MoveDestination,
+    titles: Map<ThreadId, string>,
+  ) {
+    const { createdBy, creationSource, scheduledTaskId, senderThreadId } = item;
+    if (createdBy === "user" && scheduledTaskId === undefined) return undefined;
+    let from = item.linkedSender;
+    if (from === undefined && senderThreadId !== undefined) {
+      let title = titles.get(senderThreadId);
+      if (title === undefined) {
+        // Only a label: clients show a generic name without it.
+        const shell = yield* threads
+          .getThreadShell(senderThreadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        title = shell?.title ?? "";
+        titles.set(senderThreadId, title);
+      }
+      from = { environmentId: hereId, threadId: senderThreadId, title };
+    }
+    const sender: OrchestratorMcpImportedSender = {
+      createdBy,
+      creationSource,
+      ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+      ...(from === undefined
+        ? {}
+        : from.environmentId === destination.environmentId
+          ? { senderThreadId: from.threadId }
+          : { linkedSender: { ...from, receiverLabel: destination.label } }),
+    };
+    return sender;
+  });
+
   /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
-  const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (threadId: ThreadId) {
+  const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
+    threadId: ThreadId,
+    destination: MoveDestination,
+  ) {
     const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
+    const titles = new Map<ThreadId, string>();
     let beforePosition = Number.POSITIVE_INFINITY;
     while (newestFirst.length < 2_000) {
       const page = yield* threads.getTimelinePage(threadId, {
@@ -552,11 +602,14 @@ const make = Effect.gen(function* () {
         )
           continue;
         const context = item.type === "user_message" ? importableContext(item.context) : undefined;
+        const sender =
+          item.type === "user_message" ? yield* senderFor(item, destination, titles) : undefined;
         newestFirst.push({
           role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
           text: item.text.slice(0, 200_000),
           createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
           ...(context ? { context } : {}),
+          ...(sender ? { sender } : {}),
         });
       }
       if (!page.hasEarlier) break;
@@ -566,8 +619,12 @@ const make = Effect.gen(function* () {
   });
 
   /** Picks the messages a move carries. Without context, its room goes to older messages. */
-  const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
-    shownMessages(threadId).pipe(
+  const conversation = (
+    threadId: ThreadId,
+    destination: MoveDestination,
+    reports: ReadonlyArray<string>,
+  ) =>
+    shownMessages(threadId, destination).pipe(
       Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
         const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
           role: "assistant",
@@ -577,16 +634,35 @@ const make = Effect.gen(function* () {
         const sizeOf = (message: OrchestratorMcpImportedMessage) =>
           Buffer.byteLength(JSON.stringify(message)) + 1;
         let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+        // Automated prompts can fill a move by themselves. Hold room for the instructions the
+        // agent's history protects there: the first and the last the user typed.
+        const held = new Set<OrchestratorMcpImportedMessage>();
+        if (items.some((item) => item.sender !== undefined)) {
+          const typed = (item: OrchestratorMcpImportedMessage) =>
+            item.role === "user" && item.sender === undefined && !isCompactionCommandMessage(item);
+          for (const item of [items.find(typed), items.findLast(typed)]) {
+            if (item === undefined || held.has(item)) continue;
+            held.add(item);
+            const { context: _context, ...textOnly } = item;
+            room -= sizeOf(textOnly);
+          }
+        }
+        let slots = 2_000 - chunks.length - held.size;
+        let full = false;
         // Newest first, so recent context outlasts old messages. The cap keeps it from
         // taking the whole conversation's place.
         let contextRoom = 2 * 1024 * 1024;
         const messages: Array<OrchestratorMcpImportedMessage> = [];
         for (const item of items) {
-          if (messages.length + chunks.length === 2_000) break;
+          if (full && !held.has(item)) continue;
           const { context, ...textOnly } = item;
           const textBytes = sizeOf(textOnly);
-          if (textBytes > room) break;
-          room -= textBytes;
+          if (!held.has(item)) {
+            full = slots === 0 || textBytes > room;
+            if (full) continue;
+            slots -= 1;
+            room -= textBytes;
+          }
           const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
           if (!withContext || contextBytes > Math.min(room, contextRoom)) {
             messages.push(textOnly);
@@ -623,29 +699,10 @@ const make = Effect.gen(function* () {
     },
     beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
   ) {
-    const mimeType =
-      packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
-    const prepared = yield* forwarding
-      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
-        upload: {
-          type: "file",
-          name:
-            packed.snapshot === undefined
-              ? "scratch.tar"
-              : `${packed.snapshot.slice(0, 12)}.bundle`,
-          mimeType,
-          sizeBytes: packed.bundleBytes,
-        },
-      })
-      .pipe(Effect.mapError(fromRemote));
     const resolved = yield* links
       .resolve(environmentId)
-      .pipe(
-        Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
-        ),
-      );
-    const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
+      .pipe(Effect.mapError((error) => fromRemote(fromLinkError(error))));
+    const bundle = yield* fileSystem.readFile(packed.bundlePath).pipe(
       Effect.mapError(
         (cause) =>
           new ThreadHandoffError({
@@ -655,6 +712,25 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    if (bundle.byteLength !== packed.bundleBytes) {
+      return yield* new ThreadHandoffError({
+        reason: "failed",
+        message: "The bundle changed before it could be uploaded.",
+      });
+    }
+    const { bytes, name, mimeType } =
+      packed.snapshot === undefined
+        ? yield* HandoffScratch.forUpload(bundle, resolved.capabilities.scratchHandoffGzip === true)
+        : {
+            bytes: bundle,
+            name: `${packed.snapshot.slice(0, 12)}.bundle`,
+            mimeType: "application/x-git-bundle",
+          };
+    const prepared = yield* forwarding
+      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
+        upload: { type: "file", name, mimeType, sizeBytes: bytes.byteLength },
+      })
+      .pipe(Effect.mapError(fromRemote));
     if (beforeSend) yield* beforeSend(prepared.attachmentId);
     const response = yield* httpClient
       .execute(
@@ -886,7 +962,11 @@ const make = Effect.gen(function* () {
             : "";
       const promptWith = (notice: string) =>
         continuation.slice(0, 120_000 - notice.length) + notice;
-      const messagesToMove = yield* conversation(threadId, subagentReports(subagents, extras));
+      const messagesToMove = yield* conversation(
+        threadId,
+        handoff,
+        subagentReports(subagents, extras),
+      );
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -894,7 +974,7 @@ const make = Effect.gen(function* () {
           handoffId: handoff.handoffId,
         },
         ...(scratch === undefined ? { projectId } : {}),
-        title: thread.title,
+        title: importTitle(thread.title),
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
@@ -1299,6 +1379,16 @@ const make = Effect.gen(function* () {
           message: "Only an agent running in a T3 thread can ask to move it.",
         });
       }
+      if (
+        input.environmentId === hereId ||
+        (input.environmentId === undefined && input.projectId !== undefined)
+      ) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message:
+            "This tool only moves threads to another machine; projectId needs that machine's environmentId. To change the project on this machine, tell the user to choose Move to project… from the thread's menu once your turn ends. Side chats and subagents cannot change projects.",
+        });
+      }
       const threadId = scope.thread.threadId;
       const records = yield* threads
         .getThreadRecords(threadId, ["runs"], { runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES })
@@ -1405,8 +1495,10 @@ const make = Effect.gen(function* () {
           message: "This request to move the thread was already answered.",
         });
       }
-      const link = (yield* links.list.pipe(Effect.orElseSucceed(() => []))).find(
-        (candidate) => candidate.environmentId === input.environmentId,
+      // The move keeps this label for good, so the machine is asked for its current one.
+      const link = yield* links.summary(input.environmentId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
       );
       if (link === undefined) {
         return yield* new ThreadHandoffError({

@@ -136,6 +136,7 @@ export interface DeviceRow {
 }
 
 export interface LiveActivityRow {
+  readonly delivery_in_flight?: boolean;
   readonly activity_push_token: string | null;
   readonly remote_started_at: string | null;
   readonly ended_at: string | null;
@@ -149,6 +150,7 @@ export type TargetRow = DeviceRow & LiveActivityRow;
 export const DeliveryHistory = Schema.Struct({
   ...RelayAgentActivityAggregateStateSchema.fields,
   fittedRowCount: Schema.optionalKey(Schema.Int),
+  liveActivityEnvironmentId: Schema.optionalKey(Schema.String),
 });
 
 // Order replays and successful writes on the same clock, even across workers
@@ -478,7 +480,10 @@ const make = Effect.gen(function* () {
 
     listTargets: Effect.fn("relay.live_activities.list_targets")(function* (input) {
       return yield* db
-        .select(targetColumns)
+        .select({
+          ...targetColumns,
+          delivery_in_flight: sql<boolean>`${relayLiveActivities.deliveryClaimedAt} is not null`,
+        })
         .from(relayMobileDevices)
         .leftJoin(relayLiveActivities, liveActivityJoin)
         .where(eq(relayMobileDevices.userId, input.userId))

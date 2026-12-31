@@ -30,7 +30,11 @@ import {
 } from "../src/connection/model.ts";
 import * as ConnectionProfileStore from "../src/connection/profileStore.ts";
 import { connectionRouteId } from "../src/connection/routes.ts";
-import { routesWithoutConnect } from "../src/platform/storageDocument.ts";
+import {
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  markDpopTunnelFailedInCatalog,
+  routesWithoutConnect,
+} from "../src/platform/storageDocument.ts";
 import {
   makePullRequestRoutingPermissions,
   PullRequestRoutingPermissions,
@@ -404,6 +408,17 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             Effect.sync(() => {
               dpopTokens.set(token.environmentId, token);
             }),
+          markTunnelFailed: (environmentId, tunnelUrl) =>
+            Effect.sync(() => {
+              const document = {
+                ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+                remoteDpopTokens: [...dpopTokens.values()],
+              };
+              for (const token of markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl)
+                .remoteDpopTokens) {
+                dpopTokens.set(token.environmentId, token);
+              }
+            }),
           remove: (environmentId) =>
             Effect.sync(() => {
               dpopTokens.delete(environmentId);
@@ -563,6 +578,8 @@ export interface FakePlatform {
     registrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) => Effect.Effect<void>;
   readonly signInCloud: (accountId: string, clerkToken?: string) => void;
+  /** Clerk stops proving the sign-in. This device has not noticed, and still shows the account. */
+  readonly signOutElsewhere: () => void;
   readonly signOutCloud: () => void;
   readonly setCloudPending: () => void;
   readonly setDeviceId: (deviceId: string | null) => void;
@@ -654,6 +671,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
             fakeClerkToken(options.initialCloudAccount.accountId),
         }
       : { kind: "signed-out" };
+  let signedOutElsewhere = false;
   let deviceId: string | null = "device-1";
   let primaryBearerToken: string | null = null;
 
@@ -719,6 +737,16 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
           identity: Effect.sync(() =>
             cloudState.kind === "signed-in" ? Option.some(cloudState.identity) : Option.none(),
           ),
+          signIn: Effect.sync(() =>
+            cloudState.kind === "signed-in"
+              ? Option.some({
+                  id: "sign-in-1",
+                  proveLive: Effect.sync(() =>
+                    signedOutElsewhere ? Option.none() : Option.some("live-sign-in-1"),
+                  ),
+                })
+              : Option.none(),
+          ),
           clerkToken: Effect.suspend(() =>
             cloudState.kind === "signed-in"
               ? Effect.succeed(cloudState.clerkToken)
@@ -776,6 +804,9 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
       SubscriptionRef.set(platformRegistrationsRef, registrations),
     signInCloud: (accountId, clerkToken = fakeClerkToken(accountId)) => {
       cloudState = { kind: "signed-in", identity: { accountId }, clerkToken };
+    },
+    signOutElsewhere: () => {
+      signedOutElsewhere = true;
     },
     signOutCloud: () => {
       cloudState = { kind: "signed-out" };

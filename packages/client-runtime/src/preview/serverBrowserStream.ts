@@ -213,6 +213,25 @@ export const previewStreamModifiers = (event: {
   (event.metaKey ? 4 : 0) |
   (event.shiftKey ? 8 : 0);
 
+/**
+ * Whether a key held with Ctrl or Cmd would edit the hidden input that forwards keys to the page.
+ * That edit puts the input's sentinel in its undo history, and undo then types it into the page.
+ */
+export const previewStreamShortcutEditsInput = (event: {
+  readonly key: string;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+}): boolean =>
+  (event.ctrlKey || event.metaKey) &&
+  (event.key === "Backspace" ||
+    event.key === "Delete" ||
+    (event.key.toLowerCase() === "z" &&
+      event.ctrlKey !== event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey));
+
 export interface PreviewStreamTarget {
   readonly access: DeviceHubAccess;
   readonly threadId: string;

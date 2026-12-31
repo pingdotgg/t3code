@@ -133,9 +133,7 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
   }
 }
 
-const decodeRelayAgentActivityAggregateStateJson = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
-);
+const sameAggregate = Schema.toEquivalence(RelayAgentActivityAggregateStateSchema);
 const decodeDeliveryHistory = Schema.decodeUnknownOption(
   Schema.fromJsonString(LiveActivities.DeliveryHistory),
 );
@@ -145,15 +143,16 @@ const decodeRelayAgentAwarenessPreferencesJson = Schema.decodeUnknownOption(
 const decodeSignedApnsDeliveryJob = Schema.decodeUnknownEffect(SignedApnsDeliveryJob);
 const decodeSignedApnsDeliveryJobOption = Schema.decodeUnknownOption(SignedApnsDeliveryJob);
 
-function parseAggregate(value: string | null): RelayAgentActivityAggregateState | null {
-  if (!value) {
-    return null;
-  }
-  return Option.getOrNull(decodeRelayAgentActivityAggregateStateJson(value));
+function parseDeliveryHistory(value: string | null) {
+  return value ? Option.getOrNull(decodeDeliveryHistory(value)) : null;
 }
 
 function parsePreferences(value: string): RelayAgentAwarenessPreferences | null {
   return Option.getOrNull(decodeRelayAgentAwarenessPreferencesJson(value));
+}
+
+export function liveActivityEnvironmentId(target: LiveActivities.TargetRow) {
+  return parsePreferences(target.preferences_json)?.liveActivityEnvironmentId;
 }
 
 function aggregateNeedsAttention(aggregate: RelayAgentActivityAggregateState): boolean {
@@ -171,7 +170,7 @@ function shouldUpdateLiveActivity(input: {
   if (!input.previousAggregate) {
     return true;
   }
-  if (JSON.stringify(input.previousAggregate) === JSON.stringify(input.nextAggregate)) {
+  if (sameAggregate(input.previousAggregate, input.nextAggregate)) {
     return false;
   }
   if (input.previousAggregate.activeCount !== input.nextAggregate.activeCount) {
@@ -257,7 +256,11 @@ function chooseLiveActivityDelivery(input: {
     };
   }
   const nextAggregate = input.aggregate;
-  const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+  // A send in flight can replace the very snapshot this registration would skip.
+  const previousAggregate =
+    input.replay && input.target.delivery_in_flight
+      ? null
+      : parseDeliveryHistory(input.target.last_aggregate_json);
   const { state } = input;
   return shouldUpdateLiveActivity({
     previousAggregate,
@@ -680,18 +683,26 @@ const make = Effect.gen(function* () {
     const lease = yield* liveActivities.claimDelivery(card);
     const matches = (
       states: ReadonlyArray<RelayAgentActivityState>,
+      environmentId: string | undefined,
       nowMs = now.epochMilliseconds,
     ) =>
       snapshotIsCurrent(
-        states,
+        environmentId === undefined
+          ? states
+          : states.filter((row) => row.environmentId === environmentId),
         aggregate,
         aggregate ? Date.parse(input.createdAt) : nowMs,
         input.replay === true,
       );
     if (!lease) {
+      const target = yield* currentSignedJobTarget(input);
       if (
-        (!aggregate || matches(yield* activityRows.listForUser({ userId: card.userId }))) &&
-        (yield* currentSignedJobTarget(input))
+        target &&
+        (!aggregate ||
+          matches(
+            yield* activityRows.listForUser({ userId: card.userId }),
+            liveActivityEnvironmentId(target),
+          ))
       ) {
         return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
       }
@@ -728,21 +739,26 @@ const make = Effect.gen(function* () {
         snapshot = held ? yield* activityRows.listForDelivery(card) : null;
       }
       if (snapshot) {
-        // A successful send after registration can include a result outside the replay window.
-        const supersededReplay =
-          input.replay &&
-          snapshot.last_live_activity_delivery_at &&
-          snapshot.activity_updated_at >= input.createdAt;
         const { states, preferences_json: encodedPreferences, ...target } = snapshot;
         const preferences = parsePreferences(encodedPreferences);
+        const environmentId = preferences?.liveActivityEnvironmentId;
+        const previousAggregate = parseDeliveryHistory(target.last_aggregate_json);
+        // A late result outside the replay window wins only for the same Chats filter.
+        const supersededReplay =
+          input.replay &&
+          ((aggregate && previousAggregate && sameAggregate(previousAggregate, aggregate)) ||
+            (!aggregate?.activeCount &&
+              target.last_live_activity_delivery_at &&
+              target.activity_updated_at >= input.createdAt &&
+              previousAggregate?.liveActivityEnvironmentId === environmentId));
         const nowMs = (yield* DateTime.now).epochMilliseconds;
         const current =
           preferences?.liveActivitiesEnabled === false
             ? !aggregate
             : !supersededReplay &&
               (aggregate !== null || !freshlyArmed(target.remote_started_at, nowMs)) &&
-              matches(states, nowMs);
-        if (current) return { ...target, preferences };
+              matches(states, environmentId, nowMs);
+        if (current) return { ...target, preferences, previousAggregate };
       }
       yield* completeJob({ apnsReason: "Stale APNs delivery job skipped." });
       return "stale" as const;
@@ -767,12 +783,9 @@ const make = Effect.gen(function* () {
       }
       return staleJobResult({ deviceId: card.deviceId, kind: input.kind });
     }
-    const previousAggregate = Option.getOrNull(
-      decodeDeliveryHistory(currentTarget.last_aggregate_json),
-    );
+    const { preferences, previousAggregate } = currentTarget;
     if (alert) {
       const queuedAlert = alert;
-      const { preferences } = currentTarget;
       alert =
         !preferences?.notificationsEnabled || !aggregate
           ? null
@@ -848,10 +861,15 @@ const make = Effect.gen(function* () {
           userId: card.userId,
           deviceId: card.deviceId,
           kind: input.kind,
-          aggregate:
-            aggregate && request.fittedRowCount !== undefined
-              ? { ...aggregate, fittedRowCount: request.fittedRowCount }
-              : aggregate,
+          aggregate: aggregate && {
+            ...aggregate,
+            ...(request.fittedRowCount === undefined
+              ? {}
+              : { fittedRowCount: request.fittedRowCount }),
+            ...(preferences?.liveActivityEnvironmentId === undefined
+              ? {}
+              : { liveActivityEnvironmentId: preferences.liveActivityEnvironmentId }),
+          },
           deliveredAt: iso,
         }),
       );
@@ -1191,7 +1209,7 @@ const make = Effect.gen(function* () {
         aggregate: delivery.aggregate,
         alert,
         snapshotAtMs: input.nowMs,
-        replay: input.replay === true && !delivery.aggregate?.activeCount,
+        replay: input.replay === true,
       });
       if (delivery.kind === "live_activity_end" && notification && input.target.push_token) {
         yield* deliveryQueue.enqueuePushNotification({

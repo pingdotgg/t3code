@@ -89,32 +89,45 @@ const make = Effect.gen(function* () {
   const fcmDeliveries = yield* FcmDeliveries.FcmDeliveries;
 
   const publishForDeliveryUser = Effect.fnUntraced(function* (input: {
+    readonly environmentId: string;
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
     readonly targets: ReadonlyArray<LiveActivities.TargetRow>;
     readonly state: RelayAgentActivityState | null;
     readonly nowMs: number;
   }) {
-    const { targets } = input;
-    // Only iOS targets with a running Live Activity read the aggregate, and few users have one,
-    // so skip the per-user activity query otherwise.
-    const liveActivityAggregate =
-      input.deliveryUser.liveActivitiesEnabled &&
-      targets.some((target) => target.platform !== "android" && target.activity_push_token)
-        ? makeAggregateState({
-            activeStates: yield* rows.listForUser({ userId: input.deliveryUser.userId }),
-            terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
-            nowMs: input.nowMs,
-          })
-        : null;
+    // One read for all armed iOS devices, with at most two aggregates (all or this environment).
+    const aggregates = new Map<string | undefined, ReturnType<typeof makeAggregateState>>();
+    let activeStates: ReadonlyArray<RelayAgentActivityState> | undefined;
+    for (const target of input.targets) {
+      if (target.platform === "android" || !target.activity_push_token) continue;
+      const environmentId = ApnsDeliveries.liveActivityEnvironmentId(target);
+      if (environmentId && environmentId !== input.environmentId) continue;
+      if (aggregates.has(environmentId) || !input.deliveryUser.liveActivitiesEnabled) continue;
+      activeStates ??= yield* rows.listForUser({ userId: input.deliveryUser.userId });
+      aggregates.set(
+        environmentId,
+        makeAggregateState({
+          environmentId,
+          activeStates,
+          terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
+          nowMs: input.nowMs,
+        }),
+      );
+    }
     return yield* Effect.forEach(
-      targets,
+      input.targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
           return yield* fcmDeliveries.enqueue({ target, state: input.state });
         }
+        const environmentId = target.activity_push_token
+          ? ApnsDeliveries.liveActivityEnvironmentId(target)
+          : undefined;
+        // An excluded publish can still send a normal notification without ending the card.
+        const excluded = environmentId && environmentId !== input.environmentId;
         return yield* apnsDeliveries.sendForTarget({
-          target,
-          aggregate: liveActivityAggregate,
+          target: excluded ? { ...target, activity_push_token: null } : target,
+          aggregate: aggregates.get(environmentId) ?? null,
           state: input.deliveryUser.notificationsEnabled ? input.state : null,
           nowMs: input.nowMs,
         });
@@ -146,7 +159,12 @@ const make = Effect.gen(function* () {
         return yield* fcmDeliveries.enqueue({ target, state: null, replay: true });
       }
       const nowMs = input.registeredAt.epochMilliseconds;
-      const aggregate = makeAggregateState({ activeStates, terminalState: null, nowMs });
+      const aggregate = makeAggregateState({
+        environmentId: ApnsDeliveries.liveActivityEnvironmentId(target),
+        activeStates,
+        terminalState: null,
+        nowMs,
+      });
       return yield* apnsDeliveries.sendForTarget({
         target,
         aggregate,
@@ -169,16 +187,19 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const nowMs = Date.parse(candidates[0].selected_at);
             const activeStates = yield* rows.listForUser({ userId });
-            const aggregate = makeAggregateState({
-              activeStates,
-              terminalState: null,
-              nowMs,
-            });
-            if (aggregate !== null) return;
             const targets = yield* liveActivities.listTargets({ userId });
             const idleDeviceIds = new Set(candidates.map((target) => target.device_id));
             yield* Effect.forEach(
-              targets.filter((target) => idleDeviceIds.has(target.device_id)),
+              targets.filter(
+                (target) =>
+                  idleDeviceIds.has(target.device_id) &&
+                  makeAggregateState({
+                    environmentId: ApnsDeliveries.liveActivityEnvironmentId(target),
+                    activeStates,
+                    terminalState: null,
+                    nowMs,
+                  }) === null,
+              ),
               (target) =>
                 apnsDeliveries
                   .sendForTarget({
@@ -239,6 +260,7 @@ const make = Effect.gen(function* () {
         deliveryTargets,
         ({ deliveryUser, targets }) =>
           publishForDeliveryUser({
+            environmentId: input.environmentId,
             deliveryUser,
             targets,
             state,

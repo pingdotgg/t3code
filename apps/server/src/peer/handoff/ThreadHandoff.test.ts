@@ -1,3 +1,5 @@
+import * as NodeZlib from "node:zlib";
+
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -9,6 +11,7 @@ import {
   MessageId,
   PlanId,
   ProjectId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -72,6 +75,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../Pee
 import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
+import * as HandoffScratch from "./HandoffScratch.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 
 // A thread on the laptop moves to the box: both are real orchestrators, the
@@ -996,6 +1000,72 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live.each([
+  // More than the history handed to a new session holds.
+  { limit: "session history", count: 40, length: 3_000 },
+  // More than a move carries.
+  { limit: "move", count: 215, length: 20_000 },
+])("a moved thread keeps the user's instructions ahead of automated prompts: $limit", (automated) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+      const a = yield* makeLaptop(laptopRepo, laptopTurns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const seeded = yield* a.orchestrator.getThreadProjection(threadId);
+      const asked = seeded.turnItems.find((item) => item.type === "user_message")!;
+      const lastOrdinal = Math.max(...seeded.turnItems.map((item) => item.ordinal));
+      const now = yield* DateTime.now;
+      const scheduled = { scheduledTaskId: ScheduledTaskId.make("scheduled-task:nightly") };
+      const fromAgent = {
+        createdBy: "agent" as const,
+        senderThreadId: ThreadId.make("thread:laptop-reviewer"),
+      };
+      const messages = [
+        { text: "SCHEDULED_BRIEF", ...scheduled },
+        // As long as the others, so it cannot slip into room they leave over.
+        { text: "USER_CORRECTION: edit only the new migration ".padEnd(3_000, "a") },
+        ...Array.from({ length: automated.count }, (_, index) => ({
+          text: `AUTOMATED_${index} `.padEnd(automated.length, "a"),
+          ...(index % 2 === 0 ? scheduled : fromAgent),
+        })),
+      ];
+      yield* a.sink.write({
+        events: messages.map((message, index) => ({
+          type: "turn-item.updated" as const,
+          id: EventId.make(`event:automated:${index}`),
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...asked,
+            ...message,
+            id: TurnItemId.make(`turn-item:automated:${index}`),
+            messageId: MessageId.make(`message:automated:${index}`),
+            ordinal: lastOrdinal + index + 1,
+          },
+        })),
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("the thread did not move");
+      yield* idle(b.orchestrator, moved.threadId);
+      const [firstTurn] = yield* Ref.get(boxTurns);
+      // The history was cut, and what was cut is not what the user typed first or last.
+      expect(firstTurn?.text).not.toContain("AUTOMATED_0 ");
+      expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
+      expect(firstTurn?.text).toContain("USER_CORRECTION");
+      expect(firstTurn?.text).toContain('scheduled task "scheduled-task:nightly" sent this prompt');
+      expect(firstTurn?.text).toContain(
+        'the agent in T3 thread "thread:laptop-reviewer" on another environment "environment-laptop" sent this message, not the user. You are running on "Box"',
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a thread whose subagents were stopped moves with their task and their work", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1169,7 +1239,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("moves only this No project folder and resumes once after a lost reply", () =>
+const moveScratch = (format: "tar" | "gzip") =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1178,13 +1248,18 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       const scratch = path.join(root, "laptop-state", "scratch");
       const folder = path.join(scratch, "login");
       yield* fs.makeDirectory(path.join(folder, "results"), { recursive: true });
-      yield* fs.writeFileString(path.join(folder, "results", "notes.md"), "# findings");
+      const notes = "# findings\n".repeat(100_000);
+      yield* fs.writeFileString(path.join(folder, "results", "notes.md"), notes);
       yield* fs.writeFileString(path.join(folder, ".gitignore"), "private.txt");
       yield* fs.writeFileString(path.join(folder, "private.txt"), "private");
       yield* fs.writeFileString(path.join(scratch, "other-thread.txt"), "other");
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const boxState = path.join(root, "box-state");
-      const b = yield* serveBox(root, boxState, turns, []);
+      const peer =
+        format === "gzip"
+          ? descriptorOf(box.environmentId, box.label, { scratchHandoffGzip: true })
+          : box;
+      const b = yield* serveBox(root, boxState, turns, [], peer);
       const a = yield* makeLaptop(
         path.join(root, "laptop"),
         turns,
@@ -1217,7 +1292,20 @@ it.live("moves only this No project folder and resumes once after a lost reply",
         "failed",
       );
       yield* fs.remove(link);
-      yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
+      const nativeFetch = yield* FetchHttpClient.Fetch;
+      const uploads: number[][] = [];
+      yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId })).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, (input, init) => {
+          if (
+            new URL(String(input)).pathname.startsWith(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`) &&
+            init?.body instanceof Uint8Array
+          ) {
+            uploads.push([...init.body.subarray(0, 2)]);
+          }
+          return nativeFetch(input, init);
+        }),
+      );
+      expect(uploads).toEqual([format === "gzip" ? [0x1f, 0x8b] : [0x2e, 0x2f]]);
       yield* fs.remove(folder, { recursive: true });
       yield* a.handoff.settle(threadId);
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
@@ -1230,12 +1318,48 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       const destination = path.join(boxState, "scratch");
       expect(path.dirname(cwd)).toBe(destination);
       expect(yield* fs.readDirectory(destination)).toEqual([path.basename(cwd)]);
-      expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe("# findings");
+      expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe(notes);
       expect(yield* fs.exists(path.join(cwd, "private.txt"))).toBe(false);
       expect(yield* fs.exists(path.join(cwd, "other-thread.txt"))).toBe(false);
       expect(there.runs).toHaveLength(1);
     }),
-  ).pipe(Effect.provide(layerTestHost)),
+  ).pipe(Effect.provide(layerTestHost));
+
+it.live.each(["tar", "gzip"] as const)(
+  "moves only this No project folder and resumes once after a lost reply (%s)",
+  moveScratch,
+);
+
+it.live("rejects corrupt, nested and oversized No project archives before extraction", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const folder = path.join(root, "source");
+      const destination = path.join(root, "destination");
+      yield* fs.makeDirectory(folder);
+      yield* fs.makeDirectory(destination);
+      yield* fs.writeFileString(path.join(folder, "note"), "hello");
+      const { bundlePath } = yield* HandoffScratch.pack(root, folder, root);
+      const tar = yield* fs.readFile(bundlePath);
+      const gzip = NodeZlib.gzipSync(tar);
+      // A valid tar with trailing padding would extract successfully without the size limit.
+      const oversized = Buffer.alloc(HandoffGit.MAX_HANDOFF_BUNDLE_BYTES + 1);
+      oversized.set(tar);
+      for (const upload of [
+        gzip.subarray(0, -1),
+        NodeZlib.gzipSync(gzip),
+        NodeZlib.gzipSync(oversized, { level: 1 }),
+        oversized,
+      ]) {
+        yield* fs.writeFile(bundlePath, upload);
+        const error = yield* Effect.flip(HandoffScratch.unpack(bundlePath, destination));
+        expect(error.code).toBe("invalid_request");
+        expect(yield* fs.readDirectory(destination)).toEqual([]);
+      }
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.live("a thread outside git does not arrive without its files", () =>
@@ -1766,14 +1890,17 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
 
         yield* acceptDuringTurn(threadId, box.environmentId);
         yield* Effect.promise(() => uploadStarted.promise);
+        const probesBefore = yield* Ref.get(b.probes);
+        yield* Ref.set(c.descriptor, { ...healthy, label: "Renamed box" });
         const second = ThreadId.make("thread:laptop-other");
         yield* acceptDuringTurn(second, healthy.environmentId);
+        expect(yield* Ref.get(b.probes)).toBe(probesBefore);
         yield* idle(a.orchestrator, second);
         yield* until(a.orchestrator, second, (p) => p.thread.handoff?.state === "departed").pipe(
           Effect.timeoutOption("10 seconds"),
         );
         const { thread } = yield* a.orchestrator.getThreadProjection(second);
-        expect(thread.handoff?.state).toBe("departed");
+        expect(thread.handoff).toMatchObject({ state: "departed", label: "Renamed box" });
       }),
     ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
   }).pipe(Effect.provide(layerTestHost)),
@@ -1817,24 +1944,26 @@ it.live(
           .getThreadProjection(threadId)
           .pipe(Effect.map((projection) => projection.thread.handoff?.state ?? null));
         // The agent only asks, with a card in its turn; the user answers it in a client.
-        const askToMove = a.handoff.propose(
-          {
-            environmentId: laptop.environmentId,
-            requestNamespace: "test",
-            thread: {
-              threadId,
-              providerSessionId: "session",
-              providerInstanceId: modelSelection.instanceId,
+        const propose = (input: Parameters<typeof a.handoff.propose>[1]) =>
+          a.handoff.propose(
+            {
+              environmentId: laptop.environmentId,
+              requestNamespace: "test",
+              thread: {
+                threadId,
+                providerSessionId: "session",
+                providerInstanceId: modelSelection.instanceId,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
             },
-            client: undefined,
-            capabilities: new Set(["orchestration"]),
-            issuedAt: 0,
-          },
-          {
-            environmentId: EnvironmentId.make("unlinked-suggestion"),
-            continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
-          },
-        );
+            input,
+          );
+        const askToMove = propose({
+          environmentId: EnvironmentId.make("unlinked-suggestion"),
+          continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
+        });
         const cards = a.orchestrator
           .getThreadProjection(threadId)
           .pipe(
@@ -1871,6 +2000,16 @@ it.live(
 
         // Mid-turn, the agent asks to move: nothing moves yet.
         yield* runTurn("turn-1", "Wrap up and move this to the box.");
+        // A project here is not a move between machines: no card, and the agent hears why.
+        for (const input of [
+          { projectId: ProjectId.make("project:laptop") },
+          { environmentId: laptop.environmentId },
+        ]) {
+          const refused = yield* propose(input).pipe(Effect.flip);
+          expect(refused).toMatchObject({ reason: "refused" });
+          expect(refused.message).toContain("Move to project");
+        }
+        expect(yield* cards).toEqual([]);
         expect(yield* askToMove).toMatchObject({ environmentId: "unlinked-suggestion" });
         expect(yield* handoffState).toBe(null);
         expect((yield* accept).state).toBe("pending");
@@ -2208,6 +2347,33 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       expect(
         woken.messages.find((message) => message.notification?.outcome === "failed")?.text,
       ).toContain(lastError);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("moves a thread whose title is longer than the import accepts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:rename:long-title"),
+        threadId,
+        // The flag straddles the limit.
+        title: `${"a".repeat(509)} 🇺🇸 tail`,
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.title).toBe("a".repeat(509));
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
