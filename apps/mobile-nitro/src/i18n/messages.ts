@@ -101,7 +101,7 @@ export function useLocale(): string {
   return useSyncExternalStore(subscribe, () => activeLocale);
 }
 
-/** The device tag the chosen language matched (such as "de-AT"), for dates and numbers. */
+/** The chosen language with the device's region (such as "de-AT"), for dates and numbers. */
 export function useFormattingLocale(): string {
   return useSyncExternalStore(subscribe, currentFormattingLocale);
 }

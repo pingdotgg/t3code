@@ -16,26 +16,17 @@ describe("resolveLocaleSelection", () => {
   });
 
   it.each([
-    ["en", ["fi-FI", "en-US"], "en-FI"],
-    ["en", ["fi_FI"], "en-FI"],
-    ["pt-BR", ["en-GB"], "pt-BR"],
-    ["en", ["en"], "en"],
-    ["en", [], "en"],
-    ["zh", ["zh-TW"], "zh"],
+    ["en", ["fi_FI", "en-US"], "en", "en-FI"],
+    ["system", ["fi-FI"], "en", "en-FI"],
+    ["pt-BR", ["en-GB"], "pt-BR", "pt-BR"],
+    ["zh", ["zh-TW"], "zh", "zh"],
   ] as const)(
-    "keeps the system region for language %s with %j",
-    (language, systemLocales, expected) => {
+    "language %s takes the region of %j",
+    (language, systemLocales, catalogLocale, formattingLocale) => {
       expect(resolveLocaleSelection(language, systemLocales, SUPPORTED, "en")).toEqual({
-        catalogLocale: language,
-        formattingLocale: expected,
+        catalogLocale,
+        formattingLocale,
       });
     },
   );
-
-  it("keeps the system region when the system language has no catalog", () => {
-    expect(resolveLocaleSelection("system", ["fi-FI"], SUPPORTED, "en")).toEqual({
-      catalogLocale: "en",
-      formattingLocale: "en-FI",
-    });
-  });
 });

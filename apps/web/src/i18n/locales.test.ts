@@ -8,7 +8,7 @@ describe("resolveWebLocaleSelection", () => {
     ["de", ["en-US"], "de", "de-US"],
     ["en", ["fi-FI"], "en", "en-FI"],
     ["system", ["fi-FI"], "en", "en-FI"],
-    ["system", ["fi"], "en", undefined],
+    ["system", ["fi"], "en", "en"],
   ] as const)("%s with browser languages %j", (language, browserLocales, catalog, formatting) => {
     expect(resolveWebLocaleSelection(language, browserLocales)).toEqual({
       catalogLocale: catalog,
@@ -32,12 +32,13 @@ describe("resolveWebLocaleSelection", () => {
     });
   });
 
-  it("desktop English keeps the OS region despite the pinned en-US browser list", () => {
+  it("desktop English follows the OS languages over the pinned browser list", () => {
     expect(resolveWebLocaleSelection("en", ["en-US"], ["fi-FI"])).toEqual({
       catalogLocale: "en",
       formattingLocale: "en-FI",
     });
-    expect(resolveWebLocaleSelection("en", ["en-GB"], [])).toEqual({
+    // The OS region setting can differ from its English tag, so the host locale decides.
+    expect(resolveWebLocaleSelection("en", ["en-US"], ["en-US"])).toEqual({
       catalogLocale: "en",
       formattingLocale: undefined,
     });

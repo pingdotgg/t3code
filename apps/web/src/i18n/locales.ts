@@ -12,28 +12,17 @@ export function resolveWebLocaleSelection(
   systemLocales: ReadonlyArray<string> = [],
 ) {
   const hostLocales = systemLocales.length > 0 ? systemLocales : browserLocales;
-  const { catalogLocale, formattingLocale: regionalLocale } = resolveLocaleSelection(
+  const { catalogLocale, formattingLocale } = resolveLocaleSelection(
     language,
     hostLocales,
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
   );
-  // System fell back to the default catalog: no host tag matched, so the shared resolver paired
-  // the default language with the device region (`en-FI`). Pass that on instead of host locale.
-  const systemFallback =
-    language !== catalogLocale &&
-    regionalLocale !== catalogLocale &&
-    !hostLocales.some((tag) => tag.trim().replaceAll("_", "-") === regionalLocale);
-  // Undefined formats with the host locale: matched "system", and English over a regional English
-  // browser. A pinned desktop browser list says nothing about the OS region, so the exception only
-  // applies when there is no OS language list.
-  const keepEnglishRegion =
-    language === DEFAULT_LOCALE &&
-    systemLocales.length === 0 &&
-    /^en(?:-|$)/i.test(browserLocales[0] ?? "");
-  const formattingLocale =
-    (language === catalogLocale && !keepEnglishRegion) || systemFallback
-      ? regionalLocale
-      : undefined;
-  return { catalogLocale, formattingLocale };
+  // Undefined formats with the host locale, whose region can differ from its language tags:
+  // "system" that matched a host language, and English on an English host.
+  const usesHostLocale =
+    language === catalogLocale
+      ? language === DEFAULT_LOCALE && /^en(?:[-_]|$)/i.test(hostLocales[0] ?? "")
+      : hostLocales.some((tag) => tag.trim().replaceAll("_", "-") === formattingLocale);
+  return { catalogLocale, formattingLocale: usesHostLocale ? undefined : formattingLocale };
 }

@@ -58,9 +58,8 @@ export function resolveLocale(
 const REGION_SUBTAG = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2}|\d{3})(?=-|$)/i;
 
 /**
- * Pair the app's language with the device's region (`en` + `fi-FI` = `en-FI`) so words follow the
- * app language while numeric dates and times keep the region's order. Locales that already carry
- * a region are kept, and Chinese keeps its script, which a Taiwan/Hong Kong/Macau region would flip.
+ * `en` on a `fi-FI` device formats as `en-FI`: English words, Finnish date order. Chinese is left
+ * alone because a Taiwan, Hong Kong or Macau region would switch it to Traditional.
  */
 function withSystemRegion(locale: string, systemLocales: ReadonlyArray<string>): string {
   if (REGION_SUBTAG.test(locale) || locale.toLowerCase().startsWith("zh")) return locale;
