@@ -400,7 +400,9 @@ it.each(["http", "permission"] as const)(
     const queue = worker();
     await queue.settled();
     expect(composerAttachmentUploadBlockReason(sendInput())).toBe(
-      "Retry or remove the failed attachment",
+      failure === "http"
+        ? `Upload failed for '${image.name}' (503).`
+        : "This connection cannot upload attachments.",
     );
     expect([...native.server.values()]).toEqual([]);
   },
