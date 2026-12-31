@@ -182,6 +182,7 @@ interface AttachedTab {
   /** True only while Electron is synchronously dispatching a relayed input into the guest. */
   relayingInput: boolean;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
+  readonly onBeforeInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -943,7 +944,7 @@ export const make = Effect.gen(function* () {
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
     tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
-    tab.debuggee.webContents.off("before-input-event", tab.onLocalInput);
+    tab.debuggee.webContents.off("before-input-event", tab.onBeforeInput);
     tab.debuggee.webContents.off("input-event", tab.onLocalInput);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
@@ -980,6 +981,11 @@ export const make = Effect.gen(function* () {
       pressedLocally: false,
       relayingInput: false,
       onLocalInput: (_event, input) => {
+        if (!LOCAL_PRESS.has(input.type)) return;
+        tab.pressedLocally = tab.relayedPresses === 0;
+        if (tab.pressedLocally) tab.agentOwnsPage = false;
+      },
+      onBeforeInput: (_event, input) => {
         if (!LOCAL_PRESS.has(input.type)) return;
         tab.pressedLocally =
           input.type === "keyDown" ? !tab.relayingInput : tab.relayedPresses === 0;
@@ -1071,10 +1077,10 @@ export const make = Effect.gen(function* () {
     debuggee.debugger.on("message", tab.onMessage);
     if (debuggee.webContents.prependListener) {
       debuggee.webContents.prependListener("before-mouse-event", tab.onLocalInput);
-      debuggee.webContents.prependListener("before-input-event", tab.onLocalInput);
+      debuggee.webContents.prependListener("before-input-event", tab.onBeforeInput);
     } else {
       debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
-      debuggee.webContents.on("before-input-event", tab.onLocalInput);
+      debuggee.webContents.on("before-input-event", tab.onBeforeInput);
     }
     // The two above miss touch, and this one misses cross-site frames.
     debuggee.webContents.on("input-event", tab.onLocalInput);
