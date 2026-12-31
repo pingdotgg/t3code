@@ -6,15 +6,15 @@
   const current = document.activeElement;
   let returnedToPage = false;
   try {
-    if (
-      state.saved?.isConnected &&
-      current?.tagName === "WEBVIEW" &&
-      current.getWebContentsId() === guestId
-    ) {
+    if (current?.tagName === "WEBVIEW" && current.getWebContentsId() === guestId) {
+      const page = state.saved?.tagName === "WEBVIEW";
       // One webview's focus() leaves the keys with another until that one lets go.
-      returnedToPage = state.saved.tagName === "WEBVIEW";
-      if (returnedToPage) current.blur();
-      state.saved.focus({ preventScroll: true });
+      if (page) current.blur();
+      // Another tab may have closed or gone behind since; its keys then go nowhere.
+      if (state.saved?.isConnected && !(page && state.saved.ariaHidden === "true")) {
+        state.saved.focus({ preventScroll: true });
+        returnedToPage = page && document.activeElement === state.saved;
+      }
     }
   } catch {}
   if (state.presses.length > 0) return returnedToPage;
