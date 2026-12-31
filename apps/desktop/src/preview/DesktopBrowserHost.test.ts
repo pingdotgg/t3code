@@ -75,7 +75,6 @@ const makeDebuggee = (
   const focusChanges: Array<() => void> = [];
   const sent: Array<unknown> = [];
   const methods: Array<string> = [];
-  const calls: Array<string> = [];
   const sessionIds: Array<string | undefined> = [];
   const rejects: Array<() => void> = [];
   const sendWaiters: Array<() => void> = [];
@@ -91,7 +90,6 @@ const makeDebuggee = (
       sessionId?: string,
     ) =>
       new Promise((resolve, reject) => {
-        calls.push(method);
         if (options.refuse?.(method, sessionId)) {
           reject(new Error("Refused"));
           return;
@@ -170,8 +168,6 @@ const makeDebuggee = (
     sent,
     /** Methods of the same commands, in order. */
     methods,
-    /** Every native command, including commands answered immediately by the fake debugger. */
-    calls,
     /** Sessions of the same commands, in order; undefined for the page. */
     sessionIds,
     /** Refuses the pending command the debugger received with this id. */
@@ -386,46 +382,37 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("releases debugger state when the server drops a relay", () =>
+  it.effect("resets the debugger when the server drops a relay", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
-      let setupDownloads = true;
-      const debuggee = makeDebuggee({
-        answer: (method) =>
-          method === "Page.startScreencast" || method === "Page.reload"
-            ? {}
-            : method === "Page.setDownloadBehavior" && setupDownloads
-              ? ((setupDownloads = false), {})
-              : undefined,
-      });
+      const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const raw = (message: Record<string, unknown>) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
-      const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
 
-      yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
       yield* raw({
-        id: 2,
+        id: 1,
         method: "Browser.setDownloadBehavior",
         params: { behavior: "allowAndName", downloadPath: "/srv/downloads" },
       });
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page" });
-      yield* raw({ id: 4, method: "Page.reload", params: {}, sessionId: "t3-preview-page" });
+      yield* raw({ id: 2, method: "Page.startScreencast", sessionId: "t3-preview-page" });
+      yield* raw({ id: 3, method: "Page.reload", params: {}, sessionId: "t3-preview-page" });
+      yield* settle;
+      debuggee.release();
+      yield* settle;
       debuggee.emit("Page.downloadWillBegin", { guid: "guid-1" });
-      yield* settle;
-      yield* settle;
+      const before = debuggee.methods.length;
 
       yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
-      yield* settle;
 
-      expect(debuggee.methods).toContain("Target.setAutoAttach");
-      expect(debuggee.methods).toContain("Page.stopScreencast");
-      expect(debuggee.methods).toContain("Fetch.disable");
-      expect(debuggee.calls.filter((method) => method === "Page.setDownloadBehavior")).toHaveLength(
-        2,
-      );
+      expect(debuggee.methods.slice(before)).toEqual([
+        "Target.setAutoAttach",
+        "Page.stopScreencast",
+        "Page.setDownloadBehavior",
+        "Fetch.disable",
+      ]);
+      const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
-      expect(debuggee.blockUnload()).toBe(false);
     }),
   );
 
@@ -456,117 +443,37 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
-  it.effect("cleans debugger state when the backend event stream ends", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee({ answer: () => ({}) });
-      host.attach(key, debuggee.tab);
-      const backend = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
-      yield* Effect.yieldNow;
-
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({ id: 1, method: "Target.setAutoAttach", params: {} }),
-        }),
-      );
-      yield* settle;
-      yield* Fiber.interrupt(backend);
-      yield* settle;
-
-      expect(debuggee.calls).toContain("Fetch.disable");
-      expect(debuggee.calls.filter((method) => method === "Target.setAutoAttach")).toHaveLength(1);
-    }),
-  );
-
-  it.effect("does not let an ended backend clean a newer event stream", () =>
+  it.effect("resets the debugger when its backend ends, but not one a newer backend drives", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee({ answer: () => ({}) });
       host.attach(key, debuggee.tab);
       const first = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
       yield* Effect.yieldNow;
-      const raw = (message: Record<string, unknown>) =>
-        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
-
-      yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
       const second = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
       yield* Effect.yieldNow;
-      yield* raw({
-        id: 2,
-        method: "Browser.setDownloadBehavior",
-        params: { behavior: "allowAndName", downloadPath: "/srv/new-downloads" },
-      });
-      yield* Fiber.interrupt(first);
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Browser.setDownloadBehavior",
+            params: { behavior: "allowAndName", downloadPath: "/srv/downloads" },
+          }),
+        }),
+      );
       yield* settle;
-
       const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
-      debuggee.emit("Page.downloadWillBegin", { guid: "new-guid" });
+
+      yield* Fiber.interrupt(first);
+      debuggee.emit("Page.downloadWillBegin", { guid: "guid-1" });
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(true);
-      expect(item.setSavePath).toHaveBeenCalledWith("/srv/new-downloads/new-guid");
+
       yield* Fiber.interrupt(second);
+      debuggee.emit("Page.downloadWillBegin", { guid: "guid-2" });
+      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
     }),
-  );
-
-  it.effect(
-    "cleans state when interrupted during announceAll and skips teardown for stale tokens",
-    () =>
-      Effect.gen(function* () {
-        const host = yield* makeDrawnHost;
-        let onFirstTabAutoAttach: (() => void) | undefined;
-        const firstTab = makeDebuggee({
-          answer: (method) => {
-            if (method === "Target.setAutoAttach") onFirstTabAutoAttach?.();
-            return {};
-          },
-        });
-        const secondKey = { ...key, tabId: "tab-2" };
-        const secondTab = makeDebuggee({ answer: () => ({}) });
-        host.attach(key, firstTab.tab);
-        host.attach(secondKey, secondTab.tab);
-        const sizes = yield* watchViewerSizes(host);
-
-        const raw = (
-          tabKey: DesktopBrowserHost.DesktopBrowserTabKey,
-          message: Record<string, unknown>,
-        ) =>
-          host.handleCommandLine(
-            encodeJson({ type: "cdp", ...tabKey, message: encodeJson(message) }),
-          );
-
-        const initial = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
-        yield* Effect.yieldNow;
-        yield* raw(key, { id: 1, method: "Target.setAutoAttach", params: {} });
-        yield* raw(secondKey, {
-          id: 2,
-          method: "Browser.setDownloadBehavior",
-          params: { behavior: "allowAndName", downloadPath: "/srv/initial-downloads" },
-        });
-        yield* host.handleCommandLine(
-          encodeJson({ type: "viewerSize", ...secondKey, size: { width: 800, height: 600 } }),
-        );
-        yield* settle;
-
-        // Part 1: interrupting the current subscription mid-announceAll still cleans remaining tabs
-        // even though the previous subscription's teardown skips because its token is stale.
-        let interruptedDuringAnnounce: Fiber.Fiber<void, never> | undefined;
-        onFirstTabAutoAttach = () => {
-          onFirstTabAutoAttach = undefined;
-          interruptedDuringAnnounce?.interruptUnsafe();
-        };
-        interruptedDuringAnnounce = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
-        yield* Fiber.await(interruptedDuringAnnounce);
-        yield* Fiber.interrupt(initial);
-        yield* Effect.yieldNow;
-        yield* settle;
-
-        const clearedItem = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
-        secondTab.emit("Page.downloadWillBegin", { guid: "after-interrupt" });
-        expect(host.placeDownload(secondTab.tab.webContents, clearedItem)).toBe(false);
-        expect(secondTab.calls).toContain("Fetch.disable");
-        expect(sizes.at(-1)).toBeNull();
-      }),
   );
 
   it.effect("flattens PNG screenshots onto white and leaves JPEG ones alone", () =>

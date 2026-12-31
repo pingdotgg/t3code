@@ -592,33 +592,23 @@ export const make = Effect.gen(function* () {
     syncPainting(tab);
   };
 
+  /** The manager's debugger outlives a relay, and so would the domains that relay turned on. */
+  const resetDebugger = (tab: AttachedTab) => {
+    const reset = (method: string, params?: Record<string, unknown>) =>
+      void tab.debuggee.debugger.sendCommand(method, params).catch(() => {});
+    // Detaches child sessions and releases their debugger pauses.
+    reset("Target.setAutoAttach", {
+      autoAttach: false,
+      waitForDebuggerOnStart: false,
+      flatten: true,
+    });
+    if (tab.screencasts.size > 0) reset("Page.stopScreencast");
+    reset("Page.setDownloadBehavior", { behavior: "default" });
+    reset("Fetch.disable");
+  };
+
   const dropRelay = (tab: AttachedTab) => {
-    // The relay owns the only CDP connection, but the Electron debugger survives its release.
-    // Reset the debugger before forgetting the relay so child targets can no longer pause and
-    // staged downloads do not keep using a directory the server may already have removed.
-    const hadRelayState =
-      tab.relay !== null ||
-      tab.screencasts.size > 0 ||
-      tab.downloadDirectory !== null ||
-      tab.pendingDownloadGuid !== null ||
-      tab.leave !== null;
-    const hadScreencast = tab.screencasts.size > 0;
-    if (hadRelayState) {
-      void tab.debuggee.debugger
-        .sendCommand("Target.setAutoAttach", {
-          autoAttach: false,
-          waitForDebuggerOnStart: false,
-          flatten: true,
-        })
-        .catch(() => {});
-      if (hadScreencast) {
-        void tab.debuggee.debugger.sendCommand("Page.stopScreencast").catch(() => {});
-      }
-      void tab.debuggee.debugger
-        .sendCommand("Page.setDownloadBehavior", { behavior: "default" })
-        .catch(() => {});
-      void tab.debuggee.debugger.sendCommand("Fetch.disable").catch(() => {});
-    }
+    if (tab.relay !== null) resetDebugger(tab);
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
@@ -886,17 +876,7 @@ export const make = Effect.gen(function* () {
       // replay the same oversized event, so the tab stays detached.
       () => {
         if (tab.relay !== relay || tabs.get(keyOf(tab.key)) !== tab) return;
-        // Disabling auto-attach detaches child sessions and releases their debugger pauses.
-        void debuggee
-          .sendCommand("Target.setAutoAttach", {
-            autoAttach: false,
-            waitForDebuggerOnStart: false,
-            flatten: true,
-          })
-          .catch(() => {});
-        if (tab.screencasts.size > 0) {
-          void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
-        }
+        resetDebugger(tab);
         setFocusEmulation(tab, false);
         detach(tab.key);
       },
@@ -1211,7 +1191,7 @@ export const make = Effect.gen(function* () {
     return tab === undefined || tab.pressedLocally;
   };
 
-  let eventsSubscription = 0;
+  let latestSubscription = 0;
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
@@ -1227,13 +1207,6 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const cleanupSubscription = (subscriptionToken: number) =>
-    Effect.sync(() => {
-      if (eventsSubscription !== subscriptionToken) return;
-      agentTurns.clear();
-      for (const tab of tabs.values()) dropRelay(tab);
-    });
-
   return DesktopBrowserHost.of({
     pointers: Stream.fromPubSub(pointers),
     painting: Stream.fromPubSub(painting),
@@ -1243,8 +1216,14 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(outbox);
         yield* Effect.acquireRelease(
-          Effect.sync(() => ++eventsSubscription),
-          cleanupSubscription,
+          Effect.sync(() => ++latestSubscription),
+          (id) =>
+            Effect.sync(() => {
+              // A newer backend may already drive these tabs.
+              if (id !== latestSubscription) return;
+              agentTurns.clear();
+              for (const tab of tabs.values()) dropRelay(tab);
+            }),
         );
         yield* announceAll;
         return Stream.fromSubscription(subscription);
