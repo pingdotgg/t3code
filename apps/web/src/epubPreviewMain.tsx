@@ -2,7 +2,7 @@ import "./i18n/initializeI18n";
 import { epubPreviewRequest } from "@dume/shared/filePreview";
 import { T } from "gt-react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/inter";
+import "@fontsource-variable/outfit";
 import "./index.css";
 import { OfficeFilePreview } from "./components/files/OfficeFilePreview";
 import { SharedTooltipProvider } from "./components/ui/shared-tooltip";
