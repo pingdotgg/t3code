@@ -703,6 +703,8 @@ export class GitVcsDriver extends Context.Service<
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
 const CHECKPOINT_NEW_OBJECTS_MAX_BYTES = 256 * 1024 * 1024;
+// Each submodule takes several Git processes, and VcsProcess runs eight at once for everyone.
+const SUBMODULE_CAPTURE_CONCURRENCY = 4;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
@@ -3263,30 +3265,42 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           .exists(path.join(topLevel, ".gitmodules"))
           .pipe(Effect.orElseSucceed(() => true)));
       if (!hasSubmodules) return range;
+      const captureSubmodule = Effect.fnUntraced(function* (cwd: string) {
+        // A turn leaves most submodules as they were, and those keep their previous checkpoint.
+        const copied =
+          input.previousCheckpointRef !== undefined &&
+          (yield* checkpoints
+            .copyCheckpointRefIfUnchanged({
+              cwd,
+              fromCheckpointRef: input.previousCheckpointRef,
+              toCheckpointRef: input.checkpointRef,
+            })
+            .pipe(Effect.orElseSucceed(() => false)));
+        if (copied) return;
+        yield* checkpoints.captureCheckpoint({
+          cwd,
+          checkpointRef: input.checkpointRef,
+          ...(input.anySize ? { anySize: true } : {}),
+        });
+      });
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
           Effect.forEach(
             submodules,
             (cwd) =>
-              checkpoints
-                .captureCheckpoint({
-                  cwd,
-                  checkpointRef: input.checkpointRef,
-                  ...(input.anySize ? { anySize: true } : {}),
-                })
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(
-                      Effect.andThen(
-                        checkpoints
-                          .deleteCheckpointRefs({ cwd, checkpointRefs: [input.checkpointRef] })
-                          .pipe(Effect.ignore),
-                      ),
+              captureSubmodule(cwd).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(
+                    Effect.andThen(
+                      checkpoints
+                        .deleteCheckpointRefs({ cwd, checkpointRefs: [input.checkpointRef] })
+                        .pipe(Effect.ignore),
                     ),
                   ),
                 ),
-            { discard: true },
+              ),
+            { concurrency: SUBMODULE_CAPTURE_CONCURRENCY, discard: true },
           ),
         ),
         Effect.catch((cause) =>

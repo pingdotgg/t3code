@@ -2693,7 +2693,28 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       );
     }
     yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [copyRef] });
+
+    // A later capture keeps an untouched submodule's checkpoint and takes an edited one again.
+    const laterRef = CheckpointRef.make("refs/t3/checkpoints/submodules-later");
+    const captureLater = driver.checkpoints.captureCheckpoint({
+      cwd: root,
+      checkpointRef: laterRef,
+      previousCheckpointRef: checkpointRef,
+    });
+    yield* captureLater;
+    for (const cwd of [path.join(root, "library"), path.join(root, "library", "nested")]) {
+      assert.strictEqual(
+        (yield* git(cwd, ["rev-parse", laterRef])).stdout,
+        (yield* git(cwd, ["rev-parse", checkpointRef])).stdout,
+      );
+    }
     yield* fileSystem.writeFileString(files[2]!, "edited\n");
+    yield* captureLater;
+    assert.strictEqual(
+      (yield* git(path.join(root, "library", "nested"), ["show", `${laterRef}:file.txt`])).stdout,
+      "edited\n",
+    );
+    yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [laterRef] });
     assert.isFalse(yield* copyIfUnchanged);
     assert.isFalse(
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
