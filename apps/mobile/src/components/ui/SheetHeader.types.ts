@@ -19,6 +19,7 @@ export type SheetHeaderProps = SheetDismissAction & {
   readonly accessibilityLabel?: string;
   readonly dismissDisabled?: boolean;
   readonly confirm?: SheetConfirmation;
+  readonly closeOnRight?: boolean;
   readonly presentation?: "native" | "inline";
   readonly actions?: ReadonlyArray<AppBarAction>;
   readonly menus?: ReadonlyArray<AppBarMenu>;

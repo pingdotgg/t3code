@@ -61,11 +61,14 @@
     var(--diff-addition)
   );
   /* Pierre resolves emphasis on the host, before the diff's overrides can inherit. */
+  /* Not `rgb(from ...)`: Chrome 123 and 124 crash when its origin is a light-dark() color. */
   /* Light emphasis stays above t3-light's readable syntax luminance floor. */
   --diffs-bg-addition-emphasis: light-dark(
-    rgb(from var(--diffs-addition-base) r g b / 15%),
-    rgb(
-      from var(--diffs-addition-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4)
+    color-mix(in srgb, var(--diffs-addition-base) 15%, transparent),
+    color-mix(
+      in srgb,
+      var(--diffs-addition-base) calc(20% + var(--appearance-contrast-boost, 0%) / 4),
+      transparent
     )
   );
 
@@ -99,9 +102,11 @@
     var(--diff-deletion)
   );
   --diffs-bg-deletion-emphasis: light-dark(
-    rgb(from var(--diffs-deletion-base) r g b / 15%),
-    rgb(
-      from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4)
+    color-mix(in srgb, var(--diffs-deletion-base) 15%, transparent),
+    color-mix(
+      in srgb,
+      var(--diffs-deletion-base) calc(20% + var(--appearance-contrast-boost, 0%) / 4),
+      transparent
     )
   );
 
