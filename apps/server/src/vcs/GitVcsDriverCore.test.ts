@@ -2976,7 +2976,7 @@ it.effect("does not fetch for status when the automatic fetch interval is zero",
 );
 
 it.effect(
-  "scales status remote refresh cache TTL with automaticFetchInterval and invalidates when lowered",
+  "scales background status remote refresh freshness with automaticFetchInterval while keeping explicit refreshes at 15 s",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -3000,46 +3000,145 @@ it.effect(
         yield* git(cwd, ["remote", "add", "origin", remote]);
         yield* git(cwd, ["push", "--set-upstream", "origin", initialBranch]);
 
-        // Initial fetch populates the cache with a 27 s TTL (0.9 * 30 s).
-        yield* driver
+        const backgroundAutoPullRead = driver
           .statusDetailsRemote(cwd)
+          .pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+            Effect.provideService(GitVcsDriver.AwaitStatusFetch, true),
+          );
+        const backgroundPollRead = driver
+          .readStatusPoll(cwd, initialBranch, true)
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+
+        // Initial background fetch completes with a 27 s background freshness window (0.9 * 30 s).
+        yield* backgroundAutoPullRead;
         assert.equal(fetches.length, 1);
 
-        // Still cached past the old fixed 15 s TTL.
+        // Both background callers stay cached past the 15 s explicit bound.
         yield* TestClock.adjust(Duration.seconds(20));
-        yield* driver
-          .statusDetailsRemote(cwd)
-          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        yield* backgroundAutoPullRead;
+        yield* backgroundPollRead;
         assert.equal(fetches.length, 1);
 
         // Expires before the next 30 s scheduled poll.
         yield* TestClock.adjust(Duration.seconds(10));
-        yield* driver
-          .statusDetailsRemote(cwd)
-          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        yield* backgroundPollRead;
         assert.equal(fetches.length, 2);
 
-        // Raising the interval extends subsequent cache TTLs (108 s for 120 s).
-        yield* Ref.set(intervalRef, Duration.seconds(120));
-        yield* TestClock.adjust(Duration.seconds(30));
-        yield* driver
-          .statusDetailsRemote(cwd)
-          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
-        assert.equal(fetches.length, 3);
-
+        // Raising the interval extends background freshness (3240 s for 3600 s).
+        yield* Ref.set(intervalRef, Duration.seconds(3600));
         yield* TestClock.adjust(Duration.seconds(60));
+        yield* backgroundAutoPullRead;
+        yield* backgroundPollRead;
+        assert.equal(fetches.length, 2);
+
+        // Explicit refresh and requireUpstreamDivergence still respect the 15 s freshness bound.
         yield* driver
           .statusDetailsRemote(cwd)
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
         assert.equal(fetches.length, 3);
 
-        // Lowering the interval invalidates the longer-TTL cache immediately.
-        yield* Ref.set(intervalRef, Duration.seconds(15));
+        yield* TestClock.adjust(Duration.seconds(20));
         yield* driver
-          .statusDetailsRemote(cwd)
-          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+          .statusDetailsRemote(cwd, { requireUpstreamDivergence: true })
+          .pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+            Effect.provideService(GitVcsDriver.AwaitStatusFetch, true),
+          );
         assert.equal(fetches.length, 4);
+
+        // Background callers still reuse the completed fetch under the 3600 s interval.
+        yield* TestClock.adjust(Duration.seconds(60));
+        yield* backgroundPollRead;
+        assert.equal(fetches.length, 4);
+
+        // Lowering the interval makes background callers refresh immediately once past 15 s.
+        yield* Ref.set(intervalRef, Duration.seconds(15));
+        yield* backgroundAutoPullRead;
+        assert.equal(fetches.length, 5);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "does not apply the scaled background TTL to timed-out or cooldown-skipped status fetches",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const firstFetchStarted = yield* Deferred.make<void>();
+        const releaseFirstFetch = yield* Deferred.make<void>();
+        const failureRecorded = yield* Deferred.make<void>();
+        let fetchCount = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("fetch")) {
+            fetchCount += 1;
+            const current = fetchCount;
+            if (current === 1) {
+              return Effect.gen(function* () {
+                yield* Deferred.succeed(firstFetchStarted, undefined);
+                return ChildProcessSpawner.makeHandle({
+                  ...makeSuccessfulHandle(""),
+                  exitCode: Deferred.await(releaseFirstFetch).pipe(
+                    Effect.as(ChildProcessSpawner.ExitCode(128)),
+                  ),
+                  stderr: Stream.encodeText(Stream.make("fatal: temporary network failure\n")),
+                });
+              });
+            }
+          }
+          return delegate.spawn(command);
+        });
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "GitVcsDriver.recordStatusRemoteRefreshFailure") {
+              const end = span.end.bind(span);
+              span.end = (endTime, exit) => {
+                end(endTime, exit);
+                Deferred.doneUnsafe(failureRecorded, Effect.void);
+              };
+            }
+            return span;
+          },
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(VcsAutomaticFetchInterval, Effect.succeed(Duration.seconds(3600))),
+          Effect.withTracer(tracer),
+        );
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "--set-upstream", "origin", initialBranch]);
+
+        const backgroundPollRead = driver
+          .readStatusPoll(cwd, initialBranch, true)
+          .pipe(Effect.withTracer(tracer));
+
+        // Start a background fetch that times out at 5 s, then fails at 8 s (30 s cooldown -> 38 s).
+        const firstRead = yield* backgroundPollRead.pipe(Effect.forkChild);
+        yield* Deferred.await(firstFetchStarted);
+        yield* TestClock.adjust(Duration.seconds(5));
+        yield* Fiber.join(firstRead);
+        assert.equal(fetchCount, 1);
+
+        yield* TestClock.adjust(Duration.seconds(3));
+        yield* Deferred.succeed(releaseFirstFetch, undefined);
+        yield* Deferred.await(failureRecorded);
+
+        // After the 15 s cache entry expires (t = 20 s), the cooldown suppresses a retry without
+        // extending suppression to the 54-minute scaled TTL.
+        yield* TestClock.adjust(Duration.seconds(12));
+        yield* backgroundPollRead;
+        assert.equal(fetchCount, 1);
+
+        // Once the 30 s failure cooldown expires (t = 38 s), the background caller retries promptly.
+        yield* TestClock.adjust(Duration.seconds(19));
+        yield* backgroundPollRead.pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        assert.equal(fetchCount, 2);
       }),
     ).pipe(Effect.provide(layerTest)),
 );

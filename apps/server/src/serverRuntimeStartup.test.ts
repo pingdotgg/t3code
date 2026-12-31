@@ -910,6 +910,68 @@ it.effect(
     }),
 );
 
+it.effect(
+  "automatic pull retries a behind dirty default-branch checkout on the configured interval once cleaned",
+  () =>
+    Effect.gen(function* () {
+      let dirty = true;
+      let behindCount = 1;
+      const pulls: string[] = [];
+      const git = layerGitVcsDriver({
+        statusDetailsRemote: () => Effect.succeed(remoteStatusDetails({ behindCount })),
+        statusDetailsLocal: () =>
+          Effect.succeed(
+            localStatusDetails({
+              behindCount,
+              hasWorkingTreeChanges: dirty,
+            }),
+          ),
+        pullCurrentBranch: (cwd) =>
+          Effect.sync(() => {
+            pulls.push(cwd);
+            behindCount = 0;
+            return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
+          }),
+      });
+      const workflow = GitWorkflowService.layerGitOnly.pipe(
+        Layer.provide([
+          git,
+          layerStubVcsDriverRegistry,
+          FileSystem.layerNoop({ realPath: Effect.succeed }),
+        ]),
+      );
+      const pacing: ServerRuntimeStartup.AutoPullPacing = {
+        interval: Duration.seconds(30),
+        roots: new Map(),
+      };
+      const pass = ServerRuntimeStartup.autoPullProjects(
+        [{ id: ProjectId.make("/dirty"), workspaceRoot: "/dirty", archivedAt: null }],
+        { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+        pacing,
+      ).pipe(Effect.provide([git, workflow]));
+
+      // Repeated dirty passes stay skipped without entering exponential idle backoff.
+      yield* pass;
+      for (let i = 0; i < 4; i++) {
+        yield* TestClock.adjust(Duration.seconds(30));
+        yield* pass;
+      }
+      assert.deepStrictEqual(pulls, []);
+      assert.strictEqual(pacing.roots.get("/dirty")?.consecutiveIdlePasses, 0);
+
+      // Cleaning the working tree while remote divergence is unchanged pulls on the next 30 s pass.
+      dirty = false;
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* pass;
+      assert.deepStrictEqual(pulls, ["/dirty"]);
+
+      // Once clean and up-to-date, normal idle backoff resumes after one confirmation pass.
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* pass;
+      assert.strictEqual(pacing.roots.get("/dirty")?.consecutiveIdlePasses, 1);
+    }),
+);
+
 it.effect("automatic pull backs off a project folder that is gone or not a repository", () =>
   Effect.gen(function* () {
     const attempts: string[] = [];

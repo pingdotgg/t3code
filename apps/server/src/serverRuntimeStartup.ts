@@ -298,6 +298,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         // so it backs off like a failure without being logged as one.
         let notARepository = false;
         let pulled = false;
+        let autoPullSkipped = false;
         let stateKey: string | null = null;
         const failure = yield* Effect.gen(function* () {
           // Startup checks once, so it waits for the fetch rather than reading the old references.
@@ -319,7 +320,14 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           if (remote.behindCount <= 0) return;
 
           const result = yield* workflow.autoPullDefaultBranch(cwd, remote.branch);
-          if (typeof result === "string") return yield* skip(result);
+          if (typeof result === "string") {
+            // A behind checkout skipped for local state (e.g. working-tree-changes) can become
+            // eligible without any remote change; keep retrying on the normal interval while
+            // duration pacing still bounds slow scans.
+            autoPullSkipped = true;
+            stateKey = `${stateKey}\u0000${result}`;
+            return yield* skip(result);
+          }
           pulled = true;
           stateKey = `${remote.branch}\u00001\u00001\u00000\u00000`;
           yield* Effect.logDebug("Automatic project pull completed", {
@@ -344,7 +352,9 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           !backOff &&
           (pulled || (previous?.lastStateKey !== undefined && previous.lastStateKey !== stateKey));
         const consecutiveIdlePasses =
-          backOff || stateChanged ? 0 : Math.min((previous?.consecutiveIdlePasses ?? 0) + 1, 30);
+          backOff || stateChanged || autoPullSkipped
+            ? 0
+            : Math.min((previous?.consecutiveIdlePasses ?? 0) + 1, 30);
         const intervalMs = Math.max(1, Duration.toMillis(pacing.interval));
         const maxIdleDelayMs = Math.max(Duration.toMillis(AUTO_PULL_IDLE_MAX_DELAY), intervalMs);
         const idleDelayMs =

@@ -3223,7 +3223,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     const key = `${gitCommonDir}\0${remoteName}`;
     const failure = statusRemoteRefreshFailures.get(key);
-    if (failure && (yield* Clock.currentTimeMillis) < failure.retryAt) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (failure && now < failure.retryAt) {
+      return { outcome: "cooldown", remainingMs: failure.retryAt - now } as const;
+    }
     const fiber = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const pending = statusFetches.get(key);
@@ -3265,6 +3268,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ),
                 ),
           ),
+          Effect.tap(() => recordStatusRemoteRefreshCompletion(key)),
           Effect.onExit(() =>
             Effect.sync(() => {
               if (statusFetches.get(key)?.state === state) statusFetches.delete(key);
@@ -3284,9 +3288,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* Effect.logDebug(
         "Background Git fetch is still running; using the last fetched references.",
       );
-      return;
+      return { outcome: "timed-out" } as const;
     }
     yield* scheduleFetchedObjectsRepack(gitCommonDir);
+    return { outcome: "completed" } as const;
   });
 
   const resolveGitCommonDirOutput = Effect.fn("resolveGitCommonDirOutput")(function* (
@@ -3648,9 +3653,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const statusRemoteRefreshFailureKey = (cacheKey: StatusRemoteRefreshCacheKey) =>
     `${cacheKey.gitCommonDir}\0${cacheKey.remoteName}`;
+  const statusRemoteLastCompletedAt = new Map<string, number>();
+  const recordStatusRemoteRefreshCompletion = Effect.fn(
+    "GitVcsDriver.recordStatusRemoteRefreshCompletion",
+  )(function* (key: string) {
+    const now = yield* Clock.currentTimeMillis;
+    statusRemoteRefreshFailures.delete(key);
+    statusRemoteLastCompletedAt.delete(key);
+    statusRemoteLastCompletedAt.set(key, now);
+    if (statusRemoteLastCompletedAt.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+      const oldestKey = statusRemoteLastCompletedAt.keys().next().value;
+      if (oldestKey !== undefined) {
+        statusRemoteLastCompletedAt.delete(oldestKey);
+      }
+    }
+  });
   const recordStatusRemoteRefreshFailure = Effect.fn(
     "GitVcsDriver.recordStatusRemoteRefreshFailure",
   )(function* (key: string) {
+    statusRemoteLastCompletedAt.delete(key);
     const nextCount = (statusRemoteRefreshFailures.get(key)?.count ?? 0) + 1;
     const now = yield* Clock.currentTimeMillis;
     statusRemoteRefreshFailures.delete(key);
@@ -3665,12 +3686,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
     }
   });
-  let lastStatusUpstreamRefreshTtlMs: number | null = null;
   const refreshStatusRemoteCacheEntry = Effect.fn("refreshStatusRemoteCacheEntry")(function* (
     cacheKey: StatusRemoteRefreshCacheKey,
   ) {
-    yield* fetchRemoteForStatus(cacheKey.gitCommonDir, cacheKey.remoteName);
-    return statusUpstreamRefreshTtl(yield* automaticFetchInterval);
+    return yield* fetchRemoteForStatus(cacheKey.gitCommonDir, cacheKey.remoteName);
   });
 
   const statusRemoteRefreshCache = yield* Cache.makeWith(refreshStatusRemoteCacheEntry, {
@@ -3678,7 +3697,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Cache/back off failed fetches while status uses old refs; repeated mounts must not cause subprocess storms.
     timeToLive: (exit, cacheKey) =>
       Exit.isSuccess(exit)
-        ? exit.value
+        ? exit.value.outcome === "cooldown"
+          ? Duration.millis(exit.value.remainingMs)
+          : STATUS_UPSTREAM_REFRESH_MIN_INTERVAL
         : statusUpstreamRefreshFailureCooldown(
             statusRemoteRefreshFailures.get(statusRemoteRefreshFailureKey(cacheKey))?.count ?? 1,
           ),
@@ -3878,16 +3899,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const refreshStatusUpstreamIfStale = Effect.fn("refreshStatusUpstreamIfStale")(function* (
     cwd: string,
     knownHeadRef?: string,
+    options?: { readonly background?: boolean },
   ) {
     const interval = yield* automaticFetchInterval;
     if (Duration.isZero(interval)) return undefined;
-    const ttlMs = Duration.toMillis(statusUpstreamRefreshTtl(interval));
-    const shouldInvalidate =
-      lastStatusUpstreamRefreshTtlMs !== null && ttlMs < lastStatusUpstreamRefreshTtlMs;
-    lastStatusUpstreamRefreshTtlMs = ttlMs;
-    if (shouldInvalidate) {
-      yield* Cache.invalidateAll(statusRemoteRefreshCache);
-    }
     const headRef =
       knownHeadRef ??
       (yield* runGitStdout(
@@ -3908,13 +3923,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Empty means no upstream; `.` means the upstream is a local branch.
     if (remoteName.length === 0 || remoteName === ".") return remoteName;
     const gitCommonDir = yield* resolveGitCommonDir(cwd);
-    yield* Cache.get(
-      statusRemoteRefreshCache,
-      new StatusRemoteRefreshCacheKey({ gitCommonDir, remoteName }),
-    ).pipe(Effect.ignore);
+    const fetchKey = `${gitCommonDir}\0${remoteName}`;
+    // Only background callers (status poll loop and auto-pull) scale freshness with
+    // automaticFetchInterval; explicit refreshes and push/PR checks keep the 15 s bound.
+    let skipBackgroundFetch = false;
+    if (options?.background === true) {
+      const lastCompletedAt = statusRemoteLastCompletedAt.get(fetchKey);
+      if (lastCompletedAt !== undefined) {
+        const elapsedMs = (yield* Clock.currentTimeMillis) - lastCompletedAt;
+        skipBackgroundFetch =
+          elapsedMs >= 0 && elapsedMs < Duration.toMillis(statusUpstreamRefreshTtl(interval));
+      }
+    }
+    if (!skipBackgroundFetch) {
+      yield* Cache.get(
+        statusRemoteRefreshCache,
+        new StatusRemoteRefreshCacheKey({ gitCommonDir, remoteName }),
+      ).pipe(Effect.ignore);
+    }
     if (!(yield* GitVcsDriver.AwaitStatusFetch)) return;
     // The cache returns after five seconds while the fetch keeps running.
-    const pending = statusFetches.get(`${gitCommonDir}\0${remoteName}`);
+    const pending = statusFetches.get(fetchKey);
     if (pending) yield* Fiber.await(pending.fiber);
     return remoteName;
   });
@@ -4635,7 +4664,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let upstreamRemoteName: string | undefined;
     if (!requireDivergence && options.refreshUpstream !== false) {
       // A detached HEAD prints `HEAD`, which has no upstream to refresh.
-      yield* refreshStatusUpstreamIfStale(cwd, headRef.startsWith("refs/") ? headRef : "").pipe(
+      const background = yield* GitVcsDriver.BackgroundGitWork;
+      yield* refreshStatusUpstreamIfStale(cwd, headRef.startsWith("refs/") ? headRef : "", {
+        background,
+      }).pipe(
         Effect.map((remoteName) => {
           upstreamRemoteName = remoteName;
         }),
@@ -5045,10 +5077,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   )(
     function* (cwd, branch, refreshUpstream) {
       if (refreshUpstream) {
-        yield* refreshStatusUpstreamIfStale(
-          cwd,
-          branch === null ? "" : `refs/heads/${branch}`,
-        ).pipe(Effect.ignoreCause({ log: true }));
+        yield* refreshStatusUpstreamIfStale(cwd, branch === null ? "" : `refs/heads/${branch}`, {
+          background: true,
+        }).pipe(Effect.ignoreCause({ log: true }));
       }
       const inputs = yield* readStatusInputs(cwd, branch);
       if (inputs === null) return null;
