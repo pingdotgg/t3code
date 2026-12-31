@@ -1914,10 +1914,16 @@ export function createServerEnvironmentAtoms<R, E>(
       label: WRAPPED_HISTORY_QUERY_LABEL,
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
-      execute: (input, _emit, saved) =>
-        Option.isSome(saved) && isFinalWrappedHistory(saved.value)
-          ? Effect.succeed(saved.value)
+      execute: (input, _emit, saved) => {
+        const complete = Option.filter(saved, isFinalWrappedHistory);
+        return Option.isSome(complete) && complete.value.spend?.byQuarterHour !== undefined
+          ? Effect.succeed(complete.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
+              // A server that cannot load prices now answers without spend. A year that only lacks
+              // quarter hours has nothing else to gain from that answer.
+              Effect.map((history) =>
+                history.spend === undefined ? Option.getOrElse(complete, () => history) : history,
+              ),
               Effect.catchCauseIf(
                 (cause) => isUnknownRequestTag(cause),
                 (cause) => {
@@ -1946,7 +1952,8 @@ export function createServerEnvironmentAtoms<R, E>(
                 duration: "2 minutes",
                 orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
               }),
-            ),
+            );
+      },
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
