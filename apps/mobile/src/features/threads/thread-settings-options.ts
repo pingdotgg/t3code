@@ -97,13 +97,12 @@ export function resolveNewThreadRuntimeMode(
     : defaultMode;
 }
 
+/** The server runs an unsupported mode as Supervised, even when the provider does not offer that. */
 export function compatibleRuntimeModeForChoices(
   runtimeMode: RuntimeMode,
   choices: ReadonlyArray<{ readonly mode: RuntimeMode }>,
 ): RuntimeMode {
-  return choices.some((choice) => choice.mode === runtimeMode)
-    ? runtimeMode
-    : (choices[0]?.mode ?? runtimeMode);
+  return choices.some((choice) => choice.mode === runtimeMode) ? runtimeMode : "approval-required";
 }
 
 export { selectableProviderOptionChoices as selectableChoices } from "@t3tools/client-runtime/model-traits";

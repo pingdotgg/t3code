@@ -79,6 +79,11 @@ describe("runtime choices when switching models", () => {
     expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("approval-required");
     expect(compatibleRuntimeModeForChoices("full-access", choices)).toBe("full-access");
   });
+
+  it("never raises Supervised when the new model's provider does not offer it", () => {
+    const choices = runtimeModeChoicesForSupportedModes(["full-access"]);
+    expect(compatibleRuntimeModeForChoices("approval-required", choices)).toBe("approval-required");
+  });
 });
 
 describe("fast mode switch", () => {

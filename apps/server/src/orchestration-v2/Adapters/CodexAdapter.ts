@@ -2913,20 +2913,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        /** Null when nothing is managed, undefined when Codex did not say. */
-        const managedRequirements = yield* Effect.cached(
+        // An administrator can allow servers by command, which Codex sees only if it starts them.
+        const unmanaged = yield* Effect.cached(
           ensureInitialized.pipe(
             Effect.andThen(client.request("configRequirements/read", undefined)),
-            Effect.map(({ requirements }) => requirements ?? null),
+            Effect.map(({ requirements }) => requirements == null),
             Effect.timeout("5 seconds"),
-            Effect.orElseSucceed(() => undefined),
+            Effect.orElseSucceed(() => false),
           ),
         );
-        // An administrator can allow servers by command, which Codex sees only if it starts them.
-        const unmanaged = Effect.map(managedRequirements, (requirements) => requirements === null);
         let fullAccessNeedsAutoReview = false;
-        // Read only after a refusal, so no other turn waits for the requirements. The remaining
-        // modes keep their reviewer: who approves is what the user chose there.
+        // Managed requirements can forbid the `user` reviewer. Codex's refusal names the setting, so
+        // no turn waits to read them. Other modes keep their reviewer: the user chose who approves.
         const startWithAllowedReviewer = Effect.fnUntraced(function* (
           runtimeMode: RuntimeMode,
           params: CodexTurnStartParams,
@@ -2940,15 +2938,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (fullAccessNeedsAutoReview) return yield* startReviewed;
           return yield* start.pipe(
             Effect.catchTags({
-              CodexAppServerRequestError: (error) =>
-                Effect.flatMap(managedRequirements, (requirements) => {
-                  const reviewers = requirements?.allowedApprovalsReviewers;
-                  if (!reviewers?.includes("auto_review") || reviewers.includes("user")) {
-                    return Effect.fail(error);
-                  }
-                  fullAccessNeedsAutoReview = true;
-                  return startReviewed;
-                }),
+              CodexAppServerRequestError: (error) => {
+                if (!error.errorMessage.includes("`approvals_reviewer`")) return Effect.fail(error);
+                fullAccessNeedsAutoReview = true;
+                return startReviewed;
+              },
             }),
           );
         });
