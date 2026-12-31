@@ -319,6 +319,7 @@ function LinkRequestSheet(props: {
     machines,
     selected,
     AsyncResult.getOrElse(knownLinks, () => null)?.links ?? [],
+    m,
   );
   const targetName =
     target.kind === "machine"
@@ -369,15 +370,9 @@ function LinkRequestSheet(props: {
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
-    if (target.kind === "machine" && target.linked) {
-      return linkRequestAnswerInput(item, {
-        type: "use-existing",
-        environmentId: target.environmentId,
-      });
-    }
-    // Naming the machine lets the server move its link, which a typed address must not do. Links made
-    // elsewhere are not pushed, so this asks again; a link found now is offered as it is.
-    if (target.kind === "machine" && needsAddress) {
+    // Naming the machine lets the server move its link, which a typed address must not do. Links
+    // changed elsewhere are not pushed, so this asks again; what changed is shown before it is sent.
+    if (target.kind === "machine" && (needsAddress || target.linked)) {
       const links = await executeAtomQuery(
         appAtomRegistry,
         peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
@@ -390,7 +385,13 @@ function LinkRequestSheet(props: {
         return null;
       }
       const current = linkRequestTarget(item, machines, selected, links.value.links);
-      if (current.kind === "machine" && current.linked) return null;
+      if (current.kind === "machine" && current.linked !== target.linked) return null;
+      if (target.linked) {
+        return linkRequestAnswerInput(item, {
+          type: "use-existing",
+          environmentId: target.environmentId,
+        });
+      }
       const problem = typedAddressProblem(links.value.links, target, address, mNow);
       if (problem !== null) {
         setError(problem);
