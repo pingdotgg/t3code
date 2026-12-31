@@ -1448,8 +1448,7 @@ export interface ProjectionStoreV2Shape {
       readonly projection: OrchestrationV2ThreadProjection;
       /**
        * The newest user turn's prompt, for when the window lacks it or the byte budget cuts
-       * it. The window can end in a later turn; `buildBoundedThreadProjection` decides whether
-       * the prompt applies. Set only with `detachPrompt`, on a thread of its own rows.
+       * it. Set only with `detachPrompt`, on a thread of its own rows.
        */
       readonly detachedPrompt?: DetachedPrompt | undefined;
     },
@@ -13180,12 +13179,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       options: Parameters<ProjectionStoreV2Shape["getThreadSnapshotWindow"]>[1],
     ) {
       const visible = projection.visibleTurnItems;
-      const first = visible[visible.findLastIndex((row) => isThreadHistoryUserTurn(row.item)) + 1];
+      // -1 when the window starts after the prompt, so its first row follows the prompt.
+      const promptIndex = visible.findLastIndex((row) => isThreadHistoryUserTurn(row.item));
+      const firstAfterPrompt = visible[promptIndex + 1];
       if (
         options.detachPrompt !== true ||
         options.anchorItemId !== undefined ||
         options.requiredRunId !== undefined ||
-        first === undefined ||
+        firstAfterPrompt === undefined ||
         inheritedRunFork(projection.thread) !== null ||
         visible.some((row) => row.visibility !== "local")
       ) {
@@ -13200,9 +13201,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
           AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
         )`;
-      // The prompt must start the turn `first` is in. A later turn start up to `first`, such as
-      // a wake's notification or another user turn, means `first` belongs to a different turn.
-      // Turn starts after `first` are left to `withDetachedPrompt`.
+      // The prompt must start the turn `firstAfterPrompt` is in. A turn start between them, such
+      // as a wake's notification or another user turn, means that row belongs to a different turn.
       const rows = yield* sql<{
         // Null when the prompt is over the byte cap, so an oversized payload never leaves SQL.
         readonly payload_json: string | null;
@@ -13232,7 +13232,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             JOIN orchestration_v2_projection_runs AS boundary_run
               ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'notification'
-              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${firstAfterPrompt.item.ordinal}
               AND boundary_run.status NOT IN ('rolled_back', 'queued')
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items AS prior_input
@@ -13246,7 +13246,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LEFT JOIN orchestration_v2_projection_runs AS boundary_run
               ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'user_message'
-              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${firstAfterPrompt.item.ordinal}
               AND json_extract(boundary.payload_json, '$.inputIntent')
                 IN ('turn_start', 'queued_turn')
               AND ${visibleRow(sql`boundary`, sql`boundary_run`)}
@@ -13256,7 +13256,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
-          AND item.ordinal < ${first.item.ordinal}
+          AND item.ordinal < ${firstAfterPrompt.item.ordinal}
           AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
           AND ${visibleRow(sql`item`, sql`run`)}
         ORDER BY item.ordinal DESC

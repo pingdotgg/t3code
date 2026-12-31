@@ -1606,8 +1606,8 @@ function withDetachedPrompt(
   snapshotSequence: number,
 ): BoundedWindow | undefined {
   const oldest = window.items[0];
-  // The store does not check turn starts after the prompt's own rows. This window can start in
-  // a later run, such as a wake's, so the prompt must share the window's first run.
+  // The store checks for turn starts only up to the first row it read after the prompt. This
+  // window can start later, in a wake's run, so the prompt must share the window's first run.
   const windowRunId = window.items.find((row) => row.item.runId !== null)?.item.runId;
   if (
     oldest === undefined ||
