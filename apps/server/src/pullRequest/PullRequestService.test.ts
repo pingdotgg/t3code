@@ -333,6 +333,41 @@ it.effect(
     }),
 );
 
+it.effect("leaves strangers' pull requests in a clone found inside a project off the list", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "app", workspaceRoot: "/app", repository: "acme/app" }),
+          trackedFolders: [
+            { name: "dependency", path: "/app/vendor/dependency", discovered: true },
+          ],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.succeed({
+              items: [changeRequest(repository === "acme/app" ? 1 : 2, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: () =>
+        Effect.succeed(
+          project({ id: "x", title: "x", workspaceRoot: "/x", repository: "stranger/dependency" })
+            .repositoryIdentity!,
+        ),
+    });
+    const { entries } = yield* service.list({ state: "open" });
+    assert.deepStrictEqual(
+      entries.map(({ repository, number }) => `${repository}#${number}`),
+      ["acme/app#1"],
+    );
+  }),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
