@@ -20,7 +20,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const PROJECT_DRAG_TYPE = "application/x-dume-project-folder";
 
 const FOLDER_DOT_CLASS_NAME = {
-  attention: "bg-warning",
+  attention: "attention-dot [--attention-dot:var(--attention-folder-dot)]",
   failed: "bg-error",
   unread: "bg-success",
   working: "bg-info",

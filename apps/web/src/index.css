@@ -1299,6 +1299,27 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(dume-mob
   background-size: var(--surface-grain-size);
 }
 
+/* The fill behind a status that waits for the user. It overhangs the text, so rows keep their
+   height and other themes, where it is transparent, keep their layout. */
+@utility attention-label {
+  position: relative;
+  isolation: isolate;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -0.125rem -0.375rem;
+    z-index: -1;
+    border-radius: 9999px;
+    background: var(--attention);
+  }
+}
+
+@utility attention-dot {
+  background: var(--attention-dot);
+  box-shadow: 0 0 0 1px var(--attention-dot-outline);
+}
+
 /* Suppress all transitions during theme changes */
 .no-transitions,
 .no-transitions *,
@@ -1354,6 +1375,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(dume-mob
   --destructive-foreground: var(--error-foreground);
   --info: var(--color-blue-500);
   --info-foreground: var(--color-blue-700);
+  --chat-link: var(--primary);
   /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
@@ -1367,6 +1389,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(dume-mob
   --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
   --update: var(--primary);
   --update-foreground: var(--primary);
+  /* A thread that waits for the user. Yolk is only ever a fill on light surfaces, so statuses
+     drawn without the fill use the text tokens. */
+  --attention: #ffd23f;
+  --attention-foreground: #0b3b36;
+  --attention-approval-foreground: #0b3b36;
+  --attention-text: #0b3b36;
+  --attention-approval-text: #0b3b36;
+  --attention-dot: #ffd23f;
+  --attention-approval-dot: #ffd23f;
+  --attention-folder-dot: #ffd23f;
+  --attention-dot-outline: #0b3b36;
   --sidebar: #e4efea;
   --sidebar-foreground: var(--foreground);
   --sidebar-muted-foreground: var(--muted-foreground);
@@ -1414,6 +1447,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(dume-mob
     --warning: #ff8a3d;
     --warning-foreground: #ffa25c;
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
+    --attention-text: #ffd23f;
+    --attention-approval-text: #ffd23f;
+    --attention-dot-outline: transparent;
     --sidebar: #051916;
     --sidebar-control-surface: #0a2a26;
     --sidebar-row-hover: #0a2a26;
@@ -1532,11 +1568,26 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --terminal-foreground: var(--app-theme-terminal-foreground);
   --terminal-cursor: var(--app-theme-terminal-cursor);
   --terminal-selection-background: var(--app-theme-terminal-selection-background);
-  /* Palettes have no success role, so they keep one tuned for neutral surfaces. */
+  /* Palettes have no success or attention role, so they keep ones tuned for neutral surfaces. */
   --success-foreground: var(--color-emerald-700);
+  --chat-link: var(--info-foreground);
+  --attention: transparent;
+  --attention-foreground: var(--color-indigo-600);
+  --attention-approval-foreground: var(--warning-foreground);
+  --attention-text: var(--color-indigo-600);
+  --attention-approval-text: var(--color-amber-600);
+  --attention-dot: var(--color-indigo-500);
+  --attention-approval-dot: var(--color-amber-500);
+  --attention-folder-dot: var(--warning);
+  --attention-dot-outline: transparent;
 
   @variant dark {
     --success-foreground: var(--color-emerald-400);
+    --attention-foreground: var(--color-indigo-300);
+    --attention-text: --alpha(var(--color-indigo-300) / 90%);
+    --attention-approval-text: --alpha(var(--color-amber-300) / 90%);
+    --attention-dot: --alpha(var(--color-indigo-300) / 90%);
+    --attention-approval-dot: --alpha(var(--color-amber-300) / 90%);
   }
 }
 
@@ -2262,6 +2313,20 @@ code {
   text-decoration: none;
 }
 
+/* Light-mode links share the text color, so the underline is what marks them. */
+.chat-markdown
+  a:not(
+    .chat-markdown-file-link,
+    :has([data-slot="context-chip-label"]),
+    [data-markdown-image-link],
+    [data-footnote-ref],
+    [data-footnote-backref]
+  ) {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentcolor 50%, transparent);
+  text-underline-offset: 3px;
+}
+
 /* Triple-click selection stops at block-level boxes, flex items included, so file chips in
    prose stay inline-level down to the icon and label. Chromium also stops it at
    draggable="true" (desktop native file drags) unless user-select is set back to text. */
@@ -2303,7 +2368,7 @@ code {
 
 /* File links and context chips own their color and focus ring. */
 .chat-markdown a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
-  color: var(--info-foreground);
+  color: var(--chat-link);
 }
 
 .chat-markdown
@@ -2318,10 +2383,7 @@ code {
     :has([data-slot="context-chip-label"]),
     [data-markdown-image-link]
   ):focus-visible {
-  background-image: radial-gradient(circle, currentcolor 0.75px, transparent 1px);
-  background-position: left bottom;
-  background-repeat: repeat-x;
-  background-size: 4px 2px;
+  text-decoration-color: currentcolor;
 }
 
 :is(.chat-markdown, .composer-tiptap) blockquote {

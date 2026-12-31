@@ -1270,16 +1270,16 @@ export function resolveThreadStatusPill(input: {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
       label: msg("Pending Approval"),
-      colorClass: "text-amber-600 dark:text-amber-300/90",
-      dotClass: "bg-amber-500 dark:bg-amber-300/90",
+      colorClass: "text-(--attention-approval-text)",
+      dotClass: "attention-dot [--attention-dot:var(--attention-approval-dot)]",
       pulse: false,
     };
   }
 
   const needsYou = {
     label: msg("Needs you"),
-    colorClass: "text-indigo-600 dark:text-indigo-300/90",
-    dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
+    colorClass: "text-(--attention-text)",
+    dotClass: "attention-dot",
     pulse: false,
   };
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
