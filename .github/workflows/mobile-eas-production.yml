@@ -288,9 +288,12 @@ jobs:
           MOBILE_BUILD_PROFILE: ${{ inputs.profile || 'production' }}
           OTA_MESSAGE: ${{ inputs.message || format('Production OTA ({0})', github.sha) }}
         run: |
-          if [ "$MOBILE_BUILD_PROFILE" = "testflight" ]; then
-            T3CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T3CODE_MOBILE_VERSION')"
-            export T3CODE_MOBILE_VERSION
+          # Only publish to the native runtime verified on Android 2.6.3 (884).
+          test "${{ inputs.platform }}" = android && test "$MOBILE_BUILD_PROFILE" = production || exit 1
+          hash="$(eas fingerprint:generate --platform android --environment production --json --non-interactive | sed -n '/^{/,$p' | jq -er '.hash')"
+          if [ "$hash" != "a3e3021a7062e0278db5df9a9dcc6875f1582a39" ]; then
+            echo "::error::Unexpected Android runtime $hash"
+            exit 1
           fi
           eas update \
             --channel production \

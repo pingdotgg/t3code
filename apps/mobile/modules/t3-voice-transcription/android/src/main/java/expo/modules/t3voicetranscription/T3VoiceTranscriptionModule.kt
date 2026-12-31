@@ -38,9 +38,7 @@ class T3VoiceTranscriptionModule : Module() {
         withContext(Dispatchers.IO) {
           val context = requireNotNull(appContext.reactContext)
           val locale = speechLocale(Resources.getSystem().configuration.locales[0])
-          isGoogleVoiceTranscriptionSupported(locale) { candidate, mode ->
-            MlKitSpeechClient(context, candidate, mode)
-          }
+          isGoogleVoiceTranscriptionSupported { MlKitSpeechClient(context, locale, it) }
         }
       }
     }
@@ -55,10 +53,8 @@ class T3VoiceTranscriptionModule : Module() {
         }
         val context = requireNotNull(appContext.reactContext)
         val locale = speechLocale(Resources.getSystem().configuration.locales[0])
-        val (selectedLocale, mode) = prepareGoogleVoiceTranscription(locale) { candidate, mode ->
-          MlKitSpeechClient(context, candidate, mode)
-        }
-        mapOf("locale" to selectedLocale.toLanguageTag(), "mode" to mode)
+        val mode = prepareGoogleVoiceTranscription { MlKitSpeechClient(context, locale, it) }
+        mapOf("locale" to locale.toLanguageTag(), "mode" to mode)
       }
     }
 
@@ -71,10 +67,7 @@ class T3VoiceTranscriptionModule : Module() {
       ->
       runOperation(id, promise, "transcription-failed") {
         val context = requireNotNull(appContext.reactContext)
-        val locale = Locale.forLanguageTag(language)
-        withRecordedPcm(context, uri) { pcm ->
-          transcribeWithBasicFallback(context, locale, mode) { it.transcribePcm(pcm) }
-        }
+        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use { it.transcribe(uri) }
       }
     }
 
@@ -89,9 +82,8 @@ class T3VoiceTranscriptionModule : Module() {
         val recorder = recorders.values.firstOrNull { it.uri == uri }
           ?: error("The voice recording is no longer available.")
         val context = requireNotNull(appContext.reactContext)
-        val locale = Locale.forLanguageTag(language)
-        recorder.transcribe(uri) { capture ->
-          transcribeWithBasicFallback(context, locale, mode) { it.transcribeLive(capture) }
+        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use {
+          recorder.transcribe(uri, it)
         }
       }
     }

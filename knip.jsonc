@@ -156,6 +156,8 @@
         "@expo-google-fonts/dm-sans",
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
+        // 884 hashes gt-react-native's pnpm path, including Vite's optional tsrs peer.
+        "tsrs",
       ],
     },
     "apps/mobile/modules/t3-highlights": {

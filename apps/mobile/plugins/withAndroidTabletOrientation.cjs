@@ -7,10 +7,7 @@ const ORIENTATION_METHODS = `
   // withAndroidTabletOrientation.
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
-    // Full-screen WebView video requests UNSPECIFIED until it exits.
-    if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-      applyTabletOrientation()
-    }
+    applyTabletOrientation()
   }
 
   private fun applyTabletOrientation() {

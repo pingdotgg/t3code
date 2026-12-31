@@ -109,10 +109,13 @@ export default defineConfig({
     },
   },
   resolve: {
+    // The 884 peer pin resolves a second Vite. Keep Effect tests on the same runner.
+    dedupe: ["vite-plus"],
     // gt-react-native loads react-native; its testing entry does not, and renders English with no provider.
     alias: [{ find: /^gt-react-native$/, replacement: "gt-react-native/testing" }],
   },
   test: {
+    server: { deps: { inline: ["@effect/vitest"] } },
     ...testWorkerLimit(),
     hookTimeout: 60_000,
     testTimeout: 60_000,
