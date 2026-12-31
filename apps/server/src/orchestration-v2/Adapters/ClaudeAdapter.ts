@@ -2408,6 +2408,7 @@ export const makeClaudeQueryRunner = (
         ),
       );
 
+      const streamMarkers = new WeakMap<object, () => void>();
       const failedStdio = () =>
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
       return {
@@ -2418,8 +2419,10 @@ export const makeClaudeQueryRunner = (
           (cause) => cause,
         ).pipe(
           Stream.filter((message) => {
+            const caughtUp = streamMarkers.get(message);
+            caughtUp?.();
             startupFailure ??= claudeStartupFailure(message);
-            return startupFailure === undefined;
+            return startupFailure === undefined && caughtUp === undefined;
           }),
           Stream.catch((cause) =>
             Stream.fromEffect(
@@ -2623,17 +2626,22 @@ export const makeClaudeQueryRunner = (
           ),
         withdrawPrompt: (uuid) =>
           Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
+            try: async () => {
+              const reply = await sendClaudeControlRequest(queryRuntime, {
                 subtype: "cancel_async_message",
                 message_uuid: uuid,
-              }),
+              });
+              // Claude reports a start before it refuses, but the SDK queues that report and not
+              // the reply. A marker in the same queue comes out after it is handled.
+              const marker = {};
+              const caughtUp = new Promise<void>((done) => streamMarkers.set(marker, done));
+              const queue: object = Reflect.get(queryRuntime, "inputStream");
+              Reflect.apply(Reflect.get(queue, "enqueue"), queue, [marker]);
+              await caughtUp;
+              return Predicate.isObject(reply) && typeof reply.cancelled === "boolean";
+            },
             catch: (cause) => queryRunnerError(cause, "withdrawPrompt"),
-          }).pipe(
-            Effect.map(
-              (reply) => Predicate.isObject(reply) && typeof reply.cancelled === "boolean",
-            ),
-          ),
+          }),
         hasListeningServer: portDiscovery.hasAgentServerForThreads(new Set([input.threadId])),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
@@ -6658,7 +6666,6 @@ interface ActiveClaudeTurnContext {
       readonly direct: boolean;
       readonly liveQuery: ClaudeLiveQueryContext;
       readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
-      /** The notes this steer itself carries. */
       readonly appContextCarried: ReadonlyMap<string, string> | undefined;
     }
   >;
@@ -16184,7 +16191,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 while (yield* waiting) {
                   const waited = new Set(context.pendingSteers.keys());
                   yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE);
-                  // A steer sent meanwhile gets the full wait too.
                   if ([...context.pendingSteers.keys()].some((uuid) => !waited.has(uuid))) continue;
                   if (!(yield* waiting)) return;
                   // Without an answer Claude may still run the steer, so it is not sent again.
@@ -16194,9 +16200,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       Effect.orElseSucceed(() => false),
                     ),
                   );
-                  // Claude refuses a steer it just started. Its start notice comes first, but
-                  // through the message stream, which can lag behind the reply.
-                  if (withdrawn.length > 0) yield* Effect.sleep("1 second");
                   yield* sdkMessageLock.withPermits(1)(
                     Effect.gen(function* () {
                       if (!(yield* waiting)) return;

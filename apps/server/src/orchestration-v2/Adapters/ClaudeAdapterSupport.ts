@@ -208,10 +208,7 @@ export interface ClaudeAgentSdkQuerySession {
   readonly backgroundTasks: (
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
-  /**
-   * Takes a prompt back out of Claude's queue. True when Claude confirms or refuses: it then
-   * runs the prompt only if it already reported it as started.
-   */
+  /** True when Claude confirms or refuses, and all it sent before that is handled. */
   readonly withdrawPrompt?: (
     uuid: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
