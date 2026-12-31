@@ -74,8 +74,21 @@ export const WrappedHistory = Schema.Struct({
           usd: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
         }),
       ),
-      /** Thread, UTC day start millis, and USD, for finding the peak spend day across machines. */
+      /** Thread, UTC day start millis, and USD, for comparing copies of a thread across machines. */
       byDay: Schema.optionalKey(
+        Schema.Array(
+          Schema.Tuple([
+            WrappedIndex,
+            WrappedMillis,
+            Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+          ]),
+        ),
+      ),
+      /**
+       * The same spend by quarter hour, for finding the peak day in the viewer's time zone. A saved
+       * year without it is read again.
+       */
+      byQuarterHour: Schema.optionalKey(
         Schema.Array(
           Schema.Tuple([
             WrappedIndex,
@@ -93,6 +106,8 @@ export const WrappedHistory = Schema.Struct({
    * from threads has it only when every thread could be read.
    */
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
+  /** Set since prompts that open with a file path count. A saved year without it is read again. */
+  countsPaths: Schema.optionalKey(Schema.Literal(1)),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 
