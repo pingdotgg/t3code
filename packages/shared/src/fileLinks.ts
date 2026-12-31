@@ -8,10 +8,11 @@ import {
   stripSlashPrefixedWindowsDrive,
 } from "./path.ts";
 
-const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
+// Agents also write a range with an en dash (`:42–64`), the way `fileLinkLabel` shows it.
+const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|[-\u2013](\d+))?$/;
 
 // GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
-const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C\d+)?)?$/i;
+const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:[-\u2013]L?(\d+)(?:C\d+)?)?$/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the

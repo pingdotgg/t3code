@@ -25,15 +25,26 @@ export function redactedPlaceholder(value: string): string {
   }).join("");
 }
 
+/** Lets a parent own whether a value is readable, so another control can change it too. */
+export interface RevealControl {
+  readonly revealed: boolean;
+  readonly onRevealedChange: (revealed: boolean) => void;
+}
+
 export function RedactedSensitiveText(props: {
   readonly value: string | null | undefined;
   readonly ariaLabel: string;
   readonly revealTooltip: string;
   readonly hideTooltip: string;
   readonly className?: string;
+  readonly control?: RevealControl;
 }) {
-  const [visibility, setVisibility] = useState<"hidden" | "hiding" | "revealed">("hidden");
-  const revealed = visibility === "revealed";
+  const [ownRevealed, setOwnRevealed] = useState(false);
+  const [hiding, setHiding] = useState(false);
+  const { revealed, onRevealedChange } = props.control ?? {
+    revealed: ownRevealed,
+    onRevealedChange: setOwnRevealed,
+  };
   const value = props.value?.trim();
   const redacted = value ? redactedPlaceholder(value) : "";
 
@@ -45,16 +56,20 @@ export function RedactedSensitiveText(props: {
         <button
           type="button"
           className={cn(
-            "min-w-0 cursor-pointer rounded-sm font-mono text-2xs leading-normal transition hover:text-foreground",
+            "min-w-0 cursor-pointer rounded-sm font-mono text-2xs leading-normal hover:text-foreground",
+            // Once the text is the placeholder, a blur that fades in would show it readable.
+            revealed || hiding ? "transition" : "transition-colors",
             revealed ? "text-muted-foreground" : "select-none text-muted-foreground blur-xs",
             props.className,
           )}
           onClick={(event) => {
-            if (!revealed) return setVisibility("revealed");
+            if (!revealed) return onRevealedChange(true);
             const button = event.currentTarget;
-            flushSync(() => setVisibility("hiding"));
-            const finishHiding = () =>
-              setVisibility((current) => (current === "hiding" ? "hidden" : current));
+            flushSync(() => {
+              onRevealedChange(false);
+              setHiding(true);
+            });
+            const finishHiding = () => setHiding(false);
             const blur = button
               .getAnimations()
               .find(
@@ -67,7 +82,7 @@ export function RedactedSensitiveText(props: {
           }}
           aria-label={props.ariaLabel}
         >
-          {visibility === "hidden" ? redacted : value}
+          {revealed || hiding ? value : redacted}
         </button>
       }
       label={revealed ? props.hideTooltip : props.revealTooltip}
