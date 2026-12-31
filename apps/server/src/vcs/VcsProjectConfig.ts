@@ -70,33 +70,28 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const findConfigPath = Effect.fn("VcsProjectConfig.findConfigPath")(function* (cwd: string) {
-    let current = cwd;
-    while (true) {
-      const candidate = path.join(current, ".t3code", "vcs.json");
-      const exists = yield* fileSystem.exists(candidate).pipe(
-        Effect.mapError(
-          (cause) =>
-            new VcsProjectConfigError({
-              operation: "inspect",
-              cwd,
-              configPath: candidate,
-              cause,
-            }),
-        ),
-        Effect.catchTags({
-          VcsProjectConfigError: (error) => logVcsProjectConfigError(error).pipe(Effect.as(false)),
-        }),
-      );
-      if (exists) {
-        return Option.some(candidate);
-      }
-
-      const parent = path.dirname(current);
-      if (parent === current) {
-        return Option.none();
-      }
-      current = parent;
+    const folders = [cwd];
+    for (let parent = path.dirname(cwd); parent !== folders.at(-1); parent = path.dirname(parent)) {
+      folders.push(parent);
     }
+    const candidates = folders.map((folder) => path.join(folder, ".t3code", "vcs.json"));
+    // Every checkpoint and status asks this, so a deep folder must not wait once per level.
+    const found = yield* Effect.forEach(
+      candidates,
+      (configPath) =>
+        fileSystem.exists(configPath).pipe(
+          Effect.mapError(
+            (cause) => new VcsProjectConfigError({ operation: "inspect", cwd, configPath, cause }),
+          ),
+          Effect.catchTags({
+            VcsProjectConfigError: (error) =>
+              logVcsProjectConfigError(error).pipe(Effect.as(false)),
+          }),
+        ),
+      { concurrency: "unbounded" },
+    );
+    // The nearest one wins.
+    return Option.fromNullishOr(candidates[found.indexOf(true)]);
   });
 
   const readConfiguredKind = Effect.fn("VcsProjectConfig.readConfiguredKind")(function* (
