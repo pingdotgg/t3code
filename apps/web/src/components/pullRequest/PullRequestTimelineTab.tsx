@@ -69,6 +69,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
+import { pullRequestCommentEditKey, pullRequestCommentEdits } from "./pullRequestReviewStore";
 import {
   PullRequestActorAvatar,
   PullRequestDiffStat,
@@ -98,7 +99,6 @@ interface ReactionSurface {
   readonly reference: PullRequestRef;
   readonly completionScope: PullRequestCompletionScope | null;
   readonly onRefresh: () => void;
-  readonly editingIds: ReadonlySet<string>;
   readonly setEditingIds: Dispatch<SetStateAction<ReadonlySet<string>>>;
 }
 
@@ -276,7 +276,13 @@ function ConversationCard({
   const m = useMessages();
   const gt = useGT();
   const canReact = reactions.canReact(event);
-  const [editing, setEditing] = useState(false);
+  const editKey = pullRequestCommentEditKey(
+    "timeline",
+    reactions.environmentId,
+    reactions.reference,
+    event.id,
+  );
+  const [editing, setEditing] = useState(() => pullRequestCommentEdits.has(editKey));
   const [saving, setSaving] = useState(false);
   const editorOpen = editing && editable !== null;
   const { setEditingIds } = reactions;
@@ -302,6 +308,7 @@ function ConversationCard({
       toastManager.add({ type: "error", title: m(msg("Could not save the comment")) });
       return;
     }
+    pullRequestCommentEdits.delete(editKey);
     setEditing(false);
     reactions.onRefresh();
   };
@@ -383,6 +390,7 @@ function ConversationCard({
         <div className="px-2 pb-2 pt-3">
           <PullRequestMarkdownEditor
             value={editable.body}
+            editKey={editKey}
             cwd={cwd}
             environmentId={reactions.environmentId}
             completionScope={reactions.completionScope}
@@ -641,7 +649,6 @@ function ReviewThreadEvent({
                 reference={reactions.reference}
                 detail={detail}
                 thread={thread}
-                disabled={[event, ...thread.replies].some(({ id }) => reactions.editingIds.has(id))}
                 onRefresh={reactions.onRefresh}
               />
             }
@@ -979,7 +986,6 @@ export function PullRequestTimelineTab({
     reference,
     completionScope: pullRequestCompletionScope(detail, environmentId, reference),
     onRefresh,
-    editingIds,
     setEditingIds,
   };
   const editable = new Map(

@@ -28,14 +28,12 @@ export function PullRequestResolveThreadButton({
   reference,
   detail,
   thread,
-  disabled,
   onRefresh,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
   thread: Pick<PullRequestConversationThread, "id" | "isResolved" | "canResolve">;
-  disabled: boolean;
   onRefresh: () => void;
 }) {
   const m = useMessages();
@@ -71,7 +69,6 @@ export function PullRequestResolveThreadButton({
       size="xs"
       variant="ghost"
       className="shrink-0"
-      disabled={disabled}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.repeat) event.preventDefault();
       }}

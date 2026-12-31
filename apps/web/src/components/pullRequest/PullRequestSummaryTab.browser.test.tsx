@@ -243,9 +243,9 @@ it("keeps another comment editor open when an earlier comment finishes saving", 
   await expect.element(screen.container.querySelector("textarea")!).toBeEnabled();
 });
 
-it("resolves a conversation once on a double-click or a held Enter, and not while its comment is being edited", async () => {
+it("resolves a conversation once on a double-click or a held Enter, and keeps a comment edit when the host refuses", async () => {
   const comment = { id: "reply", author: detail.author, createdAt: detail.createdAt, url: null };
-  const value: PullRequestDetailView = {
+  const value = (isResolved = false): PullRequestDetailView => ({
     ...detail,
     reviewThreads: [
       {
@@ -253,7 +253,7 @@ it("resolves a conversation once on a double-click or a held Enter, and not whil
         path: "a.ts",
         line: 3,
         side: "right",
-        isResolved: false,
+        isResolved,
         isOutdated: false,
         comments: [
           { ...comment, id: "root", author: null, body: "Rename this" },
@@ -266,24 +266,30 @@ it("resolves a conversation once on a double-click or a held Enter, and not whil
       review: { ...detail.capabilities.review, resolve: true },
     },
     viewerPermissions: { ...detail.viewerPermissions, resolve: true },
-  };
-  const timeline = (
+  });
+  const timeline = (isResolved?: boolean) => (
     <PullRequestTimelineTab
       scrollerRef={() => {}}
-      detail={value}
+      detail={value(isResolved)}
       environmentId={EnvironmentId.make("environment")}
-      reference={value}
+      reference={detail}
       order="oldest"
       onOpenCommit={() => {}}
       onRefresh={() => {}}
     />
   );
-  for (const view of [tab(value), timeline]) {
+  for (const view of [(isResolved?: boolean) => tab(value(isResolved)), timeline]) {
     setup();
-    await using screen = await renderUi(<div style={{ height: 600 }}>{view}</div>);
+    const page = (isResolved?: boolean) => <div style={{ height: 600 }}>{view(isResolved)}</div>;
+    await using screen = await renderUi(page());
     const resolve = screen.getByRole("button", { name: "Resolve", exact: true });
     await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
-    await expect.element(resolve).toBeDisabled();
+    await userEvent.fill(screen.getByRole("textbox", { name: "Edit comment" }), "Unsaved text");
+    await screen.rerender(page(true));
+    await screen.rerender(page());
+    await expect
+      .element(screen.getByRole("textbox", { name: "Edit comment" }))
+      .toHaveValue("Unsaved text");
     await screen.getByRole("button", { name: "Cancel", exact: true }).click();
     await resolve.dblClick();
     expect(state.update).toHaveBeenCalledOnce();

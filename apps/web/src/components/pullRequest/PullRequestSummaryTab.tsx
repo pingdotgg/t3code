@@ -115,6 +115,7 @@ import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
+import { pullRequestCommentEditKey, pullRequestCommentEdits } from "./pullRequestReviewStore";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 
@@ -245,6 +246,7 @@ interface CommentEditing {
   readonly threadRef: ScopedThreadRef | null;
   readonly canEdit: (comment: PullRequestComment) => boolean;
   readonly editingId: string | null;
+  readonly editKey: (comment: PullRequestComment) => string;
   readonly saving: boolean;
   readonly onEdit: (comment: PullRequestComment | null) => void;
   readonly onSave: (comment: PullRequestComment, body: string) => void;
@@ -265,6 +267,7 @@ function CommentBody({
       <PullRequestMarkdownEditor
         className={className}
         value={comment.body}
+        editKey={editing.editKey(comment)}
         cwd={editing.cwd}
         environmentId={editing.environmentId}
         completionScope={editing.completionScope}
@@ -850,6 +853,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     threadRef,
     canEdit: (comment) => canEditPullRequestComment(detail, comment),
     editingId: editingCommentId,
+    editKey: (comment) =>
+      pullRequestCommentEditKey("summary", environmentId, reference, comment.id),
     saving: commentSaving,
     onEdit: (comment) =>
       setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id }),
@@ -865,6 +870,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         toastManager.add({ type: "error", title: resolve(msg("Could not save the comment")) });
         return;
       }
+      pullRequestCommentEdits.delete(commentEditing.editKey(comment));
       setCommentScope((current) =>
         current?.pullRequest === detail.url && current.commentId === comment.id ? null : current,
       );
@@ -891,7 +897,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         reference={reference}
         detail={detail}
         thread={thread}
-        disabled={thread.comments.some((comment) => comment.id === editingCommentId)}
         onRefresh={onRefresh}
       />
     );
