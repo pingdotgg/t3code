@@ -5,6 +5,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { TOOL_STOPPED_AWAITING_APPROVAL } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { noCompatibilityPolicy } from "@t3tools/provider-core/server/compatibility";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -23,10 +24,12 @@ import {
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
 import { copilotProviderModels } from "./models.ts";
+import { checkCopilotProvider } from "./status.ts";
 import {
   CopilotSdk,
   copilotEnvironmentProvider,
   copilotInstanceEnvironment,
+  type CopilotAutoTier,
   type CopilotMessageOptions,
 } from "./sdk.ts";
 
@@ -138,6 +141,64 @@ const finishBackgroundAgent = (session: FakeCopilotSession) => {
   session.say("The agent found two files");
   session.idle();
 };
+
+describe("checkCopilotProvider", () => {
+  it.effect("is ready when an authenticated account only has Auto", () =>
+    Effect.gen(function* () {
+      const runtime = new FakeCopilotRuntime();
+      const autoTier = {
+        id: "standard",
+        type: "fusion",
+        displayName: "Standard",
+        description: "",
+        status: { enabled: true },
+        isDefault: true,
+      } satisfies CopilotAutoTier;
+      vi.spyOn(runtime.client, "models").mockResolvedValue([]);
+      vi.spyOn(runtime.client, "autoTiers").mockResolvedValue([autoTier]);
+
+      const result = yield* Effect.provide(
+        Effect.provideService(
+          checkCopilotProvider(
+            { enabled: true, binaryPath: "copilot", customModels: [] },
+            {},
+            CWD,
+            noCompatibilityPolicy,
+          ),
+          CopilotSdk,
+          { open: () => Effect.succeed(runtime.client) },
+        ),
+        COPILOT_TEST_LAYER,
+      );
+
+      assert.equal(result.provider.status, "ready");
+      assert.equal(result.provider.message, undefined);
+      assert.deepEqual(
+        result.provider.models?.map(({ slug, name, isDefault, capabilities }) => ({
+          slug,
+          name,
+          isDefault,
+          options: capabilities?.optionDescriptors,
+        })),
+        [
+          {
+            slug: "auto",
+            name: "Copilot Fusion",
+            isDefault: true,
+            options: [
+              {
+                id: "autoTier",
+                label: "Effort Level",
+                type: "select",
+                options: [{ id: "standard", label: "Standard", isDefault: true }],
+              },
+            ],
+          },
+        ],
+      );
+    }),
+  );
+});
 
 describe("copilotEnvironmentProvider", () => {
   it("takes the provider and model the CLI would, unless a providers file is named", () => {
