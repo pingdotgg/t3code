@@ -3966,6 +3966,26 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return yield* forkSessionIntoCwd(sessionFile, { type: "nothing" }, providerThreadCreatedAt);
       });
 
+      // Pi opens an empty session at a missing path without an error. Failing the resume instead lets
+      // the orchestrator carry the conversation into a fresh session.
+      const requireSessionFile = Effect.fnUntraced(function* (
+        providerThread: OrchestrationV2ProviderThread,
+      ) {
+        const sessionFile = providerThread.nativeThreadRef?.nativeId;
+        if (
+          sessionFile == null ||
+          // Pi writes the file only once there is a reply, so a thread without history may have none.
+          (providerThread.nativeConversationHeadRef == null &&
+            input.requireExistingSession !== true) ||
+          (threadState !== null && isLiveSessionOf(threadState, sessionFile))
+        )
+          return;
+        const exists = yield* fileSystem
+          .exists(path.resolve(cwd, sessionFile))
+          .pipe(Effect.orElseSucceed(() => true));
+        if (!exists) return yield* protocolError("Pi's session file is missing");
+      });
+
       const registerThread = Effect.fnUntraced(
         function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
           if (rollbackBarrier !== null)
@@ -4354,13 +4374,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ),
           ),
         resumeThread: (threadInput) =>
-          registerThread({
-            threadId:
-              threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
-            modelSelection: threadInput.modelSelection ?? input.modelSelection,
-            runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
-            existingProviderThread: threadInput.providerThread,
-          }).pipe(
+          requireSessionFile(threadInput.providerThread).pipe(
+            Effect.andThen(
+              registerThread({
+                threadId:
+                  threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
+                modelSelection: threadInput.modelSelection ?? input.modelSelection,
+                runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
+                existingProviderThread: threadInput.providerThread,
+              }),
+            ),
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterResumeThreadError({

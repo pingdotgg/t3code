@@ -943,6 +943,26 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "fails a cold resume whose session file is gone once the thread has history",
+    Effect.gen(function* () {
+      const unused = (yield* openPi()).thread.currentProviderThread();
+      const used = { ...unused, nativeConversationHeadRef: piRef("a1") };
+      const { fake, harness } = yield* openPiSession({ initialNativeThreadId: FAKE_SESSION_FILE });
+      assert.match(
+        String(
+          (yield* harness.session.resumeThread({ providerThread: used }).pipe(Effect.flip)).cause,
+        ),
+        /session file is missing/,
+      );
+      assert.isEmpty(fake.requestsOf("switch_session"));
+
+      yield* harness.session.resumeThread({ providerThread: unused });
+      // Pi still holds the conversation while it runs, whatever happened to the file.
+      yield* harness.session.resumeThread({ providerThread: used });
+    }),
+  );
+
+  piTest(
     "creates a distinct native session after a failed resume",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
