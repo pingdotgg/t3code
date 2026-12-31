@@ -907,6 +907,9 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         input: ACTION_REFERENCE,
       };
       const detail = [{ kind: "detail", as: "detail", input: ACTION_REFERENCE }] as const;
+      const suggestion = [
+        { kind: "detail", as: "suggestion", input: { ...ACTION_REFERENCE, allowStale: true } },
+      ] as const;
       return Story.make({ name: "pr-held-detail-until-answer", hosts: [ORIGIN_HOST] })(
         ...connectOrigin({
           refreshStream: "silent",
@@ -923,6 +926,9 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.releaseHostGate(ORIGIN_HOST, "detail"),
         PullRequests.awaitAtom("detail", "resultSuspend"),
         PullRequests.expectAtom("detail", { title: "New title" }),
+        // A suggestion takes a loaded detail; a read of its own would answer with the held copy.
+        PullRequests.mount(ORIGIN_HOST, suggestion),
+        PullRequests.expectAtom("suggestion", { title: "New title" }),
         Story.settle(4),
         PullRequests.expectClientState({
           queryCacheEntry: { ...cached, match: { title: "New title" } },
@@ -945,9 +951,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.expectAtom("detail", held),
         Story.settle(4),
         PullRequests.expectClientState({ queryCacheExcludes: "Held title" }),
-        PullRequests.mount(ORIGIN_HOST, [
-          { kind: "detail", as: "suggestion", input: { ...ACTION_REFERENCE, allowStale: true } },
-        ]),
+        PullRequests.mount(ORIGIN_HOST, suggestion),
         PullRequests.expectAtom(
           "suggestion",
           { _tag: "Success", waiting: false, value: held },

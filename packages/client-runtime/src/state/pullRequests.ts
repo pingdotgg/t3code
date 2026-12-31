@@ -37,6 +37,7 @@ import {
 import { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -96,6 +97,7 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
 export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
+const DETAIL_STALE_TIME_MS = 60_000;
 
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,
@@ -1621,6 +1623,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           ),
         ),
     );
+  const loadedDetail = (
+    registry: AtomRegistry.AtomRegistry,
+    target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+  ): AsyncResult.Success<PullRequestDetail, unknown> | undefined => {
+    const reader: Atom.Atom<AsyncResult.AsyncResult<PullRequestDetail, unknown>> = detail(target);
+    const result = Option.getOrUndefined(
+      registry.getNodes().get(pullRequestHostAnswer(reader))?.valueOption() ?? Option.none(),
+    ) as AsyncResult.AsyncResult<PullRequestDetail, unknown> | undefined;
+    return result?._tag === "Success" ? result : undefined;
+  };
   const detail = normalizePullRequestQuery(
     actionPatchedQuery(
       createEnvironmentQueryAtomFamily(runtime, {
@@ -1629,6 +1641,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         execute: Effect.fnUntraced(function* (input: PullRequestRef, emit, previous) {
           // A suggestion while typing asks for `true`: one read, and the held copy will do.
           if (input.allowStale === true) {
+            const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+            const shared = loadedDetail(yield* AtomRegistry.AtomRegistry, {
+              environmentId: target.environmentId,
+              input: { ...input, allowStale: undefined },
+            });
+            if (shared !== undefined && Option.isNone(previous)) {
+              const now = yield* Clock.currentTimeMillis;
+              if (now - shared.timestamp < DETAIL_STALE_TIME_MS) return shared.value;
+              yield* emit(shared.value);
+            }
             return yield* routedRequest(WS_METHODS.pullRequestsDetail, input);
           }
           const fresh = routedRequest(WS_METHODS.pullRequestsDetail, {
@@ -1642,7 +1664,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           if (!listedNewer(registry, target.environmentId, input, held)) yield* emit(held);
           return yield* fresh;
         }),
-        staleTimeMs: 60_000,
+        staleTimeMs: DETAIL_STALE_TIME_MS,
         // No server event reports an edit made on the host, and never final: a merged pull
         // request's title and description stay editable. Longer than the server's 60 s detail
         // cache: at 60 s a re-read races that cache's expiry and can get the old answer again.

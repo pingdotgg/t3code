@@ -2261,11 +2261,19 @@ const make = Effect.gen(function* () {
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
             previewFields(entry),
+            entry.updatedAt,
           ] as const;
         })
         .toReversed();
-      for (const [key, value] of seeds) {
-        if (!(yield* Cache.has(previewCache, key))) yield* Cache.set(previewCache, key, value);
+      for (const [key, value, updatedAt] of seeds) {
+        // A cached detail the row proves outdated would answer strict reads for its whole TTL.
+        const outdated = Option.exists(
+          yield* Cache.getSuccess(detailCache, key),
+          (detail) => Date.parse(detail.updatedAt) < Date.parse(updatedAt),
+        );
+        if (outdated) yield* Cache.invalidate(detailCache, key);
+        if (outdated || !(yield* Cache.has(previewCache, key)))
+          yield* Cache.set(previewCache, key, value);
       }
     }
 

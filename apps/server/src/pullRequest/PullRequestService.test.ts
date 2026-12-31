@@ -181,6 +181,7 @@ it.effect.each(["notes", "web"] as const)(
 it.effect("asks the host, not the provider's own copy, once a cached detail has expired", () =>
   Effect.gen(function* () {
     let body = "Old description";
+    let updatedAt = "2026-07-02T00:00:00Z";
     let held: string | undefined;
     let hostReads = 0;
     const service = yield* makeService({
@@ -192,8 +193,14 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
           getChangeRequest: () =>
             Effect.sync(() => {
               hostReads += 1;
-              return hostedChangeRequest((held ??= body));
+              return { ...hostedChangeRequest((held ??= body)), updatedAt };
             }),
+          listChangeRequests: () =>
+            Effect.sync(() => ({
+              items: [changeRequest(1, updatedAt)],
+              truncated: false,
+              continues: false,
+            })),
           forgetChangeRequestReads: () =>
             Effect.sync(() => {
               held = undefined;
@@ -215,6 +222,17 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
     assert.strictEqual(shown.body, "Old description");
     assert.strictEqual((yield* service.detail(ref)).body, "New description");
     assert.strictEqual(hostReads, 2);
+
+    // Within the TTL, only a list row newer than the cached detail sends a read back to the host.
+    yield* service.list({ state: "open" });
+    yield* service.detail(ref);
+    assert.strictEqual(hostReads, 2);
+    body = "Newest description";
+    updatedAt = "2026-07-02T00:01:30Z";
+    yield* TestClock.adjust("35 seconds");
+    yield* service.list({ state: "open" });
+    assert.strictEqual((yield* service.detail(ref)).body, "Newest description");
+    assert.strictEqual(hostReads, 3);
   }),
 );
 
