@@ -259,6 +259,8 @@ interface ActiveEarlyShellLoad {
   readonly session: Ref.Ref<RpcSession | undefined>;
 }
 
+// `fiber: null` records that this connection skipped the preload, so a later subscription on it
+// loads without the preload's short deadline.
 type EarlyShellLoad =
   | ActiveEarlyShellLoad
   | { readonly prepared: PreparedConnection; readonly fiber: null };
@@ -996,8 +998,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         if (prepared === null || identity === null || canPipelineDirectSocket(prepared)) {
           return [null, null] as const;
         }
-        // When the opening socket can validate a resumable cursor itself, skip the early HTTP
-        // request that `awaitEarlyLoad` would immediately abort on warm start or reconnect.
+        // The opening socket validates a resumable cursor itself, so a request would be wasted.
         if (
           supervisor.openingSession !== undefined &&
           Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
@@ -1028,10 +1029,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       Effect.uninterruptible,
     );
   /**
-   * A ready socket can validate a held cursor itself. When it needs a full snapshot, wait until the
-   * socket can actually send (`socketOpened`) plus a short grace for HTTP response headers to
-   * arrive. Once a 200 response is already streaming, finish it instead of downloading a duplicate
-   * snapshot over the socket.
+   * The socket can validate a held cursor itself. When it needs a full snapshot, the HTTP load has
+   * until shortly after the socket opens to return headers. A response that has started is finished,
+   * since the socket would download the same snapshot again.
    */
   const awaitEarlyLoad = Effect.fnUntraced(function* (
     early: ActiveEarlyShellLoad,
