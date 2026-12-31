@@ -1390,6 +1390,42 @@ it.effect("a signal sent before its wait opens is delivered when it does", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a buffered signal sent again keeps where it goes and what it says", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const first = { workflow: "review", channel: "first" };
+        assert.equal(yield* workflows.signal(first, { merge: false }, { id: "s" }), "buffered");
+        const other = yield* workflows.start(
+          "review",
+          { change: "other" },
+          { idempotencyKey: "other" },
+        );
+        yield* workflows.waitFor(other.runId, atVerdict);
+        // Another channel has an open wait, and the retry says something else: neither counts.
+        const elsewhere = { workflow: "review", channel: "other" };
+        assert.equal(yield* workflows.signal(elsewhere, { merge: true }, { id: "s" }), "buffered");
+        assert.equal((yield* workflows.get(other.runId)).run.status, "waiting");
+        assert.equal(yield* workflows.signal(first, { merge: true }, { id: "s" }), "buffered");
+        const { runId } = yield* workflows.start(
+          "review",
+          { change: "first" },
+          { idempotencyKey: "first" },
+        );
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.result, "4 checks, merge: false");
+        assert.equal(
+          yield* workflows.signal(elsewhere, { merge: true }, { id: "s" }),
+          "already_delivered",
+        );
+        assert.equal((yield* workflows.get(other.runId)).run.status, "waiting");
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
   "a signal buffered as its wait opens %s",
   (how) =>
@@ -1418,10 +1454,13 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
               Effect.tap(real.mailNext(addresses, passed), (mail) =>
                 mail === undefined && !first ? Deferred.succeed(checked, undefined) : Effect.void,
               ),
-            mailDeliver: (id, runId, name, woke) =>
+            // Only the first claim is held: a retry meanwhile makes its own.
+            mailDeliver: (copy, runId, name, woke) =>
               Effect.andThen(
-                Effect.andThen(Deferred.succeed(claiming, undefined), Deferred.await(claim)),
-                real.mailDeliver(id, runId, name, woke),
+                Effect.flatMap(Deferred.succeed(claiming, undefined), (firstClaim) =>
+                  firstClaim ? Deferred.await(claim) : Effect.void,
+                ),
+                real.mailDeliver(copy, runId, name, woke),
               ),
           });
         }),
@@ -1449,7 +1488,16 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
           yield* TestClock.adjust(0);
           yield* Deferred.succeed(opened, undefined);
           yield* Deferred.await(claiming);
-          if (how === "expires") yield* TestClock.adjust("1 millis");
+          const elsewhere = { workflow: "review", channel: "c9-elsewhere" };
+          if (how === "expires") {
+            yield* TestClock.adjust("1 millis");
+            // Expired is gone, swept yet or not: the id sent again is a new signal, which the
+            // claim still held for the old one must not spend.
+            assert.equal(
+              yield* workflows.signal(elsewhere, { merge: false }, { id: "s9" }),
+              "buffered",
+            );
+          }
           if (how === "is delivered concurrently") assert.equal(yield* send, "delivered");
           yield* Deferred.succeed(claim, undefined);
           assert.equal(
@@ -1458,8 +1506,8 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
           );
           if (how === "expires") {
             const sql = yield* Effect.provide(SqlClient.SqlClient, database);
-            assert.lengthOf(yield* sql`SELECT 1 FROM workflow_mail WHERE signal_id = 's9'`, 1);
             assert.lengthOf(yield* sql`SELECT 1 FROM workflow_signals WHERE signal_id = 's9'`, 0);
+
             assert.equal(
               yield* workflows.signal(address, { merge: false }, { id: "replacement" }),
               "delivered",
@@ -1468,6 +1516,17 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
           yield* clock.open;
           const done = yield* workflows.waitFor(runId, status("completed"));
           assert.equal(done.result, `2 checks, merge: ${how !== "expires"}`);
+          if (how === "expires") {
+            const later = yield* workflows.start(
+              "review",
+              { change: "c9-elsewhere" },
+              { idempotencyKey: "c9-elsewhere" },
+            );
+            assert.equal(
+              (yield* workflows.waitFor(later.runId, status("completed"))).result,
+              "4 checks, merge: false",
+            );
+          }
         }).pipe(Effect.ensuring(clock.open)),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1709,6 +1768,11 @@ it.effect(
             .signal({ runId, wait: "merge" }, { choice: "Maybe" }, { id: "a0" })
             .pipe(Effect.flip);
           assert.include(refused.message, "merge waits for");
+          // A signal kept elsewhere under the answer's id is not the answer.
+          const asked = yield* kept!.waitAt({ runId, wait: "merge" });
+          yield* workflows.signal({ workflow: "review", channel: "unused" }, null, {
+            id: `answer:${asked!.token}`,
+          });
           // Clicked twice: one answer, and nothing kept to answer it again.
           const before = yield* DateTime.now;
           const laptop = Effect.succeed({ label: "Laptop", sessionId: "session-laptop" });
@@ -2274,6 +2338,17 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
           "cancelled: changed my mind",
         );
 
+        // Nor does a signal kept elsewhere under the id a kid's ending is told with keep it back.
+        const third = yield* workflows.start("parent", { mode: "hold" }, { idempotencyKey: "h3" });
+        yield* workflows.waitFor(third.runId, (run) => run.detail === "kid");
+        const told = yield* heldKid;
+        yield* workflows.signal({ workflow: "kid", channel: "unused" }, null, {
+          id: `${told.runId}/ended`,
+          ttl: "Infinity",
+        });
+        yield* workflows.signal({ runId: told.runId, wait: "go" }, "now", { id: "go-told" });
+        assert.equal((yield* workflows.waitFor(third.runId, status("completed"))).result, "grown");
+
         const spawner = yield* workflows.start("spawner", {}, { idempotencyKey: "sp" });
         const spawned = (yield* workflows.waitFor(spawner.runId, status("completed")))
           .result as ReadonlyArray<string>;
@@ -2461,7 +2536,9 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
 
 it.effect("cancelling a run stops its agent, and a turn a person stopped is not tried again", () =>
   Effect.gen(function* () {
-    const { boot, agents } = yield* harness();
+    const { boot, agents, database } = yield* harness();
+    let stoppedRunId = "";
+    let upgradedRunId = "";
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -2479,13 +2556,52 @@ it.effect("cancelling a run stops its agent, and a turn a person stopped is not 
         ]);
 
         const stopped = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "x2" });
+        stoppedRunId = stopped.runId;
         yield* agents.started(stopped.runId, "write/0");
         yield* agents.end(stopped.runId, "write/0", { ending: "stopped", detail: "interrupted" });
         const paused = yield* workflows.waitFor(stopped.runId, status("paused"));
         assert.include(paused.detail ?? "", "stopped");
-        // Resuming is the person saying go on: the next round starts.
+        // Resuming is the person saying go on: the resumed attempt keeps its own automatic retry.
         yield* workflows.resume(stopped.runId);
-        yield* agents.started(stopped.runId, "write/1");
+        yield* agents.started(stopped.runId, "write/2");
+        yield* agents.end(stopped.runId, "write/2", { ending: "failed", detail: "provider error" });
+        yield* agents.started(stopped.runId, "write/3");
+        yield* agents.end(stopped.runId, "write/3", { output: { branch: "fix/3" } });
+        yield* workflows.waitFor(stopped.runId, (run) => run.detail === "merge");
+
+        const upgraded = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "x3" });
+        upgradedRunId = upgraded.runId;
+        yield* agents.started(upgraded.runId, "write/0");
+        yield* agents.end(upgraded.runId, "write/0", { ending: "stopped", detail: "interrupted" });
+        yield* workflows.waitFor(upgraded.runId, status("paused"));
+        yield* workflows.resume(upgraded.runId);
+        yield* agents.started(upgraded.runId, "write/2");
+      }),
+    );
+
+    // A server from before resumes recorded "even" left nothing there, and went on to round 1.
+    yield* Effect.provide(
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql`
+          UPDATE cluster_replies SET payload = replace(payload, '"even"', 'null')
+          WHERE request_id IN (SELECT id FROM cluster_messages WHERE entity_id = ${upgradedRunId})
+        `,
+      ),
+      database,
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* agents.started(upgradedRunId, "write/1");
+        // The run resumed above replays to where it was, without running `write` again.
+        yield* workflows.signal(
+          { runId: stoppedRunId, wait: "merge" },
+          { choice: "Leave" },
+          { id: "x2-leave" },
+        );
+        const ended = yield* workflows.waitFor(stoppedRunId, status("stopped"));
+        assert.equal(ended.detail, "left");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -4165,6 +4281,47 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a pool's grant is not held back by a signal kept for its queue step under its id", () =>
+  Effect.gen(function* () {
+    entered.length = 0;
+    lockFailures.left = 0;
+    const made = yield* Deferred.make<WorkflowStore.WorkflowStore["Service"]>();
+    // The sweep hands out no place again, so only the grant itself lets the run in.
+    const { boot } = yield* harness(
+      Layer.effect(
+        WorkflowStore.WorkflowStore,
+        Effect.gen(function* () {
+          const real = yield* WorkflowStore.make;
+          yield* Deferred.succeed(made, real);
+          return WorkflowStore.WorkflowStore.of({ ...real, placesUnwoken: Effect.succeed([]) });
+        }),
+      ),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const store = yield* Deferred.await(made);
+        const first = yield* workflows.start("locked", { id: "a" }, { idempotencyKey: "a" });
+        yield* workflows.waitFor(first.runId, (run) => run.detail === "done");
+        const second = yield* workflows.start("locked", { id: "b" }, { idempotencyKey: "b" });
+        yield* workflows.waitFor(second.runId, (run) => run.detail === "queue q");
+        // What a sender leaves by signalling the queue step, under the grant's id, before the
+        // step is there to refuse it.
+        yield* store.mailPut({
+          signalId: `place:${second.runId}/${PLACE}q`,
+          address: { runId: second.runId, wait: `${PLACE}q` },
+          valueJson: "null",
+          expiresAt: "9999-12-31T23:59:59.999Z",
+          sender: { answeredAt: "1970-01-01T00:00:00.000Z" },
+        });
+        yield* workflows.signal({ runId: first.runId, wait: "done" }, null, { id: "done-a" });
+        yield* workflows.waitFor(second.runId, (run) => run.detail === "done");
+        assert.deepStrictEqual(entered, ["a", "b"]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a workflow with a concurrency runs that many at once and queues the rest", () =>
   Effect.gen(function* () {
     entered.length = 0;
@@ -4184,6 +4341,11 @@ it.effect("a workflow with a concurrency runs that many at once and queues the r
         );
         assert.equal(refused._tag, "WorkflowInputError");
         assert.equal((yield* workflows.get(second.runId)).run.detail, "queue solo");
+        // Nor can a sender's choice of id for a signal kept elsewhere hold the pool's wake back.
+        yield* workflows.signal({ workflow: "solo", channel: "unused" }, null, {
+          id: `place:${second.runId}/${PLACE}solo`,
+          ttl: "Infinity",
+        });
         yield* workflows.signal({ runId: first.runId, wait: "done" }, null, { id: "done-a" });
         yield* workflows.waitFor(second.runId, (run) => run.detail === "done");
         assert.deepStrictEqual(entered, ["a", "b"]);
