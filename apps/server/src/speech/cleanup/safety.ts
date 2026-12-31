@@ -522,9 +522,9 @@ const VERB_LEAD = new Set([
   "lets",
 ]);
 const NOT_LEAD = new Set([...VERB_LEAD, "do", "does", "did"]);
-// Verbs that lead to another verb only through a kept word ("need to"). Right before the
-// deletion they are the negated verb, and its object is the corrected value. "forget" is
-// absent on purpose: "don't forget to" is a positive instruction.
+// Verbs that lead to another verb only through a kept "to" or modal ("need to", "think we
+// should"). Without one they are the negated verb, and what follows is its corrected object.
+// "forget" is absent on purpose: "don't forget to" is a positive instruction.
 const LINK_VERB = new Set([
   "want",
   "wants",
@@ -569,7 +569,7 @@ function deletesNegatedVerb(
     if (VERB_NEGATION.test(word)) return true;
     if (isNegation(word))
       return leadsToVerb || (word === "not" && i > 0 && NOT_LEAD.has(apostrophe(words[i - 1]!)));
-    if (!NEGATION_LINK.has(word) || (i === prevKept && LINK_VERB.has(word))) return false;
+    if (!NEGATION_LINK.has(word) || (LINK_VERB.has(word) && !leadsToVerb)) return false;
     leadsToVerb ||= VERB_LEAD.has(word);
   }
   return false;

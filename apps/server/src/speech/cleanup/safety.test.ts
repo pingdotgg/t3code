@@ -54,6 +54,11 @@ it.each<[text: string, states: number[], expected: string]>([
   ["Don't call Sam, sorry, Priya.", [0, 0, 11, 13, 0], "Don't call Priya."],
   ["We don't need five, sorry, six.", [0, 0, 0, 11, 13, 0], "We don't need six."],
   [
+    "We don't want just two replicas, sorry, three replicas.",
+    [0, 0, 0, 0, 11, 12, 13, 0, 0],
+    "We don't want just three replicas.",
+  ],
+  [
     "The page doesn't load so check the server, sorry, check the proxy.",
     [0, 0, 0, 0, 0, 11, 12, 12, 13, 0, 0, 0],
     "The page doesn't load so check the proxy.",
