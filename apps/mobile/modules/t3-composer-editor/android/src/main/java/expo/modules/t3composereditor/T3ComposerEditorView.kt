@@ -604,7 +604,7 @@ private data class ComposerToken(
   val end: Int
 )
 
-internal class ComposerChipSpan(
+private class ComposerChipSpan(
   private val chip: T3ContextChip
 ) : ReplacementSpan() {
   val iconUri get() = chip.iconUri
@@ -753,27 +753,12 @@ internal class SelectionAwareEditText(
     if (content == null || start < 0 || end < 0) return false
     val from = if (start == end && backwards) (start - 1).coerceAtLeast(0) else start
     val to = if (start == end && !backwards) (end + 1).coerceAtMost(content.length) else end
-    return deleteChipsInRange(content, from, to)
-  }
-
-  // Gboard collapses its swipe selection before asking to delete the range behind the caret.
-  private fun deleteChipsBeforeCaret(beforeLength: Int): Boolean {
-    val caret = selectionStart
-    val content = editableText
-    if (
-      caret <= 0 || caret != selectionEnd ||
-      BaseInputConnection.getComposingSpanStart(content) >= 0
-    ) {
-      return false
-    }
-    return deleteChipsInRange(content, (caret - beforeLength).coerceAtLeast(0), caret)
-  }
-
-  private fun deleteChipsInRange(content: Editable, from: Int, to: Int): Boolean {
     val spans = content.getSpans(from, to, ComposerChipSpan::class.java).filter {
-      content.getSpanStart(it) < to && content.getSpanEnd(it) > from
+      content.getSpanStart(it) <
+        to &&
+        content.getSpanEnd(it) > from
     }
-    if (spans.isNotEmpty() && !readOnly) {
+    if (spans.isNotEmpty()) {
       val first = minOf(from, spans.minOf { content.getSpanStart(it) })
       val last = maxOf(to, spans.maxOf { content.getSpanEnd(it) })
       content.delete(first, last)
@@ -842,7 +827,6 @@ internal class SelectionAwareEditText(
         beforeLength: Int,
         afterLength: Int
       ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
-        (beforeLength > 1 && afterLength == 0 && deleteChipsBeforeCaret(beforeLength)) ||
         super.deleteSurroundingText(beforeLength, afterLength)
 
       override fun deleteSurroundingTextInCodePoints(

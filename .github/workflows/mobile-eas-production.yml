@@ -288,9 +288,12 @@ jobs:
           MOBILE_BUILD_PROFILE: ${{ inputs.profile || 'production' }}
           OTA_MESSAGE: ${{ inputs.message || format('Production OTA ({0})', github.sha) }}
         run: |
-          if [ "$MOBILE_BUILD_PROFILE" = "testflight" ]; then
-            T3CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T3CODE_MOBILE_VERSION')"
-            export T3CODE_MOBILE_VERSION
+          # Only publish to the native runtime of the 2.6.3 App Store build.
+          test "${{ inputs.platform }}" = ios && test "$MOBILE_BUILD_PROFILE" = production || exit 1
+          hash="$(eas fingerprint:generate --platform ios --environment production --json --non-interactive | sed -n '/^{/,$p' | jq -er '.hash')"
+          if [ "$hash" != "19a13698d2b33c673dc7379ce22e5806ab47a738" ]; then
+            echo "::error::Unexpected iOS runtime $hash"
+            exit 1
           fi
           eas update \
             --channel production \

@@ -98,13 +98,6 @@ apply_ghostty_patches() {
   done
 }
 
-# A local build still produces all four libraries. CI builds one ABI per runner.
-requested_abi="${1-all}"
-case "$requested_abi" in
-  all | arm64-v8a | armeabi-v7a | x86 | x86_64) ;;
-  *) die "unknown Android ABI: $requested_abi" ;;
-esac
-
 if [[ -z "${ANDROID_NDK_HOME}" ]]; then
   die "ANDROID_NDK_HOME must point to an installed Android NDK"
 fi
@@ -131,7 +124,6 @@ mkdir -p "${VENDOR_DIR}/include"
 
 for entry in "${targets[@]}"; do
   abi="${entry%%:*}"
-  [[ "$requested_abi" == all || "$abi" == "$requested_abi" ]] || continue
   target="${entry#*:}"
   prefix="${build_root}/${abi}"
   log "building ${abi} (${target})"
@@ -153,11 +145,8 @@ for entry in "${targets[@]}"; do
     "${MODULE_DIR}/android/src/main/jniLibs/${abi}/libghostty-vt.so"
 done
 
-# The canonical headers come from the arm64 build.
-if [[ "$requested_abi" == all || "$requested_abi" == arm64-v8a ]]; then
-  rm -rf "${VENDOR_DIR}/include/ghostty"
-  cp -R "${build_root}/arm64-v8a/include/ghostty" "${VENDOR_DIR}/include/ghostty"
-  cp "${GHOSTTY_SOURCE_DIR}/LICENSE" "${VENDOR_DIR}/LICENSE"
-  printf '%s\n' "${GHOSTTY_REVISION}" > "${VENDOR_DIR}/VERSION"
-fi
+rm -rf "${VENDOR_DIR}/include/ghostty"
+cp -R "${build_root}/arm64-v8a/include/ghostty" "${VENDOR_DIR}/include/ghostty"
+cp "${GHOSTTY_SOURCE_DIR}/LICENSE" "${VENDOR_DIR}/LICENSE"
+printf '%s\n' "${GHOSTTY_REVISION}" > "${VENDOR_DIR}/VERSION"
 log "done"

@@ -184,8 +184,6 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
 
   init {
     terminalCanvas.fontSizeSp = fontSize
-    // Hardware keys need input focus even while the soft keyboard stays closed.
-    terminalCanvas.onRequestFocus = { if (!readOnly) inputView.requestFocus() }
     terminalCanvas.onRequestKeyboard = { requestKeyboardFocus() }
     terminalCanvas.onScrollRows = { delta ->
       if (terminalHandle != 0L) {
@@ -267,7 +265,6 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     isCleanedUp = true
     inputView.setOnEditorActionListener(null)
     terminalCanvas.onScrollRows = null
-    terminalCanvas.onRequestFocus = null
     terminalCanvas.onRequestKeyboard = null
     terminalCanvas.onCellMetricsChanged = null
     terminalCanvas.selectionDelegate = null

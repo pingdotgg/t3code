@@ -203,8 +203,8 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     width: Int,
     isCancelled: () -> Boolean = { false }
   ): (List<DiffRow>) -> CodeLayoutCache {
-    val stylePaints = codePaints(style)
-    val paint = stylePaints[0]
+    configureCodePaint(theme.text, 0, style)
+    val paint = TextPaint(textPaint)
     val colors = theme
     val cache = codeLayouts.copyForPreparation()
     val availableWidth = (
@@ -212,9 +212,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
         style.codePaddingPx * 2f
       ).toInt()
     return { rows ->
-      cache.apply {
-        layout(rows, tokens, paint, style, colors, availableWidth, stylePaints, isCancelled)
-      }
+      cache.apply { layout(rows, tokens, paint, style, colors, availableWidth, isCancelled) }
     }
   }
 
@@ -224,24 +222,10 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     style: DiffStyle,
     width: Int
   ): CodeWrapLayout {
-    val stylePaints = codePaints(style)
+    configureCodePaint(theme.text, 0, style)
     val availableWidth = width - style.changeBarWidthPx - style.gutterWidthPx -
       style.codePaddingPx * 2f
-    return codeLayouts.layout(
-      rows,
-      tokens,
-      stylePaints[0],
-      style,
-      theme,
-      availableWidth.toInt(),
-      stylePaints
-    )
-  }
-
-  /** The paints drawCode uses, indexed by a token's bold and italic bits. */
-  private fun codePaints(style: DiffStyle): List<Paint> = List(4) {
-    configureCodePaint(theme.text, it, style)
-    TextPaint(textPaint)
+    return codeLayouts.layout(rows, tokens, textPaint, style, theme, availableWidth.toInt())
   }
 
   private data class WidthEntry(val row: DiffRow, val tokens: List<DiffToken>?, val width: Float)
@@ -305,7 +289,11 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
         widthEntries = emptyMap()
         configureCodePaint(theme.text, 0, style)
         asciiCharacterWidth = textPaint.measureText("M")
-        asciiFixedPitch = textPaint.hasFixedPitchAscii()
+        // Some system font weights resolve to proportional fallbacks even for "monospace".
+        val glyphs = CharArray(95) { (' '.code + it).toChar() }.concatToString()
+        val advances = FloatArray(glyphs.length)
+        textPaint.getTextWidths(glyphs, advances)
+        asciiFixedPitch = advances.all { it == asciiCharacterWidth }
       }
       val next = HashMap<String, WidthEntry>()
       var widest = 0f
