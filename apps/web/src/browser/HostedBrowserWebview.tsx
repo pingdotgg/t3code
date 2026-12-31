@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
 import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { guestRequests, previewBridge } from "~/components/preview/previewBridge";
 import {
@@ -13,7 +13,7 @@ import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 
 import { leaveBrowserSurface } from "./browserSurfaceFocus";
 import {
@@ -57,6 +57,22 @@ declare global {
   interface HTMLElementTagNameMap {
     webview: ElectronWebview;
   }
+}
+
+/**
+ * Chromium keeps macOS Secure Event Input on, which blocks other apps' shortcuts, when a guest goes
+ * away under a focused password field, until a text field takes focus: https://crbug.com/567613584.
+ * The guest is gone by now, so no key meant for its page can land in this field.
+ */
+function releaseSecureInput(): void {
+  const focused = document.activeElement;
+  if (focused?.matches("input, textarea, [contenteditable]")) return;
+  const field = document.createElement("input");
+  field.className = "fixed top-0 left-0 size-px opacity-0";
+  document.body.append(field);
+  field.focus({ preventScroll: true });
+  field.remove();
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
 }
 
 export function HostedBrowserWebview(props: {
@@ -267,6 +283,15 @@ export function HostedBrowserWebview(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listeners attach to the new element.
     webviewGeneration,
   ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a layout cleanup still sees the closing tab's webview focused; its page cannot say whether a password field was
+  useLayoutEffect(() => {
+    if (!isMacPlatform(navigator.platform)) return;
+    return () => {
+      const webview = webviewRef.current;
+      if (webview && document.activeElement === webview) queueMicrotask(releaseSecureInput);
+    };
+  }, []);
 
   const lastRect = presentation.rect;
   const layoutZoomFactor = useBrowserLayoutZoomFactor(zoomFactor);

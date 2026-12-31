@@ -77,6 +77,8 @@ import {
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
+  SECURE_INPUT_RELEASE_CHANNEL,
+  SECURE_INPUT_STALE_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_INPUT_CHANNEL,
   RECORDING_CONTROLLER_CHANNEL,
@@ -1757,6 +1759,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (!forwarded || !PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
       host.send(MENU_ACTION_CHANNEL, forwarded.command);
     };
+    // See releaseSecureInput in PickPreload. The page that left reports while the next one loads.
+    // A page in the same process is not reachable until it is ready; one in another process can
+    // be ready before the report arrives.
+    const releaseSecureInput = () => {
+      if (!wc.isDestroyed()) wc.send(SECURE_INPUT_RELEASE_CHANNEL);
+    };
+    const secureInputStale = () => {
+      releaseSecureInput();
+      if (wc.isLoadingMainFrame()) wc.once("dom-ready", releaseSecureInput);
+    };
     yield* Scope.addFinalizer(
       scope,
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
@@ -1780,6 +1792,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.off(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.off(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.off(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
+        wc.ipc.off(SECURE_INPUT_STALE_CHANNEL, secureInputStale);
+        wc.off("dom-ready", releaseSecureInput);
         detachPasskeys();
       }).pipe(Effect.ignore),
     );
@@ -1801,6 +1815,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.on(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.on(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
+        wc.ipc.on(SECURE_INPUT_STALE_CHANNEL, secureInputStale);
         detachPasskeys = passkeys.attachGuest(wc);
         wc.setWindowOpenHandler((details) => {
           const action = previewWindowOpenAction(details);

@@ -1,6 +1,10 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import {
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  resolveEventKeys,
+} from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -44,6 +48,8 @@ import {
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
   REPORT_FOCUS_CHANNEL,
+  SECURE_INPUT_RELEASE_CHANNEL,
+  SECURE_INPUT_STALE_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_POINTER_CHANNEL,
@@ -248,6 +254,63 @@ const reportFrameFocus = (): void => {
   if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
 };
 ipcRenderer.on(REPORT_FOCUS_CHANNEL, reportFrameFocus);
+
+const deepActiveElement = (): Element | null => {
+  let focused = document.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  return focused;
+};
+
+/**
+ * Chromium keeps macOS Secure Event Input on, which blocks other apps' shortcuts, when a page goes
+ * away under a focused password field: https://crbug.com/567613584. It turns off once a text field
+ * reports its focus, so the page that leaves says so and the next one focuses a field for one task.
+ */
+const reportStaleSecureInput = (): void => {
+  const focused = deepActiveElement();
+  if (!document.hasFocus()) return;
+  if (focused instanceof HTMLInputElement && focused.type === "password") {
+    ipcRenderer.send(SECURE_INPUT_STALE_CHANNEL);
+  }
+};
+let secureInputReleased = false;
+const releaseSecureInput = (): void => {
+  if (secureInputReleased) return;
+  secureInputReleased = true;
+  // Chromium applies `autofocus` before frame callbacks, and skips it once anything has focus.
+  requestAnimationFrame(() => {
+    const focused = deepActiveElement();
+    // An editable field has reported itself: a text field released it, a password field holds it.
+    if (!document.hasFocus() || (focused instanceof HTMLElement && focused.isContentEditable)) {
+      return;
+    }
+    if (focused?.matches("input, textarea, select, iframe, frame, object, embed")) return;
+    const focusVisible = focused?.matches(":focus-visible") ?? false;
+    const host = document.createElement("div");
+    const field = document.createElement("input");
+    host.style.cssText = "position:fixed;width:0;height:0;overflow:hidden";
+    const root = host.attachShadow({ mode: "closed" });
+    root.append(field);
+    // First in the page, so a Tab in this task still lands on the page's first tab stop.
+    (document.activeElement?.closest("dialog:modal") ?? document.documentElement).prepend(host);
+    field.focus({ preventScroll: true });
+    // Chromium reports focus in a later task; a field blurred within this one reports nothing.
+    setTimeout(() => {
+      const held = root.activeElement === field;
+      host.remove();
+      if (held && focused instanceof HTMLElement) {
+        focused.focus({ preventScroll: true, focusVisible } as FocusOptions);
+      }
+    }, 0);
+  });
+};
+if (isMacPlatform(navigator.platform)) {
+  window.addEventListener("pagehide", reportStaleSecureInput);
+  ipcRenderer.on(SECURE_INPUT_RELEASE_CHANNEL, () => {
+    if (document.readyState !== "loading") releaseSecureInput();
+    else window.addEventListener("DOMContentLoaded", releaseSecureInput, { once: true });
+  });
+}
 
 // Capture runs before a page can stop the event; the task delay lets every page
 // listener call preventDefault before the host is told the key went unhandled.
