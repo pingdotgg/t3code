@@ -432,6 +432,10 @@ const layoutRefusedDetail = (refusal: string) =>
 export const isNetworkWorktreePath = (path: Path.Path, value: string) =>
   isNetworkPath(value) && (path.sep === "\\" || !value.startsWith("//") || isWslSharePath(value));
 
+/** No folder is behind the path. Any other failure leaves open which folder it is. */
+const leadsNowhere = (error: PlatformError.PlatformError) =>
+  error.reason._tag === "NotFound" || error.reason._tag === "BadResource";
+
 /**
  * realPath keeps the letters it was given, so on a case-insensitive volume one folder has many
  * names. The disk tells them apart, whatever the platform: the first name seen stands for all.
@@ -440,33 +444,40 @@ export const makeFolderNames = (fs: FileSystem.FileSystem, path: Path.Path, isWi
   const byIdentity = new Map<string, string>();
   const byPath = new Map<string, string>();
   // Untraced: cleanup asks for every thread's path.
-  const nameOf: (real: string) => Effect.Effect<string> = Effect.fnUntraced(function* (real) {
-    const parent = path.dirname(real);
-    // Windows paths are compared without case, and some of its drives give no usable inode.
-    if (isWindows || parent === real) return real;
-    const known = byPath.get(real);
-    if (known !== undefined) return known;
-    const spelled = path.join(yield* nameOf(parent), path.basename(real));
-    const inode = yield* fs.stat(real).pipe(
-      Effect.map((info) => Option.map(info.ino, (ino) => `${info.dev}:${ino}`)),
-      Effect.orElseSucceed(() => Option.none<string>()),
-    );
-    if (Option.isNone(inode)) return spelled;
-    const name = byIdentity.get(inode.value) ?? spelled;
-    byIdentity.set(inode.value, name);
-    byPath.set(real, name);
-    return name;
-  });
+  const nameOf: (real: string) => Effect.Effect<string, PlatformError.PlatformError> =
+    Effect.fnUntraced(function* (real) {
+      const parent = path.dirname(real);
+      // Windows paths are compared without case, and some of its drives give no usable inode.
+      if (isWindows || parent === real) return real;
+      const known = byPath.get(real);
+      if (known !== undefined) return known;
+      const spelled = path.join(yield* nameOf(parent), path.basename(real));
+      const inode = yield* fs.stat(real).pipe(
+        Effect.map((info) =>
+          info.ino.pipe(
+            // Drives without inodes give every folder one of these.
+            Option.filter((ino) => ino !== 0n && ino !== 0xffff_ffff_ffff_ffffn),
+            Option.map((ino) => `${info.dev}:${ino}`),
+          ),
+        ),
+        Effect.catchIf(leadsNowhere, () => Effect.succeed(Option.none<string>())),
+      );
+      if (Option.isNone(inode)) return spelled;
+      const name = byIdentity.get(inode.value) ?? spelled;
+      byIdentity.set(inode.value, name);
+      byPath.set(real, name);
+      return name;
+    });
   return nameOf;
 };
 
 // An alias can lead into the task folder before a second link leads back out of it.
 // The final destination alone misses the link that removal takes away.
-export const usesWorktreePath = Effect.fnUntraced(function* (
+export const usesWorktreePath = Effect.fnUntraced(function* <E>(
   path: Path.Path,
   root: string,
   target: string,
-  canonical: (value: string) => Effect.Effect<string>,
+  canonical: (value: string) => Effect.Effect<string, E>,
 ) {
   if (isSameOrInsideProjectPath(root, target)) return true;
   // Touching a network path from Windows signs in to its host.
@@ -503,13 +514,16 @@ export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadId
     if (cached !== undefined) return cached;
     const real = yield* fileSystem.realPath(target).pipe(
       Effect.flatMap(nameOf),
-      Effect.orElseSucceed(() => path.resolve(target)),
+      Effect.catchIf(leadsNowhere, () => Effect.succeed(path.resolve(target))),
     );
     paths.set(target, real);
     return real;
   });
   const matches = yield* Effect.filter(bindings, (binding) =>
-    usesWorktreePath(path, worktreePath, binding.worktreePath, canonical),
+    usesWorktreePath(path, worktreePath, binding.worktreePath, canonical).pipe(
+      // A folder that cannot be read may be this one.
+      Effect.orElseSucceed(() => true),
+    ),
   );
   return matches.map((binding) => binding.threadId);
 });
@@ -2090,13 +2104,13 @@ const make = Effect.gen(function* () {
   });
 
   // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
-  const withRealPath = (value: string, nameOf: (real: string) => Effect.Effect<string>) =>
+  const withRealPath = (value: string, nameOf: ReturnType<typeof makeFolderNames>) =>
     isWslSharePath(value)
       ? Effect.succeed([value])
       : fileSystem.realPath(value).pipe(
           Effect.flatMap(nameOf),
           Effect.map((real) => [value, real]),
-          Effect.orElseSucceed(() => [value]),
+          Effect.catchIf(leadsNowhere, () => Effect.succeed([value])),
         );
 
   const worktreeThreadIds: TaskFolders["Service"]["worktreeThreadIds"] = Effect.fn(
@@ -2150,31 +2164,33 @@ const make = Effect.gen(function* () {
     const taskFolder =
       found !== null && (target === found.root || target === found.projectPath) ? found : null;
     if (initialFound !== null && found === null && !(yield* exists(target))) return;
-    // A project added through a symbolic link into the worktree only matches once resolved.
-    const nameOf = makeFolderNames(fileSystem, path, onWindows);
-    const removedPaths = (yield* Effect.forEach(
-      taskFolder === null
-        ? [target]
-        : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
-      (value) => withRealPath(value, nameOf),
-    )).flat();
-    const shells = yield* projects
-      .listShells()
-      .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
-    for (const project of shells) {
-      const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot), nameOf);
-      const inside = removedPaths.some((removedPath) =>
-        projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
-      );
-      if (inside) {
-        return yield* new TaskFolderError({
-          operation: "remove",
-          detail: `The worktree is still used by the project "${project.title}".`,
-        });
+    const usedByProject = Effect.gen(function* () {
+      // A project added through a symbolic link into the worktree only matches once resolved.
+      const nameOf = makeFolderNames(fileSystem, path, onWindows);
+      const removedPaths = (yield* Effect.forEach(
+        taskFolder === null
+          ? [target]
+          : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
+        (value) => withRealPath(value, nameOf),
+      )).flat();
+      for (const project of yield* projects.listShells()) {
+        const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot), nameOf);
+        const inside = removedPaths.some((removedPath) =>
+          projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
+        );
+        if (inside) return `The worktree is still used by the project "${project.title}".`;
       }
-    }
+      return null;
+    }).pipe(Effect.orElseSucceed(() => "Could not check which projects use the worktree."));
+    const projectReason = yield* usedByProject;
+    if (projectReason !== null)
+      return yield* new TaskFolderError({ operation: "remove", detail: projectReason });
+    // Teardown can take minutes, so a project may have been added since.
+    const orProject = Effect.flatMap((reason: string | null) =>
+      reason === null ? usedByProject : Effect.succeed(reason),
+    );
     // A thread at the task folder root can use any checkout underneath it.
-    const checkUnused = checkBindings(found?.root ?? target);
+    const checkUnused = checkBindings(found?.root ?? target).pipe(orProject);
     if (taskFolder === null) {
       const reason =
         found !== null && !(yield* isInside(found.root, target))
@@ -2186,7 +2202,7 @@ const make = Effect.gen(function* () {
         cwd: input.cwd,
         path: input.path,
         force: input.force,
-        checkUnused: checkoutGuard(found?.root ?? target),
+        checkUnused: (resolved) => checkoutGuard(found?.root ?? target)(resolved).pipe(orProject),
       });
     }
     const { kept } = yield* removeLocked(taskFolder, {

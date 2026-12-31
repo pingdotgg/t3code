@@ -1878,6 +1878,7 @@ const make = Effect.gen(function* () {
     const canonicalPaths = new Map<string, string>();
     const missingPaths = new Set<string>();
     const linkedPaths = new Set<string>();
+    const unreadablePaths = new Set<string>();
     let nameOf = TaskFolders.makeFolderNames(fs, path, isWindows);
     const canonical = Effect.fnUntraced(function* (target: string) {
       if (TaskFolders.isNetworkWorktreePath(path, target)) return pathKey(target);
@@ -1895,7 +1896,11 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      if (realPath !== null) realPath = yield* nameOf(realPath);
+      if (realPath !== null)
+        realPath = yield* nameOf(realPath).pipe(
+          Effect.tapError(() => Effect.sync(() => unreadablePaths.add(resolved))),
+          Effect.orElseSucceed(() => realPath),
+        );
       const key = pathKey(realPath ?? resolved);
       if (key !== pathKey(resolved)) linkedPaths.add(resolved);
       canonicalPaths.set(resolved, key);
@@ -2198,6 +2203,7 @@ const make = Effect.gen(function* () {
           // A link can be redirected while teardown or Git is running.
           if (fresh) {
             canonicalPaths.clear();
+            unreadablePaths.clear();
             nameOf = TaskFolders.makeFolderNames(fs, path, isWindows);
             // First, so this folder goes by the name it had at the start.
             for (const guarded of guardedPaths.toReversed()) yield* canonical(guarded);
@@ -2302,7 +2308,10 @@ const make = Effect.gen(function* () {
             )
               return waitForStop("provider session is still open");
           }
-          return null;
+          // A folder that cannot be read may be this one.
+          return fresh && unreadablePaths.size > 0
+            ? "could not check whether the folder is in use"
+            : null;
         });
         const settingsChangedSinceCheck = Effect.gen(function* () {
           const currentSettings = yield* settingsService.getSettings;
