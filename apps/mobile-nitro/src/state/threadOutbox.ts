@@ -99,11 +99,20 @@ const QueuedNewChat = Schema.Struct({
 });
 export type QueuedNewChat = typeof QueuedNewChat.Type;
 
-const OutboxFile = Schema.Struct({ chats: Schema.Array(Schema.Unknown) });
+// Chats set aside when their T3 Connect account signed out, by account, left as saved.
+const SignedOutChats = Schema.optionalKey(
+  Schema.Record(Schema.String, Schema.Array(Schema.Unknown)),
+);
+const OutboxFile = Schema.Struct({
+  chats: Schema.Array(Schema.Unknown),
+  signedOut: SignedOutChats,
+});
 const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(OutboxFile));
 const isQueuedNewChat = Schema.is(QueuedNewChat);
 const encodeFile = Schema.encodeSync(
-  Schema.fromJsonString(Schema.Struct({ chats: Schema.Array(QueuedNewChat) })),
+  Schema.fromJsonString(
+    Schema.Struct({ chats: Schema.Array(QueuedNewChat), signedOut: SignedOutChats }),
+  ),
 );
 
 export const threadOutboxAtom = Atom.make<ReadonlyArray<QueuedNewChat>>([]).pipe(
@@ -224,6 +233,7 @@ export function withLaunchingThreads(
 let mutations: Promise<void> = Promise.resolve();
 const removalControllers = new Map<EnvironmentId, AbortController>();
 let pendingDiskCleanup: Array<QueuedNewChat["attachments"][number]> | undefined;
+let signedOut: Readonly<Record<string, ReadonlyArray<unknown>>> = {};
 
 // Removal invalidates work immediately, even while cleanup waits for a pending write.
 function removalSignal(environmentId: EnvironmentId) {
@@ -256,7 +266,10 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
 }
 
 async function writeOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
-  await t3Platform().writeDocumentFile(OUTBOX_FILE, encodeFile({ chats }));
+  await t3Platform().writeDocumentFile(
+    OUTBOX_FILE,
+    encodeFile({ chats, ...(Object.keys(signedOut).length > 0 ? { signedOut } : {}) }),
+  );
   if (pendingDiskCleanup) {
     discardAttachmentFiles(pendingDiskCleanup);
     pendingDiskCleanup = undefined;
@@ -543,6 +556,7 @@ export function startThreadOutbox(): Promise<boolean> {
       const saved = raw === undefined ? Option.none() : decodeFile(raw);
       // One unreadable chat drops only itself.
       const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
+      if (Option.isSome(saved)) signedOut = saved.value.signedOut ?? {};
       if (chats.length > 0) {
         const pairings = await readPairings();
         if (pairings === null) {
@@ -684,6 +698,79 @@ export async function removeQueuedChat(ref: QueuedChatRef) {
   });
   if (chat !== undefined) discardAttachmentFiles(chat.attachments);
   return delivery;
+}
+
+/**
+ * Sets aside the chats of environments a T3 Connect sign-out is about to remove, as apps/mobile
+ * does, so removal finds none to delete. Rejects, leaving the outbox as it was, when the chats
+ * could not be written.
+ */
+export async function archiveSignedOutChats(
+  accountId: string,
+  environmentIds: ReadonlySet<EnvironmentId>,
+): Promise<void> {
+  if (!(await startThreadOutbox())) throw new Error("The outbox could not be read.");
+  await runSerialized(async () => {
+    const current = readOutbox();
+    const leaving = current.filter((chat) => environmentIds.has(chat.environmentId));
+    if (leaving.length === 0) return;
+    const before = signedOut;
+    const ids = new Set(leaving.map((chat) => chat.messageId));
+    signedOut = {
+      ...signedOut,
+      [accountId]: [
+        ...(signedOut[accountId] ?? []).filter(
+          (chat) => !isQueuedNewChat(chat) || !ids.has(chat.messageId),
+        ),
+        ...leaving,
+      ],
+    };
+    const chats = current.filter((chat) => !environmentIds.has(chat.environmentId));
+    try {
+      await writeOutbox(chats);
+    } catch (error) {
+      signedOut = before;
+      throw error;
+    }
+    for (const chat of leaving) attempts.delete(chat.messageId);
+    publishOutbox(chats);
+  });
+}
+
+/**
+ * Queues again the chats set aside at an account's sign-out, for the environments this device has
+ * again, under their new pairing. A chat this build cannot read stays set aside.
+ */
+export async function restoreSignedOutChats(accountId: string): Promise<void> {
+  if (!(await startThreadOutbox()) || signedOut[accountId] === undefined) return;
+  await runSerialized(async () => {
+    const saved = signedOut[accountId];
+    const pairings = await readPairings();
+    if (saved === undefined || pairings === null) return;
+    const current = readOutbox();
+    const ids = new Set(current.map((chat) => chat.messageId));
+    const restored: QueuedNewChat[] = [];
+    const left = saved.filter((chat) => {
+      if (!isQueuedNewChat(chat)) return true;
+      const pairingId = pairings.get(chat.environmentId);
+      if (pairingId === undefined) return true;
+      if (!ids.has(chat.messageId)) restored.push({ ...chat, pairingId: pairingId ?? undefined });
+      return false;
+    });
+    if (left.length === saved.length) return;
+    const before = signedOut;
+    const { [accountId]: _restored, ...others } = signedOut;
+    signedOut = left.length > 0 ? { ...others, [accountId]: left } : others;
+    const chats = [...current, ...restored];
+    try {
+      await writeOutbox(chats);
+    } catch {
+      // Still set aside in the file; the next sign-in or launch tries again.
+      signedOut = before;
+      return;
+    }
+    publishOutbox(chats);
+  });
 }
 
 // A removed environment's chats are never sent, even if that machine is paired again.

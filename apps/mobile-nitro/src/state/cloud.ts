@@ -1,7 +1,9 @@
 import {
+  EnvironmentRegistry,
   hasRelayRoute,
   RelayConnectionRegistration,
   RelayConnectionTarget,
+  removedWithRelay,
 } from "@t3tools/client-runtime/connection";
 import {
   createManagedRelayQueryManager,
@@ -22,6 +24,7 @@ import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { useAtomValue } from "@effect/atom-react";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type { ViewController } from "nitro-ui-renderer";
@@ -157,6 +160,7 @@ function activate(): void {
     },
   );
   appAtomRegistry.set(cloudAccountAtom, { userId: user.id, email: user.primaryEmail ?? null });
+  restoreSignedOutWork(user.id);
 }
 
 function deactivate(): void {
@@ -164,6 +168,18 @@ function deactivate(): void {
   setPushRegistrationSession(null);
   setManagedRelaySession(appAtomRegistry, null);
   appAtomRegistry.set(cloudAccountAtom, null);
+}
+
+/** Gives the account back the drafts and queued chats its last sign-out here set aside. */
+function restoreSignedOutWork(accountId: string, added?: EnvironmentId): void {
+  const environmentIds = new Set(
+    appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
+  );
+  if (added !== undefined) environmentIds.add(added);
+  if (environmentIds.size === 0) return;
+  void import("./newChat.ts")
+    .then((newChat) => newChat.restoreSignedOutWork(accountId, environmentIds))
+    .catch(() => undefined);
 }
 
 function restoreClerkSession(): Promise<void> {
@@ -218,8 +234,29 @@ const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {
     ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
 });
 
+// The environments a sign-out takes from this device, with their drafts and queued chats.
+const environmentsRemovedWithRelay = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:cloud:environments-removed-with-relay",
+  execute: Effect.fn("environmentsRemovedWithRelay")(function* (_input: void) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const entries = yield* SubscriptionRef.get(registry.entries);
+    return new Set([
+      ...[...entries.values()].filter(removedWithRelay).map((entry) => entry.target.environmentId),
+      ...(yield* registry.unlisted),
+    ]);
+  }),
+});
+
 /** Drops relay environments and relay tokens locally, then ends the Clerk session. */
 export async function signOutOfConnect(): Promise<void> {
+  // First, and before anything is undone: a failed save keeps the account and its environments.
+  const accountId = appAtomRegistry.get(cloudAccountAtom)?.userId;
+  if (accountId !== undefined) {
+    const leaving = await runAtomCommand(appAtomRegistry, environmentsRemovedWithRelay, undefined);
+    if (leaving._tag !== "Success") throw squashAtomCommandFailure(leaving);
+    const { archiveSignedOutWork } = await import("./newChat.ts");
+    await archiveSignedOutWork(accountId, leaving.value);
+  }
   // Before the session ends, so the relay stops pushing to this device.
   await unregisterPushDevice(readRelayClerkToken).catch(() => undefined);
   deactivate();
@@ -243,4 +280,6 @@ export async function connectRelayEnvironment(
     }),
   );
   if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  const accountId = appAtomRegistry.get(cloudAccountAtom)?.userId;
+  if (accountId !== undefined) restoreSignedOutWork(accountId, environmentId);
 }

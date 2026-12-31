@@ -110,12 +110,18 @@ const SavedDraft = Schema.Struct({
   newChat: Schema.optionalKey(NewChat),
   newChatPicks: Schema.optionalKey(NewChatPicks),
 });
+// Left as saved, so a draft this build cannot read comes back whole to one that can.
+const SignedOutDrafts = Schema.Struct({
+  drafts: Schema.Record(Schema.String, Schema.Unknown),
+  unreadableDrafts: Schema.optionalKey(Schema.Array(UnreadableSavedDraft)),
+});
 const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
   Schema.fromJsonString(
     Schema.Struct({
       version: Schema.Literal(1),
       drafts: Schema.Record(Schema.String, draft),
       unreadableDrafts: Schema.optionalKey(Schema.Array(UnreadableSavedDraft)),
+      signedOut: Schema.optionalKey(Schema.Record(Schema.String, SignedOutDrafts)),
     }),
   );
 const decodeDocument = Schema.decodeUnknownOption(draftsDocument(Schema.Unknown));
@@ -144,6 +150,8 @@ const unsentMessages = new Set<{
 
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
+/** Drafts set aside when their T3 Connect account signed out, by account. */
+let signedOut: Readonly<Record<string, typeof SignedOutDrafts.Type>> = {};
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -178,6 +186,52 @@ function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
   return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
 }
 
+function mergeSavedDraft(
+  existing: ComposerDraft | undefined,
+  draft: typeof SavedDraft.Type,
+): ComposerDraft {
+  const records = draft.context?.records ?? [];
+  const newChat = existing?.newChat ?? draft.newChat;
+  const files =
+    existing?.files && draft.files
+      ? {
+          ...existing.files,
+          attachments: mergeSavedDraftAttachments(
+            existing.files.attachments,
+            draft.files.attachments,
+          ),
+        }
+      : (existing?.files ?? draft.files);
+  const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
+  return {
+    ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
+    ...(files ? { files } : {}),
+    ...(newChat ? { newChat, newChatFromCache: true } : {}),
+    ...(newChatPicks ? { newChatPicks } : {}),
+  };
+}
+
+function savedDraft(draft: ComposerDraft): typeof SavedDraft.Type {
+  return {
+    text: draft.text,
+    ...(draft.files ? { files: draft.files } : {}),
+    ...(draft.newChat ? { newChat: draft.newChat } : {}),
+    ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+    // One draft over the limit would stop the save of all of them.
+    ...(draft.records.length > 0
+      ? {
+          context: {
+            version: 1 as const,
+            records: draft.records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
+          },
+        }
+      : {}),
+  };
+}
+
+const isSavedDraft = (draft: ComposerDraft) =>
+  !isEmptyComposerDraft(draft) || draftFiles(draft).length > 0;
+
 function load() {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
     .catch(() => undefined)
@@ -187,28 +241,8 @@ function load() {
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
-        for (const [key, draft] of read.drafts) {
-          const records = draft.context?.records ?? [];
-          const existing = saved[key];
-          const newChat = existing?.newChat ?? draft.newChat;
-          const files =
-            existing?.files && draft.files
-              ? {
-                  ...existing.files,
-                  attachments: mergeSavedDraftAttachments(
-                    existing.files.attachments,
-                    draft.files.attachments,
-                  ),
-                }
-              : (existing?.files ?? draft.files);
-          const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
-          saved[key] = {
-            ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
-            ...(files ? { files } : {}),
-            ...(newChat ? { newChat, newChatFromCache: true } : {}),
-            ...(newChatPicks ? { newChatPicks } : {}),
-          };
-        }
+        signedOut = document.value.signedOut ?? {};
+        for (const [key, draft] of read.drafts) saved[key] = mergeSavedDraft(saved[key], draft);
       }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
@@ -243,60 +277,39 @@ function load() {
 
 function save() {
   // After the read, so a save never drops drafts the file holds.
-  writes = writes
-    .then(load)
-    .then(() => {
-      const current = { ...appAtomRegistry.get(state).drafts };
-      // Newest first, because each goes on top of the one before.
-      for (const { key, text, records } of [...unsentMessages].reverse()) {
-        current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
-      }
-      const drafts = Object.fromEntries(
-        Object.entries(current).flatMap(([key, draft]) =>
-          isEmptyComposerDraft(draft) && draftFiles(draft).length === 0
-            ? []
-            : [
-                [
-                  key,
-                  {
-                    text: draft.text,
-                    ...(draft.files ? { files: draft.files } : {}),
-                    ...(draft.newChat ? { newChat: draft.newChat } : {}),
-                    ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
-                    // One draft over the limit would stop the save of all of them.
-                    ...(draft.records.length > 0
-                      ? {
-                          context: {
-                            version: 1 as const,
-                            records: draft.records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
-                          },
-                        }
-                      : {}),
-                  },
-                ] as const,
-              ],
-        ),
-      );
-      return t3Platform()
-        .writeDocumentFile(
-          DRAFTS_FILE,
-          encodeDocument({
-            version: 1,
-            drafts,
-            ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
-          }),
-        )
-        .then(() => {
-          retryNeeded = false;
-          reportDraftSave(true);
-          keepDraftFiles(Object.values(drafts));
-        });
-    })
-    // A failed write leaves the draft in memory; the next edit or flush writes again.
-    .catch(() => {
-      retryNeeded = true;
-      reportDraftSave(false);
-    });
+  const written = writes.then(load).then(() => {
+    const current = { ...appAtomRegistry.get(state).drafts };
+    // Newest first, because each goes on top of the one before.
+    for (const { key, text, records } of [...unsentMessages].reverse()) {
+      current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
+    }
+    const drafts = Object.fromEntries(
+      Object.entries(current).flatMap(([key, draft]) =>
+        isSavedDraft(draft) ? [[key, savedDraft(draft)] as const] : [],
+      ),
+    );
+    return t3Platform()
+      .writeDocumentFile(
+        DRAFTS_FILE,
+        encodeDocument({
+          version: 1,
+          drafts,
+          ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+          ...(Object.keys(signedOut).length > 0 ? { signedOut } : {}),
+        }),
+      )
+      .then(() => {
+        retryNeeded = false;
+        reportDraftSave(true);
+        keepDraftFiles(Object.values(drafts));
+      });
+  });
+  // A failed write leaves the draft in memory; the next edit or flush writes again.
+  writes = written.catch(() => {
+    retryNeeded = true;
+    reportDraftSave(false);
+  });
+  return written;
 }
 
 function scheduleSave() {
@@ -458,6 +471,111 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   appAtomRegistry.set(state, { ...current, drafts });
   scheduleSave();
 });
+
+const ownedBy = (key: string, environmentIds: ReadonlySet<EnvironmentId>) => {
+  for (const environmentId of environmentIds) if (key.startsWith(`${environmentId}:`)) return true;
+  return false;
+};
+
+/**
+ * Sets aside the drafts of environments a T3 Connect sign-out is about to remove, as apps/mobile
+ * does, so removal finds none to delete. Resolves once they are on disk, with the keys of those
+ * that name files, which must outlive the removal. Rejects, leaving every draft where it was,
+ * when they could not be written.
+ */
+export async function archiveSignedOutComposerDrafts(
+  accountId: string,
+  environmentIds: ReadonlySet<EnvironmentId>,
+): Promise<ReadonlyArray<string>> {
+  await load();
+  const before = { current: appAtomRegistry.get(state), unreadableDrafts, signedOut };
+  const drafts = { ...before.current.drafts };
+  // A message still on its way out is saved ahead of its draft, as in the file.
+  const unsent = [...unsentMessages].filter(({ key }) => ownedBy(key, environmentIds));
+  for (const message of unsent.toReversed()) {
+    drafts[message.key] = putAhead(
+      drafts[message.key] ?? EMPTY_DRAFT,
+      message.text,
+      message.records,
+    );
+    unsentMessages.delete(message);
+  }
+  const archived = { ...signedOut[accountId]?.drafts };
+  const withFiles: string[] = [];
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!ownedBy(key, environmentIds)) continue;
+    delete drafts[key];
+    if (!isSavedDraft(draft)) continue;
+    archived[key] = savedDraft(draft);
+    if (draftFiles(draft).length > 0) withFiles.push(key);
+  }
+  const unreadable = unreadableDrafts.filter(({ key }) => ownedBy(key, environmentIds));
+  if (Object.keys(archived).length === 0 && unreadable.length === 0) return withFiles;
+  unreadableDrafts = unreadableDrafts.filter((draft) => !unreadable.includes(draft));
+  signedOut = {
+    ...signedOut,
+    [accountId]: {
+      drafts: archived,
+      unreadableDrafts: [...(signedOut[accountId]?.unreadableDrafts ?? []), ...unreadable],
+    },
+  };
+  appAtomRegistry.set(state, { ...before.current, drafts });
+  clearTimeout(timer);
+  timer = undefined;
+  try {
+    await save();
+  } catch (error) {
+    ({ unreadableDrafts, signedOut } = before);
+    for (const message of unsent) unsentMessages.add(message);
+    appAtomRegistry.set(state, {
+      ...before.current,
+      drafts: { ...before.current.drafts, ...appAtomRegistry.get(state).drafts },
+    });
+    throw error;
+  }
+  return withFiles;
+}
+
+/**
+ * Gives an account that signed in again the drafts set aside at its sign-out, for the environments
+ * this device has again. Text typed since stays, behind the restored draft. Resolves the restored
+ * drafts' keys.
+ */
+export async function restoreSignedOutComposerDrafts(
+  accountId: string,
+  environmentIds: ReadonlySet<EnvironmentId>,
+): Promise<ReadonlyArray<string>> {
+  await load();
+  const saved = signedOut[accountId];
+  if (saved === undefined) return [];
+  const mine = <T>(entries: ReadonlyArray<T>, key: (entry: T) => string, owned: boolean) =>
+    entries.filter((entry) => ownedBy(key(entry), environmentIds) === owned);
+  const entryKey = ([key]: readonly [string, unknown]) => key;
+  const read = readSavedDrafts(
+    {
+      drafts: Object.fromEntries(mine(Object.entries(saved.drafts), entryKey, true)),
+      unreadableDrafts: mine(saved.unreadableDrafts ?? [], ({ key }) => key, true),
+    },
+    decodeDraft,
+  );
+  if (read.drafts.length === 0 && read.unreadableDrafts.length === 0) return [];
+  const current = appAtomRegistry.get(state);
+  const drafts = { ...current.drafts };
+  for (const [key, draft] of read.drafts) drafts[key] = mergeSavedDraft(drafts[key], draft);
+  unreadableDrafts = [...unreadableDrafts, ...read.unreadableDrafts];
+  const { [accountId]: _restored, ...others } = signedOut;
+  const left = {
+    drafts: Object.fromEntries(mine(Object.entries(saved.drafts), entryKey, false)),
+    unreadableDrafts: mine(saved.unreadableDrafts ?? [], ({ key }) => key, false),
+  };
+  signedOut =
+    Object.keys(left.drafts).length + left.unreadableDrafts.length > 0
+      ? { ...others, [accountId]: left }
+      : others;
+  appAtomRegistry.set(state, { ...current, drafts });
+  scheduleSave();
+  return read.drafts.map(([key]) => key);
+}
 
 function putAhead(
   draft: ComposerDraft,

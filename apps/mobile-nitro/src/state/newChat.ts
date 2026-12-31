@@ -38,15 +38,19 @@ import {
   draftAttachmentsAtom,
   moveDraftAttachments,
   readDraftAttachments,
+  releaseDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
 import {
+  archiveSignedOutComposerDrafts,
   clearComposerDraft,
   type ComposerDraft,
   composerDraftsAtom,
   flushComposerDrafts,
   forgetNewChatTarget,
   moveComposerDraft,
+  readComposerDraft,
+  restoreSignedOutComposerDrafts,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -61,8 +65,10 @@ import {
   waitForReviewCommentsLoaded,
 } from "./reviewComments.ts";
 import {
+  archiveSignedOutChats,
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
+  restoreSignedOutChats,
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
@@ -212,29 +218,65 @@ export async function restoreUnsentNewChats(): Promise<void> {
     waitForReviewCommentsLoaded(),
   ]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
-  const drafts = appAtomRegistry.get(composerDraftsAtom);
-  for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
-    if (!newChatFromCache || !newChat) continue;
-    if (appAtomRegistry.get(creationStartedAtom(newChat))) {
-      forgetNewChatTarget(key);
-      // A kill during the send can leave its text here too; anything else is a follow-up.
-      if (appAtomRegistry.get(threadPendingMessageAtom(key))?.text === trimMessageText(text)) {
-        clearComposerDraft(key);
-      }
-      continue;
-    }
-    if (!newChatPicks) continue;
-    const { attachments, ...picks } = newChatPicks;
-    // A composer opened before the file was read keeps what was picked in it since.
-    const settings = composerSettingsAtom(newChat);
-    if (Object.keys(appAtomRegistry.get(settings)).length === 0) {
-      appAtomRegistry.set(settings, picks);
-    }
-    if (readDraftAttachments(key).length === 0) {
-      restoreDraftAttachments(key, newChat.environmentId, attachments);
-    }
-  }
+  for (const key of Object.keys(appAtomRegistry.get(composerDraftsAtom))) restoreUnsentNewChat(key);
   appAtomRegistry.set(unsentNewChatsReadyAtom, true);
+}
+
+function restoreUnsentNewChat(key: string) {
+  const { text, newChat, newChatPicks, newChatFromCache } = readComposerDraft(key);
+  if (!newChatFromCache || !newChat) return;
+  if (appAtomRegistry.get(creationStartedAtom(newChat))) {
+    forgetNewChatTarget(key);
+    // A kill during the send can leave its text here too; anything else is a follow-up.
+    if (appAtomRegistry.get(threadPendingMessageAtom(key))?.text === trimMessageText(text)) {
+      clearComposerDraft(key);
+    }
+    return;
+  }
+  if (!newChatPicks) return;
+  const { attachments, ...picks } = newChatPicks;
+  // A composer opened before the file was read keeps what was picked in it since.
+  const settings = composerSettingsAtom(newChat);
+  if (Object.keys(appAtomRegistry.get(settings)).length === 0) {
+    appAtomRegistry.set(settings, picks);
+  }
+  if (readDraftAttachments(key).length === 0) {
+    restoreDraftAttachments(key, newChat.environmentId, attachments);
+  }
+}
+
+/**
+ * Sets aside the drafts and queued chats of the environments a T3 Connect sign-out removes, as
+ * apps/mobile does, instead of deleting them with the environment. Rejects with nothing set aside.
+ */
+export async function archiveSignedOutWork(
+  accountId: string,
+  environmentIds: ReadonlySet<EnvironmentId>,
+): Promise<void> {
+  const newChats = await archiveSignedOutComposerDrafts(accountId, environmentIds);
+  try {
+    await archiveSignedOutChats(accountId, environmentIds);
+  } catch (error) {
+    await restoreSignedOutWork(accountId, environmentIds);
+    throw error;
+  }
+  releaseDraftAttachments(newChats);
+}
+
+/** Gives the account back what its sign-out set aside for the environments this device has. */
+export async function restoreSignedOutWork(
+  accountId: string,
+  environmentIds: ReadonlySet<EnvironmentId>,
+): Promise<void> {
+  await restoreSignedOutChats(accountId);
+  const restored = await restoreSignedOutComposerDrafts(accountId, environmentIds);
+  for (const key of restored) {
+    const { files, newChat } = readComposerDraft(key);
+    if (files && !newChat && readDraftAttachments(key).length === 0) {
+      restoreDraftAttachments(key, files.environmentId, files.attachments);
+    }
+    restoreUnsentNewChat(key);
+  }
 }
 
 const sending = new Map<ThreadId, Promise<unknown>>();
