@@ -620,29 +620,31 @@ export const make = Effect.gen(function* () {
   const isFullPath = (directory: string) =>
     platform === "win32" ? /^(?:[a-z]:[\\/]|\\\\)/i.test(directory) : directory.startsWith("/");
   const xdgConfigHome = environment.XDG_CONFIG_HOME ?? "";
-  const configDirectories = (
-    environment.GLAB_CONFIG_DIR
-      ? [environment.GLAB_CONFIG_DIR]
-      : [
-          `${home}/.config/glab-cli`,
-          `${isFullPath(xdgConfigHome) ? xdgConfigHome : platformConfigHome}/glab-cli`,
-          ...systemConfigHomes
-            .split(platform === "win32" ? ";" : ":")
-            .map((directory) => `${directory}/glab-cli`),
-        ]
-  ).filter(isFullPath);
+  const configDirectories = environment.GLAB_CONFIG_DIR
+    ? [environment.GLAB_CONFIG_DIR]
+    : [
+        `${home}/.config/glab-cli`,
+        `${isFullPath(xdgConfigHome) ? xdgConfigHome : platformConfigHome}/glab-cli`,
+        ...systemConfigHomes
+          .split(platform === "win32" ? ";" : ":")
+          .map((directory) => `${directory}/glab-cli`),
+      ].filter(isFullPath);
 
   // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
   // The file holds tokens, so its errors are dropped unread. Undefined means glab has no login for
   // the host and would send it the top-level token, which `glab` keeps for its default host.
   const loginHost = Effect.fnUntraced(
-    function* (host: string) {
+    function* (host: string, cwd: string) {
       const hostname = host.replace(/:\d+$/, "");
       const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
       if (!host.includes(":") || usesEnvironmentToken || configDirectories.length === 0)
         return host;
       const text = yield* Effect.firstSuccessOf(
-        configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
+        configDirectories.map((directory) =>
+          fileSystem.readFileString(
+            `${isFullPath(directory) ? directory : `${cwd}/${directory}`}/config.yml`,
+          ),
+        ),
       ).pipe(Effect.orElseSucceed(() => ""));
       const { parse } = yield* Effect.promise(() => import("yaml"));
       const saved = yield* Effect.try({
@@ -689,7 +691,7 @@ export const make = Effect.gen(function* () {
     mapError: (error: VcsError) => GitLabCliError,
   ) {
     const { args, host } = moveHostToEnvironment(input);
-    const savedHost = host === undefined ? undefined : yield* loginHost(host);
+    const savedHost = host === undefined ? undefined : yield* loginHost(host, input.cwd);
     if (host !== undefined && savedHost === undefined) {
       return yield* new GitLabCliAuthenticationError({
         operation: "execute",

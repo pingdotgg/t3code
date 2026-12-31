@@ -317,7 +317,15 @@ layer("GitLabCli.layer", (it) => {
         ),
       );
 
-      const glab = yield* GitLabCli.GitLabCli;
+      const glab = yield* GitLabCli.make.pipe(
+        Effect.provide(
+          Layer.merge(
+            TestSourceControlHost.layer({ process: { run: mockedRun } }),
+            FileSystem.layerNoop({ readFileString: () => Effect.succeed("") }),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
       yield* glab.getRepositoryCloneUrls({ cwd: "/repo", repository });
 
       expect(mockedRun).toHaveBeenCalledWith(
@@ -443,17 +451,25 @@ layer("GitLabCli.layer", (it) => {
         'token: default\nhosts: { "gitlab.example.com": { token: portless, api_host: "gitlab.example.com:8080" } }',
       sent: true,
     },
-  ])("keeps the default host's saved token from a host with a port: $config", ({ config, sent }) =>
+    // glab reads a relative folder from the checkout it runs in.
+    { config: "token: default", directory: "glab", sent: false },
+  ])("keeps the default host's saved token from a host with a port: $config", (row) =>
     Effect.gen(function* () {
+      const { config, directory, sent } = row;
       const run = vi.fn(() => Effect.succeed(processOutput("{}")));
       const glab = yield* GitLabCli.make.pipe(
         Effect.provide(
           Layer.merge(
             TestSourceControlHost.layer({ process: { run } }),
-            FileSystem.layerNoop({ readFileString: () => Effect.succeed(config) }),
+            FileSystem.layerNoop({
+              readFileString: (path) =>
+                Effect.succeed(
+                  directory === undefined || path === `/repo/${directory}/config.yml` ? config : "",
+                ),
+            }),
           ),
         ),
-        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.Environment, { GLAB_CONFIG_DIR: directory }),
       );
       const result = yield* Effect.result(
         glab.execute({
