@@ -73,6 +73,19 @@ type NativeStreamBridge = {
   readonly pdfUri?: string | null;
 };
 
+// Expo's global fetch rejects React Native's `{ uri }` form parts and would hold every file in memory.
+// XMLHttpRequest has native code read them from disk.
+function postFiles(url: string, body: FormData, withCredentials: boolean) {
+  return new Promise<Response>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", url);
+    request.withCredentials = withCredentials;
+    request.onload = () => resolve(new Response(request.responseText, { status: request.status }));
+    request.onerror = () => reject(new TypeError("Network request failed"));
+    request.send(body);
+  });
+}
+
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
   const body = new FormData();
   const stagedUris: string[] = [];
@@ -95,11 +108,15 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
     }
   }
   try {
-    const response = await fetch(chooser.uploadUrl, {
-      method: "POST",
-      body,
-      credentials: chooser.credentials ? "include" : "omit",
-    });
+    // Android's XMLHttpRequest cannot send the empty form that cancels the page's picker.
+    const response =
+      stagedUris.length > 0
+        ? await postFiles(chooser.uploadUrl, body, chooser.credentials)
+        : await fetch(chooser.uploadUrl, {
+            method: "POST",
+            body,
+            credentials: chooser.credentials ? "include" : "omit",
+          });
     if (!response.ok)
       throw new Error(
         (await response.text()) || (await getMessages())(msg("The upload was refused.")),

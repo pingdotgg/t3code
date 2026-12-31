@@ -330,6 +330,7 @@ export class ServerBrowser extends Context.Service<
     readonly attachViewer: (input: {
       readonly threadId: string;
       readonly tabId: string;
+      readonly sessionId: string;
       readonly maxWidth: number;
       readonly maxHeight: number;
       readonly quality: number;
@@ -344,6 +345,7 @@ export class ServerBrowser extends Context.Service<
     readonly answerFileChooser: (input: {
       readonly threadId: string;
       readonly tabId: string;
+      readonly sessionId: string;
       readonly chooserId: string;
       readonly files: ReadonlyArray<{
         readonly name: string;
@@ -380,6 +382,7 @@ interface SentFrame {
 
 interface ViewerState {
   readonly id: string;
+  readonly sessionId: string;
   readonly canOperate: boolean;
   readonly pressedKeys: Map<string, { key: string; code: string }>;
   readonly pressedButtons: Map<"left" | "middle" | "right", { x: number; y: number }>;
@@ -483,7 +486,7 @@ interface ServerTab {
     readonly id: string;
     readonly chooser: FileChooser;
     readonly accept: string;
-    readonly offeredTo: string | null;
+    readonly offeredTo: ViewerState | null;
   } | null;
   dialog: PendingDialog | null;
   /** Released when an HTTP auth challenge holds a navigation until it is answered. */
@@ -1873,12 +1876,21 @@ const make = Effect.gen(function* () {
     pushFileChooser(tab);
   };
 
+  // Android cuts a phone's stream while its file picker is open, so the answer can come after the
+  // viewer it was offered to has left. That viewer's session may still give it.
+  const isFileChooserOfferedToDeparted = (tab: ServerTab, sessionId: string) => {
+    const offeredTo = tab.fileChooser?.offeredTo;
+    return !!offeredTo && offeredTo.sessionId === sessionId && !tab.viewers.has(offeredTo);
+  };
+
   const pushFileChooser = (tab: ServerTab) => {
     const open = tab.fileChooser;
     const controller = [...tab.viewers].find((viewer) => viewer.id === tab.control.controller);
     if (!open || !controller) return;
-    if (open.offeredTo !== controller.id) {
-      tab.fileChooser = { ...open, id: NodeCrypto.randomUUID(), offeredTo: controller.id };
+    if (isFileChooserOfferedToDeparted(tab, controller.sessionId)) {
+      tab.fileChooser = { ...open, offeredTo: controller };
+    } else if (open.offeredTo !== controller) {
+      tab.fileChooser = { ...open, id: NodeCrypto.randomUUID(), offeredTo: controller };
       if (open.offeredTo !== null)
         for (const viewer of tab.viewers) viewer.push({ _tag: "fileChooserClosed", id: open.id });
     }
@@ -1903,7 +1915,8 @@ const make = Effect.gen(function* () {
       !open ||
       open.id !== input.chooserId ||
       open.offeredTo === null ||
-      open.offeredTo !== tab.control.controller
+      (open.offeredTo.id !== tab.control.controller &&
+        !(tab.control.controller === null && isFileChooserOfferedToDeparted(tab, input.sessionId)))
     )
       return false;
     if (input.files.length > 0) {
@@ -4202,6 +4215,7 @@ const make = Effect.gen(function* () {
     };
     const viewer: ViewerState = {
       id: NodeCrypto.randomUUID(),
+      sessionId: input.sessionId,
       canOperate: input.canOperate,
       pressedKeys: new Map(),
       pressedButtons: new Map(),

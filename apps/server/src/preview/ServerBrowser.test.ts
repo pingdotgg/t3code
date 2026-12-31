@@ -515,6 +515,7 @@ const ready = Effect.gen(function* () {
 const viewerInput = (tabId: string, canOperate: boolean) => ({
   threadId: scope.thread.threadId,
   tabId,
+  sessionId: "phone",
   canOperate,
   maxWidth: 1280,
   maxHeight: 800,
@@ -3512,6 +3513,7 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
         browser.answerFileChooser({
           threadId: scope.thread.threadId,
           tabId,
+          sessionId: "phone",
           chooserId,
           files: [file("a.csv"), file("b.csv")],
         });
@@ -3522,6 +3524,62 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
       while (closed._tag !== "fileChooserClosed") closed = yield* Queue.take(viewer.output);
       expect(closed.id).toBe(offered.id);
       expect(yield* answer(offered.id)).toBe(false);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a file picker still takes its answer after the phone's stream drops", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const attach = Effect.fnUntraced(function* (sessionId: string, viewerScope: Scope.Scope) {
+        const viewer = yield* browser
+          .attachViewer({ ...viewerInput(tabId, true), sessionId })
+          .pipe(Scope.provide(viewerScope));
+        yield* viewer.input({ type: "takeControl" });
+        return viewer;
+      });
+      const takeOffer = Effect.fnUntraced(function* (viewer: ServerBrowser.ServerBrowserViewer) {
+        let next = yield* Queue.take(viewer.output);
+        while (next._tag !== "fileChooser") next = yield* Queue.take(viewer.output);
+        return next.id;
+      });
+      const offer = Effect.fnUntraced(function* () {
+        const phone = yield* Scope.make();
+        const viewer = yield* attach("phone", phone);
+        page.emit("filechooser", {
+          isMultiple: () => false,
+          element: () => fileChooserElement(".csv"),
+          setFiles: vi.fn(async () => {}),
+        });
+        const id = yield* takeOffer(viewer);
+        yield* Scope.close(phone, Exit.void);
+        return id;
+      });
+      const answer = (sessionId: string, chooserId: string) =>
+        browser.answerFileChooser({
+          threadId: scope.thread.threadId,
+          tabId,
+          sessionId,
+          chooserId,
+          files: [{ name: "a.csv", mimeType: "text/csv", buffer: Buffer.from("a") }],
+        });
+
+      const whileAway = yield* offer();
+      expect(yield* answer("laptop", whileAway)).toBe(false);
+      expect(yield* answer("phone", whileAway)).toBe(true);
+
+      const afterReturn = yield* offer();
+      const returned = yield* Scope.make();
+      expect(yield* takeOffer(yield* attach("phone", returned))).toBe(afterReturn);
+      expect(yield* answer("phone", afterReturn)).toBe(true);
+      yield* Scope.close(returned, Exit.void);
+
+      const takenOver = yield* offer();
+      const laptop = yield* attach("laptop", yield* Effect.scope);
+      expect(yield* takeOffer(laptop)).not.toBe(takenOver);
+      expect(yield* answer("phone", takenOver)).toBe(false);
     }),
   ).pipe(Effect.provide(layer)),
 );
