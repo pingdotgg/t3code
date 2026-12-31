@@ -1217,14 +1217,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     if (live.revision !== revision && Option.isNone(live.configuration)) return;
                     yield* observeLiveRevision(revision);
                     const current = yield* getSnapshot;
-                    // A session opened, so a sign-in outside T3 Code may have replaced the failed
-                    // check. Unknown rechecks at the next interval instead of after the signed-out backoff.
-                    const updated = yield* applyLiveConfiguration(
-                      current.auth.status === "unauthenticated"
-                        ? { ...current, auth: { status: "unknown" } }
-                        : current,
-                      configuration,
-                    );
+                    const updated = yield* applyLiveConfiguration(current, configuration);
                     if (configuration.models.length > 0) {
                       const builtIn = updated.models.filter((model) => !model.isCustom);
                       if (
@@ -1235,14 +1228,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       }
                     }
                     const now = yield* Clock.currentTimeMillis;
-                    yield* Ref.update(enrichmentCache, (cache) =>
-                      updateAcpRegistryEnrichmentCache({
+                    yield* Ref.update(enrichmentCache, (cache) => {
+                      const next = updateAcpRegistryEnrichmentCache({
                         cache,
                         configuration,
                         customModels: effectiveConfig.customModels,
                         now,
-                      }),
-                    );
+                      });
+                      // Session activity hints at a sign-in outside T3 Code but does not prove one,
+                      // so the next interval checks and the auth status stays until then.
+                      return next.signedOut === undefined
+                        ? next
+                        : { ...next, signedOut: { ...next.signedOut, recheckAt: now } };
+                    });
                     yield* publishSnapshot(updated);
                   }),
                 ),

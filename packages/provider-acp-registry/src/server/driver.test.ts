@@ -749,13 +749,15 @@ it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
       yield* recheckAfter("5 minutes");
       yield* expectNoCheckFor("10 minutes");
 
-      // An open session ends the wait.
-      const sessionOpened = yield* next((snapshot) => snapshot.auth.status === "unknown");
+      // Session activity ends the wait but does not clear the failed sign-in.
+      const sessionUpdated = yield* next((snapshot) => snapshot.status === "ready");
       yield* coordinator.publishLiveConfiguration(
         identity.instanceId,
         normalizeAcpRegistryLiveConfiguration([], undefined, undefined),
       );
-      yield* Fiber.join(sessionOpened);
+      expect(Option.getOrThrow(yield* Fiber.join(sessionUpdated)).auth.status).toBe(
+        "unauthenticated",
+      );
       yield* recheckAfter("5 minutes");
 
       signedIn = true;
