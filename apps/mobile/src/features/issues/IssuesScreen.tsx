@@ -13,7 +13,6 @@ import {
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
-import { editIssuePages, issueEditsAtom } from "@t3tools/client-runtime/state/issues";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -247,8 +246,7 @@ export function IssuesScreen(
           (candidate) =>
             candidate.environmentId === project.environmentId && candidate.id === project.projectId,
         );
-  const shown = editIssuePages(held, useAtomValue(issueEditsAtom), state);
-  const groups = groupIssues(shown, query, scopedProjects, sort);
+  const groups = groupIssues(held, query, scopedProjects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
   const filterScopes = issueFilterScopes(held, scopedProjects);
   const orderedProjects = useProjectsInSidebarOrder(

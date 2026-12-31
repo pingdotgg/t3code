@@ -512,48 +512,29 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("holds an issue past its cache only for the account that read it", () =>
+  it.effect("holds an issue past its cache only for the credential that read it", () =>
     Effect.gen(function* () {
       let account: string | null = "ada";
       let reads = 0;
       let answer: Effect.Effect<void, IssueTrackerError> = Effect.void;
       let changed = "2026-07-02T00:00:00Z";
-      let hidden = false;
-      const hosts: string[] = [];
+      const gitlab = IssueTrackerKind.make("gitlab");
       const service = yield* makeService({
-        projects: ["8080", "9090"].map((port) =>
-          project({
-            id: port,
-            repository: "acme/web",
-            provider: "gitlab",
-            host: `gitlab.example.com:${port}`,
-          }),
-        ),
+        projects: [project({ id: "p", repository: "acme/web", provider: "gitlab" })],
         trackers: [
           fakeTracker({
-            kind: IssueTrackerKind.make("gitlab"),
+            kind: gitlab,
             credentialScope: () => Effect.succeed(account),
             listIssues: () =>
               Effect.sync(() => ({ items: [issue("1", changed)], nextCursor: null })),
-            getIssueSummaries: ({ keys }) =>
-              Effect.sync(() => (hidden ? [] : keys.map((key) => issue(key, changed)))),
-            getIssue: ({ key, host }) =>
-              Effect.suspend(() => {
-                hosts.push(host);
-                return Effect.as(answer, {
-                  ...issue(key, changed),
-                  title: `${account} ${++reads}`,
-                });
-              }),
+            getIssue: ({ key }) =>
+              Effect.suspend(() =>
+                Effect.as(answer, { ...issue(key, changed), title: `${account} ${++reads}` }),
+              ),
           }),
         ],
       });
-      const ref = {
-        projectId: "8080" as ProjectId,
-        tracker: IssueTrackerKind.make("gitlab"),
-        scope: "acme/web",
-        key: "1",
-      };
+      const ref = { projectId: "p" as ProjectId, tracker: gitlab, scope: "acme/web", key: "1" };
       const opened = Effect.map(
         service.detail({ ...ref, allowHeld: true }),
         ({ title, held = false }) => [title, held],
@@ -563,143 +544,43 @@ describe("IssueService", () => {
       expect(yield* opened).toEqual(["ada 1", false]);
       yield* later;
       expect(yield* opened).toEqual(["ada 1", true]);
-      const elsewhere = { ...ref, projectId: "9090" as ProjectId };
-      expect((yield* service.detail({ ...elsewhere, allowHeld: true })).held).toBeUndefined();
-      yield* service.linkMetadata(elsewhere);
-      expect(hosts.map((host) => host.split(":")[1])).toEqual(["8080", "9090", "9090"]);
-      reads = 1;
-      expect(yield* service.detail(ref)).toMatchObject({ title: "ada 2" });
+      expect((yield* service.detail(ref)).title).toBe("ada 2");
+
       account = "bob";
       expect(yield* opened).toEqual(["bob 3", false]);
       yield* later;
-      answer = Effect.sync(() => void (account = "ada"));
-      yield* service.detail(ref);
-      account = "bob";
-      answer = Effect.void;
       expect(yield* opened).toEqual(["bob 3", true]);
-      expect(yield* service.detail(ref)).toMatchObject({ title: "bob 5" });
 
-      yield* later;
-      const answered = yield* Deferred.make<void>();
-      answer = Effect.suspend(() => ((answer = Effect.void), Deferred.await(answered)));
-      const overtaken = yield* Effect.forkChild(service.detail(ref), { startImmediately: true });
-      yield* service.detail({ ...ref, refresh: true });
-      yield* Deferred.succeed(answered, undefined);
-      yield* Fiber.join(overtaken);
-      yield* later;
-      expect(yield* opened).toEqual(["bob 7", true]);
       yield* service.setState({ ...ref, state: "open" });
-      expect(yield* opened).toEqual(["bob 8", false]);
-      yield* later;
+      expect(yield* opened).toEqual(["bob 4", false]);
+
       changed = "2026-07-03T00:00:00Z";
-      expect(yield* opened).toEqual(["bob 9", false]);
+      yield* service.list({ state: "open" });
+      yield* later;
+      expect(yield* opened).toEqual(["bob 5", false]);
 
-      const list = service.list({ state: "open" });
-      const badge = service.summaries({ ...ref, keys: ["1"] });
-      yield* Effect.all([list, badge]);
+      // A refusal also outlives an answer that was on its way before it.
       yield* later;
-      expect(yield* opened).toEqual(["bob 9", true]);
-      yield* service.detail(ref);
-      changed = "2026-07-04T00:00:00Z";
-      yield* list;
-      expect(yield* service.detail(ref)).toMatchObject({ title: "bob 10" });
-      yield* later;
-      expect(yield* opened).toEqual(["bob 11", false]);
-      changed = "2026-07-05T00:00:00Z";
-      yield* badge;
-      yield* later;
-      expect(yield* opened).toEqual(["bob 12", false]);
-
-      changed = "2026-07-06T00:00:00Z";
       const answering = yield* Deferred.make<void>();
       answer = Deferred.await(answering);
-      const older = yield* Effect.forkChild(service.detail({ ...ref, refresh: true }), {
-        startImmediately: true,
-      });
-      changed = "2026-07-07T00:00:00Z";
-      yield* list;
+      const slow = yield* Effect.forkChild(service.detail(ref), { startImmediately: true });
+      answer = Effect.fail(
+        new IssueTrackerError({
+          tracker: gitlab,
+          operation: "getIssue",
+          detail: "Gone",
+          reason: "not-found",
+        }),
+      );
+      yield* Effect.flip(service.linkMetadata(ref));
+      answer = Effect.void;
       yield* Deferred.succeed(answering, undefined);
-      yield* Fiber.join(older);
+      yield* Fiber.join(slow);
       yield* later;
-      expect(yield* opened).toEqual(["bob 14", false]);
+      expect((yield* opened)[1]).toBe(false);
 
-      yield* TestClock.adjust("9 minutes");
-      expect(yield* opened).toEqual(["bob 14", true]);
-      yield* later;
-      expect(yield* opened).toEqual(["bob 15", false]);
-      yield* later;
-      hidden = true;
-      yield* badge;
-      hidden = false;
-      expect(yield* opened).toEqual(["bob 16", false]);
-      yield* later;
-      expect(yield* opened).toEqual(["bob 16", true]);
-      changed = "2026-07-08T00:00:00Z";
-      yield* service.list({ state: "open" });
-      expect(yield* opened).toEqual(["bob 17", false]);
-      yield* later;
-      changed = "2026-07-09T00:00:00Z";
-      yield* service.detail({ ...ref, brief: true });
-      expect(yield* opened).toEqual(["bob 19", false]);
-
-      const refusal = { tracker: GITHUB, operation: "getIssue", detail: "Gone" };
-      for (const read of [service.detail({ ...ref, brief: true }), service.linkMetadata(ref)]) {
-        yield* later;
-        answer = Effect.fail(new IssueTrackerError({ ...refusal, reason: "failed" }));
-        yield* Effect.flip(read);
-        answer = Effect.void;
-        expect((yield* opened)[1]).toBe(false);
-      }
-      for (const reason of ["failed", "not-found"] as const) {
-        answer = Effect.fail(new IssueTrackerError({ ...refusal, reason }));
-        yield* Effect.flip(service.linkMetadata(ref));
-        answer = Effect.void;
-        yield* service.detail(ref);
-        yield* later;
-        expect((yield* opened)[1]).toBe(false);
-      }
-
-      for (const [key, gone] of [
-        ["2", false],
-        ["3", true],
-      ] as const) {
-        const first = yield* Deferred.make<void>();
-        answer = Deferred.await(first);
-        const other = { ...ref, key };
-        const slow = yield* Effect.forkChild(service.detail(other), { startImmediately: true });
-        answer = Effect.void;
-        if (!gone) changed = "2026-07-10T00:00:00Z";
-        hidden = gone;
-        yield* service.summaries({ ...ref, keys: [key] });
-        hidden = false;
-        yield* Deferred.succeed(first, undefined);
-        yield* Fiber.join(slow);
-        yield* later;
-        expect((yield* service.detail({ ...other, allowHeld: true })).held).toBeUndefined();
-      }
-
-      const kept = { ...ref, key: "4" };
-      yield* service.detail(kept);
-      yield* later;
-      const last = yield* Deferred.make<void>();
-      answer = Deferred.await(last);
-      const pending = yield* Effect.forkChild(service.detail(kept), { startImmediately: true });
-      answer = Effect.void;
-      const crowd = (from: number, count: number) =>
-        Effect.forEach(
-          Array.from({ length: count }, (_, index) => `${from + index}`),
-          (key) => service.detail({ ...ref, key }),
-        );
-      yield* crowd(1000, 511);
-      expect((yield* service.detail({ ...kept, allowHeld: true })).held).toBe(true);
-      yield* crowd(2000, 1);
-      answer = Effect.fail(new IssueTrackerError({ ...refusal, reason: "failed" }));
-      yield* Effect.flip(service.linkMetadata(kept));
-      answer = Effect.void;
-      yield* Deferred.succeed(last, undefined);
-      yield* Fiber.join(pending);
-      yield* later;
-      expect((yield* service.detail({ ...kept, allowHeld: true })).held).toBeUndefined();
+      yield* TestClock.adjust("10 minutes");
+      expect((yield* opened)[1]).toBe(false);
 
       account = null;
       yield* opened;

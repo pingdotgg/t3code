@@ -79,6 +79,7 @@ export class GitHubAppSignIn extends Context.Service<
   {
     /** Whether the server is configured with the app's client ID. */
     readonly enabled: boolean;
+    /** Whether a session exists for `host`, without refreshing it. */
     readonly signedIn: (host: string) => Effect.Effect<boolean>;
     /** The signed-in access token for `host`, refreshed when due; none when not signed in. */
     readonly token: (host: string) => Effect.Effect<Option.Option<string>, GitHubAppSessionError>;

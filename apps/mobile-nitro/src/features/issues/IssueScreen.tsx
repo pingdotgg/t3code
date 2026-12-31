@@ -71,6 +71,7 @@ type Rows = {
   identity: {
     readonly issue: IssueSummary;
     readonly access: IssueAccess | null;
+    readonly busy: boolean;
   };
   error: { readonly message: string };
   loading: { readonly identified: boolean };
@@ -153,6 +154,7 @@ function SmallChip(props: {
 function StateControl(props: {
   readonly state: IssueState;
   readonly states: ReadonlyArray<IssueState>;
+  readonly busy: boolean;
   readonly held: boolean;
 }) {
   const m = useMessages();
@@ -160,7 +162,7 @@ function StateControl(props: {
   const { moveTo } = useIssueContext();
   const status = issueStatus(props.state);
   const color = toneColor(theme, status.tone);
-  const moves = props.states;
+  const moves = props.busy ? [] : props.states;
   return (
     <View
       layout={{
@@ -205,6 +207,7 @@ function Identity(props: Rows["identity"]) {
       <StateControl
         state={issue.state}
         states={access?.states ?? []}
+        busy={props.busy}
         held={access?.held === true}
       />
       <Text
@@ -689,7 +692,9 @@ function EventRow(props: Rows["event"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
-  identity: ({ item }) => <Identity issue={item.data.issue} access={item.data.access} />,
+  identity: ({ item }) => (
+    <Identity issue={item.data.issue} access={item.data.access} busy={item.data.busy} />
+  ),
   error: ({ item }) => <ErrorRow message={item.data.message} />,
   loading: ({ item }) => (item.data.identified ? <LoadingRow /> : <IssueSkeleton />),
   description: ({ item }) => (
@@ -713,18 +718,16 @@ const NO_DATA: Record<string, never> = {};
 // Another issue pushed from this one is its own screen, so the draft and older comments are keyed
 // by the route.
 function IssueDetailsInspectorPane(props: {
+  readonly detail: IssueDetail;
+  readonly access: IssueAccess | null;
+  readonly busy: boolean;
   readonly params: IssueParams;
   readonly moveTo: (state: string) => void;
   readonly loadOlder: () => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
-  // The split navigator renders a pane again only when its signature changes, so a detail passed as
-  // a prop would go stale.
-  const detailResult = useAtomValue(issues.openDetail(issueTarget(props.params)));
-  const detail = AsyncResult.getOrElse(detailResult, () => null);
-  const access = useIssueAccess(props.params, detail);
-  if (detail === null) return null;
+  const { detail } = props;
   return (
     <IssueContext.Provider
       value={{ params: props.params, moveTo: props.moveTo, loadOlder: props.loadOlder }}
@@ -737,7 +740,7 @@ function IssueDetailsInspectorPane(props: {
           }}
         />
         <ScrollPage gap={16} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
-          <Identity issue={detail} access={access} />
+          <Identity issue={detail} access={props.access} busy={props.busy} />
           {detail.linkedPullRequests.length > 0 ? <LinkedPullRequests detail={detail} /> : null}
           <LinkedThreads detail={detail} />
         </ScrollPage>
@@ -771,11 +774,14 @@ function IssueRoute(props: {
   const access = useIssueAccess(params, detail);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
+  const [busy, setBusy] = useState<"comment" | "state" | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const moveTo = (state: string) => {
+    if (busy !== null) return;
+    setBusy("state");
     setMutationError(null);
     void runAtomCommand(
       appAtomRegistry,
@@ -784,11 +790,13 @@ function IssueRoute(props: {
       { reportFailure: false },
     ).then((result) => {
       const failure = commandError(result);
-      if (failure !== null) setMutationError(failure);
-      refreshIssueLists(target.environmentId);
+      setBusy(null);
+      setMutationError(failure);
+      if (failure === null) refreshIssueLists(target.environmentId);
     });
   };
   const loadOlder = () => {
+    if (busy !== null) return;
     void pager
       .loadOlder(appAtomRegistry, (cursor) => {
         setOlderCommentsError(null);
@@ -818,7 +826,7 @@ function IssueRoute(props: {
               {
                 type: "identity" as const,
                 key: "identity",
-                data: { issue: initialSummary, access: null },
+                data: { issue: initialSummary, access: null, busy: false },
               },
             ]),
         detailError && !detailResult.waiting
@@ -840,7 +848,7 @@ function IssueRoute(props: {
       {
         type: "identity",
         key: "identity",
-        data: { issue: detail, access },
+        data: { issue: detail, access, busy: busy === "state" },
       },
       ...(shownError === null
         ? []
@@ -869,7 +877,7 @@ function IssueRoute(props: {
             {
               type: "older" as const,
               key: "older",
-              data: { loading: loadingOlder, disabled: !canLoadOlder },
+              data: { loading: loadingOlder, disabled: busy !== null || !canLoadOlder },
             },
           ]),
       ...(timeline.length === 0 ? [{ type: "empty" as const, key: "empty", data: NO_DATA }] : []),
@@ -889,6 +897,7 @@ function IssueRoute(props: {
     ]);
   }, [
     access,
+    busy,
     canLoadOlder,
     canReact,
     comments,
@@ -920,6 +929,7 @@ function IssueRoute(props: {
 
   const sendComment = async (body: string) => {
     if (access?.comment !== true) return access?.blocked ?? mNow(msg("You cannot comment here."));
+    setBusy("comment");
     const failure = commandError(
       await runAtomCommand(
         appAtomRegistry,
@@ -928,6 +938,7 @@ function IssueRoute(props: {
         { reportFailure: false },
       ),
     );
+    setBusy(null);
     if (failure === null) refreshIssueLists(target.environmentId);
     return failure;
   };
@@ -983,13 +994,20 @@ function IssueRoute(props: {
       ? null
       : {
           active: "details",
-          revision: detail.url,
+          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}:${busy === "state" ? 1 : 0}:${detail.held ? 1 : 0}`,
           panes: [
             {
               key: "details",
               title: m(msg("Issue details")),
               render: () => (
-                <IssueDetailsInspectorPane params={params} moveTo={moveTo} loadOlder={loadOlder} />
+                <IssueDetailsInspectorPane
+                  detail={detail}
+                  access={access}
+                  busy={busy === "state"}
+                  params={params}
+                  moveTo={moveTo}
+                  loadOlder={loadOlder}
+                />
               ),
             },
           ],

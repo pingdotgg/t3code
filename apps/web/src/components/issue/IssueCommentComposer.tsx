@@ -44,6 +44,7 @@ export function IssueCommentComposer({
   issueUrl: string;
   /** Why the viewer cannot comment here; null when they can. */
   blocked: string | null;
+  /** The issue shown is an earlier read: no input until the tracker answers. */
   held: boolean;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   audiences: boolean;

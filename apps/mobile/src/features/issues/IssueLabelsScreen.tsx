@@ -64,8 +64,7 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
         if (labels === null) return;
         const sent = { ...current, written: labels };
         setStored(sent);
-        const write = { ...target, input: { ...target.input, labels }, picked: draft };
-        void update(write).then((response) => {
+        void update({ ...target, input: { ...target.input, labels } }).then((response) => {
           const failure = issueCommandError(response, readMessages());
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.

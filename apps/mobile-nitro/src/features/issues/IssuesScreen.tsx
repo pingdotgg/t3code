@@ -12,11 +12,7 @@ import {
   type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
 import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
-import {
-  editIssuePages,
-  issueEditsAtom,
-  type MergedIssueList,
-} from "@t3tools/client-runtime/state/issues";
+import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -413,11 +409,10 @@ export function IssuesScreen() {
           ),
     [project, projects],
   );
-  const edits = useAtomValue(issueEditsAtom);
   const model = useMemo(
     () =>
       issueListModel({
-        held: editIssuePages(held, edits, state),
+        held,
         list,
         environments,
         projects: scopedProjects,
@@ -427,7 +422,7 @@ export function IssuesScreen() {
         returning,
         resolve: m,
       }),
-    [edits, environments, held, list, m, project, query, returning, scopedProjects, sort, state],
+    [environments, held, list, m, project, query, returning, scopedProjects, sort],
   );
 
   const resetPages = () =>
@@ -602,10 +597,7 @@ export function IssuesScreen() {
             left.data.entry.state.name === right.data.entry.state.name &&
             left.data.entry.title === right.data.entry.title &&
             left.data.entry.commentCount === right.data.entry.commentCount &&
-            left.data.entry.labels.length === right.data.entry.labels.length &&
-            left.data.entry.labels.every(
-              ({ name }, index) => name === right.data.entry.labels[index]?.name,
-            ),
+            left.data.entry.labels.length === right.data.entry.labels.length,
         },
       }),
   );

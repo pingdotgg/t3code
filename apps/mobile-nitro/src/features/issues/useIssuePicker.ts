@@ -8,11 +8,7 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import type { SelectionDraft } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  IssueAssigneeCandidate,
-  IssueDetail,
-  IssueLabelCandidate,
-} from "@t3tools/contracts/issue";
+import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -26,7 +22,7 @@ import { type IssueParams, issueTarget, refreshIssueLists, useIssueAccess } from
  * apps/mobile's label and assignee sheets: picks are kept in `picksAtom` and sent when the picker
  * leaves the stack, however it is dismissed. A failed write puts the tracker's answer back.
  */
-export function useIssuePicker<T extends IssueLabelCandidate | IssueAssigneeCandidate>(input: {
+export function useIssuePicker<T>(input: {
   readonly params: IssueParams;
   readonly picksAtom: Atom.Writable<IssuePicks<T>>;
   readonly field: "labels" | "assignees";
@@ -63,7 +59,7 @@ export function useIssuePicker<T extends IssueLabelCandidate | IssueAssigneeCand
     void runAtomCommand(
       appAtomRegistry,
       issues.update,
-      { ...target, input: { ...target.input, [input.field]: values }, picked: current.draft },
+      { ...target, input: { ...target.input, [input.field]: values } },
       { reportFailure: false },
     ).then((result) => {
       const failure = commandError(result);

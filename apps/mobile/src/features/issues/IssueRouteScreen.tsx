@@ -110,6 +110,7 @@ function IssueReactions(props: {
 function IssueStateControl(props: {
   readonly state: IssueState;
   readonly states: ReadonlyArray<IssueState>;
+  readonly busy: boolean;
   readonly held: boolean;
   readonly onMove: (state: string) => void;
 }) {
@@ -120,7 +121,7 @@ function IssueStateControl(props: {
     <Pressable
       accessibilityRole={moves.length ? "button" : undefined}
       accessibilityLabel={gt`Issue state, ${{ state: status.label }}`}
-      disabled={!moves.length || props.held}
+      disabled={!moves.length || props.busy || props.held}
       className={cn(
         "min-h-8 flex-row items-center gap-1.5 active:opacity-70",
         props.held && "opacity-45",
@@ -155,6 +156,7 @@ function IssueStateControl(props: {
 function IssueIdentity(props: {
   readonly issue: IssueSummary;
   readonly access: IssueAccess | null;
+  readonly busy: boolean;
   readonly onMove: (state: string) => void;
   readonly onEditLabels: () => void;
   readonly onEditAssignees: () => void;
@@ -168,6 +170,7 @@ function IssueIdentity(props: {
       <IssueStateControl
         state={issue.state}
         states={access?.states ?? []}
+        busy={props.busy}
         held={access?.held === true}
         onMove={props.onMove}
       />
@@ -540,6 +543,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const postComment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
+  const [busy, setBusy] = useState<"comment" | "state" | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
@@ -562,17 +566,21 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     : [];
 
   const run = async (
-    kind: "comment" | "state",
+    kind: NonNullable<typeof busy>,
     command: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
   ) => {
+    if (busy !== null) return false;
+    setBusy(kind);
     setMutationError(null);
     const failure = issueCommandError(await command(), m);
-    if (failure !== null) setMutationError(failure);
+    setBusy(null);
+    setMutationError(failure);
     // The list beside this issue shows its state and comment count, and reads only when asked.
-    if (failure === null || kind === "state") refreshIssueLists(target.environmentId);
+    if (failure === null) refreshIssueLists(target.environmentId);
     return failure === null;
   };
   const loadOlder = async () => {
+    if (busy !== null) return;
     const failure = await pager.loadOlder(registry, (cursor) => {
       setOlderCommentsError(null);
       return loadComments({ ...target, input: { ...target.input, cursor } });
@@ -709,6 +717,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                 <IssueIdentity
                   issue={issue}
                   access={access}
+                  busy={busy === "state"}
                   onMove={moveTo}
                   onEditLabels={() => navigation.navigate("IssueLabels", identity)}
                   onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
@@ -767,7 +776,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                       {nextCursor !== null ? (
                         <Button
                           label={loadingOlder ? gt`Loading…` : gt`Load older comments`}
-                          disabled={!canLoadOlder}
+                          disabled={busy !== null || !canLoadOlder}
                           onPress={() => void loadOlder()}
                         />
                       ) : null}

@@ -256,6 +256,7 @@ export const make = Effect.gen(function* () {
       function* ({ host }) {
         const saved = yield* credentials.saved(host);
         if (Option.isSome(saved)) return saved.value.fingerprint;
+        // The app can hand a read over to the user's own credential, so its reader is unknown.
         if (yield* appSignIn.signedIn(host)) return null;
         return (yield* api.credential(host)).fingerprint;
       },

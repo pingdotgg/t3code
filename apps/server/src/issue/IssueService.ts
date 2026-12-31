@@ -74,6 +74,7 @@ const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
+// Past the shared read, an issue opened again shows its last answer while the tracker is asked.
 const HELD_DETAIL_WINDOW_MS = Duration.toMillis(Duration.minutes(10));
 
 type DetailLookup = Effect.Effect<
@@ -105,12 +106,14 @@ class DetailRead implements Equal.Equal {
   }
 }
 
+/** One issue as one tracker account names it. The credential that reads it is the variant's. */
 function subjectOf(project: ProjectTrackerBinding, key: string): string {
   return [project.tracker, project.requestHost, project.accountId ?? "", project.scope, key]
     .join(" ")
     .toLowerCase();
 }
 
+/** Null when the credential is unknown, so nothing read then is held for anyone. */
 const readerOf = (project: SupportedProject) =>
   (
     project.api.credentialScope?.({
@@ -123,7 +126,9 @@ const readerOf = (project: SupportedProject) =>
 const changedAt = (issue: { readonly updatedAt: string }) => Date.parse(issue.updatedAt);
 
 interface HeldIssue {
+  /** The newest `updatedAt` known, in ms: an older answer never becomes the copy. */
   readonly notBefore: number;
+  /** The step of the last write or failed read: a read that began before it never becomes the copy. */
   readonly endedAt: number;
   readonly copy: {
     readonly reader: string;
@@ -336,6 +341,7 @@ const make = Effect.gen(function* () {
       Exit.isSuccess(exit) && !exit.value.readerChanged ? DETAIL_CACHE_TTL : Duration.zero,
   });
   const held = new Map<string, HeldIssue>();
+  // Orders reads against writes and failures, which can share a clock millisecond.
   let steps = 0;
   const hold = (subject: string, entry: HeldIssue) => {
     held.delete(subject);
@@ -824,68 +830,74 @@ const make = Effect.gen(function* () {
     return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
-  const detail: IssueService["Service"]["detail"] = Effect.fnUntraced(function* (input) {
-    const project = yield* requireProject(input);
-    const subject = subjectOf(project, input.key);
-    const reader = yield* readerOf(project);
-    const read = (brief: boolean) =>
-      new DetailRead(
-        subject,
-        JSON.stringify([reader, brief]),
-        Effect.suspend(() => {
-          const step = ++steps;
-          return endingHeld(
-            project,
-            input.key,
-            project.api.getIssue({
-              cwd: project.project.workspaceRoot,
-              host: project.requestHost,
-              scope: project.scope,
-              key: input.key,
-              brief,
-            }),
-          ).pipe(
-            Effect.mapError(toIssueError("detail")),
-            Effect.flatMap((issue) =>
-              Effect.map(readerOf(project), (now) => ({
-                issue,
-                readerChanged: now !== reader,
-                step,
-              })),
-            ),
-          );
-        }),
-      );
-    const whole = read(false);
-    if (input.refresh === true) {
-      yield* Cache.invalidate(details, whole);
-      yield* Cache.invalidate(details, read(true));
-    } else if (input.allowHeld === true && Option.isNone(yield* Cache.getSuccess(details, whole))) {
-      const copy = held.get(subject)?.copy;
-      const now = yield* Clock.currentTimeMillis;
-      if (copy && copy.reader === reader && now - copy.at < HELD_DETAIL_WINDOW_MS)
-        return { ...toDetail(project, copy.issue), held: true };
-    }
-    // A whole detail already here serves a brief one too.
-    const asked = input.brief === true && !(yield* Cache.has(details, whole)) ? read(true) : whole;
-    if (reader !== null)
-      hold(subject, held.get(subject) ?? { notBefore: -Infinity, endedAt: steps, copy: null });
-    const answer = yield* Cache.get(details, asked);
-    const { issue, step } = answer;
-    const at = yield* Clock.currentTimeMillis;
-    const current = Option.getOrNull(yield* Cache.getSuccess(details, whole)) === answer;
-    const entry = held.get(subject);
-    if (
-      reader !== null &&
-      current &&
-      entry !== undefined &&
-      entry.copy?.issue !== issue &&
-      step > entry.endedAt &&
-      changedAt(issue) >= entry.notBefore
-    )
-      hold(subject, { ...entry, copy: { reader, at, issue } });
-    return toDetail(project, issue);
-  });
+  const detail: IssueService["Service"]["detail"] = Effect.fn("IssueService.detail")(
+    function* (input) {
+      const project = yield* requireProject(input);
+      const subject = subjectOf(project, input.key);
+      const reader = yield* readerOf(project);
+      const read = (brief: boolean) =>
+        new DetailRead(
+          subject,
+          JSON.stringify([reader, brief]),
+          Effect.suspend(() => {
+            const step = ++steps;
+            return endingHeld(
+              project,
+              input.key,
+              project.api.getIssue({
+                cwd: project.project.workspaceRoot,
+                host: project.requestHost,
+                scope: project.scope,
+                key: input.key,
+                brief,
+              }),
+            ).pipe(
+              Effect.mapError(toIssueError("detail")),
+              Effect.flatMap((issue) =>
+                Effect.map(readerOf(project), (now) => ({
+                  issue,
+                  readerChanged: now !== reader,
+                  step,
+                })),
+              ),
+            );
+          }),
+        );
+      const whole = read(false);
+      if (input.refresh === true) {
+        yield* Cache.invalidate(details, whole);
+        yield* Cache.invalidate(details, read(true));
+      } else if (
+        input.allowHeld === true &&
+        Option.isNone(yield* Cache.getSuccess(details, whole))
+      ) {
+        const copy = held.get(subject)?.copy;
+        const now = yield* Clock.currentTimeMillis;
+        if (copy && copy.reader === reader && now - copy.at < HELD_DETAIL_WINDOW_MS)
+          return { ...toDetail(project, copy.issue), held: true };
+      }
+      // A whole detail already here serves a brief one too.
+      const asked =
+        input.brief === true && !(yield* Cache.has(details, whole)) ? read(true) : whole;
+      if (reader !== null)
+        hold(subject, held.get(subject) ?? { notBefore: -Infinity, endedAt: steps, copy: null });
+      const answer = yield* Cache.get(details, asked);
+      const { issue, step } = answer;
+      const at = yield* Clock.currentTimeMillis;
+      const current = Option.getOrNull(yield* Cache.getSuccess(details, whole)) === answer;
+      const entry = held.get(subject);
+      if (
+        reader !== null &&
+        current &&
+        entry !== undefined &&
+        entry.copy?.issue !== issue &&
+        step > entry.endedAt &&
+        changedAt(issue) >= entry.notBefore
+      )
+        hold(subject, { ...entry, copy: { reader, at, issue } });
+      return toDetail(project, issue);
+    },
+  );
 
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
     requireProject(input).pipe(

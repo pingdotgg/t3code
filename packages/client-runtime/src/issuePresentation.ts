@@ -82,6 +82,7 @@ export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve
     blocked === null && capability && permission;
   return {
     blocked,
+    /** The controls keep their places but stay off until the tracker answers. */
     held: detail.held === true,
     comment: may(detail.capabilities.comment, detail.viewerPermissions.comment),
     edit: may(detail.capabilities.edit, detail.viewerPermissions.edit),
