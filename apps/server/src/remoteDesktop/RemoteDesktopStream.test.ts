@@ -258,6 +258,19 @@ it.effect("streams the screen and passes only well-formed input to the helper", 
   }),
 );
 
+// The frame cap starts the helper's capture, which a viewer that is not looking has no use for.
+it.effect("pauses the helper ahead of the frame cap for a viewer that connects paused", () =>
+  Effect.gen(function* () {
+    const served = yield* serveDesktop();
+    yield* served.connect({ query: "&paused=true&maxWidth=800&maxHeight=600" });
+    yield* served.until(() => served.desktops[0]?.commands.length === 2);
+    expect(served.desktops[0]!.commands).toEqual([
+      { type: "pause" },
+      { type: "frameCap", maxWidth: 800, maxHeight: 600 },
+    ]);
+  }),
+);
+
 // The scopes an agent session can hold at its highest level: no terminal, so no desktop.
 it.effect("refuses a session without terminal access before any helper starts", () =>
   Effect.gen(function* () {

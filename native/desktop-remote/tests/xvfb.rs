@@ -8,7 +8,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -553,13 +553,10 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
         matches!(event, Event::KeyPress(_))
     });
     assert!(any_button(&connection));
-    let ended = Instant::now();
     assert_eq!(helper.end(), Some(0));
-    assert!(
-        ended.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        ended.elapsed()
-    );
+    // It left without typing the text out first.
+    let typed = 1 + heard.presses(&connection);
+    assert!(typed < characters, "{typed} typed");
     assert!(!any_button(&connection));
     let pasted = 0x0100_4e00..0x0100_4e00 + characters as u32;
     let keys = Keys::read(&connection);
