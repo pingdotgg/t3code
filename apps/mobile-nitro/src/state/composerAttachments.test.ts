@@ -406,6 +406,22 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   });
 });
 
+it("saves a thread's unsent file with its draft until the message has left", async () => {
+  const { environmentId } = environment("thread-files", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = `${environmentId}:thread`;
+
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  const attachments = readDraftAttachments(key);
+  expect(readComposerDraft(key).files).toEqual({ environmentId, attachments });
+
+  const release = takeDraftAttachments(key, environmentId, attachments);
+  expect(readComposerDraft(key).files?.attachments).toEqual(attachments);
+  release();
+  expect(readComposerDraft(key).files).toBeUndefined();
+});
+
 it("attaches a document pasted on iOS under its original name, within the server's file cap", async () => {
   const { environmentId } = environment("paste-file", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 10 } } },

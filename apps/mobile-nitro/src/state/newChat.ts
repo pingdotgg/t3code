@@ -199,7 +199,12 @@ export async function restoreUnsentNewChats(): Promise<void> {
   ]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
-  for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
+  for (const [key, draft] of Object.entries(drafts)) {
+    const { text, files, newChat, newChatPicks, newChatFromCache } = draft;
+    // An existing thread's unsent files; ones attached since the launch stay as they are.
+    if (files && !newChat && readDraftAttachments(key).length === 0) {
+      restoreDraftAttachments(key, files.environmentId, files.attachments);
+    }
     if (!newChatFromCache || !newChat) continue;
     if (appAtomRegistry.get(creationStartedAtom(newChat))) {
       forgetNewChatTarget(key);

@@ -66,7 +66,7 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import { readComposerDraft, setComposerDraftFiles, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -474,6 +474,7 @@ function setDraft(
   // An unsent new chat saves its files with its picks, including imports that finish after it closed.
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat && newChatPicks) setNewChatTarget(newChat, { ...newChatPicks, attachments });
+  else setComposerDraftFiles(key, environmentId, attachments);
 }
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
@@ -544,10 +545,15 @@ export function takeDraftAttachments(
     readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
   );
   // A failed send releases before it restores, so let go only once the restored draft holds them.
-  return () =>
+  return () => {
+    // A thread's saved draft named them until the send settled, so a kill mid-send keeps them.
+    if (!readComposerDraft(key).newChat) {
+      setComposerDraftFiles(key, environmentId, readDraftAttachments(key));
+    }
     queueMicrotask(() => {
       for (const release of releases) release();
     });
+  };
 }
 
 /** apps/mobile's composerAttachmentUploadBlockReason: a failed upload blocks send until retried. */
