@@ -415,4 +415,50 @@ layer("GitLabCli.layer", (it) => {
       ]);
     }),
   );
+
+  it.effect.each([
+    { remote: "git@Work:acme/docs.git", apiHost: "gitlab.example.com", host: "work" },
+    { remote: "git@Work:acme/docs.git", apiHost: "gitlab.example.com:8080", host: undefined },
+    {
+      remote: "https://gitlab.example.com/acme/docs",
+      apiHost: "gitlab.example.com",
+      host: undefined,
+    },
+  ])("asks $host for issues of $remote when the alias login is for $apiHost", (scenario) =>
+    Effect.gen(function* () {
+      const hosts: Array<string | undefined> = [];
+      const config = JSON.stringify({
+        hosts: { work: { token: "alias", api_host: scenario.apiHost } },
+      });
+      const cli = yield* GitLabCli.make.pipe(
+        Effect.provide(
+          Layer.merge(
+            TestSourceControlHost.layer({
+              process: {
+                run: (input) => {
+                  if (input.command === "git") {
+                    return Effect.succeed(
+                      processOutput(
+                        `backup\tgit@Other:acme/docs.git (fetch)\norigin\t${scenario.remote} (fetch)\n`,
+                      ),
+                    );
+                  }
+                  hosts.push(input.env?.GITLAB_HOST);
+                  return Effect.succeed(processOutput(JSON.stringify({ username: "octocat" })));
+                },
+              },
+            }),
+            FileSystem.layerNoop({ readFileString: () => Effect.succeed(config) }),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      const tracker = yield* GitLabIssueTracker.make.pipe(
+        Effect.provideService(GitLabCli.GitLabCli, cli),
+      );
+      yield* tracker.getViewer({ cwd: "/repo", host: "gitlab.example.com" });
+
+      assert.deepStrictEqual(hosts, [scenario.host ?? "gitlab.example.com"]);
+    }),
+  );
 });
