@@ -208,13 +208,14 @@ export const trackCodeTop = <A extends { readonly restore: CodeTop | null }>(
       const onInput = () => {
         if (restore !== null) finish();
       };
-      // apps/web's leave(): the place the user left, before the scroll settled.
+      // apps/web's leave(): the place the user left. A report the model has not given back as
+      // its restore may not land either, as the list unmounts before its message is handled.
       const flushLeave = () => {
         clearTimeout(settleTimer);
         if (measureFrame !== undefined) cancelAnimationFrame(measureFrame);
         measureFrame = undefined;
-        if (unreported !== null && !sameCodeTop(unreported, reported))
-          leave?.save(unreported, args);
+        const left = unreported ?? reported;
+        if (left !== null && !sameCodeTop(left, args.restore)) leave?.save(left, args);
         unreported = null;
       };
       const inputs = ["wheel", "touchstart", "keydown", "pointerdown"];
