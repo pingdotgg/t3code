@@ -10898,11 +10898,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               input.reopen === true ? null : (existingSubagent?.lastAssistantText ?? null),
             lastAssistantMessageId:
               input.reopen === true ? null : (existingSubagent?.lastAssistantMessageId ?? null),
-            receivedStreamedStep: isReopen
-              ? false
-              : (existingSubagent?.receivedStreamedStep ?? false),
+            receivedStreamedStep:
+              input.reopen === true ? false : (existingSubagent?.receivedStreamedStep ?? false),
             progressStepCount: existingSubagent?.progressStepCount ?? 0,
-            activeProgressStep: isReopen ? null : (existingSubagent?.activeProgressStep ?? null),
+            activeProgressStep:
+              input.reopen === true ? null : (existingSubagent?.activeProgressStep ?? null),
           } satisfies ActiveClaudeSubagent;
           // Ingestion can terminalize after lookup; reopen only that generation to preserve newer results.
           const accepted = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
