@@ -150,6 +150,7 @@ final class T3NativeImageViewer: NSObject {
       if let image = image ?? (isSVG ? source.flatMap(Self.render(_:)) : nil) {
         decoded.insert(index)
         controller?.setImage(image, at: index, full: true)
+        if !isSVG, image.images == nil { controller?.play(file, at: index) }
       } else {
         // A corrupt download or an SVG whose thumbnail is scrolled away; retrying downloads it again.
         // A file that is not an image must not reach Share.
@@ -227,15 +228,12 @@ final class T3NativeImageViewer: NSObject {
       kCGImageSourceShouldCacheImmediately: true,
       kCGImageSourceThumbnailMaxPixelSize: 4096,
     ]
-    var animationOptions = options
-    animationOptions[kCGImageSourceThumbnailMaxPixelSize] = 1024
-    animationOptions[kCGImageSourceShouldCacheImmediately] = nil
-    // Every frame stays decoded while it plays, so an animation over this budget shows its first frame.
-    if count > 1, let first = CGImageSourceCreateThumbnailAtIndex(source, 0, animationOptions as CFDictionary),
+    // Every frame stays decoded while it plays, so the page decodes an animation over this budget as it plays.
+    if count > 1, let first = CGImageSourceCreateThumbnailAtIndex(source, 0, animationFrameOptions as CFDictionary),
       first.bytesPerRow * first.height * count <= animationByteBudget {
       var frames: [(image: UIImage, delay: Double)] = [(UIImage(cgImage: first), frameDuration(source, 0))]
       for index in 1..<count {
-        guard let frame = CGImageSourceCreateThumbnailAtIndex(source, index, animationOptions as CFDictionary) else { continue }
+        guard let frame = CGImageSourceCreateThumbnailAtIndex(source, index, animationFrameOptions as CFDictionary) else { continue }
         frames.append((UIImage(cgImage: frame), frameDuration(source, index)))
       }
       // UIKit plays frames evenly, so each frame repeats once per tick of its delay; the repeats share
@@ -249,22 +247,30 @@ final class T3NativeImageViewer: NSObject {
     }
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
   }
+}
 
-  nonisolated private static func frameDuration(_ source: CGImageSource, _ index: Int) -> Double {
-    let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-    let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-    let png = properties?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
-    let delay = gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double
-      ?? gif?[kCGImagePropertyGIFDelayTime] as? Double
-      ?? png?[kCGImagePropertyAPNGUnclampedDelayTime] as? Double
-      ?? png?[kCGImagePropertyAPNGDelayTime] as? Double
-      ?? 0.1
-    // Browsers treat near-zero delays as 0.1s.
-    return delay < 0.011 ? 0.1 : delay
-  }
+private func frameDuration(_ source: CGImageSource, _ index: Int) -> Double {
+  let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+  let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+  let png = properties?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+  let webp = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
+  let delay = gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double
+    ?? gif?[kCGImagePropertyGIFDelayTime] as? Double
+    ?? png?[kCGImagePropertyAPNGUnclampedDelayTime] as? Double
+    ?? png?[kCGImagePropertyAPNGDelayTime] as? Double
+    ?? webp?[kCGImagePropertyWebPUnclampedDelayTime] as? Double
+    ?? webp?[kCGImagePropertyWebPDelayTime] as? Double
+    ?? 0.1
+  // Browsers treat near-zero delays as 0.1s.
+  return delay < 0.011 ? 0.1 : delay
 }
 
 private let animationByteBudget = 64 * 1024 * 1024
+private let animationFrameOptions: [CFString: Any] = [
+  kCGImageSourceCreateThumbnailFromImageAlways: true,
+  kCGImageSourceCreateThumbnailWithTransform: true,
+  kCGImageSourceThumbnailMaxPixelSize: 1024,
+]
 
 private extension Array {
   subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
@@ -279,6 +285,7 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
   private let failure = UIStackView()
   private var spinnerDelay: DispatchWorkItem?
   private var laidOutSize = CGSize.zero
+  private var playback: Task<Void, Never>?
   private(set) var isFull = false
   var onRetry: (() -> Void)?
 
@@ -336,6 +343,7 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
 
   func setImage(_ image: UIImage, full: Bool) {
     guard full || !isFull else { return }
+    playback?.cancel()
     let previous = imageView.image?.size
     imageView.image = image
     isFull = full
@@ -347,10 +355,50 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
     setNeedsLayout()
   }
 
+  /// Plays an animation too long to keep decoded, one frame at a time.
+  func play(_ file: URL) {
+    playback?.cancel()
+    playback = Task.detached(priority: .userInitiated) { [weak self] in
+      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+      guard let source = CGImageSourceCreateWithURL(file as CFURL, uncached) else { return }
+      let count = CGImageSourceGetCount(source)
+      guard count > 1 else { return }
+      var index = 0
+      var due = ContinuousClock.now
+      while !Task.isCancelled {
+        guard let onScreen = await self?.isOnScreen else { return }
+        guard onScreen else {
+          try? await Task.sleep(for: .milliseconds(100))
+          continue
+        }
+        let frame = autoreleasepool {
+          CGImageSourceCreateThumbnailAtIndex(source, index, animationFrameOptions as CFDictionary)
+            .map { UIImage(cgImage: $0) }
+        }
+        try? await Task.sleep(until: due, clock: .continuous)
+        if let frame { await self?.show(frame: frame) }
+        due = max(due, .now) + .seconds(frameDuration(source, index))
+        index = (index + 1) % count
+      }
+    }
+  }
+
+  private var isOnScreen: Bool {
+    guard let window else { return false }
+    return convert(bounds, to: window).intersects(window.bounds)
+  }
+
+  private func show(frame: UIImage) {
+    // The page can show something else by the time this frame is ready.
+    guard !Task.isCancelled else { return }
+    imageView.image = frame
+  }
+
   /// Gives back a far-away page's decoded original, keeping the thumbnail until it returns.
   func release(to placeholder: UIImage?) {
     guard isFull else { return }
     isFull = false
+    playback?.cancel()
     imageView.image = placeholder
     laidOutSize = .zero
     setNeedsLayout()
@@ -619,6 +667,8 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     page.setImage(image, full: full)
     updateActions()
   }
+
+  func play(_ file: URL, at index: Int) { pages[safe: index]?.play(file) }
 
   func setLoading(at index: Int) { pages[safe: index]?.setLoading() }
 
