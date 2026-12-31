@@ -587,6 +587,13 @@ export const SideChatAnswer = Schema.Struct({
 export const KeysInsertAt = Schema.Struct({ prompt: Schema.String, at: Schema.Number });
 export type KeysInsertAt = typeof KeysInsertAt.Type;
 
+/** Where and with what input a click was made, as client-runtime's ComposerPress, less its time. */
+export const ComposerPress = Schema.Struct({
+  x: Schema.Number,
+  y: Schema.Number,
+  source: Schema.String,
+});
+
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   cursor: Schema.NullOr(Schema.Number),
@@ -890,6 +897,8 @@ export const ComposerModel = Schema.Struct({
   stopPhase: Schema.NullOr(Schema.Literals(["pending", "timedOut", "landed"])),
   /** A shortcut asked the stop: no pointer is over the action that takes Stop's place. */
   stopByShortcut: Schema.Boolean,
+  /** The pointer press that last sent, while a press on the Stop taking its place could repeat it. */
+  sendPress: Schema.NullOr(ComposerPress),
   /** Command (Ctrl elsewhere) is held, which flips the send button to the alternate action. */
   alternateHeld: Schema.Boolean,
   /** The answers being given to `pendingQuestion`, while the thread's own draft waits. */
@@ -1062,8 +1071,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   /** A document keybinding the composer handles, resolved against the user's keymap. */
   PressedShortcut: { command: Schema.String },
-  PressedSend: { alternate: Schema.Boolean },
-  PressedStop: {},
+  /** `press` is null for the keyboard, which cannot repeat a click. */
+  PressedSend: { alternate: Schema.Boolean, press: Schema.NullOr(ComposerPress) },
+  PressedStop: { press: Schema.NullOr(ComposerPress) },
+  /** A press on Stop no longer repeats the send before it. */
+  ExpiredSendPress: {},
   /** The stop waited 10 s without the turn ending, so Stop works again. */
   ElapsedStopWait: {},
   /** The draft now holding text during a turn, or null once it is empty. */

@@ -654,6 +654,59 @@ it.effect("Stop takes Send's place while a turn runs, and waits until the stop l
   }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect(
+  "a double click on Steer keeps the turn running and a separate press on Stop ends it, as apps/web (#69333)",
+  () =>
+    Effect.gen(function* () {
+      const running = { ...threadComposerProps, isRunning: true };
+      const play = yield* HtmlPlay.make(HostedComposer, running);
+      const stop = HtmlLocator.role("button", { name: "Stop generation" });
+      const stopping = HtmlLocator.role("button", { name: "Stopping" });
+      const press = (pointerType: "mouse" | "pen" | "touch", x: number) => ({
+        button: 0,
+        x,
+        y: 16,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+        pointerId: 1,
+        pointerType,
+        clickCount: 1,
+      });
+      const steer = function* (pointerType: "mouse" | "pen" | "touch") {
+        yield* play.mounted(MountPromptEditor, edited("Also check the tests"));
+        yield* play.fire(
+          HtmlLocator.role("button", { name: "Steer message" }),
+          "click",
+          press(pointerType, 4),
+        );
+        yield* play.expect(stop).toExist();
+      };
+
+      // Stop took Steer's place, so the double click's second half lands on it.
+      yield* steer("mouse");
+      yield* play.fire(stop, "click", { ...press("mouse", 4), clickCount: 2 });
+      yield* play.expect(stop).toExist();
+      // Aimed at Stop from elsewhere on the button, still inside the guard's time limit.
+      yield* play.fire(stop, "click", press("mouse", 28));
+      yield* play.expect(stopping).toExist();
+      yield* TestClock.adjust("10 seconds");
+
+      // Another input, or the same one after the time limit, was aimed at Stop.
+      yield* steer("pen");
+      yield* play.fire(stop, "click", press("pen", 4));
+      yield* play.expect(stop).toExist();
+      yield* play.fire(stop, "click", press("touch", 4));
+      yield* play.expect(stopping).toExist();
+      yield* TestClock.adjust("10 seconds");
+      yield* steer("pen");
+      yield* TestClock.adjust("500 millis");
+      yield* play.fire(stop, "click", press("pen", 4));
+      yield* play.expect(stopping).toExist();
+    }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect("holding Command while a turn runs flips Send to Queue, and its click queues", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, isRunning: true });
