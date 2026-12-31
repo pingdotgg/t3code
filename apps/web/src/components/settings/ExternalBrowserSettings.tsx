@@ -4,14 +4,19 @@ import { resolveBrowserExtensionPairingUrl } from "@t3tools/client-runtime/envir
 import {
   type BrowserEntry,
   type BrowserEnvironmentHosts,
+  connectedEnvironmentIds,
+  defaultPairingEnvironment,
+  EXTENSION_TARGETS,
   groupBrowsers,
-  isConnectedHost,
+  isSafariBrowser,
+  pairingBlock,
+  type PairingEnvironment,
   remoteInstallCommand,
 } from "@t3tools/client-runtime/preview/external-browsers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { AuthSessionId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { BrowserImportSourceId, InstalledBrowser } from "@t3tools/contracts/browserImport";
+import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
 import {
   type ExternalBrowserTarget,
   externalBrowserExtensionArchivePath,
@@ -42,7 +47,6 @@ import { CommandBlock } from "../CommandBlock";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import {
   createExternalBrowserPairingLink,
-  isReachableByExternalBrowser,
   useCanPairExternalBrowser,
 } from "../ExternalBrowserBridge";
 import { Badge } from "../ui/badge";
@@ -55,9 +59,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import {
   BrowserEnvironmentsDialog,
-  isSafariBrowser,
   OfflineSummary,
-  type PairingEnvironment,
+  usePairingBlockText,
   usePairInstalledBrowser,
 } from "./PairBrowserDialog";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -75,21 +78,6 @@ const INSTALL_TARGETS: ReadonlyArray<{
   { target: "firefox", name: "Firefox" },
   { target: "safari", name: "Safari" },
 ];
-
-// Which build of the extension each browser this computer may have loads.
-const SOURCE_TARGETS: Readonly<Record<BrowserImportSourceId, ExternalBrowserTarget>> = {
-  chrome: "chromium",
-  chromium: "chromium",
-  edge: "chromium",
-  brave: "chromium",
-  vivaldi: "chromium",
-  opera: "chromium",
-  arc: "chromium",
-  helium: "chromium",
-  firefox: "firefox",
-  zen: "firefox",
-  safari: "safari",
-};
 
 type InstallOutcome =
   | { readonly status: "remote" | "installing" }
@@ -456,7 +444,6 @@ function useInstalledBrowsers(): ReadonlyArray<InstalledBrowser> | null {
 
 /** Reads the environment rows of the page once: their hosts, and whether a browser can pair there. */
 function useBrowserEnvironments() {
-  const gt = useGT();
   const { environments: all } = useEnvironments();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const desktop = window.desktopBridge !== undefined;
@@ -486,13 +473,12 @@ function useBrowserEnvironments() {
       environmentId: id,
       label: settingsScopeEnvironmentLabel(environment, environments),
       local,
-      blocked: !isReachableByExternalBrowser(prepared[index]!)
-        ? environment.entry.target._tag === "SshConnectionTarget"
-          ? gt`Not available over SSH yet.`
-          : gt`Not available over T3 Connect yet.`
-        : !(canShare.has(id) && canOperate.has(id))
-          ? gt`You need access to share and to operate previews here. Ask its owner for a pairing link, then paste it in the extension's popup.`
-          : null,
+      blocked: pairingBlock({
+        entry: environment.entry,
+        connection: prepared[index]!,
+        canShareAccess: canShare.has(id),
+        canOperatePreviews: canOperate.has(id),
+      }),
       canRevoke: canShare.has(id),
     };
   });
@@ -599,13 +585,7 @@ function YourBrowsersView({
               <BrowserRow
                 key={browser.key}
                 browser={browser}
-                connectedTo={[
-                  ...new Set(
-                    browser.connections.flatMap((connection) =>
-                      isConnectedHost(connection.host) ? [connection.environmentId] : [],
-                    ),
-                  ),
-                ].flatMap((id) => labels.get(id) ?? [])}
+                connectedTo={connectedEnvironmentIds(browser).flatMap((id) => labels.get(id) ?? [])}
                 canInstall={canInstall}
                 onInstall={onInstall}
                 onOpen={() => setSelectedKey(browser.key)}
@@ -646,7 +626,7 @@ function BrowserRow({
 }) {
   const gt = useGT();
   const [installOutcome, setInstallOutcome] = useState<InstallOutcome | null>(null);
-  const target = browser.source === null ? null : SOURCE_TARGETS[browser.source.id];
+  const target = browser.source === null ? null : EXTENSION_TARGETS[browser.source.id];
   const first = connectedTo[0];
   const more = connectedTo.length - 1;
   const paired = browser.connections.length > 0;
@@ -739,13 +719,10 @@ function OtherWaysToPair({
   readonly defaultOpen?: boolean;
 }) {
   const gt = useGT();
+  const blockText = usePairingBlockText();
   const [open, setOpen] = useState<boolean | null>(null);
   const [pickedId, setPickedId] = useState<EnvironmentId | null>(null);
-  const picked =
-    environments.find((environment) => environment.environmentId === pickedId) ??
-    environments.find((environment) => environment.local && environment.blocked === null) ??
-    environments.find((environment) => environment.blocked === null) ??
-    environments[0];
+  const picked = defaultPairingEnvironment(environments, pickedId);
 
   return (
     <Collapsible open={open ?? defaultOpen} onOpenChange={setOpen}>
@@ -797,7 +774,9 @@ function OtherWaysToPair({
                   />
                 </>
               ) : (
-                <p className="min-w-0 basis-full text-xs text-muted-foreground">{picked.blocked}</p>
+                <p className="min-w-0 basis-full text-xs text-muted-foreground">
+                  {blockText(picked.blocked)}
+                </p>
               )}
             </div>
           )}

@@ -3,7 +3,12 @@ import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
 import type { ExternalBrowserHostSummary } from "@t3tools/contracts/externalBrowser";
 import { expect, it } from "vite-plus/test";
 
-import { groupBrowsers, remoteInstallCommand } from "./externalBrowsers.ts";
+import {
+  type BrowserEntry,
+  groupBrowsers,
+  planBrowserPairing,
+  remoteInstallCommand,
+} from "./externalBrowsers.ts";
 
 const local = EnvironmentId.make("env-local");
 const nucbox = EnvironmentId.make("env-nucbox");
@@ -70,4 +75,32 @@ it("gives a command to pipe into a shell only over an encrypted connection", () 
     /^curl -fsSL https:\/\/nuc\.example\/\S+firefox\.sh \| sh$/,
   );
   expect(remoteInstallCommand("http://192.168.1.20:3773", "firefox")).toBeNull();
+});
+
+it("sets a browser up with every environment it may pair, and adds later ones only when picked", () => {
+  const blocked = EnvironmentId.make("env-relay");
+  const environments = [
+    { environmentId: local, label: "Mac", local: true, blocked: null, canRevoke: true },
+    { environmentId: nucbox, label: "Nucbox", local: false, blocked: null, canRevoke: true },
+    { environmentId: blocked, label: "Relay", local: false, blocked: "relay", canRevoke: true },
+  ] as const;
+  const [fresh] = groupBrowsers([source("chrome", "Chrome")], []);
+  const plan = (
+    entry: BrowserEntry,
+    picked: ReadonlyMap<EnvironmentId, boolean> = new Map(),
+    launchable = true,
+  ) => {
+    const { rows, extra, canPair } = planBrowserPairing(entry, environments, {
+      launchable,
+      picked,
+    });
+    return [rows.map((row) => row.checked), extra.map(({ label }) => label), canPair];
+  };
+  expect(plan(fresh!)).toEqual([[true, true, false], ["Nucbox"], true]);
+  expect(plan(fresh!, new Map([[nucbox, false]]))).toEqual([[true, false, false], [], true]);
+  expect(plan(fresh!, new Map(), false)).toEqual([[false, false, false], [], false]);
+
+  const paired = { ...fresh!, connections: [{ environmentId: local, host: host("chrome", {}) }] };
+  expect(plan(paired)).toEqual([[false, false, false], [], false]);
+  expect(plan(paired, new Map([[nucbox, true]]))).toEqual([[false, true, false], ["Nucbox"], true]);
 });

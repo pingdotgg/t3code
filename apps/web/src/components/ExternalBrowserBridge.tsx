@@ -1,3 +1,4 @@
+import { isReachableByExternalBrowser } from "@t3tools/client-runtime/preview/external-browsers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
@@ -5,7 +6,6 @@ import {
   AuthPreviewOperateScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Option from "effect/Option";
 import { mSource, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -36,20 +36,6 @@ export function useCanPairExternalBrowser(environmentId: EnvironmentId | null): 
   const canShareAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   return canShareAccess && canOperatePreview;
-}
-
-/**
- * The extension dials the environment's own address. One reached through the relay does not have
- * one, and an SSH tunnel's is a local port that changes when the desktop app restarts.
- */
-export function isReachableByExternalBrowser(
-  connection: Option.Option<{ readonly target: { readonly _tag: string } }>,
-): boolean {
-  return Option.match(connection, {
-    onNone: () => false,
-    onSome: ({ target }) =>
-      target._tag !== "RelayConnectionTarget" && target._tag !== "SshConnectionTarget",
-  });
 }
 
 /** A one-time link that pairs a browser extension with the environment, to serve previews only. */
