@@ -21,6 +21,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import * as BitbucketSourceControlProvider from "./BitbucketSourceControlProvider.ts";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -655,6 +656,30 @@ it.effect("creates pull requests using the official REST payload shape", () => {
         branch: { name: "main" },
       },
     });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("returns the pull request Bitbucket answers a create with", () => {
+  const { layer } = makeLayer({
+    response: () => Response.json(bitbucketPullRequest, { status: 201 }),
+  });
+
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const bodyFile = yield* fileSystem.makeTempFileScoped({ prefix: "bitbucket-pr-body-" });
+    yield* fileSystem.writeFileString(bodyFile, "PR body");
+
+    const provider = yield* BitbucketSourceControlProvider.make;
+    const created = yield* provider.createChangeRequest({
+      cwd: "/repo",
+      baseRefName: "main",
+      headSelector: "octocat:feature/source-control",
+      title: "Add Bitbucket provider",
+      bodyFile,
+    });
+
+    assert.strictEqual(created?.number, 42);
+    assert.strictEqual(created?.url, "https://bitbucket.org/pingdotgg/t3code/pull-requests/42");
   }).pipe(Effect.provide(layer));
 });
 
