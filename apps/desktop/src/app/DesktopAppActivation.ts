@@ -230,10 +230,9 @@ export async function startDesktopAppControlServer(input: {
     // Replacing an existing socket would let two apps trade the path indefinitely.
     if (signal.aborted || input.directory === null || (await inodeAt(input.address)) !== null)
       return;
-    if (await prepareUnixDirectory({ directory: input.directory, userId: input.userId })) {
-      // Directory watches follow inodes, so recreate the watch after directory replacement.
-      watchDirectory(input.directory);
-    }
+    await prepareUnixDirectory({ directory: input.directory, userId: input.userId });
+    // Directory watches follow inodes, so recreate the watch after directory replacement.
+    watchDirectory(input.directory);
     const next = await bindUnix(input.directory, "claim-free").catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === "EEXIST") return null;
