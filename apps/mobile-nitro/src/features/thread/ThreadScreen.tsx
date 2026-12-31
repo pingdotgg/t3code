@@ -69,7 +69,6 @@ import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
-import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -132,6 +131,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadActiveAgentCountAtom,
   threadEnvironment,
   threadSendsInFlightAtom,
   threadStateAtom,
@@ -171,7 +171,13 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import { ArtifactTemplateCard, renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
+import {
+  appendComposerTemplate,
+  Composer,
+  insertComposerCitation,
+  useComposerQuoteLocked,
+} from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -1587,6 +1593,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
   const { environmentId, threadId } = threadRef;
+  const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(threadRef));
   const theme = useTheme();
   const m = useMessages();
   const locale = useLocale();
@@ -1795,6 +1802,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         windowsHost,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
         hasSubagents,
+        activeAgentCount,
         environmentId,
         childThreadInputs,
       },
@@ -2027,7 +2035,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           nextEntries.set(entry.id, text);
           prewarmed += 1;
           if (previousEntries?.get(entry.id) !== text) {
-            prewarmMarkdown(markdownWithCodexArtifactTemplateNames(text, m), theme, m, {
+            prewarmMarkdown(text, theme, m, {
               splitImages: true,
               width: embedWidth,
               windowsDrivePaths,
@@ -2116,6 +2124,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasMoreHistory,
     childThreadInputs,
     hasSubagents,
+    activeAgentCount,
     historyError,
     historyLoading,
     items,
@@ -2160,6 +2169,20 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const quoteLocked = useComposerQuoteLocked(threadRef);
   const canQuote = canQuoteBase && !quoteLocked;
 
+  // Apart from `canQuote`, whose changes would redraw every reply for it.
+  const renderTemplate = useMemo<TimelineActions["renderTemplate"]>(
+    () =>
+      canQuoteBase
+        ? (template) => (
+            <ArtifactTemplateCard
+              template={template}
+              onUse={() => appendComposerTemplate(threadRef, template)}
+            />
+          )
+        : renderArtifactTemplate,
+    [canQuoteBase, threadRef],
+  );
+
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
@@ -2167,6 +2190,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       canQuote,
       canQuoteBase,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      renderTemplate,
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {
@@ -2205,7 +2229,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      openAgents,
+      renderTemplate,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(

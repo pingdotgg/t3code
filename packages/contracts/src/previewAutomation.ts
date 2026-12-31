@@ -670,9 +670,11 @@ export const PreviewAutomationSnapshot = Schema.Struct({
 export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 
 // pixelsRequired is false when the caller discards the screenshot; hosts that ignore it still return a PNG.
+// pageDetailsRequired is false when it keeps only the URL and PNG; hosts that ignore it return a full snapshot.
 export const PreviewAutomationSnapshotInput = Schema.Struct({
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),
+  pageDetailsRequired: Schema.optional(Schema.Boolean),
 });
 export type PreviewAutomationSnapshotInput = typeof PreviewAutomationSnapshotInput.Type;
 
@@ -750,6 +752,13 @@ export const PreviewAutomationRecordingStopInput = Schema.Struct({
   showInChat: Schema.optional(Schema.Boolean),
 });
 export type PreviewAutomationRecordingStopInput = typeof PreviewAutomationRecordingStopInput.Type;
+
+export const PreviewAutomationSnapshotPixels = Schema.Struct({
+  url: PreviewAutomationSnapshot.fields.url,
+  loadError: PreviewAutomationSnapshot.fields.loadError,
+  screenshot: PreviewAutomationSnapshot.fields.screenshot,
+});
+export type PreviewAutomationSnapshotPixels = typeof PreviewAutomationSnapshotPixels.Type;
 
 export const PreviewAutomationRecordingStatus = Schema.Struct({
   tabId: PreviewTabId,

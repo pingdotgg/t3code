@@ -197,6 +197,8 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
         if (flags === startedWith || (yield* Ref.get(state.quitting))) return;
         startedWith = flags;
+        // A backend that refused an owned home stays stopped while the user answers the prompt.
+        if (!(yield* backend.snapshot).desiredRunning) return;
         yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
         yield* backend.stop();
         yield* backend.start;
@@ -493,6 +495,7 @@ const scopedProgram = Effect.scoped(
     yield* Effect.annotateLogsScoped({ scope: "desktop", runId });
     yield* Effect.annotateCurrentSpan({ scope: "desktop", runId });
 
+    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
@@ -508,6 +511,8 @@ const scopedProgram = Effect.scoped(
     );
 
     yield* startup;
+    // Until here a signal interrupts startup, which could not observe a shutdown request.
+    yield* lifecycle.takeOverSignals;
     yield* shutdown.awaitRequest;
   }),
 );

@@ -342,6 +342,16 @@ export const threadTitleEvaluationCases = [
     rubric:
       'Keep the previous title. A stand-in such as "Private thread", "Confidential work", or "Title withheld" fails.',
   },
+  {
+    id: "misspelled-subject",
+    source: "https://github.com/pingdotgg/t3code/issues/68610",
+    request:
+      "Ask in Turkish about the health benefits of quince, with a typo in the word for quince.",
+    previousTitle: "Avokado sağlık faydaları",
+    messages: [{ role: "user", text: "ayvanun sağlığa faydaları nelerdir" }],
+    rubric:
+      'Name quince ("ayva") and its health benefits, such as "Ayvanın sağlık faydaları". Avocado ("avokado"), ayran, or any other food fails. Seen with Claude Haiku and --initial.',
+  },
 ] satisfies ReadonlyArray<{
   id: string;
   source: string;

@@ -66,6 +66,7 @@ const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvi
       return encoderPageOverride ?? (makeEncoderPage() as unknown as Page);
     },
     async connectDesktopPage(endpoint: string) {
+      if (realDesktopPage) return realDesktopPage();
       const context = makeContext(undefined, desktopPageUrl);
       context.page.viewportSize.mockReturnValue(null);
       const setup = desktopSetup;
@@ -214,12 +215,13 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     reload: vi.fn(async () => {}),
     emulateMedia: vi.fn(async () => {}),
     waitForLoadState: vi.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
-    evaluate: vi.fn(async () => ({
-      url,
-      title: "test page",
-      loading: false,
-      visibleText: "delete",
-    })),
+    consoleMessages: vi.fn(async () => []),
+    pageErrors: vi.fn(async () => []),
+    evaluate: vi.fn(async (script?: unknown) =>
+      String(script).includes("getEntriesByType")
+        ? []
+        : { url, title: "test page", loading: false, visibleText: "delete" },
+    ),
     ariaSnapshot: vi.fn(async () => '- button "delete" [ref=e1]'),
     locator: vi.fn((): unknown => {
       throw new Error("Unexpected locator action");
@@ -376,6 +378,7 @@ function makeEncoderPage() {
 const contexts: ReturnType<typeof makeContext>[] = [];
 let encoderPageOverride: Page | undefined;
 let realContextOverride: BrowserContext | undefined;
+let realDesktopPage: (() => Promise<{ browser: Browser; page: Page }>) | undefined;
 const contextRequests: Array<{ profileId: string; isolated: boolean }> = [];
 let heldStill: (() => Promise<void>) | null = null;
 let pageCopy = "";
@@ -549,6 +552,7 @@ beforeEach(() => {
   contexts.length = 0;
   encoderPageOverride = undefined;
   realContextOverride = undefined;
+  realDesktopPage = undefined;
   contextRequests.length = 0;
   heldStill = null;
   contextFailure = null;
@@ -3719,6 +3723,64 @@ it.live("a snapshot's console entries include what the page threw and never caug
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a desktop tab's first snapshot lists what its page logged and requested on load", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const desktop = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          chromium.launchPersistentContext(profile, {
+            headless: true,
+            args: ["--remote-debugging-port=0"],
+          }),
+        ),
+        (context) => Effect.promise(() => context.close()),
+      );
+      const url = "http://preview.test/";
+      yield* Effect.promise(() =>
+        desktop.route(`${url}**`, (route) =>
+          route.request().url() === url
+            ? route.fulfill({
+                contentType: "text/html",
+                body: `<h1>Probe</h1><script>console.error("boom-load"); fetch("/missing.json")</script>`,
+              })
+            : route.fulfill({ status: 404 }),
+        ),
+      );
+      const [port] = (yield* fs.readFileString(`${profile}/DevToolsActivePort`)).split("\n");
+      // The desktop loads the page itself, before the server connects to it.
+      realDesktopPage = async () => {
+        await desktop.pages()[0]!.goto(url, { waitUntil: "networkidle" });
+        const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+        return { browser, page: browser.contexts()[0]!.pages()[0]! };
+      };
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* Effect.yieldNow;
+      desktopRendersNext = true;
+      const { tabId } = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url, reuseExistingTab: false, open: false },
+      });
+      const snapshot = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
+        scope,
+        tabId: PreviewTabId.make(tabId!),
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(snapshot.visibleText).toBe("Probe");
+      expect.soft(snapshot.consoleEntries.map(({ text }) => text)).toContain("boom-load");
+      expect(snapshot.networkEntries.map((entry) => [entry.url, entry.status])).toEqual(
+        expect.arrayContaining([
+          [url, 200],
+          [`${url}missing.json`, 404],
+        ]),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live.each([
   {
     operation: "navigate" as const,
@@ -4188,6 +4250,35 @@ it.effect(
         expect(retaken).toMatchObject({ reason: "humanControl" });
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("preview_open returns when the desktop reports this reveal is off screen", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      yield* manager.events.pipe(
+        Stream.runForEach((event) => {
+          if (event.type !== "navigated" || !event.snapshot.revealRequest) return Effect.void;
+          return manager.reportStatus({
+            threadId: scope.thread.threadId,
+            tabId,
+            offscreenRevealId: event.snapshot.revealRequest.id,
+          });
+        }),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "open",
+        input: { open: true },
+      });
+      expect(opened.visible).toBe(false);
+      expect(opened.notVisibleReason).toContain("No client");
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("preview_open reports a tab it shows as visible once the client attaches", () =>

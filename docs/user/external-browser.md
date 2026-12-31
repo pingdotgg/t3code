@@ -6,7 +6,7 @@ Agent tabs are tabs the agent opened, and tabs you [hand over](#hand-one-of-your
 
 ## Install the extension
 
-Open **Settings → Browser**. **Your browsers** offers **Install extension** next to each browser on this computer; for any other browser, open **Other ways to pair**, pick the environment, choose **Install extension**, and pick your browser. Your environment ships the extension, so it always matches the server you run.
+Open **Settings → Control → Browser**. **Your browsers** offers **Install extension** next to each browser on this computer; for any other browser, open **Other ways to pair**, pick the environment, choose **Install extension**, and pick your browser. Your environment ships the extension, so it always matches the server you run.
 
 - **Browser on the same machine as the environment**: T3 Code unpacks the extension and shows the folder and the steps below.
 - **Browser on another machine**: T3 Code shows a command to run there. It downloads the extension into `~/.t3/browser-extension/<browser>` and prints the same steps. There is also a link to the `.zip`.
@@ -22,7 +22,7 @@ On the same computer as the environment, the extension updates itself after T3 C
 
 ## Pair it with an environment
 
-**Settings → Browser → Your browsers** lists each of your browsers once, with the environments it is connected to. In the desktop app that includes every browser on this computer, and **Set up** pairs one. It asks first which environments to pair with: besides this computer, it can pair the browser with your other environments in one go, wherever you may share access. For an environment where you may not, ask its owner for a pairing link and paste it in the popup. **Manage** on a browser that is already connected does the same for the rest; for a browser on another machine it offers a pairing link per environment instead.
+**Settings → Control → Browser → Your browsers** lists each of your browsers once, with the environments it is connected to. In the desktop app that includes every browser on this computer, and **Set up** pairs one. It asks first which environments to pair with: besides this computer, it can pair the browser with your other environments in one go, wherever you may share access. For an environment where you may not, ask its owner for a pairing link and paste it in the popup. **Manage** on a browser that is already connected does the same for the rest; for a browser on another machine it offers a pairing link per environment instead.
 
 Otherwise, open **Other ways to pair**, pick the environment, and pair it in any of these ways:
 
@@ -101,4 +101,4 @@ Safari has neither protection, so it serves an environment only while the switch
 ## Disconnect
 
 - **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
-- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
+- **A browser**: choose **Manage** next to it in **Settings → Control → Browser**, then **Disconnect** next to an environment. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Control → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.

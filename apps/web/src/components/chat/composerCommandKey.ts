@@ -60,7 +60,7 @@ export function composerCommandKeyHandler(input: {
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly composerMenuItemsRef: RefObject<ComposerCommandItem[]>;
-  readonly activeComposerMenuItemRef: RefObject<ComposerCommandItem | null>;
+  readonly readActiveComposerMenuItemId: () => string | null;
   readonly setComposerDraftPrompt: (
     target: ChatComposerProps["composerDraftTarget"],
     prompt: string,
@@ -75,7 +75,7 @@ export function composerCommandKeyHandler(input: {
   ) => void;
   readonly setComposerCursor: Dispatch<SetStateAction<number>>;
   readonly setComposerTrigger: (trigger: ComposerTrigger | null) => void;
-  readonly setComposerHighlightedItemId: Dispatch<SetStateAction<string | null>>;
+  readonly clearComposerHighlight: () => void;
   readonly dismissComposerTrigger: (trigger: ComposerTrigger | null) => void;
   readonly nudgeComposerMenuHighlight: (key: "ArrowDown" | "ArrowUp") => void;
   readonly onSelectComposerItem: (item: ComposerCommandItem) => void;
@@ -116,13 +116,13 @@ export function composerCommandKeyHandler(input: {
     promptRef,
     composerEditorRef,
     composerMenuItemsRef,
-    activeComposerMenuItemRef,
+    readActiveComposerMenuItemId,
     setComposerDraftPrompt,
     setComposerDraftThreadContexts,
     setComposerDraftEnvironmentContexts,
     setComposerCursor,
     setComposerTrigger,
-    setComposerHighlightedItemId,
+    clearComposerHighlight,
     dismissComposerTrigger,
     nudgeComposerMenuHighlight,
     onSelectComposerItem,
@@ -149,7 +149,7 @@ export function composerCommandKeyHandler(input: {
     setComposerDraftEnvironmentContexts(composerDraftTarget, mentions.environmentContexts);
     setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
     setComposerTrigger(null);
-    setComposerHighlightedItemId(null);
+    clearComposerHighlight();
   };
 
   const navigatePromptHistory = (
@@ -285,7 +285,6 @@ export function composerCommandKeyHandler(input: {
         (submissionIntent === "foreground" && !event.metaKey && !event.ctrlKey))
     ) {
       const currentItems = composerMenuItemsRef.current;
-      const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
       if (
         (key === "ArrowDown" || key === "ArrowUp") &&
         currentItems.length > 0 &&
@@ -296,9 +295,14 @@ export function composerCommandKeyHandler(input: {
         nudgeComposerMenuHighlight(key);
         return true;
       }
-      if ((key === "Enter" || key === "Tab") && selectedItem) {
-        onSelectComposerItem(selectedItem);
-        return true;
+      if (key === "Enter" || key === "Tab") {
+        const activeItemId = readActiveComposerMenuItemId();
+        const selectedItem =
+          currentItems.find((item) => item.id === activeItemId) ?? currentItems[0];
+        if (selectedItem) {
+          onSelectComposerItem(selectedItem);
+          return true;
+        }
       }
     }
     const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);

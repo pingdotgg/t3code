@@ -13,6 +13,8 @@ import type { WrappedMachines } from "./wrappedMachines.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
+/** Every IANA time zone offset is a multiple of this, so a quarter hour is in one local hour. */
+export const QUARTER_HOUR_MS = 900_000;
 
 const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   claudeAgent: "claude",
@@ -270,6 +272,13 @@ interface SpendItem {
   readonly threadId: string;
   readonly model: WrappedModel | undefined;
   readonly usd: number;
+}
+
+interface DaySpend {
+  readonly dayMs: number;
+  readonly usd: number;
+  /** Start and USD of its quarter hours. Older servers only send the whole UTC day. */
+  readonly quarterHours: ReadonlyArray<readonly [at: number, usd: number]> | undefined;
 }
 
 interface Period {
@@ -654,7 +663,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const tasks: Task[] = [];
   // Keep the larger USD per (thread, model, provider) when a thread moved between machines.
   const spendByKey = new Map<string, SpendItem>();
-  const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
+  const spendByThreadDay = new Map<string, DaySpend>();
   let spendSince = Infinity;
   const dedupe = histories.length > 1;
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
@@ -711,11 +720,21 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
           spendByKey.set(key, { threadId, model: named, usd: item.usd });
         }
       }
+      const quartersByDay = new Map<string, Array<readonly [at: number, usd: number]>>();
+      for (const [t, at, usd] of history.spend.byQuarterHour ?? []) {
+        const key = `${thread(t)}\n${Math.floor(at / DAY_MS) * DAY_MS}`;
+        const quarters = quartersByDay.get(key);
+        if (quarters) quarters.push([at, usd]);
+        else quartersByDay.set(key, [[at, usd]]);
+      }
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
         const key = `${thread(t)}\n${dayMs}`;
         const existing = spendByThreadDay.get(key);
-        if (!existing || usd > existing.usd) {
-          spendByThreadDay.set(key, { dayMs, usd });
+        const quarterHours = quartersByDay.get(key);
+        // Of two equal copies, only one with quarter hours can be put in the viewer's day.
+        const isFiner = quarterHours !== undefined && existing?.quarterHours === undefined;
+        if (!existing || usd > existing.usd || (usd === existing.usd && isFiner)) {
+          spendByThreadDay.set(key, { dayMs, usd, quarterHours });
         }
       }
     }
@@ -739,7 +758,7 @@ const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
 
 function spendReport(
   items: ReadonlyArray<SpendItem>,
-  byDay: ReadonlyArray<{ readonly dayMs: number; readonly usd: number }>,
+  byDay: ReadonlyArray<DaySpend>,
   sinceAt: number | null,
   prompts: ReadonlyArray<Prompt>,
   dayOf: (at: number) => string,
@@ -791,10 +810,15 @@ function spendReport(
       : undefined;
 
   const dailySpend = new Map<string, number>();
-  for (const { dayMs, usd } of byDay) {
-    // UTC day start maps directly to its YYYY-MM-DD date.
-    const day = DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayMs));
+  const addSpend = (day: string, usd: number) =>
     dailySpend.set(day, (dailySpend.get(day) ?? 0) + usd);
+  for (const { dayMs, usd, quarterHours } of byDay) {
+    if (quarterHours) {
+      for (const [at, part] of quarterHours) addSpend(dayOf(at), part);
+    } else {
+      // UTC day start maps directly to its YYYY-MM-DD date.
+      addSpend(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayMs)), usd);
+    }
   }
   const [peakDayEntry] = Array.from(dailySpend, ([day, usd]) => ({ day, usd })).sort(
     (a, b) => b.usd - a.usd,
@@ -849,9 +873,7 @@ export function buildWrappedReport(
     hour: "numeric",
     hourCycle: "h23",
   });
-  // Every IANA timezone offset is a multiple of 15 minutes, so timestamps in the same 15-minute
-  // bucket share one local (day, hour). Memoizing avoids tens of thousands of Intl calls.
-  const QUARTER_HOUR_MS = 900_000;
+  // Memoizing by quarter hour avoids tens of thousands of Intl calls.
   const bucketCache = new Map<number, { readonly day: string; readonly hour: number }>();
   const localOf = (at: number) => {
     const bucket = Math.floor(at / QUARTER_HOUR_MS);

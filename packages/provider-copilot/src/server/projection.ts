@@ -1,12 +1,13 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PlanStep,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -49,6 +50,8 @@ interface ActiveTool {
   readonly startedAt: DateTime.Utc;
   readonly start: CopilotToolCall["start"];
   proposedDiff?: string;
+  /** Stop found its approval unanswered, so it never ran. */
+  stoppedAwaitingApproval?: boolean;
   streamedOutput: string;
 }
 
@@ -334,13 +337,16 @@ export function makeCopilotProjection(options: {
       startedAt: tool.startedAt,
       completedAt: status === "running" ? null : now,
     });
+    const item = copilotToolItem(itemBase({ ...tool, lane, nodeId, status, now }), {
+      start: tool.start,
+      complete,
+      proposedDiff: tool.proposedDiff,
+      streamedOutput: tool.streamedOutput,
+    });
     yield* emitItem(
-      copilotToolItem(itemBase({ ...tool, lane, nodeId, status, now }), {
-        start: tool.start,
-        complete,
-        proposedDiff: tool.proposedDiff,
-        streamedOutput: tool.streamedOutput,
-      }),
+      status === "interrupted" && tool.stoppedAwaitingApproval === true
+        ? { ...item, toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+        : item,
     );
   });
 
@@ -361,6 +367,12 @@ export function makeCopilotProjection(options: {
     lane.tools.set(start.toolCallId, tool);
     yield* writeTool(lane, tool, "running");
   });
+
+  /** A tool with output already ran and is asking again, so it stays unmarked. */
+  const markStoppedAwaitingApproval = (lane: CopilotLane, toolCallId: string) => {
+    const tool = lane.tools.get(toolCallId);
+    if (tool !== undefined && tool.streamedOutput.length === 0) tool.stoppedAwaitingApproval = true;
+  };
 
   /** Shows an edit while the user decides whether to allow it. */
   const proposeEdit = Effect.fnUntraced(function* (
@@ -829,6 +841,7 @@ export function makeCopilotProjection(options: {
     completeText,
     startTool,
     proposeEdit,
+    markStoppedAwaitingApproval,
     completeTool,
     appendToolOutput,
     appendBackgroundOutput,
