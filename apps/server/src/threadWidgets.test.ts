@@ -51,6 +51,11 @@ it.layer(layer)("ThreadWidgetService", (it) => {
         const linked = yield* widgets.publish({ ...page, threadId: agent });
         assert.strictEqual(linked.id, first.id);
         assert.deepStrictEqual(linked.data, again.data);
+        const twin = yield* widgets.publish({ ...page, threadId: stranger });
+        yield* widgets.change(twin.id, { type: "set", linkedThreadId: agent });
+        const unclear = yield* Effect.flip(widgets.publish({ ...page, threadId: agent }));
+        assert.include(unclear.message, "Pass the id");
+        yield* widgets.change(twin.id, { type: "remove" });
         yield* widgets.change(first.id, { type: "set", linkedThreadId: null });
         assert.lengthOf(yield* widgets.forAgent(agent), 0);
 

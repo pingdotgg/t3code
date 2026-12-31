@@ -70,7 +70,14 @@ function useThreadWidgets(ref: ScopedThreadRef | null) {
   );
 }
 
-export const useThreadWidgetsLoaded = (ref: ScopedThreadRef) => useThreadWidgets(ref) !== null;
+/** An older server never lists any, so there is nothing to wait for. */
+export function useThreadWidgetsLoaded(ref: ScopedThreadRef): boolean {
+  const unsupported = useAtomValue(
+    serverEnvironment.configValueAtom(ref.environmentId),
+    (config) => config !== null && config.environment.capabilities.threadWidgets !== true,
+  );
+  return useThreadWidgets(ref) !== null || unsupported;
+}
 
 export function useThreadWidgetPins(ref: ScopedThreadRef | null): ReadonlyArray<WidgetPin> {
   const data = useThreadWidgets(ref);

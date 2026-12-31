@@ -91,6 +91,8 @@ function WidgetButton(props: {
     { one: "1 new notification", other: part`${{ count }} new notifications` },
   )}`;
   const news = count > 0 ? newsLabel : pin.badge;
+  // An open mini shows its own news.
+  const hasNews = count > 0 && !active;
 
   const showMenu = async (event: MouseEvent<HTMLElement>) => {
     const icon = event.currentTarget;
@@ -102,8 +104,8 @@ function WidgetButton(props: {
     const clicked = await readLocalApi()?.contextMenu.show(
       [
         // Pointing at the icon shows the mini page only for a mouse.
-        ...(count > 0 ? [{ id: "news", label: newsLabel }] : []),
-        { id: "side", label: gt`Open beside chat`, separatorBefore: count > 0 },
+        ...(hasNews ? [{ id: "news", label: newsLabel }] : []),
+        { id: "side", label: gt`Open beside chat`, separatorBefore: hasNews },
         { id: "cover", label: gt`Open over chat` },
         ...(commands ?? []).map((command, index) => ({
           id: `command:${command.id}`,

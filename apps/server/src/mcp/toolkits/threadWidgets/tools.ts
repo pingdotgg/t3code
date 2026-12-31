@@ -63,7 +63,9 @@ const PublishTool = Tool.make("thread_widget_publish", {
       ThreadWidgetData.annotate({ description: "Starting data. Ignored when updating." }),
     ),
     id: Schema.optionalKey(
-      ThreadWidgetId.annotate({ description: "Only to rename a widget: its id." }),
+      ThreadWidgetId.annotate({
+        description: "To rename a widget, or when linked ones share a name: its id.",
+      }),
     ),
   }),
   success: Schema.Struct({ id: ThreadWidgetId, message: Schema.String }),

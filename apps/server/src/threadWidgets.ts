@@ -275,9 +275,15 @@ const make = Effect.gen(function* () {
         const sameName = rows.filter(
           ({ widget }) => widget.source === undefined && widget.name === page.name,
         );
+        const own = sameName.find(({ widget }) => widget.threadId === page.threadId);
+        if (page.id === undefined && own === undefined && sameName.length > 1) {
+          return yield* fail(
+            "Several widgets linked to this thread have that name. Pass the id of one, from thread_widget_read.",
+          );
+        }
         const current =
           page.id === undefined
-            ? (sameName.find(({ widget }) => widget.threadId === page.threadId) ?? sameName[0])
+            ? (own ?? sameName[0])
             : rows.find(({ widget }) => widget.id === page.id);
         if (page.id !== undefined && current === undefined) {
           return yield* fail("This thread has no widget with that id. Call thread_widget_read.");
@@ -356,16 +362,25 @@ const make = Effect.gen(function* () {
   const deleteForThread = Effect.fn("ThreadWidgetService.deleteForThread")(function* (
     threadId: ThreadId,
   ) {
-    const rows = yield* readThread(threadId);
-    // Pages first: a retry finds them only through their rows.
-    yield* Effect.forEach(
-      rows,
-      ({ widget }) => (widget.source === undefined ? removePage(widget.app) : Effect.void),
-      { discard: true },
-    );
-    yield* sql`DELETE FROM thread_widgets WHERE thread_id = ${threadId}`.pipe(
-      Effect.mapError((cause) => fail("Could not delete the thread's widgets.", cause)),
-    );
+    const rows = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const deleted = yield* decodeRows(
+            yield* sql`
+            DELETE FROM thread_widgets WHERE thread_id = ${threadId}
+            RETURNING widget_json AS "widget", source_path AS "path"
+          `,
+          );
+          // Before the rows are gone for good: a retry finds the pages only through them.
+          yield* Effect.forEach(
+            deleted,
+            ({ widget }) => (widget.source === undefined ? removePage(widget.app) : Effect.void),
+            { discard: true },
+          );
+          return deleted;
+        }),
+      )
+      .pipe(Effect.mapError((cause) => fail("Could not delete the thread's widgets.", cause)));
     yield* PubSub.publishAll(
       changes,
       rows.map(({ widget }) => ({ id: widget.id, threadId })),

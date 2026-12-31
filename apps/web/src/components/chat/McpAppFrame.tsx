@@ -80,17 +80,30 @@ const PAGE_ACTIVATION_MS = 5_000;
 // Frame input does not bubble here. An app can refocus itself, so focus
 // alone cannot exclude activation from input elsewhere in T3.
 let lastPageInputAt = Number.NEGATIVE_INFINITY;
+// Tab is pressed in T3 even when it moves the user into an app.
+let lastTabAt = Number.NEGATIVE_INFINITY;
+let tabbedIntoFrame = false;
+const TAB_FOCUS_MS = 100;
 const trackedWindows = new WeakSet<Window>();
 function trackPageInput(view: Window) {
   if (trackedWindows.has(view)) return;
   trackedWindows.add(view);
-  const note = () => {
+  const note = (event?: Event) => {
     lastPageInputAt = performance.now();
+    lastTabAt =
+      event !== undefined && "key" in event && event.key === "Tab"
+        ? lastPageInputAt
+        : Number.NEGATIVE_INFINITY;
+    tabbedIntoFrame = false;
   };
   if (view.navigator.userActivation?.isActive) note();
   for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
     view.addEventListener(type, note, true);
   }
+  // Focus moving into a frame blurs the window. One that focuses itself later is not the Tab's.
+  view.addEventListener("blur", () => {
+    tabbedIntoFrame = performance.now() - lastTabAt < TAB_FOCUS_MS;
+  });
 }
 if (typeof window !== "undefined") trackPageInput(window);
 
@@ -341,7 +354,8 @@ export function McpAppFrame(props: {
     const pageInputIsRecent = () => performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS;
     const pointerIsOver = () => frame.matches(":hover");
     // A click in another app's frame activates the page too and is never seen here. It cannot have
-    // been in this app while the pointer was elsewhere, or came here with that click still active.
+    // been in this app while the pointer was elsewhere, or came here with that click still active. Typing in
+    // another app while the pointer rests here still counts as this one: a browser cannot tell.
     let pointerCameActiveAt = Number.NEGATIVE_INFINITY;
     const onPointerEnter = () => {
       if (view.navigator.userActivation?.isActive) pointerCameActiveAt = performance.now();
@@ -449,7 +463,7 @@ export function McpAppFrame(props: {
         watched: () => isWindowWatched(view) && !readLive().hiddenThread,
         thread: () => readLive().thread,
         // The pointer tells a click made here right after typing in T3 from one made in T3.
-        clicked: () => clicked() && (pointerIsOver() || !pageInputIsRecent()),
+        clicked: () => clicked() && (pointerIsOver() || tabbedIntoFrame || !pageInputIsRecent()),
         send: sendMessage,
         confirm: (question) => ask(m(msg`${{ server: app.server }} asks: ${{ question }}`)),
         copy: async (copied) => (await writeTextToClipboard(copied)) !== false,
