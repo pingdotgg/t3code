@@ -59,6 +59,7 @@ import {
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
 import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
+import { KeybindingIssuesToast } from "./KeybindingIssuesToast.ts";
 import { AccessSettingSaves } from "./AccessSettingSaves.ts";
 import { ProjectCloneToasts } from "./ProjectCloneToasts.ts";
 import { LegacyThreadMigrationToast } from "./LegacyThreadMigrationToast.ts";
@@ -1350,6 +1351,7 @@ export function AppView(
         }),
         GitHubStarPrompt(h, { key: "github-star-prompt" }),
         PermissionUpdateNotices(h, { key: "permission-update-notices" }),
+        KeybindingIssuesToast(h, { key: "keybinding-issues-toast" }),
         LegacyThreadMigrationToast(h, { key: "legacy-thread-migration" }),
         ProjectCloneToasts(h, {
           key: "project-clone-toasts",

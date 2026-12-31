@@ -247,3 +247,95 @@ it.effect(
       ),
     ),
 );
+
+const ignoredEntry = (index: number, command: string) =>
+  ({
+    kind: "keybindings.invalid-entry",
+    message: `Unknown command ${command}`,
+    index,
+    entry: { key: `mod+shift+${index}`, command },
+    invalidField: "command",
+  }) as const;
+const ignoredTitle = Locator.text("Some keybindings were ignored", { exact: false });
+
+it.effect(
+  "keybindings the server ignored warn with three of them and how many more, and Show in Settings opens Needs attention, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(ignoredTitle).toExist();
+      yield* play.expect(Locator.text("chat.one")).toExist();
+      yield* play.expect(Locator.text("chat.three")).toExist();
+      yield* play.expect(Locator.text("chat.four")).toBeAbsent();
+      yield* play.expect(Locator.text("1 more")).toExist();
+      yield* play
+        .expect(Locator.text("This version of T3 Code has no command with this name."))
+        .toHaveCount(3);
+      yield* play.click(HtmlLocator.role("button", { name: "Show in Settings" }));
+      yield* play.expect(closing).toExist();
+      assert.match((yield* Router.Router).location().url, /^\/settings\/keybindings/);
+      yield* play.expect(HtmlLocator.role("region", { name: "Needs attention" })).toExist();
+    }).pipe(
+      Effect.provide(
+        app({
+          primary: {
+            serverConfig: {
+              issues: [
+                ignoredEntry(0, "chat.one"),
+                ignoredEntry(1, "chat.two"),
+                ignoredEntry(2, "chat.three"),
+                ignoredEntry(3, "chat.four"),
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a keybindings warning shows only for new problems and closes once they are fixed, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.expect(HtmlLocator.role("complementary", { name: "Sidebar" })).toExist();
+      yield* play.expect(ignoredTitle).toBeAbsent();
+
+      const reload = (issues: ReadonlyArray<ReturnType<typeof ignoredEntry>>) =>
+        server.host.pushServerConfig({
+          version: 1,
+          type: "keybindingsUpdated",
+          payload: { keybindings: server.host.serverConfig.keybindings, issues },
+        });
+      reload([ignoredEntry(0, "chat.one"), ignoredEntry(1, "chat.two")]);
+      yield* play.expect(ignoredTitle).toExist();
+      // Fixing one of two leaves the warning; fixing the last closes it.
+      reload([ignoredEntry(0, "chat.two")]);
+      yield* play.expect(closing).toBeAbsent();
+      reload([]);
+      yield* play.expect(closing).toExist();
+    }).pipe(Effect.provide(app())),
+);
+
+it.effect("a keybindings file that is not a list says it couldn't be read, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Couldn’t read your keybindings", { exact: false })).toExist();
+    yield* play
+      .expect(
+        Locator.text("The file is not a valid JSON list, so the default shortcuts are in use."),
+      )
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      app({
+        primary: {
+          serverConfig: {
+            issues: [{ kind: "keybindings.malformed-config", message: "Expected an array" }],
+          },
+        },
+      }),
+    ),
+  ),
+);

@@ -19,6 +19,7 @@ import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Info, TriangleAlert, 
 
 import { Button } from "./Button.ts";
 import { CopyButton } from "./CopyButton.ts";
+import { Kbd } from "./Kbd.ts";
 import { LucideIcon } from "./Lucide.ts";
 import { Spinner } from "./Spinner.ts";
 
@@ -74,14 +75,37 @@ export interface ToastInput {
    * unclamped, as apps/web's `fullDescription`.
    */
   readonly fullDescription?: boolean | undefined;
+  /**
+   * Entries listed below the description, each a name in code type with an optional key cap
+   * and a line about it, as apps/web's keybindings warning lists rejected entries.
+   */
+  readonly items?: ReadonlyArray<ToastItemLine> | undefined;
 }
 
+const ToastItemLine = Schema.Struct({
+  label: Schema.optional(Schema.String),
+  shortcut: Schema.optional(Schema.String),
+  text: Schema.String,
+});
+export type ToastItemLine = typeof ToastItemLine.Type;
+
 /** What the look reads back from a toast's kit `data`, as apps/web's ThreadToastData. */
-const ToastExtras = Schema.Struct({ fullDescription: Schema.optional(Schema.Boolean) });
+const ToastExtras = Schema.Struct({
+  fullDescription: Schema.optional(Schema.Boolean),
+  items: Schema.optional(Schema.Array(ToastItemLine)),
+});
 const isToastExtras = Schema.is(ToastExtras);
 
-const extrasOf = (fullDescription: boolean | undefined) =>
-  fullDescription === true ? { fullDescription } : undefined;
+const extrasOf = (
+  fullDescription: boolean | undefined,
+  items: ReadonlyArray<ToastItemLine> | undefined,
+) =>
+  fullDescription !== true && (items === undefined || items.length === 0)
+    ? undefined
+    : {
+        ...(fullDescription === true ? { fullDescription } : {}),
+        ...(items === undefined || items.length === 0 ? {} : { items }),
+      };
 
 /** The request that shows a toast, for `$.send(Toast.Owner, ...)`. */
 export const add = (toast: ToastInput) =>
@@ -94,7 +118,7 @@ export const add = (toast: ToastInput) =>
       type: toast.variant ?? "default",
       timeout: toast.timeout,
       priority: toast.priority,
-      data: extrasOf(toast.fullDescription),
+      data: extrasOf(toast.fullDescription, toast.items),
     },
   }) as const;
 
@@ -108,7 +132,7 @@ export const update = (id: string, changes: Omit<ToastInput, "id">) =>
     type: changes.variant,
     timeout: changes.timeout,
     priority: changes.priority,
-    data: extrasOf(changes.fullDescription),
+    data: extrasOf(changes.fullDescription, changes.items),
   }) as const;
 
 export const close = (id: string) => ({ _tag: "RequestedClose", id }) as const;
@@ -527,6 +551,26 @@ const TypeIcon = <M>(h: Html.H<M>, type: string | undefined) => {
     .children(LucideIcon(h, icon.node).attr("class", icon.tone));
 };
 
+/** apps/web's KeybindingIssueSummary: a name and key cap over its line, or the line alone. */
+const ToastItemRow = <M>(h: Html.H<M>, item: ToastItemLine) =>
+  item.label === undefined
+    ? h.span.class("mt-1.5 block wrap-break-word text-xs").children(item.text)
+    : h.span
+        .class("mt-1.5 block")
+        .children(
+          h.span
+            .class("flex min-w-0 items-center gap-1.5 text-foreground")
+            .children(
+              h.span.class("truncate font-mono text-xs").children(item.label),
+              item.shortcut === undefined
+                ? null
+                : h.span
+                    .class("flex max-w-1/2 shrink-0")
+                    .children(Kbd(h).children(h.span.class("truncate").children(item.shortcut))),
+            ),
+          h.span.class("block wrap-break-word text-xs").children(item.text),
+        );
+
 export interface ToastAction<M> {
   readonly label: string;
   readonly onPress: M;
@@ -603,6 +647,7 @@ export const Provider = <M, C extends View.Children<M>>(
                   const stacked = extras.length > 0;
                   const fullDescription =
                     isToastExtras(toast.data) && toast.data.fullDescription === true;
+                  const items = isToastExtras(toast.data) ? (toast.data.items ?? []) : [];
                   const type = toast.type;
                   const copyText =
                     type === "error" && toast.description !== undefined ? toast.description : null;
@@ -692,6 +737,12 @@ export const Provider = <M, C extends View.Children<M>>(
                                       }),
                                     )
                                   : description(null),
+                              items.length === 0
+                                ? null
+                                : h.div
+                                    .attr("data-slot", "toast-items")
+                                    .class("min-w-0 text-muted-foreground")
+                                    .children(items.map((item) => ToastItemRow(h, item))),
                             ),
                           trailing &&
                             h.div

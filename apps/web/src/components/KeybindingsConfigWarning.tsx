@@ -3,7 +3,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ServerConfigIssue } from "@t3tools/contracts/server";
-import { keybindingIssueReason } from "@t3tools/client-runtime/keybinding-issues";
+import {
+  KEYBINDING_ISSUES_TOAST_LIMIT,
+  keybindingIssueReason,
+} from "@t3tools/client-runtime/keybinding-issues";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useMessages, T, useGT, Var } from "gt-react";
 
@@ -12,8 +15,6 @@ import { useEnvironmentScope } from "../state/session";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 import { stackedThreadToast, toastManager } from "./ui/toast";
-
-const MAX_LISTED_ISSUES = 3;
 
 function KeybindingIssueSummary({ issue }: { issue: ServerConfigIssue }) {
   const m = useMessages();
@@ -57,11 +58,11 @@ export function KeybindingsConfigWarning({
   const canOpenEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useOpenInPreferredEditor(environmentId, availableEditors);
 
-  const hiddenCount = issues.length - MAX_LISTED_ISSUES;
+  const hiddenCount = issues.length - KEYBINDING_ISSUES_TOAST_LIMIT;
 
   return (
     <>
-      {issues.slice(0, MAX_LISTED_ISSUES).map((issue) => (
+      {issues.slice(0, KEYBINDING_ISSUES_TOAST_LIMIT).map((issue) => (
         <KeybindingIssueSummary
           key={issue.kind === "keybindings.invalid-entry" ? issue.index : issue.kind}
           issue={issue}
