@@ -41,6 +41,7 @@ import {
 import {
   composerDraftContext,
   readComposerDraft,
+  setComposerDraftFiles,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -424,6 +425,45 @@ it("saves a thread's unsent file with its draft until the message has left", asy
   expect(readComposerDraft(key).files?.attachments).toEqual([...attachments, ...added]);
   release();
   expect(readComposerDraft(key).files?.attachments).toEqual(added);
+});
+
+it("does not restore an attachment already taken for send", () => {
+  const { environmentId } = environment("restore-send", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = "restore-send-draft";
+  const sent = {
+    id: "sent",
+    kind: "file" as const,
+    path: "composer-attachments/sent.txt",
+    name: "sent.txt",
+    mimeType: "text/plain",
+    sizeBytes: 1,
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+  };
+  const saved = {
+    id: "saved",
+    kind: "file" as const,
+    path: "composer-attachments/saved.txt",
+    name: "saved.txt",
+    mimeType: "text/plain",
+    sizeBytes: 1,
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+  };
+
+  restoreDraftAttachments(key, environmentId, [sent]);
+  setComposerDraftFiles(key, environmentId, [sent, saved]);
+  const release = takeDraftAttachments(key, environmentId, [sent]);
+
+  restoreDraftAttachments(key, environmentId, [sent, saved]);
+
+  expect(readDraftAttachments(key)).toEqual([saved]);
+  release();
+  expect(readComposerDraft(key).files?.attachments).toEqual([saved]);
 });
 
 it("attaches a document pasted on iOS under its original name, within the server's file cap", async () => {
