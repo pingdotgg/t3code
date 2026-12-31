@@ -1,4 +1,4 @@
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { create } from "zustand";
 
@@ -18,43 +18,84 @@ import type { ShortcutSheetInput } from "./shortcutSheet.logic";
 interface ChatShortcutSource {
   readonly context: Partial<ShortcutMatchContext>;
   readonly scriptKeybindings: ResolvedKeybindingsConfig;
+  readonly handles: (command: KeybindingCommand) => boolean;
 }
 
-let readChat: (() => ChatShortcutSource) | null = null;
+/** The chats in the main window. Each alone knows its composer and whether a turn is running. */
+const chats = new Map<() => ChatShortcutSource, Element | null>();
 
-/** The main window's chat, which alone knows its composer and whether a turn is running. */
-export function registerChatShortcutSource(read: () => ChatShortcutSource): () => void {
-  readChat = read;
+/** `pane` is the side chat's pane, or null for the chat of the page. */
+export function registerChatShortcutSource(
+  pane: Element | null,
+  read: () => ChatShortcutSource,
+): () => void {
+  chats.set(read, pane);
   return () => {
-    if (readChat === read) readChat = null;
+    chats.delete(read);
   };
 }
+
+function focusedChat() {
+  const entries = [...chats];
+  const side = entries.find(([, pane]) => pane?.contains(document.activeElement));
+  const [read, pane] = side ?? entries.findLast(([, owner]) => owner === null) ?? [];
+  return read ? { ...read(), page: pane ? ("sideChat" as const) : ("chat" as const) } : null;
+}
+
+/**
+ * The app's bindings in their order, with the scripts of the chat's own machine. A remote
+ * machine's scripts go first, since an app shortcut on the same keys wins over them.
+ */
+function withChatScripts(
+  primary: ResolvedKeybindingsConfig,
+  chatKeybindings: ResolvedKeybindingsConfig,
+): ResolvedKeybindingsConfig {
+  const isScript = (binding: ResolvedKeybindingsConfig[number]) =>
+    projectScriptIdFromCommand(binding.command) !== null;
+  const scripts = new Map(
+    chatKeybindings.filter(isScript).map((binding) => [JSON.stringify(binding), binding]),
+  );
+  const kept = primary.filter(
+    (binding) => !isScript(binding) || scripts.delete(JSON.stringify(binding)),
+  );
+  return [...scripts.values(), ...kept];
+}
+
+const PANEL_PAGE_COMMANDS: Record<string, ReadonlyArray<KeybindingCommand>> = {
+  "/issues": ["rightPanel.toggle", "thread.copyReference"],
+  "/pull-requests": [
+    "rightPanel.toggle",
+    "rightPanel.toggleMaximized",
+    "thread.copyReference",
+    "pullRequest.copyNumber",
+  ],
+};
 
 function readSheetInput(router: AnyRouter): ShortcutSheetInput {
   const { pathname } = router.state.location;
   const primary = appAtomRegistry.get(primaryServerKeybindingsAtom);
   const modal = isAppModalPage(pathname);
-  const chat = modal ? undefined : readChat?.();
+  const chat = modal ? null : focusedChat();
   if (chat) {
-    const isScript = (binding: ResolvedKeybindingsConfig[number]) =>
-      projectScriptIdFromCommand(binding.command) !== null;
     return {
-      page: "chat",
+      page: chat.page,
       context: chat.context,
-      // Scripts first: the chat gives an app shortcut on the same keys precedence.
-      keybindings: [
-        ...chat.scriptKeybindings.filter(isScript),
-        ...primary.filter((binding) => !isScript(binding)),
-      ],
+      handles: chat.handles,
+      keybindings: withChatScripts(primary, chat.scriptKeybindings),
     };
   }
   const threadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+  const rightPanelOpen = isRightPanelOpen(threadRef ?? readPagePanelRef(pathname));
+  const pageCommands = PANEL_PAGE_COMMANDS[pathname.replace(/\/$/, "")] ?? [];
   return {
     page: modal ? "modal" : "app",
     keybindings: primary,
+    handles: (command) =>
+      pageCommands.includes(command) ||
+      (rightPanelOpen && (command === "rightPanel.close" || command === "rightPanel.new")),
     context: {
       ...threadShortcutContext(threadRef),
-      rightPanelOpen: isRightPanelOpen(threadRef ?? readPagePanelRef(pathname)),
+      rightPanelOpen,
       editableFocus: isEditableFocused(document.activeElement),
       usagePageOpen: pathname === "/usage",
     },
@@ -79,9 +120,9 @@ export function closeShortcutSheet(): void {
   useShortcutSheetStore.setState({ open: false });
 }
 
-// Closed popups can stay mounted, so only open ones count.
+// Closed popups can stay mounted, so only open ones count. Settings and Usage are pages.
 const MODAL_SELECTOR =
-  '[data-slot="dialog-popup"][data-open],[data-slot="media-dialog-popup"][data-open],[data-slot="alert-dialog-popup"][data-open],[data-slot="sheet-popup"][data-open]';
+  ':is([data-slot="dialog-popup"],[data-slot="media-dialog-popup"],[data-slot="alert-dialog-popup"],[data-slot="sheet-popup"])[data-open]:not([data-app-modal])';
 
 export function holdShortcutSheet(router: AnyRouter): boolean {
   if (

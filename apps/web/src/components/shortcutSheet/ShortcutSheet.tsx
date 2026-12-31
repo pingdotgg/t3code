@@ -49,6 +49,8 @@ const JUMP_LABELS = {
   model: msg("Model Picker: Jump to 1–9"),
 };
 
+const JUMP_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
 const SHEET_CLASS = "max-h-full w-full max-w-7xl overflow-hidden";
 
 function ShortcutKeys(props: { readonly shortcut: KeybindingShortcut; readonly range: boolean }) {
@@ -95,7 +97,9 @@ function ShortcutColumns(props: { readonly input: ShortcutSheetInput; readonly q
   const tokens = shortcutQueryTokens(props.query);
   const matches = (row: ShortcutSheetRow) =>
     textMatchesQuery(label(row), props.query) ||
-    shortcutMatchesQuery(row.shortcut, tokens, navigator.platform);
+    (row.jumpRange ? JUMP_KEYS : [row.shortcut.key]).some((key) =>
+      shortcutMatchesQuery({ ...row.shortcut, key }, tokens, navigator.platform),
+    );
   const sheet = buildShortcutSheet(props.input);
   const here = groupKeybindingRows(sheet.here.filter(matches));
   const elsewhere = sheet.elsewhere.flatMap(({ place, rows }) => {

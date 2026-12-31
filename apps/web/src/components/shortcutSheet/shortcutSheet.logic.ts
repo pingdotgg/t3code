@@ -42,13 +42,15 @@ export interface ShortcutSheetRow {
   readonly jumpRange?: "thread" | "model";
 }
 
-/** The app's page: a chat, another page with the sidebar, or Settings or Usage over everything. */
-export type ShortcutSheetPage = "chat" | "app" | "modal";
+/** What has focus: a chat, its side chat, another page, or Settings or Usage over everything. */
+export type ShortcutSheetPage = "chat" | "sideChat" | "app" | "modal";
 
 export interface ShortcutSheetInput {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly context: Partial<ShortcutMatchContext>;
   readonly page: ShortcutSheetPage;
+  /** Whether the chat or page runs a command itself. App-wide commands are not asked about. */
+  readonly handles: (command: KeybindingCommand) => boolean;
 }
 
 const PLACE_BY_CONDITION: ReadonlyArray<readonly [condition: string, place: ShortcutPlace]> = [
@@ -69,13 +71,23 @@ const APP_WIDE_THREAD_COMMANDS: ReadonlySet<string> = new Set([
   "thread.next",
   "thread.recent.next",
   "thread.recent.previous",
-  "thread.undo",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ]);
-const NEW_CHAT_COMMANDS: ReadonlySet<string> = new Set([
+/** Settings and Usage turn these off while they are open. */
+const OFF_UNDER_MODAL_COMMANDS: ReadonlySet<string> = new Set([
   "chat.new",
   "chat.newLocal",
   "chat.newWithoutProject",
+  "thread.undo",
+]);
+/** The rest of a side chat's commands belong to its composer or to the app. */
+const SIDE_CHAT_CHECKED_PREFIXES: ReadonlySet<string> = new Set([
+  "chat",
+  "diff",
+  "pullRequest",
+  "terminal",
+  "thread",
+  "threadPanel",
 ]);
 const CHAT_PREFIXES: ReadonlySet<string> = new Set([
   "chat",
@@ -85,6 +97,7 @@ const CHAT_PREFIXES: ReadonlySet<string> = new Set([
   "modelPicker",
   "preview",
   "pullRequest",
+  "rightPanel",
   "script",
   "terminal",
   "thread",
@@ -94,14 +107,12 @@ const CHAT_PREFIXES: ReadonlySet<string> = new Set([
 /** Conditions name focus and panels, not that a chat is on screen, so these are known here. */
 function needsChat(
   command: KeybindingCommand,
-  { page, context }: Pick<ShortcutSheetInput, "page" | "context">,
+  { page, handles }: Pick<ShortcutSheetInput, "page" | "handles">,
 ): boolean {
   if (page === "chat" || APP_WIDE_THREAD_COMMANDS.has(command)) return false;
-  if (NEW_CHAT_COMMANDS.has(command)) return page === "modal";
-  const prefix = command.split(".")[0]!;
-  // Pull requests and Issues have a right panel of their own.
-  if (prefix === "rightPanel") return !context.rightPanelOpen;
-  return CHAT_PREFIXES.has(prefix);
+  if (OFF_UNDER_MODAL_COMMANDS.has(command)) return page === "modal";
+  const prefixes = page === "sideChat" ? SIDE_CHAT_CHECKED_PREFIXES : CHAT_PREFIXES;
+  return prefixes.has(command.split(".")[0]!) && !handles(command);
 }
 
 function unmetPlace(
@@ -153,7 +164,12 @@ export function buildShortcutSheet(input: ShortcutSheetInput, platform = navigat
   const bound = new Set(keybindings.map((binding) => binding.command));
   const ordered = [
     ...STATIC_KEYBINDING_COMMANDS.filter((command) => bound.has(command)),
-    ...[...bound].filter((command) => command.startsWith("script.")),
+    // A script of another project does nothing in this chat, and has no place to point to.
+    ...[...bound].filter(
+      (command) =>
+        command.startsWith("script.") &&
+        (input.page === "app" || input.page === "modal" || input.handles(command)),
+    ),
   ];
   const here: ShortcutSheetRow[] = [];
   const elsewhere = new Map<ShortcutPlace, ShortcutSheetRow[]>();

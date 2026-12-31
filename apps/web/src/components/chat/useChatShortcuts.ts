@@ -414,12 +414,19 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const readShortcutSource = useEffectEvent(() => ({
     context: input.getShortcutContext(view.document.activeElement),
     scriptKeybindings: input.scriptKeybindings,
+    handles: (command: KeybindingCommand) =>
+      COMPOSER_SHORTCUT_COMMANDS.has(command) ||
+      (embedded
+        ? SIDE_CHAT_PANE_COMMANDS.has(command) || SIDE_CHAT_OWN_COMMANDS.has(command)
+        : input.commands[command] !== undefined || input.fallback(command) !== undefined),
   }));
-  const describesMainWindow = input.enabled && !embedded && view === window;
+  const inMainWindow = view === window && (embedded || input.enabled);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shortcut sheet is drawn at the app root and asks the chat on screen for its context when it opens.
   useEffect(() => {
-    if (!describesMainWindow) return;
-    return registerChatShortcutSource(() => readShortcutSource());
-  }, [describesMainWindow]);
+    if (!inMainWindow) return;
+    const pane = composerElement?.closest("[data-side-chat-pane]") ?? null;
+    if (embedded && pane === null) return;
+    return registerChatShortcutSource(pane, () => readShortcutSource());
+  }, [composerElement, embedded, inMainWindow]);
   return findStepRef;
 }

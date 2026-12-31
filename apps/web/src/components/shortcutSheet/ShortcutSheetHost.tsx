@@ -29,7 +29,11 @@ export function ShortcutSheetHost() {
           {
             capture: true,
             onKeyDown: (event) => {
-              if (event.key !== "Escape") return false;
+              if (event.key !== "Escape") {
+                // Closes the sheet first: a scope that takes the key hides it from the listener below.
+                gesture.keyDown(event);
+                return false;
+              }
               event.preventDefault();
               event.stopImmediatePropagation();
               gesture.reset();
