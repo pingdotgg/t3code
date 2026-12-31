@@ -605,10 +605,18 @@ export type QueuedRunEditCommand = Extract<
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
 };
+type ThreadSettleCommand = Extract<OrchestrationV2Command, { readonly type: "thread.settle" }> & {
+  /** Server-only provenance set when a thread's own agent closes it after its turn. */
+  readonly byOwnAgent?: true;
+};
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "queued-run.edit" }>
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | "queued-run.edit" | "thread.settle" }
+    >
   | RunInterruptCommand
-  | QueuedRunEditCommand;
+  | QueuedRunEditCommand
+  | ThreadSettleCommand;
 
 /** Chips that are words of the sentence. Rewording it may drop them, unlike something attached. */
 const SENTENCE_CHIP_KINDS = new Set(["mention", "skill", "environment"]);
@@ -5905,7 +5913,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
-      OrchestrationV2ServerCommand,
+      DispatchCommand,
       {
         readonly type:
           | "thread.archive"

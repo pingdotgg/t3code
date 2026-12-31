@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -19,6 +20,7 @@ import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
+  OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -808,5 +810,24 @@ describe("checkpoint scope and turn diff repository paths", () => {
     expect(() => decodeScopeJson({ ...scope, cwd: " ", repositoryPath: "/tmp/repo" })).toThrow();
     expect(() => decodeScopeJson({ ...scope, cwd: "/tmp/repo", repositoryPath: "\t" })).toThrow();
     expect(() => decodeRepoDiff({ ...repoDiff, repositoryPath: " " })).toThrow();
+  });
+});
+
+describe("thread.settle client command", () => {
+  const decodeCommand = Schema.decodeUnknownSync(OrchestrationV2Command);
+
+  it("strips server-only self-settle provenance from client commands", () => {
+    const decoded = decodeCommand({
+      type: "thread.settle",
+      commandId: "cmd-settle-1",
+      threadId: "thread-1",
+      byOwnAgent: true,
+    });
+    expect(decoded).toEqual({
+      type: "thread.settle",
+      commandId: CommandId.make("cmd-settle-1"),
+      threadId: ThreadId.make("thread-1"),
+    });
+    expect("byOwnAgent" in decoded).toBe(false);
   });
 });
