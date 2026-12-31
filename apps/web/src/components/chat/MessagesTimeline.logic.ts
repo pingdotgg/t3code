@@ -1613,7 +1613,13 @@ function deriveTurnFolds(input: {
     );
     const lastTurnEntry =
       group.entries.findLast((entry) => !lateSubagentIds.has(entry.id)) ?? lastEntry;
-    const stoppedAt = stoppedAtByRunId.get(runId) ?? null;
+    // An agent can cancel its own turn long after its last output, and leaves no stop event.
+    const lastAttempt = lastTurnEntry.attempt;
+    const cancelledAt =
+      lastAttempt?.status === "cancelled" && lastAttempt.completedAt !== null
+        ? DateTime.formatIso(lastAttempt.completedAt)
+        : null;
+    const stoppedAt = stoppedAtByRunId.get(runId) ?? cancelledAt;
     const lastWorkEnd = timelineEntryEnd(lastTurnEntry);
     const lastEntryEnd = maxIsoTimestamp(lastWorkEnd, stoppedAt) ?? lastWorkEnd;
     const turnEnd =
