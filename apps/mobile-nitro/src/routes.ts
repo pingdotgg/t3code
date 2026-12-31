@@ -11,6 +11,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { IssueListEntry } from "@t3tools/contracts/issue";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
@@ -287,6 +288,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly title: string;
     /** The issue on its host, for Open and Share when the detail fails to load. */
     readonly url?: string;
+    readonly initialSummary?: IssueListEntry;
   };
   IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
   IssueLabels: Omit<DetailRoutes["Issue"], "title">;
