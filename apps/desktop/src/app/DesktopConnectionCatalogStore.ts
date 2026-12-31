@@ -350,6 +350,12 @@ const migrateSavedEnvironmentRecords = Effect.fn(
             cause,
           }),
       ),
+      Effect.catch((error) =>
+        Effect.logWarning(
+          "Could not migrate a legacy bearer token; continuing with other saved environments.",
+          { environmentId: record.environmentId, cause: error },
+        ).pipe(Effect.as(Option.none<string>())),
+      ),
     );
     if (Option.isSome(token)) {
       credentials.push({

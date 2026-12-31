@@ -14,6 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+import { getConnectionCatalog } from "../ipc/methods/connectionCatalog.ts";
 import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.ts";
@@ -170,6 +171,14 @@ describe("DesktopConnectionCatalogStore", () => {
             createdAt: "2026-06-03T00:00:00.000Z",
             lastConnectedAt: null,
           },
+          {
+            environmentId: EnvironmentId.make("broken-bearer-environment"),
+            label: "Broken bearer",
+            httpBaseUrl: "https://broken-bearer.example.com/",
+            wsBaseUrl: "wss://broken-bearer.example.com/",
+            createdAt: "2026-06-04T00:00:00.000Z",
+            lastConnectedAt: null,
+          },
         ];
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
         yield* fileSystem.writeFileString(
@@ -184,17 +193,19 @@ describe("DesktopConnectionCatalogStore", () => {
                       textEncoder.encode("encrypted:legacy-token"),
                     ),
                   }
-                : record,
+                : record.environmentId === "broken-bearer-environment"
+                  ? { ...record, encryptedBearerToken: "not-base64" }
+                  : record,
             ),
           }),
         );
 
-        const migrated = yield* store.get;
-        assert.isTrue(Option.isSome(migrated));
-        if (Option.isNone(migrated)) {
+        const migrated = yield* getConnectionCatalog.handler(undefined);
+        assert.isString(migrated);
+        if (typeof migrated !== "string") {
           return;
         }
-        const catalog = yield* decodeConnectionCatalog(migrated.value);
+        const catalog = yield* decodeConnectionCatalog(migrated);
 
         assert.deepInclude(catalog.targets[0], {
           _tag: "RelayConnectionTarget",
@@ -212,6 +223,12 @@ describe("DesktopConnectionCatalogStore", () => {
           environmentId: EnvironmentId.make("bearer-environment"),
           label: "Bearer",
           connectionId: "bearer:bearer-environment",
+        });
+        assert.deepInclude(catalog.targets[3], {
+          _tag: "BearerConnectionTarget",
+          environmentId: EnvironmentId.make("broken-bearer-environment"),
+          label: "Broken bearer",
+          connectionId: "bearer:broken-bearer-environment",
         });
         assert.deepInclude(catalog.profiles[0], {
           _tag: "SshConnectionProfile",
@@ -240,11 +257,13 @@ describe("DesktopConnectionCatalogStore", () => {
           assert.equal(catalog.credentials[0].credential.token, "legacy-token");
         }
 
+        assert.deepEqual(yield* store.get, Option.some(migrated));
+
         yield* fileSystem.writeFileString(
           environment.savedEnvironmentRegistryPath,
           '{"version":1,"records":[]}',
         );
-        assert.deepEqual(yield* store.get, migrated);
+        assert.deepEqual(yield* store.get, Option.some(migrated));
       }),
     ),
   );
