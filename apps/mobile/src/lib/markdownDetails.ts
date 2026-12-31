@@ -4,7 +4,12 @@ import remarkParse from "remark-parse";
 import { mSource, msg } from "gt-react-native";
 import type { MessageResolver } from "../i18n/messages";
 
-import { decodeHtmlEntities, markdownHtmlTags, splitLeadingBom } from "./markdownDocument";
+import {
+  decodeHtmlEntities,
+  markdownHtmlContent,
+  markdownHtmlTags,
+  splitLeadingBom,
+} from "./markdownDocument";
 
 export type MarkdownDetailsSegment =
   | { readonly kind: "markdown"; readonly markdown: string; readonly sourceOffset: number }
@@ -24,7 +29,6 @@ const ATTRIBUTE =
   /([^\t\n\f\r <>/][^\t\n\f\r <>/=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g;
 // A quoted attribute value may hold `>`, as in the tags `markdownHtmlTags` finds.
 const SUMMARY = /^\s*<summary\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/summary\s*>/i;
-const SUMMARY_INNER_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 
 /**
  * Splits top-level `<details>` blocks out of chat Markdown so they can render as folds.
@@ -95,7 +99,7 @@ export function splitMarkdownDetails(
     const summary = SUMMARY.exec(body);
     if (summary) body = body.slice(summary[0].length);
     const label = summary
-      ? decodeHtmlEntities(summary[1]!.replace(SUMMARY_INNER_TAG, "")).trim()
+      ? decodeHtmlEntities(markdownHtmlContent(summary[1]!, { plainText: true })).trim()
       : "";
     segments.push({
       kind: "details",

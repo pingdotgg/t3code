@@ -1302,8 +1302,8 @@ export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
 function scriptPairAt(
   text: string,
+  lineStart: number,
   openEnd: number,
-  lineEnd: number,
   tag: string,
   inBlockquote = false,
 ): { readonly text: string; readonly end: number } | null {
@@ -1312,18 +1312,23 @@ function scriptPairAt(
   const open = HTML_SCRIPT_OPEN.exec(normalizedTag);
   if (open === null) return null;
   const closeStart = text.indexOf("<", openEnd);
-  if (closeStart < openEnd || closeStart >= lineEnd) return null;
+  if (closeStart < 0) return null;
   HTML_SCRIPT_CLOSE.lastIndex = closeStart;
   const close = HTML_SCRIPT_CLOSE.exec(text);
-  if (
-    close === null ||
-    closeStart + close[0].length > lineEnd ||
-    close[1]!.toLowerCase() !== open[1]!.toLowerCase()
-  ) {
-    return null;
+  if (close === null || close[1]!.toLowerCase() !== open[1]!.toLowerCase()) return null;
+  const value = text.slice(openEnd, closeStart);
+  const textValue = scriptNumber(open[1]!, decodeMarkdownString(value));
+  if (textValue === null) return null;
+  const end = closeStart + close[0].length;
+  if (value.includes("\n")) {
+    // A soft break can surround a number, but a new block ends the inline pair.
+    let crossesBlock = false;
+    visitMarkdownLines(text.slice(lineStart, end), (_, offset, code, boundary) => {
+      if (code || (offset > 0 && boundary)) crossesBlock = true;
+    });
+    if (crossesBlock) return null;
   }
-  const textValue = scriptNumber(open[1]!, decodeMarkdownString(text.slice(openEnd, closeStart)));
-  return textValue === null ? null : { text: textValue, end: closeStart + close[0].length };
+  return { text: textValue, end };
 }
 
 function htmlScriptNumbers(markdown: string): {
@@ -1485,26 +1490,16 @@ function htmlScriptNumbers(markdown: string): {
         const tag = htmlTagAt(scan, start + pos, HTML_TAG_OPEN, inBlockquote);
         if (tag !== null) {
           const tagEnd = start + pos + tag.length;
-          if (tagEnd <= start + line.length) {
-            const openEnd = pos + tag.length;
-            const pair = scriptPairAt(line, openEnd, line.length, tag);
+          const pair = scriptPairAt(scan, start, tagEnd, tag, inBlockquote);
+          const end = pair?.end ?? tagEnd;
+          if (end <= start + line.length) {
             if (pair !== null) {
               lineOut += source.slice(lineCursor, pos) + pair.text;
-              lineCursor = pair.end;
-              pos = pair.end;
-              continue;
+              lineCursor = end - start;
             }
-            pos = openEnd;
+            pos = end - start;
             continue;
           }
-          const nextNl = scan.indexOf("\n", tagEnd);
-          const pair = scriptPairAt(
-            scan,
-            tagEnd,
-            nextNl < 0 ? scan.length : nextNl,
-            tag,
-            inBlockquote,
-          );
           if (pair !== null) {
             out +=
               markdown.slice(cursor, start + initialLineCursor) +

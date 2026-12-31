@@ -321,6 +321,7 @@ export function markdownHtmlContent(
     /** Where the source continues after `content`. */
     readonly following?: { text: string; index: number };
     readonly inTableCell?: boolean;
+    readonly plainText?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
   } = {},
@@ -353,6 +354,10 @@ export function markdownHtmlContent(
       append(anchors.open > 0 ? labelOutput(scripted, anchors) : scripted);
       end = closing!.index + closing![0].length;
       index += 1;
+      continue;
+    }
+    if (options.plainText) {
+      end = match.index + match[0].length;
       continue;
     }
     let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
