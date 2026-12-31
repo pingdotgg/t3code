@@ -236,10 +236,12 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   isBufferedProviderNotification,
+  isCommandResult,
   isDelegatedResultItem,
   isLaunchCompletion,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
+  withCommandResult,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
@@ -10558,6 +10560,62 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               modelSelection.instanceId,
               yield* readProviderThreadsRetiredByCompaction(projection),
             )[0];
+      // Results that pile up behind a long turn, or a Stop, start one turn rather than one each.
+      // A declined steer already has its own message, so it keeps its own run.
+      if (
+        notification !== undefined &&
+        isCommandResult({ ...command, notification }) &&
+        command.steerFollowUpOfRunId === undefined
+      ) {
+        const results = projection.messages.filter(isCommandResult);
+        const waiting = projection.runs.findLast(
+          (run) =>
+            run.status === "queued" &&
+            run.providerThreadId === targetProviderThread?.id &&
+            modelSelectionsEqual(run.modelSelection, modelSelection) &&
+            results.some((message) => message.id === run.userMessageId),
+        );
+        const { lineage, forkedFrom } = projection.thread;
+        // A delegate's queued run also says which task it reports to, so results share one only
+        // while that is the thread's single open task.
+        const openTasks =
+          waiting === undefined ||
+          lineage.relationshipToParent !== "subagent" ||
+          lineage.parentThreadId === null
+            ? undefined
+            : (yield* projectionStore
+                .getThreadRecords(lineage.parentThreadId, ["subagents"], {
+                  subagentChildThreadIds: [command.threadId],
+                  subagentStatuses: ["idle", "pending", "running", "waiting"],
+                })
+                .pipe(mapDispatchError(command))).subagents.filter((task) => task.result === null);
+        const waitingTaskId =
+          waiting?.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
+        const reportsToOneTask =
+          openTasks === undefined || (openTasks.length === 1 && openTasks[0]!.id === waitingTaskId);
+        const queued = reportsToOneTask
+          ? results.find((message) => message.id === waiting?.userMessageId)
+          : undefined;
+        const combined = queued && withCommandResult(queued, { text: dispatchText, notification });
+        if (
+          combined &&
+          expandAssistantCitationsForProvider(combined.text).length <=
+            PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+        ) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "message.updated",
+            threadId: command.threadId,
+            ...(combined.runId !== null && { runId: combined.runId }),
+            ...(combined.nodeId !== null && { nodeId: combined.nodeId }),
+            occurredAt: now,
+            payload: { ...combined, updatedAt: now },
+          });
+          return;
+        }
+      }
       const queuedAdapter = yield* providerAdapters
         .get(modelSelection.instanceId)
         .pipe(mapDispatchError(command));

@@ -3,10 +3,12 @@ import {
   latestProviderTurnForAttempt,
   withMessageSenderNote,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Notification,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { combinedOutcome } from "@t3tools/provider-core/server/notification";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import { openQuestionsOpening } from "../peer/remoteQuestion.ts";
@@ -117,6 +119,41 @@ export function isBufferedProviderNotification(
     message.notification !== undefined &&
     message.delegatedCompletion === undefined
   );
+}
+
+/** A background command's result whose text is the whole prompt, unlike a buffered provider wake. */
+export function isCommandResult<
+  Message extends Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
+>(message: Message): message is Message & { readonly notification: OrchestrationV2Notification } {
+  return message.creationSource === "server" && message.notification?.source.kind === "command";
+}
+
+const commandCountOf = ({ source }: OrchestrationV2Notification) =>
+  source.kind === "command" ? (source.commandCount ?? 1) : 0;
+
+/** Adds a command result to the ones a queued message already carries, so one turn reads them all. */
+export function withCommandResult(
+  queued: OrchestrationV2ConversationMessage & {
+    readonly notification: OrchestrationV2Notification;
+  },
+  result: { readonly text: string; readonly notification: OrchestrationV2Notification },
+): OrchestrationV2ConversationMessage {
+  const { notification: earlier } = queued;
+  const commandCount = commandCountOf(earlier) + commandCountOf(result.notification);
+  const outcome = combinedOutcome([earlier.outcome, result.notification.outcome]);
+  // A lone command's detail is its command line. From two on, it lists each command's outcome.
+  const listed =
+    commandCountOf(earlier) === 1 ? earlier.summary : (earlier.detail ?? earlier.summary);
+  return {
+    ...queued,
+    text: `${queued.text}\n\n${result.text}`,
+    notification: {
+      source: { kind: "command", commandCount },
+      outcome,
+      summary: `${commandCount} commands finished${outcome === "failed" ? ", including failures" : ""}`,
+      detail: `${listed}\n${result.notification.summary}`,
+    },
+  };
 }
 
 /** Acceptance and receipts cannot commit atomically; reuse message ids for at-least-once delivery. */

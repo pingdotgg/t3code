@@ -5376,15 +5376,24 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
 
     const duringOriginal = yield* send("during-original", "wake");
     assert.isUndefined(duringOriginal.delegatedTaskId);
+    const queuedDuringOriginal = yield* send("queued-during-original", "wake");
+    // Another result for the same task joins the queued one instead of adding a run.
+    assert.isUndefined(yield* send("joins-queued", "wake"));
     assert.lengthOf(yield* tasks, 1);
 
     yield* complete(duringOriginal);
+    yield* complete(queuedDuringOriginal);
     yield* closeTask(original);
     const first = yield* send("after-original", "wake");
     assert.isDefined(first.delegatedTaskId);
     assert.notEqual(first.delegatedTaskId, original.id);
 
     yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'obsolete-run'`;
+    const queuedAfterOriginal = yield* send("queued-after-original", "wake");
+    assert.equal(queuedAfterOriginal.delegatedTaskId, first.delegatedTaskId);
+    // The same holds for a follow-up task while it is the only open one.
+    assert.isUndefined(yield* send("joins-queued-after-original", "wake"));
+    yield* complete(queuedAfterOriginal);
     const second = yield* send("user-follow-up", "user");
     yield* closeTask((yield* tasks).find((task) => task.id === second.delegatedTaskId)!);
     // The latest follow-up is closed, so the older open one is not joined.

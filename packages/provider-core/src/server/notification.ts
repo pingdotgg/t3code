@@ -52,7 +52,7 @@ function outcomeVerb(kind: BackgroundWork["kind"], outcome: NotificationOutcome)
   }
 }
 
-function combinedOutcome(outcomes: ReadonlyArray<NotificationOutcome>): NotificationOutcome {
+export function combinedOutcome(outcomes: ReadonlyArray<NotificationOutcome>): NotificationOutcome {
   if (outcomes.includes("failed")) return "failed";
   if (outcomes.includes("cancelled")) return "cancelled";
   if (outcomes.length > 0 && outcomes.every((outcome) => outcome === "completed")) {
