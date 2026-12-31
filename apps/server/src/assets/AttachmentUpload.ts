@@ -197,6 +197,12 @@ const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
   );
 };
 
+const insufficientStorage = {
+  ok: false,
+  status: 507,
+  detail: "Not enough disk space for this file.",
+} as const;
+
 export type StoreAttachmentUploadResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status: number; readonly detail: string };
@@ -245,11 +251,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
       !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
     ) {
-      return {
-        ok: false,
-        status: 507,
-        detail: "Not enough disk space for this file.",
-      } satisfies StoreAttachmentUploadResult;
+      return insufficientStorage;
     }
     yield* Stream.run(
       bodyStream.pipe(
@@ -316,6 +318,15 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     return { ok: true } satisfies StoreAttachmentUploadResult;
   }).pipe(
     Effect.scoped,
+    Effect.catchIf(
+      (error) =>
+        PlatformError.isPlatformError(error) &&
+        error.reason.module === "FileSystem" &&
+        error.reason.cause instanceof Error &&
+        "code" in error.reason.cause &&
+        error.reason.cause.code === "ENOSPC",
+      () => Effect.succeed(insufficientStorage),
+    ),
     Effect.catch((cause) =>
       Effect.logError("Failed to persist attachment upload.", {
         attachmentId: claims.attachmentId,
