@@ -84,3 +84,18 @@ it("draws a model in curly quotes or before ’s as a chip and keeps the punctua
   expect(root.textContent.trim()).toBe("Ask “GPT-6.1” for GPT-6.1’s view.");
   root.remove();
 });
+
+it.each([
+  {
+    label: "a raw HTML image and the paragraph after it",
+    source: '<img alt="Shot" src="https://example.com/shot.png">\n\nText after',
+    text: "![Shot](https://example.com/shot.png)\n\nText after",
+  },
+  {
+    label: "a raw HTML image and the rule after it",
+    source: '<img alt="Shot" src="https://example.com/shot.png">\n\n---\n\nText after',
+    text: "![Shot](https://example.com/shot.png)\n\n---\n\nText after",
+  },
+])("keeps $label apart when copied, as apps/web (#69524)", ({ source, text }) => {
+  expect(copyAll(source)).toBe(text);
+});
