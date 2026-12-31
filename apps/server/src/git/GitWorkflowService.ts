@@ -500,9 +500,14 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
                 .execute({
                   operation: "GitWorkflowService.trackingRefPath",
                   cwd,
-                  args: ["for-each-ref", "--format=%(upstream:lstrip=2)", `refs/heads/${match[2]}`],
+                  args: ["for-each-ref", "--format=%(upstream)", `refs/heads/${match[2]}`],
                 })
-                .pipe(Effect.map((upstream) => `${match[1]}/${upstream.stdout.trim()}`));
+                .pipe(
+                  Effect.map((upstream) => {
+                    const remoteRef = /^refs\/remotes\/(.+)/.exec(upstream.stdout)?.[1];
+                    return `${match[1]}/${remoteRef ?? `origin/${match[2]}`}`;
+                  }),
+                );
             }
             return Effect.succeed(match && `${match[1]}/${match[3] ?? `origin/${match[2]}`}`);
           }),
