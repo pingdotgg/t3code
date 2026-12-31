@@ -88,3 +88,14 @@ export function resolveModelShortName(
   const families = driverKind ? providerClients.get(driverKind)?.modelFamilies : undefined;
   return modelShortName(model.name, families ?? []);
 }
+
+// Two digits a part, so a trailing date such as 20260514 is not a version.
+const LEADING_VERSION = /^(?<version>\d{1,2}(?:\.\d{1,2})*) (?<name>\D.*)$/;
+const TRAILING_VERSION = /^(?<name>\D.*) (?<version>\d{1,2}(?:\.\d{1,2})*)$/;
+
+/** "6.3 Astra" and "Opus 5.6" to name and version. Any other name stays whole. */
+export function splitModelVersion(label: string): { name: string; version: string | null } {
+  const { name, version } =
+    (LEADING_VERSION.exec(label) ?? TRAILING_VERSION.exec(label))?.groups ?? {};
+  return name && version ? { name, version } : { name: label, version: null };
+}

@@ -1,14 +1,17 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { useGT, useMessages } from "gt-react-native";
+import { View } from "react-native";
 import {
   buildTraitsTriggerDisplay,
   getPromptControlledTraits,
 } from "@t3tools/client-runtime/model-traits";
+import { splitModelVersion } from "@t3tools/client-runtime/provider-clients";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
 import { ComposerInlineControl } from "./ComposerToolbar";
+import { SymbolView } from "./ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
 export function ComposerModelControl(props: {
@@ -30,7 +33,7 @@ export function ComposerModelControl(props: {
     selections: props.selection?.options,
   });
   const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
-  const summary = props.provider
+  const traits = props.provider
     ? buildTraitsTriggerDisplay(
         {
           descriptors,
@@ -40,8 +43,8 @@ export function ComposerModelControl(props: {
           reportedModelSelection: props.reportedSelection,
         },
         m,
-      ).label
-    : "";
+      )
+    : null;
   const badge = props.modelOption?.providerBadge;
   const label = props.modelOption?.label ?? props.selection?.model ?? gt`Choose model`;
   const providerNameLabel = badge
@@ -52,14 +55,16 @@ export function ComposerModelControl(props: {
         showBadge: badge.showBadge,
       })
     : null;
-  const shortLabel = props.modelOption?.shortName ?? label;
+  const model = splitModelVersion(props.modelOption?.shortName ?? label);
+  const detail = [providerNameLabel, traits?.labelBesideIcons].filter(Boolean).join(" · ");
+  const traitIconSize = props.size === "large" ? 14 : 12;
   return (
     <ComposerInlineControl
       accessibilityLabel={[
         gt`Model and reasoning settings`,
         label,
         badge?.showBadge ? badge.displayName : null,
-        summary,
+        traits?.label,
       ]
         .filter(Boolean)
         .join(", ")}
@@ -86,12 +91,12 @@ export function ComposerModelControl(props: {
           />
         )
       }
-      label={providerNameLabel ?? shortLabel}
-      labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
+      label={model.name}
+      raisedText={model.version}
       iconOnly={props.iconOnly}
-      suffixWidth={providerNameLabel ? 96 : undefined}
+      suffixShrinksFirst
       suffix={
-        providerNameLabel ? (
+        detail ? (
           <Text
             className={
               props.size === "large"
@@ -100,20 +105,40 @@ export function ComposerModelControl(props: {
             }
             numberOfLines={1}
           >
-            {shortLabel}
-            {summary ? ` · ${summary}` : ""}
+            {detail}
           </Text>
-        ) : summary ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
-            {summary}
-          </Text>
+        ) : undefined
+      }
+      trailing={
+        traits?.speedIcon || traits?.ultracode ? (
+          <View className="shrink-0 flex-row items-center gap-1.5">
+            {traits.speedIcon ? (
+              <SymbolView
+                name="bolt.fill"
+                size={traitIconSize}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+              />
+            ) : null}
+            {traits.speedIcon === "ultrafast" ? (
+              <View className="-ml-2.5">
+                <SymbolView
+                  name="bolt"
+                  size={traitIconSize}
+                  tintColorClassName="accent-foreground-muted"
+                  type="monochrome"
+                />
+              </View>
+            ) : null}
+            {traits.ultracode ? (
+              <SymbolView
+                name="flowchart"
+                size={traitIconSize}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+              />
+            ) : null}
+          </View>
         ) : undefined
       }
       maxWidth="100%"

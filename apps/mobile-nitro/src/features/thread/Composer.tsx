@@ -1,5 +1,6 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
+import { splitModelVersion } from "@t3tools/client-runtime/provider-clients";
 import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
@@ -545,15 +546,12 @@ function ModelChip(props: {
   const theme = useTheme();
   const { summary } = props;
   const title = summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label;
+  const { name, version } = splitModelVersion(summary.label);
   return (
     <Pressable
       onPress={() => openModelPicker(props.threadRef)}
       accessibilityTitle={
-        !props.compact
-          ? undefined
-          : summary.badge?.showBadge
-            ? `${title}, ${summary.badge.displayName}`
-            : title
+        summary.badge?.showBadge ? `${title}, ${summary.badge.displayName}` : title
       }
       layout={{
         flexDirection: "row",
@@ -580,15 +578,43 @@ function ModelChip(props: {
         />
       )}
       {props.compact ? null : (
+        <View
+          layout={{ flexDirection: "row", alignItems: "flex-start", flexShrink: 1, minWidth: 0 }}
+        >
+          <Text
+            fontSize={13}
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            ellipsizeMode="tail"
+            layout={{ flexShrink: 1 }}
+          >
+            {name}
+          </Text>
+          {version === null ? null : (
+            <Text
+              fontSize={10}
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="core-text"
+              layout={{ flexShrink: 0, marginTop: -2 }}
+            >
+              {version}
+            </Text>
+          )}
+        </View>
+      )}
+      {props.compact || !summary.effortLabel ? null : (
         <Text
           fontSize={13}
-          color={theme.foreground}
+          color={theme.secondary}
           numberOfLines={1}
           iosRenderer="core-text"
           ellipsizeMode="tail"
-          layout={{ flexShrink: 1 }}
+          // The effort truncates before the model name.
+          layout={{ flexShrink: 1000, minWidth: 0 }}
         >
-          {title}
+          {summary.effortLabel}
         </Text>
       )}
       <Icon name="chevron.down" size={10} color={theme.secondary} />
@@ -1916,6 +1942,7 @@ export const Composer = memo(function Composer(props: {
       <CompactBeforeSendControl
         composerKey={composerKey}
         tokens={compaction.tokens}
+        labelInIconCorner={expanded}
         keepFullHistory={compaction.keepFullHistory}
         enabled={canOperate}
       />

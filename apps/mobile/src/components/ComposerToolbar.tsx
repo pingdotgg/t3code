@@ -35,9 +35,15 @@ export function ComposerInlineControl(props: {
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly renderIcon?: (size: number) => ReactNode;
   readonly label: string;
-  readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
+  /** Small text raised after the label, such as a model's version. Never truncated. */
+  readonly raisedText?: string | null;
+  /** Tuck the label, small, into the empty top right corner of the icon. */
+  readonly labelInIconCorner?: boolean;
   readonly suffix?: ReactNode;
-  readonly suffixWidth?: number;
+  /** Truncate the suffix before the label. */
+  readonly suffixShrinksFirst?: boolean;
+  /** Icons after the suffix. They keep their room when it truncates. */
+  readonly trailing?: ReactNode;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
   readonly iconOnly?: boolean;
   readonly maxWidth?: ViewStyle["maxWidth"];
@@ -52,6 +58,25 @@ export function ComposerInlineControl(props: {
   // Keep the picker anchored to its parent while the editor changes height.
   const animatesLabel = props.iconOnly !== undefined;
   const iconSize = props.size === "large" ? 20 : smallIconSize;
+  const labelColor =
+    props.tone === "warning"
+      ? "text-warning-foreground"
+      : props.emphasized || props.selected
+        ? "text-foreground"
+        : "text-foreground-muted";
+  const raised = (text: string, className: string) => (
+    <Text
+      className={cn(
+        "shrink-0 font-t3-medium",
+        props.size === "large" ? "text-xs" : "text-3xs",
+        labelColor,
+        className,
+      )}
+      numberOfLines={1}
+    >
+      {text}
+    </Text>
+  );
   return (
     <Animated.View
       style={{
@@ -93,35 +118,39 @@ export function ComposerInlineControl(props: {
             type="monochrome"
           />
         ) : null}
-        {props.iconOnly ? null : (
+        {props.iconOnly ? null : props.labelInIconCorner ? (
+          // Android's icon has an arrow in every corner, so the text only starts beside it.
+          raised(props.label, "-ml-2 -mt-2 self-center ios:-ml-3")
+        ) : (
           <Animated.View
-            className="shrink"
+            className="min-w-0 shrink flex-row items-start"
             entering={animatesLabel && !reducedMotion ? INLINE_CONTROL_LABEL_ENTERING : undefined}
           >
             <Text
               className={cn(
-                props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
-                props.tone === "warning"
-                  ? "text-warning-foreground"
-                  : props.emphasized || props.selected
-                    ? "text-foreground"
-                    : "text-foreground-muted",
+                "shrink font-t3-medium",
+                props.size === "large" ? "text-base" : "text-sm",
+                labelColor,
               )}
               numberOfLines={1}
-              ellipsizeMode={props.labelEllipsizeMode}
             >
               {props.label}
             </Text>
+            {props.raisedText ? raised(props.raisedText, "-mt-0.5") : null}
           </Animated.View>
         )}
         {!props.iconOnly && props.suffix ? (
           <View
-            className={cn("min-w-0", props.suffixWidth === undefined ? "shrink" : "shrink-0")}
-            style={{ width: props.suffixWidth }}
+            className={cn(
+              "min-w-0 shrink",
+              // Its gap goes with it, or an empty suffix would still take room from the label.
+              props.suffixShrinksFirst && "-ml-2 shrink-[1000] overflow-hidden pl-2",
+            )}
           >
             {props.suffix}
           </View>
         ) : null}
+        {props.iconOnly ? null : props.trailing}
         {props.showChevron === false ? null : (
           <SymbolView
             name={props.chevronDirection === "right" ? "chevron.right" : "chevron.down"}

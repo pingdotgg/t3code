@@ -112,6 +112,8 @@ export function buildTraitsTriggerDisplay(
   resolve: M = mSource,
 ): {
   label: string;
+  /** `label` without what `speedIcon` and `ultracode` show, or a default "Standard" access. */
+  labelBesideIcons: string;
   speedIcon: "fast" | "ultrafast" | null;
   ultracode: boolean;
 } {
@@ -119,6 +121,7 @@ export function buildTraitsTriggerDisplay(
   let speedLabel: string | null = null;
   let reasoningLabelIndex = -1;
   let ultracodeLabelIndex = -1;
+  let standardAccessLabelIndex = -1;
   const labels: Array<string> = [];
   for (const descriptor of input.descriptors) {
     if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
@@ -159,13 +162,26 @@ export function buildTraitsTriggerDisplay(
       if (reasoningLabelIndex === -1 && isReasoningSelect(descriptor)) {
         reasoningLabelIndex = labels.length;
       }
+      if (descriptor.id === "cyberAccessProgram" && descriptor.type === "select") {
+        const value = getProviderOptionCurrentValue(
+          descriptor,
+          input.modelSelection,
+          input.reportedModelSelection,
+        );
+        if (value === "standard" && descriptor.options.some((o) => o.id === value && o.isDefault)) {
+          standardAccessLabelIndex = labels.length;
+        }
+      }
       labels.push(label);
     }
   }
 
   const ultracode = ultracodeLabelIndex >= 0;
+  const labelBesideIcons = labels
+    .filter((_, index) => index !== ultracodeLabelIndex && index !== standardAccessLabelIndex)
+    .join(" · ");
   if (labels.length === 0 && speedLabel !== null) {
-    return { label: speedLabel, speedIcon, ultracode };
+    return { label: speedLabel, labelBesideIcons, speedIcon, ultracode };
   }
   if (speedIcon && speedLabel) {
     if (reasoningLabelIndex >= 0) {
@@ -174,5 +190,5 @@ export function buildTraitsTriggerDisplay(
       labels.push(speedLabel);
     }
   }
-  return { label: labels.join(" · "), speedIcon, ultracode };
+  return { label: labels.join(" · "), labelBesideIcons, speedIcon, ultracode };
 }
