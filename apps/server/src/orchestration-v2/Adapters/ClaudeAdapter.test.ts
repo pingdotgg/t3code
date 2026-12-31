@@ -3773,6 +3773,69 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.isTrue(isUnusedClaudeCompaction(entries, "s1"));
   });
 
+  it("recognizes an unused copy when a hook result or copy notice follows the synthetic stop", () => {
+    // Recorded from Claude Code 2.1.358: a copy cut at a tool result, resumed with a SessionStart hook.
+    const notice =
+      "<task-notification>\n<note>This conversation is a copy.</note>\n</task-notification>";
+    const base = [
+      { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
+      { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE, sessionId: "copy" },
+      {
+        type: "assistant",
+        uuid: "a1",
+        parentUuid: "c1",
+        message: {
+          model: "<synthetic>",
+          stop_reason: "stop_sequence",
+          content: [{ type: "text", text: "No response requested." }],
+        },
+      },
+    ];
+    const hook = {
+      type: "attachment",
+      uuid: "h1",
+      parentUuid: "a1",
+      attachment: {
+        type: "hook_success",
+        hookName: "SessionStart:resume",
+        hookEvent: "SessionStart",
+      },
+    };
+    const copyNotice = (parentUuid: string) => ({
+      type: "user",
+      uuid: "n1",
+      parentUuid,
+      isMeta: true,
+      origin: { kind: "task-notification" },
+      queueTranscriptOnly: true,
+      message: { role: "user", content: notice },
+    });
+    const boundary = {
+      type: "system",
+      subtype: "compact_boundary",
+      uuid: "b1",
+      parentUuid: null,
+      logicalParentUuid: "h1",
+    };
+    assert.deepEqual(
+      {
+        applyAfterHook: isUnusedClaudeCompaction([...base, hook, boundary]),
+        discardAfterHook: isUnusedClaudeCompaction([...base, hook], "s1"),
+        discardAfterNotice: isUnusedClaudeCompaction([...base, copyNotice("a1")], "s1"),
+        discardAfterHookAndNotice: isUnusedClaudeCompaction(
+          [...base, hook, copyNotice("h1")],
+          "s1",
+        ),
+      },
+      {
+        applyAfterHook: true,
+        discardAfterHook: true,
+        discardAfterNotice: true,
+        discardAfterHookAndNotice: true,
+      },
+    );
+  });
+
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
     const sessionId = "44444444-4444-4444-8444-444444444444";
     const copySessionId = "55555555-5555-4555-8555-555555555555";
