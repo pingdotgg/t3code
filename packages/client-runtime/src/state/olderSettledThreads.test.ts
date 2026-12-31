@@ -522,8 +522,12 @@ describe("createOlderSettledThreadAtoms", () => {
       setConnection({ phase: "connecting", attempt: 2, lastFailure });
       setShell({ snapshot, status: "synchronizing" });
       expect(registry.get(shelfAtom)).toBe(failed);
+      // An explicit retry starts over without the failure.
+      setConnection({ phase: "connecting", attempt: 1 });
+      expect(registry.get(shelfAtom)).toBe(failed);
 
-      setConnection({ phase: "connected", attempt: 2 });
+      setConnection({ phase: "connected", attempt: 1 });
+      expect(registry.get(shelfAtom)).toBe(failed);
       setShell({ snapshot, status: "live", generation: 1 });
       expect(unloaded()).toEqual({ count: 30, unreachable: false });
       // Losing a live session later is not this case: its generation stays.

@@ -487,20 +487,19 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-older-settled-search:${key}`));
   });
 
-  // True once connecting has failed, or cannot start, before this session's first snapshot. The
-  // failure outlives each retry, so a retrying host does not flip it. A first attempt keeps its
-  // cached counts, as they are about to become loadable.
+  // True from the first failure to connect, or a block on it, until this session's first snapshot,
+  // so retries do not flip it. A first attempt keeps its cached counts, as they are about to load.
   const unreachableAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): boolean => {
       const connection = AsyncResult.getOrElse(get(connectionStateAtom(environmentId)), () => null);
-      if (connection === null) return false;
-      const { phase, lastFailure } = connection;
-      const failing =
-        phase === "offline" ||
-        phase === "backoff" ||
-        phase === "blocked" ||
-        (phase === "connecting" && lastFailure !== null);
-      if (!failing) return false;
+      if (connection === null || connection.phase === "available") return false;
+      const failed =
+        connection.lastFailure !== null ||
+        connection.phase === "offline" ||
+        connection.phase === "backoff" ||
+        connection.phase === "blocked";
+      // An explicit retry clears the failure, so the value held before it decides.
+      if (!failed && !Option.getOrElse(get.self<boolean>(), () => false)) return false;
       const shell = shellStateValue(get(shellStateAtom(environmentId)));
       return shell === null || shell.generation === 0;
     }).pipe(Atom.withLabel(`environment-older-settled-unreachable:${environmentId}`)),
