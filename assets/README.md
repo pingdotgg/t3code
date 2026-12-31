@@ -1,5 +1,14 @@
-# Placeholder icons
+# Brand assets
 
-Every icon here is a plain "D" drawn by `vp run icons:placeholder`: blue for development, purple for nightly, black for production. The development web icons are also copied to `apps/web/public`. `apps/web/src/components/dumeWordmarkPath.ts` holds the same shape for the web app, and `apps/desktop/resources/dmg/` and `prod/logo.svg` repeat it.
+| Folder     | Holds                                                                              |
+| ---------- | ---------------------------------------------------------------------------------- |
+| `brand/`   | Source files: logo, app icon, mascot and moods, palette, brand guide, font licence |
+| `prod/`    | Icons for release builds: Pine tile, white D, yellow cap                           |
+| `nightly/` | Icons for nightly builds: yellow tile, Pine mark                                   |
+| `dev/`     | Icons for development builds: Mist tile, Pine mark                                 |
 
-When the real logo is ready, replace these files at the same paths and sizes, then delete `scripts/generate-placeholder-icons.ts`. Also restore the macOS 26 icon catalog: compile an Icon Composer project to `Assets.car` with Xcode's `actool`, ship it through `extraResources` and set `CFBundleIconName` in `scripts/build-desktop-artifact.ts`. Without it, macOS 26 can draw the app icon on a grey tile.
+Run `vp run icons:brand` on a Mac to redraw every icon from `brand/icon/dum-e-app-icon.svg`, then commit the result. It also copies the development web icons to `apps/web/public`. File names such as `black-` predate the brand and stay because the build scripts use them.
+
+The Mac installer backgrounds in `apps/desktop/resources/dmg/` are drawn by hand and repeat the logo from `brand/logo/`.
+
+The owner's full kit also has GIFs, PNG exports, boards and web fonts. Those are not in this repository.

@@ -145,10 +145,6 @@ export function getThemePreviewAppearance(): ThemeAppearance | null {
   return themePreviewAppearance;
 }
 
-export function getThemePreviewSidebarArtwork(): boolean | null {
-  return themePreviewAppearance === null ? null : false;
-}
-
 export function subscribeToThemePreview(listener: () => void): () => void {
   themePreviewListeners.add(listener);
   return () => themePreviewListeners.delete(listener);
@@ -290,7 +286,7 @@ function publishedThemeColors(
   const base =
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
-      : getStandardPaintedThemeColors(appearance);
+      : getStandardThemeColors(appearance);
   return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
 }
 
@@ -425,24 +421,6 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
   };
 }
 
-// Roles where index.css visibly differs from the shared palette mobile uses: the message
-// bubbles, and the true black dark canvas, chrome, toolbar and terminal.
-const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>> = {
-  light: { messageSurface: "#ebebed" },
-  dark: {
-    canvas: "#000000",
-    chrome: "#000000",
-    toolbar: "#000000",
-    terminalBackground: "#000000",
-    messageSurface: "#1e1e1e",
-  },
-};
-
-/** Close to what index.css paints with no theme selected; other roles, like muted text, differ. */
-function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
-  return { ...getStandardThemeColors(appearance), ...STANDARD_WEB_PAINTED_COLORS[appearance] };
-}
-
 /** A chip kind's per-theme contrast-solved lightness with `color`'s hue and chroma. */
 export function contextChipAccentWithHueOf(
   kind: ContextChipAccentKind,
@@ -513,13 +491,6 @@ export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | nu
     getCustomThemes().find((definition) => definition.id === theme) ??
     getEnvironmentThemes().find((definition) => definition.id === theme) ??
     null
-  );
-}
-
-export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {
-  return (
-    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === theme)?.sidebarArtwork ===
-    true
   );
 }
 
@@ -824,7 +795,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   for (const variable of Object.values(APP_THEME_VARIABLES)) {
     root.style.removeProperty(variable);
   }
-  applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
+  applyContextChipVariables(root, getStandardThemeColors(appearance ?? "light"));
 }
 
 export function resolveThemeAppearance(

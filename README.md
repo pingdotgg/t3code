@@ -1,4 +1,11 @@
-<h1 align="center">Dum-E</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/brand/logo/dum-e-logo-on-pine.svg" />
+    <img alt="Dum-E" src="./assets/brand/logo/dum-e-logo-on-light.svg" width="320" />
+  </picture>
+</h1>
+
+<p align="center"><strong>Smart agents. Dumb simple.</strong></p>
 
 <p align="center">A personal control plane for coding agents.</p>
 

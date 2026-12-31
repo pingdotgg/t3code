@@ -1,0 +1,267 @@
+[data-slot="mascot"] {
+  --mascot-body: #ffffff;
+  --mascot-eye-fill: #0b3b36;
+  --mascot-hop-rest: 0px;
+}
+
+[data-mascot-part="tile"] {
+  fill: #0b3b36;
+}
+
+[data-mascot-part="body"] {
+  fill: var(--mascot-body);
+}
+
+/* Without the tile the eye shows what is behind the mascot, and the figure fills the tile's room. */
+[data-slot="mascot"][data-tile="none"],
+.dark [data-slot="mascot"][data-tile="auto"] {
+  --mascot-eye-fill: var(--mascot-eye, var(--sidebar));
+
+  [data-mascot-part="tile"] {
+    display: none;
+  }
+
+  [data-mascot-part="figure"] {
+    transform: matrix(1.096, 0, 0, 1.096, -7.7, 2.1);
+  }
+}
+
+html:not(.dark) [data-slot="mascot"][data-tile="none"] {
+  --mascot-body: #0b3b36;
+}
+
+/* The resting poses, starting with "ready". */
+[data-mascot-part="shift"] {
+  transform: translateX(16px);
+}
+
+[data-mascot-part="hop"] {
+  transform: translateY(var(--mascot-hop-rest));
+}
+
+[data-mascot-part="eye"] {
+  x: 30px;
+  y: 95px;
+  width: 50px;
+  height: 50px;
+  rx: 25px;
+  fill: var(--mascot-eye-fill);
+}
+
+[data-mascot-part="cap"] {
+  transform: rotate(31deg);
+}
+
+[data-mascot-part="dropped-cap"] {
+  opacity: 0;
+  transform: translate(118px, 154px) rotate(110deg) scale(0.9);
+}
+
+[data-mascot-part="questions"] {
+  opacity: 0;
+  fill: #8fd0ff;
+}
+
+[data-slot="mascot"]:is([data-pose="working"], [data-pose="needs-you"]) {
+  [data-mascot-part="shift"] {
+    transform: translate(-13px, -20px);
+  }
+
+  [data-mascot-part="eye"] {
+    x: 39px;
+  }
+
+  [data-mascot-part="cap"] {
+    transform: rotate(90deg);
+  }
+
+  [data-mascot-part="cap-size"] {
+    transform: scale(0.84);
+  }
+}
+
+[data-slot="mascot"][data-pose="needs-you"] {
+  [data-mascot-part="cap-left"] {
+    transform: rotate(-12deg);
+  }
+
+  [data-mascot-part="cap-right"] {
+    transform: rotate(12deg);
+  }
+}
+
+[data-slot="mascot"][data-pose="failed"] {
+  [data-mascot-part="shift"] {
+    transform: translateX(-16px);
+  }
+
+  [data-mascot-part="eye"] {
+    x: 28px;
+    y: 93px;
+    width: 54px;
+    height: 54px;
+    rx: 27px;
+  }
+
+  [data-mascot-part="cap"] {
+    opacity: 0;
+  }
+
+  [data-mascot-part="dropped-cap"] {
+    opacity: 1;
+  }
+}
+
+[data-slot="mascot"][data-pose="done"] {
+  --mascot-hop-rest: 16px;
+
+  [data-mascot-part="eye"] {
+    x: 33px;
+    y: 87px;
+  }
+
+  [data-mascot-part="cap"] {
+    transform: rotate(8deg);
+  }
+
+  [data-mascot-part="cap-size"] {
+    transform: translateY(-20px) rotate(-14deg) scale(0.88);
+  }
+}
+
+[data-slot="mascot"][data-pose="asleep"] {
+  [data-mascot-part="eye"] {
+    x: 24px;
+    y: 107px;
+    width: 62px;
+    height: 26px;
+    rx: 13px;
+  }
+
+  [data-mascot-part="cap"] {
+    transform: rotate(44deg);
+  }
+}
+
+[data-slot="mascot"][data-pose="confused"] {
+  [data-mascot-part="shift"] {
+    transform: translateX(6px);
+  }
+
+  [data-mascot-part="eye"] {
+    x: 33px;
+    y: 99px;
+    width: 42px;
+    height: 42px;
+    rx: 21px;
+  }
+
+  [data-mascot-part="cap"] {
+    transform: rotate(22deg);
+  }
+
+  [data-mascot-part="questions"] {
+    opacity: 1;
+  }
+}
+
+/* Movement. Every part comes to rest, so an idle mascot paints nothing. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-mascot-part="shift"],
+  [data-mascot-part="hop"],
+  [data-mascot-part="cap"],
+  [data-mascot-part="cap-size"],
+  [data-mascot-part="cap-left"],
+  [data-mascot-part="cap-right"] {
+    transition: transform 450ms cubic-bezier(0.3, 1.3, 0.5, 1);
+  }
+
+  [data-mascot-part="eye"] {
+    transition:
+      x 250ms,
+      y 250ms,
+      width 250ms,
+      height 250ms,
+      rx 250ms;
+  }
+
+  [data-slot="mascot"][data-play="odd"] {
+    &[data-pose="needs-you"] [data-mascot-part="hop"] {
+      animation: dume-mascot-hop-odd 500ms ease-in-out 2;
+    }
+
+    &[data-pose="done"] [data-mascot-part="hop"] {
+      animation: dume-mascot-hop-odd 500ms ease-in-out 1;
+    }
+
+    &[data-pose="failed"] [data-mascot-part="dropped-cap"] {
+      animation: dume-mascot-drop-odd 450ms ease-in 1;
+    }
+
+    &[data-pose="ready"] [data-mascot-part="eye"] {
+      animation: dume-mascot-blink-odd 350ms ease-in-out 450ms 1;
+    }
+  }
+
+  [data-slot="mascot"][data-play="even"] {
+    &[data-pose="needs-you"] [data-mascot-part="hop"] {
+      animation: dume-mascot-hop-even 500ms ease-in-out 2;
+    }
+
+    &[data-pose="done"] [data-mascot-part="hop"] {
+      animation: dume-mascot-hop-even 500ms ease-in-out 1;
+    }
+
+    &[data-pose="failed"] [data-mascot-part="dropped-cap"] {
+      animation: dume-mascot-drop-even 450ms ease-in 1;
+    }
+
+    &[data-pose="ready"] [data-mascot-part="eye"] {
+      animation: dume-mascot-blink-even 350ms ease-in-out 450ms 1;
+    }
+  }
+}
+
+@keyframes dume-mascot-hop-odd {
+  50% {
+    transform: translateY(calc(var(--mascot-hop-rest) - 9px));
+  }
+}
+
+@keyframes dume-mascot-hop-even {
+  50% {
+    transform: translateY(calc(var(--mascot-hop-rest) - 9px));
+  }
+}
+
+@keyframes dume-mascot-drop-odd {
+  from {
+    transform: translate(72px, 60px) rotate(31deg) scale(1);
+  }
+}
+
+@keyframes dume-mascot-drop-even {
+  from {
+    transform: translate(72px, 60px) rotate(31deg) scale(1);
+  }
+}
+
+@keyframes dume-mascot-blink-odd {
+  50% {
+    x: 24px;
+    y: 107px;
+    width: 62px;
+    height: 26px;
+    rx: 13px;
+  }
+}
+
+@keyframes dume-mascot-blink-even {
+  50% {
+    x: 24px;
+    y: 107px;
+    width: 62px;
+    height: 26px;
+    rx: 13px;
+  }
+}

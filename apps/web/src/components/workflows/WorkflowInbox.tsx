@@ -75,6 +75,7 @@ import {
 } from "./WorkflowRunFeed";
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
+import { Mascot } from "../brand/Mascot";
 import {
   workflowInboxLinks,
   workflowInboxNext,
@@ -1069,6 +1070,7 @@ export function WorkflowInbox({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {problemAlert}
         <WorkflowsEmpty
+          media={<Mascot pose="asleep" className="size-24" />}
           title={gt`No workflow runs yet`}
           description={
             <T>

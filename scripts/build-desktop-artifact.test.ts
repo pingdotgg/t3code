@@ -358,6 +358,47 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("names the layered Mac icon only when its catalog was compiled", () =>
+    Effect.gen(function* () {
+      const iconConfig = (macIconCatalog: boolean) =>
+        createBuildConfig(
+          "mac",
+          "dmg",
+          "0.0.33",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "arm64",
+          [],
+          macIconCatalog,
+        ).pipe(
+          Effect.map((config) => {
+            const mac = config.mac as { icon: string; extendInfo: Record<string, unknown> };
+            const resources = config.extraResources as ReadonlyArray<{ to: string }>;
+            return {
+              flatIcon: mac.icon,
+              iconName: mac.extendInfo.CFBundleIconName,
+              catalog: resources.some(({ to }) => to === "Assets.car"),
+            };
+          }),
+        );
+
+      // Older macOS reads the flat icon, so it ships either way.
+      assert.deepEqual(yield* iconConfig(true), {
+        flatIcon: "icon.icns",
+        iconName: "Dum-E",
+        catalog: true,
+      });
+      assert.deepEqual(yield* iconConfig(false), {
+        flatIcon: "icon.icns",
+        iconName: undefined,
+        catalog: false,
+      });
+    }),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>

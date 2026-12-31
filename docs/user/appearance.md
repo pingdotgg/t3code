@@ -4,12 +4,29 @@ Customize Dum-E's theme, light/dark appearance, math rendering, motion, and cust
 
 ## Switch themes and appearance
 
+Dum-E's own colors are the starting look, in light and dark, and its text uses the Outfit font. Pick another theme or font any time.
+
 - **Web and desktop**: Open **Settings → Appearance** to choose a theme and light, dark, or system mode. Select the light or dark preview on a theme card to pair different themes with each mode.
   - Open theme picker from anywhere: `Cmd+Option+A` (macOS) or `Ctrl+Alt+A` (Windows/Linux), or **Change theme** in the command palette.
   - Cycle System / Light / Dark: `Cmd+Option+Shift+A` (macOS) or `Ctrl+Alt+Shift+A` (Windows/Linux), or **Change appearance** in the command palette.
   - On Android 12+, **Material You** pulls colors from your wallpaper (configurable separately for light and dark), and **Material You Layout** controls Material You shapes and spacing independently of the theme.
 
 To replace the desktop interface with your own build or try live edits, see [Custom frontends on desktop](./custom-frontends.md).
+
+## What the mascot means
+
+Dum-E's mascot, next to its name at the top of the sidebar, sums up the agents on every connected machine. It shows the first of these that applies. Point at it to read the same thing in words, and click it to go home.
+
+| Mascot                | Meaning                                                                                             |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| Beak open             | A thread needs you: an approval, an answer or another action. It chirps once more for each new one. |
+| Cap fallen off        | A thread failed.                                                                                    |
+| Beak forward          | Agents are working.                                                                                 |
+| Cap tossed in the air | A thread finished and you have not opened it yet.                                                   |
+| Cap on, eye open      | Nothing is running, but something ran in the last 30 minutes.                                       |
+| Eye nearly closed     | Nothing has run for a while, every waiting thread is at a usage limit, or no machine is connected.  |
+
+Snoozed, settled and archived threads do not count. The mascot moves only when its state changes, and not at all with reduced motion turned on in your system settings.
 
 ## Composer context
 

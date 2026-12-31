@@ -1,0 +1,46 @@
+{
+  "fill": {
+    "solid": "srgb:0.04314,0.23137,0.21176,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "2-cap.svg",
+          "name": "Cap"
+        }
+      ],
+      "name": "Cap",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "1-body.svg",
+          "name": "Body"
+        }
+      ],
+      "name": "Body",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": ["macOS"]
+  }
+}

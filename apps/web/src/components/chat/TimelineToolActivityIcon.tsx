@@ -4,7 +4,7 @@ import type { ToolActivityIcon } from "@dume/contracts/providerRuntime";
 import { toolActivityFaviconUrl } from "@dume/shared/favicon";
 import { getProjectFaviconCacheKey } from "@dume/shared/projectFavicon";
 import { use, useState } from "react";
-import { DumeWordmark } from "../DumeWordmark";
+import { DumeMark } from "../brand/DumeMark";
 import {
   BotIcon,
   BrainIcon,
@@ -221,7 +221,7 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
     case "code":
       return <Code2Icon className={className} aria-hidden />;
     case "dume":
-      return <DumeWordmark className={className} aria-hidden />;
+      return <DumeMark className={className} aria-hidden />;
     case "check":
       return <CheckIcon className={className} aria-hidden />;
     case "list-todo":

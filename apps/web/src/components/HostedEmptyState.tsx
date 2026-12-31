@@ -7,8 +7,16 @@ import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { InstallDumeCommands } from "./InstallDumeCommands";
 import { Button } from "./ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
+import { Mascot } from "./brand/Mascot";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 /** Home screen for the hosted app before any computer is added. */
@@ -28,6 +36,9 @@ export function HostedEmptyState() {
 
         <Empty className="flex-1">
           <EmptyHeader>
+            <EmptyMedia>
+              <Mascot pose="asleep" className="size-24" />
+            </EmptyMedia>
             <EmptyTitle>
               {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
             </EmptyTitle>

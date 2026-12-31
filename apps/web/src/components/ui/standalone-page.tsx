@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { DumeWordmark } from "../DumeWordmark";
+import { DumeLogo } from "../brand/DumeLogo";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
   return (
@@ -12,21 +12,21 @@ export function StandalonePage({ children }: { readonly children: ReactNode }) {
 }
 
 export function StandalonePageHeader({
+  media,
   context,
   title,
   description,
 }: {
+  /** Replaces the logo. */
+  readonly media?: ReactNode;
   readonly context?: ReactNode;
   readonly title: ReactNode;
   readonly description: ReactNode;
 }) {
   return (
     <>
-      <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
-        <span className="flex items-baseline gap-1.5" role="img" aria-label="Dum-E">
-          <DumeWordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
-          <span className="text-lg font-medium tracking-tight">Dum-E</span>
-        </span>
+      <div className="flex items-center justify-between gap-3 text-muted-foreground">
+        {media ?? <DumeLogo className="h-7 w-auto shrink-0 text-foreground" />}
         {context ? <span className="text-sm">{context}</span> : null}
       </div>
       <h1 className="mt-6 text-xl leading-tight font-semibold">{title}</h1>

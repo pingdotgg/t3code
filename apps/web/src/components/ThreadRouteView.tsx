@@ -12,6 +12,7 @@ import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-rou
 import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { Mascot } from "./brand/Mascot";
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
@@ -21,7 +22,14 @@ import {
   useDeferredBackgroundInert,
 } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
@@ -299,6 +307,9 @@ function ThreadLoadFailedState({ error }: { error: ThreadSyncError }) {
   return (
     <Empty className="flex-1">
       <EmptyHeader>
+        <EmptyMedia>
+          <Mascot pose="confused" className="size-24" />
+        </EmptyMedia>
         <EmptyTitle>
           <T>Could not load this thread</T>
         </EmptyTitle>
@@ -312,6 +323,9 @@ function UnreachableEnvironmentState() {
   return (
     <Empty className="flex-1">
       <EmptyHeader>
+        <EmptyMedia>
+          <Mascot pose="confused" className="size-24" />
+        </EmptyMedia>
         <EmptyTitle>
           <T>Thread unavailable</T>
         </EmptyTitle>

@@ -9,7 +9,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   AlarmClockIcon,
   ArrowRightIcon,
-  CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -197,6 +196,7 @@ import {
   SettingsSection,
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
 } from "./settingsLayout";
+import { Mascot } from "../brand/Mascot";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
@@ -839,7 +839,7 @@ function ScheduledTaskEnvironmentSection({
             ) : tasks.length === 0 ? (
               <PageEmptyState
                 className="py-8"
-                icon={<CalendarClockIcon />}
+                media={<Mascot pose="asleep" className="size-24" />}
                 title={gt`No scheduled tasks yet`}
                 description={gt`A task runs a prompt on a schedule, in a project checkout or a new worktree, and shows up in the sidebar as a thread when it runs.`}
               />

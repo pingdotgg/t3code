@@ -15,7 +15,7 @@
     "start": "vp run --filter dume start",
     "start:desktop": "vp run --filter @dume/desktop start",
     "start:mock-update-server": "node scripts/mock-update-server.ts",
-    "icons:placeholder": "node scripts/generate-placeholder-icons.ts",
+    "icons:brand": "node scripts/generate-brand-icons.ts",
     "html-render:generate": "node scripts/generate-html-render.ts",
     "licenses:sync": "node scripts/sync-third-party-license-notices.ts",
     "build": "vp run --filter './apps/*' build",
