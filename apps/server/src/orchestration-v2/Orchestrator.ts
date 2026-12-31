@@ -6365,7 +6365,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
-      if (!followsParent && thread.lineage.sideChat && command.projectId !== thread.projectId) {
+      if (
+        !followsParent &&
+        thread.lineage.sideChat &&
+        command.projectId !== thread.projectId &&
+        !command.recoverToScratch
+      ) {
         return yield* reject("Side chats cannot change projects.");
       }
       if (

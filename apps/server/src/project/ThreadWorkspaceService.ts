@@ -190,6 +190,21 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const folderExists = (folder: string) =>
+    fileSystem.stat(folder).pipe(
+      Effect.map((stat) => stat.type === "Directory"),
+      Effect.catch((error) =>
+        isUnreachableFolder(error)
+          ? Effect.succeed(false)
+          : Effect.fail(
+              new ThreadWorkspaceError({
+                reason: `Could not check the thread's folder: ${folder}`,
+                cause: error,
+              }),
+            ),
+      ),
+    );
+
   const moves = yield* KeyedLock.make<ThreadId>();
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
@@ -211,8 +226,25 @@ const make = Effect.gen(function* () {
           reason: "This thread cannot change workspace.",
         });
       }
-      if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
+      if (thread.lineage.sideChat && target.type === "project") {
         return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
+      }
+      // A retry after a failed task update is already in No project. Reuse its folder below.
+      const recoverToScratch =
+        thread.lineage.sideChat &&
+        target.type === "scratch" &&
+        !(yield* managedFolders.isScratchProject(thread.projectId));
+      if (recoverToScratch) {
+        const folder =
+          thread.worktreePath ??
+          Option.getOrUndefined(
+            yield* projects
+              .getById(thread.projectId)
+              .pipe(Effect.mapError(fail("Could not read the thread's project."))),
+          )?.workspaceRoot;
+        if (folder === undefined || (yield* folderExists(folder))) {
+          return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
+        }
       }
       const blocker = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
@@ -343,19 +375,7 @@ const make = Effect.gen(function* () {
       } else if (isScratch) {
         if (thread.projectId === projectId && thread.worktreePath !== null) {
           const existingPath = thread.worktreePath;
-          const exists = yield* fileSystem.stat(existingPath).pipe(
-            Effect.map((stat) => stat.type === "Directory"),
-            Effect.catch((error) =>
-              isUnreachableFolder(error)
-                ? Effect.succeed(false)
-                : Effect.fail(
-                    new ThreadWorkspaceError({
-                      reason: `Could not check the thread's folder: ${existingPath}`,
-                      cause: error,
-                    }),
-                  ),
-            ),
-          );
+          const exists = yield* folderExists(existingPath);
           if (exists) worktreePath = existingPath;
         }
         worktreePath ??= yield* managedFolders
@@ -381,6 +401,7 @@ const make = Effect.gen(function* () {
               worktreePath,
               expectedProjectId: thread.projectId,
               expectedWorktreePath: thread.worktreePath,
+              ...(recoverToScratch ? { recoverToScratch: true } : {}),
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
           const threadIds = storedEvents.flatMap(({ event }) =>
