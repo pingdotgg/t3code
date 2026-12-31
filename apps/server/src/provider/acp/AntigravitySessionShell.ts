@@ -16,7 +16,7 @@ const isRunning = (pid: number) => {
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 // Only names no user variable has: a shell keeps exporting a variable it inherited and reassigned.
-const shimScript = (directory: string, shell: string) => `#!/bin/sh
+const shimScript = (directory: string, shell: string, interpreter: string) => `#!${interpreter}
 t3_shim_dir=${quote(directory)}
 t3_shim_path=":$PATH:"
 case "$t3_shim_path" in
@@ -63,11 +63,15 @@ export const makeAntigravitySessionShell = Effect.fn("makeAntigravitySessionShel
     yield* fs.makeDirectory(bin);
     yield* fs.makeDirectory(sessions, { mode: 0o700 });
     const { PATH } = input.environment;
+    // NixOS's envfs looks /bin/sh up on the caller's PATH, where the shim comes first: it would
+    // interpret itself. A shebang cannot hold a path with whitespace.
+    const sh = yield* resolveCommandPath("sh", { env: input.environment });
+    const interpreter = sh === null || /\s/.test(sh) ? "/bin/sh" : path.resolve(sh);
     for (const name of ["sh", "bash", "zsh"]) {
       const shell = yield* resolveCommandPath(name, { env: input.environment });
       if (shell === null) continue;
       const shim = path.join(bin, name);
-      yield* fs.writeFileString(shim, shimScript(directory, path.resolve(shell)));
+      yield* fs.writeFileString(shim, shimScript(directory, path.resolve(shell), interpreter));
       yield* fs.chmod(shim, 0o755);
     }
     return {
