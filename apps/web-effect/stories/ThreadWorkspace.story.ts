@@ -273,11 +273,14 @@ it.effect(
     ),
 );
 
-/** The palette App hands the thread's pop-out window, which the test host never opens. */
-const popoutPalette = Effect.map(TestHost.TestHost, (test) => {
+/** App's pop-out args for the popped-out thread, which the test host never opens. */
+const popoutArgs = Effect.map(TestHost.TestHost, (test) => {
   const popout = test.host.mounts().find((entry) => entry.mount.name === "ThreadPopoutWindow");
-  return (popout?.mount.args as ThreadPopoutArgs | undefined)?.palette;
+  return popout?.mount.args as ThreadPopoutArgs | undefined;
 });
+
+/** The palette App hands the thread's pop-out window. */
+const popoutPalette = Effect.map(popoutArgs, (args) => args?.palette);
 
 it.effect(
   "Move to project… in a thread's pop-out opens the picker in that window and keeps it there closed, so focus returns there, as apps/web (#68269)",
@@ -323,5 +326,38 @@ it.effect(
       yield* play.mounted(ThreadPopoutWindow, ThreadPopoutResult.Closed());
       yield* play.expect(picker).toBeAbsent();
       assert.strictEqual(play.root.model()?.commandPaletteOpen, false);
+    }).pipe(Effect.provide(appWith())),
+);
+
+it.effect(
+  "Continue without project in a thread's pop-out asks in that window, and goes when the window closes, as apps/web's DialogWindow",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const popped = { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") };
+      const dialog = HtmlLocator.role("dialog", { name: "Continue without project" });
+      play.root.send(AppMessage.RequestedThreadPopout({ thread: popped, open: true }));
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Opened({ name: "t3-thread-popout:1" }),
+      );
+      const askScratch = ThreadPopoutResult.Emitted({
+        event: ThreadViewEvents.RequestedMoveThreadWorkspace({ mode: "scratch" }),
+      });
+      yield* play.mounted(ThreadPopoutWindow, askScratch);
+      // Not over the main window's thread.
+      yield* play.expect(dialog).toBeAbsent();
+      assert.strictEqual((yield* popoutArgs)?.workspaceDialog, true);
+
+      yield* play.mounted(ThreadPopoutWindow, ThreadPopoutResult.ClosedWorkspaceDialog());
+      assert.strictEqual((yield* popoutArgs)?.workspaceDialog, undefined);
+      assert.strictEqual(play.root.model()?.threadWorkspaceDialog, null);
+
+      // Asked again, then the window closes under it: the dialog is cancelled with it.
+      yield* play.mounted(ThreadPopoutWindow, askScratch);
+      assert.strictEqual((yield* popoutArgs)?.workspaceDialog, true);
+      yield* play.mounted(ThreadPopoutWindow, ThreadPopoutResult.Closed());
+      yield* play.expect(dialog).toBeAbsent();
+      assert.strictEqual(play.root.model()?.threadWorkspaceDialog, null);
     }).pipe(Effect.provide(appWith())),
 );
