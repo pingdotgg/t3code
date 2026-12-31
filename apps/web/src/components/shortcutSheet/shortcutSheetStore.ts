@@ -178,6 +178,10 @@ export function pinShortcutSheet(router: AnyRouter): void {
   });
 }
 
+/** Select all, copy, paste, cut, undo and redo belong to the search field. */
+const isTextEditingKey = ({ key, altKey, shiftKey }: KeyboardEvent) =>
+  !altKey && (shiftKey ? /^z$/i : /^[acvxz]$/i).test(key);
+
 /**
  * Runs a listed shortcut pressed in the search field: closes the sheet, gives focus back, and
  * presses the key again there. Most shortcuts depend on focus, or do nothing behind a dialog.
@@ -187,10 +191,8 @@ export function runShortcutFromSheet(event: KeyboardEvent): boolean {
   if (!open || !input) return false;
   // A key without a modifier is text for the search field, and Escape closes the sheet.
   if (!event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.key)) return false;
-  const command = resolveShortcutCommand(event, input.keybindings, {
-    // Leaves out what does not work in a text field, so Cmd+Z undoes typing.
-    context: { ...input.context, editableFocus: true },
-  });
+  if (isTextEditingKey(event)) return false;
+  const command = resolveShortcutCommand(event, input.keybindings, { context: input.context });
   const works = buildShortcutSheet(input).here.some(
     (row) =>
       row.command === command ||
