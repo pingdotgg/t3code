@@ -384,7 +384,13 @@ export function ServerBrowserSurface(
       }
       // The host lets go of everything it still holds, such as a key whose release went to
       // another window. A stuck modifier there would outlive this view.
-      if (desktop) send({ type: "releaseControl" });
+      if (desktop) {
+        // A scroll still waiting for its frame would reach the host after it let go.
+        if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
+        inputFrameRef.current = null;
+        pendingMoveRef.current = pendingWheelRef.current = null;
+        send({ type: "releaseControl" });
+      }
     }
     pressedKeysRef.current.clear();
   };
@@ -421,6 +427,8 @@ export function ServerBrowserSurface(
   };
 
   const queueWheel = (point: PagePoint, deltaX: number, deltaY: number, modifiers: number) => {
+    // A scroll with another key held is another scroll, such as a zoom, not more of this one.
+    if (pendingWheelRef.current && pendingWheelRef.current.modifiers !== modifiers) flushInput();
     const pending = pendingWheelRef.current;
     pendingWheelRef.current = {
       type: "wheel",

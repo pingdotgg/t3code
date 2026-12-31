@@ -209,6 +209,37 @@ describe("ServerBrowserSurface as a desktop", () => {
       expect.objectContaining({ type: "key", action: "up", key: "Shift" }),
       { type: "releaseControl" },
     ]);
+
+    // A scroll waits for its frame. One with another key held goes as its own, and one still
+    // waiting when the viewer lets go is never sent.
+    canvas.width = 400;
+    canvas.height = 300;
+    await act(() => retried.onViewport({ width: 400, height: 300 }));
+    const rect = canvas.getBoundingClientRect();
+    const scroll = (deltaY: number, ctrlKey: boolean) =>
+      canvas.dispatchEvent(
+        new WheelEvent("wheel", {
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+          deltaY,
+          ctrlKey,
+          cancelable: true,
+        }),
+      );
+    input.focus();
+    mocks.sent.length = 0;
+    scroll(10, true);
+    scroll(5, true);
+    scroll(20, false);
+    input.blur();
+    expect(mocks.sent).toEqual([
+      expect.objectContaining({ type: "wheel", deltaY: 15, modifiers: 2 }),
+      { type: "releaseControl" },
+    ]);
+    // A key sends whatever is still waiting ahead of itself.
+    input.focus();
+    await userEvent.keyboard("a");
+    expect(mocks.sent.filter((sent) => sent.type === "wheel")).toHaveLength(1);
   });
 });
 

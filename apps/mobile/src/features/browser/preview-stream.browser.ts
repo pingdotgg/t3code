@@ -431,6 +431,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     deltaY: number,
     modifiers: number,
   ) => {
+    // A scroll with another key held is another scroll, such as a zoom, not more of this one.
+    if (pendingWheel && pendingWheel.modifiers !== modifiers) flushWheel();
     pendingWheel = {
       type: "wheel",
       x: point.x,
@@ -777,8 +779,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     probe = null;
     if (!desktop) return;
     // A key's or a finger's release can go missing with focus, so the host lets go of everything.
+    // A move or a scroll still waiting for its frame would reach the host after it let go.
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
-    mouseFrame = pendingMouse = touch = null;
+    if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
+    mouseFrame = wheelFrame = pendingMouse = pendingWheel = touch = null;
     // A finger left on record would make every later touch the second of a pinch.
     fingers.clear();
     if (pinch) {
