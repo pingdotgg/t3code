@@ -174,7 +174,10 @@ const sendPointerPress = async (
   );
   if (moved === true) {
     heldFrames.set(host, host.focusedFrame === host.mainFrame ? null : host.focusedFrame);
-    runInHeldFrame(host, `${HELD_FIELD} = document.activeElement; 0`);
+    runInHeldFrame(
+      host,
+      `{ let field = document.activeElement; while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement; ${HELD_FIELD} = field; } 0`,
+    );
   }
   try {
     return await dispatch();
