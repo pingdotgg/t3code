@@ -326,6 +326,11 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
   options: Schema.optional(Schema.Array(ProviderOptionSelection)),
   summary: Schema.NullOr(Schema.String),
+  waitingForQuotaUntil: Schema.optional(
+    Schema.String.annotate({
+      description: "The provider's usage limit is spent. The child starts after this reset.",
+    }),
+  ),
   resultContextTransferId: Schema.NullOr(ContextTransferId),
   hasPendingQuestion: Schema.Boolean.annotate({
     description:

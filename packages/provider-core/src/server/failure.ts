@@ -125,23 +125,46 @@ export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
   "process_exited",
 ]);
 
-// Neither protocol has an error code for a spent quota, only its wording. A plain HTTP 429 is a
-// rate limit that clears in seconds, so it stays retryable.
+// ACP added this error in schema-v1.36.0 (unstable), after the pinned schema.
+export const ACP_QUOTA_EXCEEDED = -32003;
+// Without an offset the time would be read in the server's zone, and Date rolls February 30 into March.
+export const hasQuotaReset = Schema.is(
+  Schema.Struct({
+    resetsAt: Schema.String.check(
+      Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i),
+      Schema.makeFilter((value) => {
+        const day = value.slice(0, 10);
+        return Option.exists(DateTime.make(day), (date) => DateTime.formatIsoDateUtc(date) === day);
+      }),
+    ),
+  }),
+);
+
+// Codex has no error code for a spent quota and older ACP agents do not send theirs, only the
+// wording. A plain HTTP 429 is a rate limit that clears in seconds, so it stays retryable.
 const PROVIDER_REQUEST_QUOTA =
   /\b(?:usage limit (?:reached|exceeded)|hit your usage limit|quota.{0,32}(?:exhausted|exceeded|reached))\b/iu;
 
-function requestQuotaFailure(request: object) {
-  const { data } = request as Record<string, unknown>;
+function requestQuotaFailure(request: object, quotaCode?: number) {
+  const { code, data } = request as Record<string, unknown>;
   if (
+    !(quotaCode !== undefined && code === quotaCode) &&
     ![stringField(request, "errorMessage"), stringField(data, "details")].some(
       (text) => text !== undefined && PROVIDER_REQUEST_QUOTA.test(text),
     )
   )
     return undefined;
+  const resetAt = hasQuotaReset(data)
+    ? DateTime.formatIso(DateTime.makeUnsafe(data.resetsAt))
+    : undefined;
   return {
-    known: "The provider reached its usage limit.",
+    // The parent of a delegated task reads only this message.
+    known:
+      resetAt === undefined
+        ? "Provider usage limit reached."
+        : `Provider usage limit reached. Try again at ${resetAt}.`,
     class: "usage_limit" as const,
-    resetAt: stringField(data, "resetAt"),
+    resetAt,
   };
 }
 
@@ -313,7 +336,7 @@ function curatedCauseMessages(cause: unknown): {
               category: categoryMessage(),
             };
           }
-          const quota = requestQuotaFailure(cause);
+          const quota = requestQuotaFailure(cause, ACP_QUOTA_EXCEEDED);
           if (quota !== undefined) return { ...quota, category: categoryMessage() };
           break;
         }

@@ -6296,35 +6296,33 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 
-  it.effect(
-    "a delegate whose session is refused for quota fails at once and only its pool reads as spent",
-    () =>
+  // ACP's quota error with its reset, and a refusal that only says so in words.
+  it.effect.each(["dated", "undated"] as const)(
+    "a delegate whose session is refused for quota (%s) fails at once and its target reads as spent",
+    (refusal) =>
       Effect.gen(function* () {
         const parentDriver = ProviderDriverKind.make("codex");
         const parentInstanceId = ProviderInstanceId.make("codex");
         const driver = ProviderDriverKind.make("antigravity");
         const instanceId = ProviderInstanceId.make("antigravity");
-        const cwd = yield* checkpointWorkspace("delegate-start-quota");
+        const spareInstanceId = ProviderInstanceId.make("antigravity-spare");
+        const cwd = yield* checkpointWorkspace(`delegate-start-quota-${refusal}`);
         const now = yield* DateTime.now;
-        const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
-        const parentAdapter = McpToolkitSupport.makeScriptedProviderAdapter({
-          instanceId: parentInstanceId,
-          driver: parentDriver,
-          model: "gpt-5.4",
-          cwd,
-          capabilities: CodexProviderCapabilities,
-          turns: [],
-        });
-        let openAttempts = 0;
-        const childAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
-          ...McpToolkitSupport.makeScriptedProviderAdapter({
-            instanceId,
-            driver,
-            model: "claude-opus-5-5",
+        const resetAt = DateTime.formatIso(
+          DateTime.add(now, refusal === "dated" ? { hours: 2 } : { minutes: 5 }),
+        );
+        const scripted = (id: ProviderInstanceId, kind: ProviderDriverKind, model: string) =>
+          McpToolkitSupport.makeScriptedProviderAdapter({
+            instanceId: id,
+            driver: kind,
+            model,
             cwd,
             capabilities: CodexProviderCapabilities,
             turns: [],
-          }),
+          });
+        let openAttempts = 0;
+        const refusingAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+          ...scripted(instanceId, driver, "claude-opus-5-5"),
           openSession: (input) => {
             openAttempts++;
             return Effect.fail(
@@ -6333,10 +6331,18 @@ describe("OrchestratorMcpService thread stop", () => {
                 providerSessionId: input.providerSessionId,
                 cause: {
                   _tag: "AcpRequestError",
-                  code: -32603,
-                  errorMessage: "Internal error",
                   method: "session/new",
-                  data: { details: "Quota exceeded", resetAt },
+                  ...(refusal === "dated"
+                    ? {
+                        code: -32003,
+                        errorMessage: "You have used your plan allowance",
+                        data: { resetsAt: resetAt },
+                      }
+                    : {
+                        code: -32603,
+                        errorMessage: "Internal error",
+                        data: { details: "Quota exceeded" },
+                      }),
                 },
               }),
             );
@@ -6364,14 +6370,16 @@ describe("OrchestratorMcpService thread stop", () => {
           Layer.provideMerge(
             McpToolkitSupport.makeMcpTestBaseLayer({
               prefix: "t3-delegate-start-quota-",
-              name: "delegate-start-quota",
+              name: `delegate-start-quota-${refusal}`,
               adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
-                parentAdapter,
-                childAdapter,
+                scripted(parentInstanceId, parentDriver, "gpt-5.4"),
+                refusingAdapter,
+                scripted(spareInstanceId, driver, "claude-opus-5-5"),
               ]),
               providerRegistry: ProviderRegistryMock.layer([
                 snapshot(parentInstanceId, parentDriver, ["gpt-5.4"]),
                 antigravity,
+                snapshot(spareInstanceId, driver, ["claude-opus-5-5"]),
               ]),
               // Antigravity signs in without a credential binding, as its driver does.
               providerInstances: {
@@ -6393,6 +6401,7 @@ describe("OrchestratorMcpService thread stop", () => {
                 providerInstances: {
                   [parentInstanceId]: { driver: parentDriver, enabled: true },
                   [instanceId]: { driver, enabled: true },
+                  [spareInstanceId]: { driver, enabled: true },
                 },
               },
               environmentDescriptor: defaultEnvDescriptor,
@@ -6404,7 +6413,7 @@ describe("OrchestratorMcpService thread stop", () => {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          const parentThreadId = ThreadId.make("thread:delegate-start-quota-parent");
+          const parentThreadId = ThreadId.make(`thread:delegate-start-quota-${refusal}`);
           yield* orchestrator.dispatch({
             type: "thread.create",
             commandId: CommandId.make("create-parent"),
@@ -6443,21 +6452,31 @@ describe("OrchestratorMcpService thread stop", () => {
             capabilities: new Set(["orchestration"]),
             issuedAt: 1,
           };
-          const delegated = yield* service.delegateTask(scope, {
-            task: "Investigate bug",
-            target: { providerInstanceId: instanceId, model: "claude-opus-5-5" },
-            mode: "async",
-          });
+          const delegate = (
+            target:
+              | { readonly providerInstanceId: ProviderInstanceId }
+              | { readonly driverKind: ProviderDriverKind },
+            clientRequestId: string,
+          ) =>
+            service.delegateTask(scope, {
+              task: "Investigate bug",
+              target: { ...target, model: "claude-opus-5-5" },
+              mode: "async",
+              clientRequestId,
+            });
+          const delegated = yield* delegate({ providerInstanceId: instanceId }, "first");
           yield* worker.drain();
           // Another try cannot refill the quota, so the start is not retried.
           assert.equal(openAttempts, 1);
-          assert.equal((yield* service.taskStatus(scope, delegated.taskId)).status, "failed");
-          const child = yield* orchestrator.getThreadProjection(delegated.childThreadId!);
-          const refusal = child.turnItems.find((item) => item.type === "error");
-          assert.deepInclude(refusal?.type === "error" ? refusal.failure : undefined, {
-            class: "usage_limit",
-            resetAt,
-          });
+          const failed = yield* service.taskStatus(scope, delegated.taskId);
+          assert.equal(failed.status, "failed");
+          // The parent reads only this text, so the reset has to be in it.
+          assert.equal(
+            failed.summary,
+            refusal === "dated"
+              ? `Provider usage limit reached. Try again at ${resetAt}.`
+              : "Provider usage limit reached.",
+          );
 
           // The instance stays eligible: a retry of an accepted launch must still reach it.
           const capability = (yield* service.capabilities(scope)).providers.find(
@@ -6468,9 +6487,31 @@ describe("OrchestratorMcpService thread stop", () => {
             capability.models.map((model) => [model.id, model.unavailableReason]),
             [
               ["gemini-4-neon", undefined],
-              ["claude-opus-5-5", `Usage limit reached. It resets at ${resetAt}.`],
+              ["claude-opus-5-5", `Usage limit reached. Try again at ${resetAt}.`],
             ],
           );
+          assert.equal(
+            (yield* delegate({ providerInstanceId: instanceId }, "first")).taskId,
+            delegated.taskId,
+          );
+
+          if (refusal === "undated") {
+            // A short hold queues the start, and the parent can tell it from a stalled one.
+            const queued = yield* delegate({ providerInstanceId: instanceId }, "second");
+            assert.deepInclude(queued, { status: "starting", waitingForQuotaUntil: resetAt });
+            return;
+          }
+          // A new request for the spent model creates no child.
+          const refused = yield* Effect.flip(
+            delegate({ providerInstanceId: instanceId }, "second"),
+          );
+          assert.equal(refused.code, "model_unavailable");
+          assert.include(refused.message, resetAt);
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.lengthOf(parent.subagents, 1);
+          // Naming only the driver takes an instance whose quota is not spent.
+          const spare = yield* delegate({ driverKind: driver }, "third");
+          assert.equal(spare.providerInstanceId, spareInstanceId);
         }).pipe(Effect.provide(layerTest));
       }),
   );

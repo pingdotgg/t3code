@@ -440,8 +440,8 @@ it.effect(
         yield* acquire("gemini-4-neon");
         const resets = yield* (yield* launches.quotaResets)!(provider, "/home/user/acme");
         assert.isUndefined(resets("gemini-4-neon"));
-        assert.equal(resets("claude-sonnet-5-5"), resetAt);
-        assert.equal(resets("antigravity-default"), resetAt);
+        assert.deepEqual(resets("claude-sonnet-5-5"), { resetAt, queues: false });
+        assert.deepEqual(resets("antigravity-default"), { resetAt, queues: false });
         yield* TestClock.adjust("2 hours");
         assert.isUndefined(yield* launches.quotaResets);
       }).pipe(

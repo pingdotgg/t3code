@@ -1,5 +1,8 @@
 import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -40,6 +43,28 @@ const BACKOFF_MS = 2_000;
 // A short reset can wait with the other retries. Longer waits belong to the
 // usage-limit recovery worker, where the user can see and cancel the resume.
 const MAX_QUOTA_WAIT_MS = 5 * 60_000;
+
+// A refusal without a reset still means the next request is refused. Hold the target this long
+// unless a usage report dates or lifts the limit sooner.
+const UNDATED_REFUSAL_HOLD_MS = MAX_QUOTA_WAIT_MS;
+
+/** The refusal as the launch queue should hold it: with the provider's reset, or a short one. */
+export const datedRefusal = (
+  failure: OrchestrationV2ProviderFailure,
+  at: DateTime.Utc,
+): OrchestrationV2ProviderFailure =>
+  failure.resetAt == null
+    ? {
+        ...failure,
+        resetAt: DateTime.formatIso(DateTime.add(at, { milliseconds: UNDATED_REFUSAL_HOLD_MS })),
+      }
+    : failure;
+
+export interface DelegateQuotaHold {
+  readonly resetAt: string;
+  /** The launch queue holds a start until this reset. A later one is refused. */
+  readonly queues: boolean;
+}
 
 class DelegateQuotaExceeded extends Schema.TaggedError<DelegateQuotaExceeded>()(
   "DelegateQuotaExceeded",
@@ -403,7 +428,7 @@ export class DelegateLaunches extends Context.Service<
   {
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
     /**
-     * When a model may start again, from the limits the launch queue holds after a refusal.
+     * When a model may start again and whether a start waits for it, from the limits the launch queue holds after a refusal.
      * A usage report alone proves nothing: extra usage or credits can carry a spent window.
      * Undefined while nothing is held, so callers do no work per provider or model.
      */
@@ -411,7 +436,7 @@ export class DelegateLaunches extends Context.Service<
       | ((
           provider: ServerProvider,
           cwd: string | undefined,
-        ) => Effect.Effect<(model: string) => string | undefined>)
+        ) => Effect.Effect<(model: string) => DelegateQuotaHold | undefined>)
       | undefined
     >;
     readonly acquire: (
@@ -959,7 +984,12 @@ const make = Effect.gen(function* () {
           const account = accounts.get(launchKey(key, model));
           if (account === undefined) return undefined;
           const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, model));
-          return reset > now ? DateTime.formatIso(DateTime.makeUnsafe(reset)) : undefined;
+          return reset > now
+            ? {
+                resetAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
+                queues: reset <= now + MAX_QUOTA_WAIT_MS,
+              }
+            : undefined;
         };
       });
     }),

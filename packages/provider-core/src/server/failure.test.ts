@@ -136,34 +136,53 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
 });
 
 it("recognizes quota errors from ACP and Codex before the first provider turn", () => {
-  const resetAt = "2030-01-02T03:04:05.000Z";
-  for (const request of [
-    {
+  const resetsAt = "2030-01-02T03:04:05.000Z";
+  const refusal = (request: object) =>
+    makeProviderFailure({
+      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("codex"),
+        providerSessionId: ProviderSessionId.make("provider-session:quota"),
+        cause: request,
+      }),
+      class: "provider_error",
+    });
+  const dated = {
+    class: "usage_limit",
+    // The parent of a delegated task reads only the message.
+    message: `Provider usage limit reached. Try again at ${resetsAt}.`,
+    code: null,
+    retryable: null,
+    resetAt: resetsAt,
+  } as const;
+  // ACP's own quota error, whatever its text says.
+  assert.deepEqual(
+    refusal({
+      _tag: "AcpRequestError",
+      code: -32003,
+      errorMessage: "You have used your plan allowance",
+      data: { resetsAt },
+    }),
+    dated,
+  );
+  assert.deepEqual(
+    refusal({
       _tag: "AcpRequestError",
       code: -32603,
       errorMessage: "Internal error",
-      data: { details: "Quota exceeded. Private diagnostics.", resetAt },
-    },
-    {
+      data: { details: "Quota exceeded. Private diagnostics.", resetsAt },
+    }),
+    dated,
+  );
+  assert.deepEqual(
+    refusal({
       _tag: "CodexAppServerRequestError",
       code: -32603,
       errorMessage: "You've hit your usage limit. Private diagnostics.",
-      data: { resetAt },
-    },
-  ]) {
-    const cause = new ProviderAdapter.ProviderAdapterOpenSessionError({
-      driver: ProviderDriverKind.make("codex"),
-      providerSessionId: ProviderSessionId.make("provider-session:quota"),
-      cause: request,
-    });
-    assert.deepEqual(makeProviderFailure({ cause, class: "provider_error" }), {
-      class: "usage_limit",
-      message: "The provider reached its usage limit.",
-      code: null,
-      retryable: null,
-      resetAt,
-    });
-  }
+      // A time without an offset is not a reset.
+      data: { resetsAt: "2030-01-02T03:04:05" },
+    }),
+    { class: "usage_limit", message: "Provider usage limit reached.", code: null, retryable: null },
+  );
 });
 
 it("explains ACP sign-in and MCP startup failures without exposing agent details", () => {

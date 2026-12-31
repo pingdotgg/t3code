@@ -685,7 +685,7 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
 const quotaUnavailable = (resetAt: string | undefined) =>
   resetAt === undefined
     ? {}
-    : { unavailableReason: `Usage limit reached. It resets at ${resetAt}.` };
+    : { unavailableReason: `Usage limit reached. Try again at ${resetAt}.` };
 
 function providerConstraints(
   provider: ServerProvider | undefined,
@@ -2765,6 +2765,21 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    // Only a refused start holds a limit, so this reads nothing unless one is exhausted now.
+    const heldQuota =
+      status === "starting" ? yield* delegateLaunches?.quotaResets ?? Effect.undefined : undefined;
+    const heldProvider =
+      heldQuota === undefined
+        ? undefined
+        : (yield* loadProviders).find(
+            (provider) => provider.instanceId === modelSelection.instanceId,
+          );
+    const waitingForQuotaUntil =
+      heldQuota === undefined || heldProvider === undefined
+        ? undefined
+        : (yield* heldQuota(heldProvider, childControls.thread.worktreePath ?? undefined))(
+            modelSelection.model,
+          )?.resetAt;
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2782,6 +2797,7 @@ const make = Effect.gen(function* () {
       executedModel: runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
       summary: derivedResult,
+      ...(waitingForQuotaUntil === undefined ? {} : { waitingForQuotaUntil }),
       resultContextTransferId,
       latestTerminalRunId: terminalRun?.id ?? null,
       latestTerminalStatus:
@@ -3735,7 +3751,7 @@ const make = Effect.gen(function* () {
                       options: options.map((option) => capabilityModelOption(option, serviceTier)),
                     }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
-                ...quotaUnavailable(quotaResets.get(provider.instanceId)?.(model.slug)),
+                ...quotaUnavailable(quotaResets.get(provider.instanceId)?.(model.slug)?.resetAt),
               };
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),
@@ -3810,15 +3826,69 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
-        parent,
-        target: input.target,
-        providers,
-        cwd: yield* parentWorkspaceCwd(parent),
-        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-        skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
-      });
+      const parentCwd = yield* parentWorkspaceCwd(parent);
+      const resolve = (requested: OrchestratorMcpTarget | undefined) =>
+        resolveTargetRechecking({
+          parent,
+          target: requested,
+          providers,
+          cwd: parentCwd,
+          skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+          skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+          skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
+        });
+      let target = yield* resolve(input.target);
+      // A retry replays its accepted launch, so only a new request meets the held limit. Nothing
+      // is held unless a start was refused, and then this reads no more than the instances tried.
+      const heldQuota = isRetryOfAcceptedDelegation
+        ? undefined
+        : yield* delegateLaunches?.quotaResets ?? Effect.undefined;
+      if (heldQuota !== undefined) {
+        // A checkout made for the child may use another login, so its start decides.
+        const childCwd = input.isolation === "worktree" ? undefined : parentCwd;
+        const holdOn = Effect.fnUntraced(function* ({ modelSelection }: ResolvedTarget) {
+          const provider = providers.find(
+            (candidate) => candidate.instanceId === modelSelection.instanceId,
+          );
+          return provider === undefined
+            ? undefined
+            : (yield* heldQuota(provider, childCwd))(modelSelection.model);
+        });
+        let hold = yield* holdOn(target);
+        if (
+          hold !== undefined &&
+          input.target?.driverKind !== undefined &&
+          input.target.providerInstanceId === undefined
+        ) {
+          // Naming a driver leaves the instance open: take one whose quota is not spent.
+          for (const provider of providers) {
+            if (
+              provider.driver !== input.target.driverKind ||
+              provider.instanceId === target.modelSelection.instanceId
+            )
+              continue;
+            const enabled = yield* threadManagement.isProviderInstanceEnabledForProject({
+              projectId: parent.thread.projectId,
+              instanceId: provider.instanceId,
+            });
+            const other = enabled
+              ? yield* Effect.option(
+                  resolve({ ...input.target, providerInstanceId: provider.instanceId }),
+                )
+              : Option.none();
+            if (Option.isNone(other) || (yield* holdOn(other.value)) !== undefined) continue;
+            target = other.value;
+            hold = undefined;
+            break;
+          }
+        }
+        if (hold !== undefined && !hold.queues) {
+          return yield* failure(
+            "model_unavailable",
+            `Provider ${target.modelSelection.instanceId} reached its usage limit for ${target.modelSelection.model}. Try again at ${hold.resetAt}. orchestrator_capabilities lists the models that are available.`,
+          );
+        }
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,

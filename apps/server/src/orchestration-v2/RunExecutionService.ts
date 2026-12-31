@@ -3187,7 +3187,7 @@ export const layer: Layer.Layer<
                           startedAt: updatedAt,
                           updatedAt,
                           status: "failed",
-                          failure: startFailure,
+                          failure: DelegateLaunches.datedRefusal(startFailure, updatedAt),
                         },
                         {
                           timedRetries,
