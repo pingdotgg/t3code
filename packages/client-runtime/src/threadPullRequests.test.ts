@@ -88,18 +88,23 @@ describe("applyThreadPullRequestLinkUpdate", () => {
     ]);
   });
 
-  it("keys a Cursor Origin branch pull request under its git host like a pasted link", () => {
-    const url = "https://cursor.com/codebase/acme/widgets/pull/42";
-    const branch = legacyThreadPullRequestKey({ repository: "acme/widgets", number: 42, url });
-    expect(branch).toEqual({ host: "origin.cursor.com", repository: "acme/widgets", number: 42 });
-    expect(
-      threadPullRequestKeysEqual(branch, {
-        host: "origin.cursor.com",
-        repository: "acme/widgets",
-        number: 42,
-        url,
-      }),
-    ).toBe(true);
+  it.each([
+    {
+      name: "Cursor Origin",
+      saved: "acme/widgets",
+      url: "https://cursor.com/codebase/acme/widgets/pull/42",
+      key: { host: "origin.cursor.com", repository: "acme/widgets", number: 42 },
+    },
+    {
+      name: "moved repository",
+      saved: "old-owner/widgets",
+      url: "https://github.com/new-owner/widgets/pull/42",
+      key: { host: "github.com", repository: "new-owner/widgets", number: 42 },
+    },
+  ])("keys a $name branch pull request like a pasted link", ({ saved, url, key }) => {
+    const branch = legacyThreadPullRequestKey({ repository: saved, number: 42, url });
+    expect(branch).toEqual(key);
+    expect(threadPullRequestKeysEqual(branch, { ...key, url })).toBe(true);
   });
 });
 

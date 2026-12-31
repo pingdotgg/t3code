@@ -62,6 +62,7 @@ import {
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
+  legacyThreadPullRequestKey,
   normalizeThreadPullRequestKey,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
@@ -1834,17 +1835,20 @@ const make = Effect.gen(function* () {
         // Save the choice even when the host queued the merge or its read-back fails.
         // A local error after acceptance must never invite another merge.
         const { settleThread } = input;
+        // Settlement keys the branch's PR by its URL, which a moved repository's name is not in.
+        const branch = thread.branchPullRequest;
+        const { host, repository } =
+          branch?.number === target.number &&
+          branch.repository.toLowerCase() === target.repository.toLowerCase()
+            ? legacyThreadPullRequestKey(branch)
+            : target;
         const saved = yield* commandId("merge-settlement", thread.id).pipe(
           Effect.flatMap((id) =>
             engine.dispatch({
               type: "thread.pull-request.merge-settlement",
               commandId: id,
               threadId: thread.id,
-              pullRequests: layers.map(({ number }) => ({
-                host: target.host,
-                repository: target.repository,
-                number,
-              })),
+              pullRequests: layers.map(({ number }) => ({ host, repository, number })),
               settleThread: settleThread ?? null,
             }),
           ),

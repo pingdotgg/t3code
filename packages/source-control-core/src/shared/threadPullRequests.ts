@@ -93,7 +93,7 @@ export type ThreadPullRequestBadge = {
 export function makeThreadPullRequests(
   registry: Pick<
     SourceControlDefinitionRegistry,
-    "parseChangeRequestUrl" | "canonicalRepositoryKey" | "findByRepositoryKey"
+    "parseChangeRequestUrl" | "canonicalRepositoryKey"
   >,
 ) {
   const parse = (url: string) => registry.parseChangeRequestUrl(url)?.link ?? null;
@@ -122,15 +122,9 @@ export function makeThreadPullRequests(
     fallbackHost?: string,
   ): ThreadPullRequestKey {
     const parsed = parse(linked.url);
+    // The URL names the repository's git host and, after a rename or transfer, its current name.
     if (parsed !== null && parsed.number === linked.number) {
-      // A host whose pages live on another hostname, like Cursor Origin, names the repository's.
-      if (
-        parsed.authority !== undefined ||
-        parsed.host !== new URL(linked.url).hostname.toLowerCase() ||
-        registry.findByRepositoryKey(`${parsed.host}/${parsed.repository}`) !== undefined
-      ) {
-        return normalizeThreadPullRequestKey(parsed);
-      }
+      return normalizeThreadPullRequestKey(parsed);
     }
     let host = fallbackHost;
     if (host === undefined) {

@@ -1500,7 +1500,14 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           headBranch: `layer-${number}`,
         });
         const harness = yield* makeHarness({
-          thread: branchThread,
+          // The repository moved after its remote was added, so only the URL has the new owner.
+          thread: {
+            ...branchThread,
+            branchPullRequest: {
+              ...branchThread.branchPullRequest,
+              url: "https://github.com/new-owner/t3code/pull/42",
+            },
+          },
           pullRequests: {
             mergeLandsStack: () => Effect.succeed(landsStack),
             stack: (_input, options) =>
@@ -1575,10 +1582,14 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           pullRequests: [{ number: 41 }, { number: 42 }],
         });
 
-        yield* harness.call("pull_request_merge", { expectedHeadSha: fullHead });
+        yield* harness.call("pull_request_merge", { number: 42, expectedHeadSha: fullHead });
+        expect(actions[3]).toMatchObject({ repository: "t3tools/t3code", number: 42 });
         expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
           settleThread: null,
-          pullRequests: [{ number: 41 }, { number: 42 }],
+          pullRequests: [
+            { host: "github.com", repository: "new-owner/t3code", number: 41 },
+            { host: "github.com", repository: "new-owner/t3code", number: 42 },
+          ],
         });
       }),
     );

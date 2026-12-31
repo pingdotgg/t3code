@@ -72,15 +72,6 @@ function pullRequestPredatesThread(
   return terminalAt != null && Date.parse(terminalAt) < DateTime.toEpochMillis(createdAt);
 }
 
-// Links to a moved repository's PR use the name in its URL, not the remote's.
-function movedRepository({ url, repositoryKey }: GitManager.GitBranchPullRequest) {
-  const urlKey = GitManager.pullRequestRepositoryKey(url);
-  const canonicalKey = sourceControlDefinitions.canonicalRepositoryKey;
-  if (urlKey === null || repositoryKey === null) return null;
-  if (canonicalKey(urlKey) === canonicalKey(repositoryKey)) return null;
-  return urlKey.slice(urlKey.indexOf("/") + 1);
-}
-
 function pullRequestMatchesProject(
   pullRequest: GitManager.GitBranchPullRequest,
   project: OrchestrationProjectShell,
@@ -422,7 +413,7 @@ export const make = Effect.gen(function* () {
             detected !== null && repository !== null
               ? {
                   projectId: project.id,
-                  repository: movedRepository(detected) ?? repository,
+                  repository,
                   number: detected.number,
                   url: detected.url,
                 }
