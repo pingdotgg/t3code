@@ -1215,6 +1215,16 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const cleanupSubscription = (subscriptionToken: number) =>
+    Effect.sync(() => {
+      if (eventsSubscription !== subscriptionToken) return;
+      agentTurns.clear();
+      for (const tab of tabs.values()) {
+        dropRelay(tab);
+        setViewerSize(tab, null);
+      }
+    });
+
   return DesktopBrowserHost.of({
     pointers: Stream.fromPubSub(pointers),
     painting: Stream.fromPubSub(painting),
@@ -1223,20 +1233,12 @@ export const make = Effect.gen(function* () {
     events: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(outbox);
-        const subscriptionToken = ++eventsSubscription;
-        yield* announceAll;
-        return Stream.fromSubscription(subscription).pipe(
-          Stream.ensuring(
-            Effect.sync(() => {
-              if (eventsSubscription !== subscriptionToken) return;
-              agentTurns.clear();
-              for (const tab of tabs.values()) {
-                dropRelay(tab);
-                setViewerSize(tab, null);
-              }
-            }),
-          ),
+        yield* Effect.acquireRelease(
+          Effect.sync(() => ++eventsSubscription),
+          cleanupSubscription,
         );
+        yield* announceAll;
+        return Stream.fromSubscription(subscription);
       }),
     ).pipe(Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`))),
     handleCommandLine,
