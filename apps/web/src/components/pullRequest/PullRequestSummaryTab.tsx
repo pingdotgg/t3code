@@ -87,6 +87,7 @@ import {
   pullRequestConversationItems,
   pullRequestFindingKey,
   pullRequestReviewOutcome,
+  readableFailure,
   visibleBody,
   type PullRequestChatSubject,
   type PullRequestCodeReveal,
@@ -101,6 +102,7 @@ import {
   startDescriptionSave,
   type DescriptionDraft,
 } from "@t3tools/client-runtime/pull-request-editing";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
@@ -812,33 +814,37 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
   useEffect(() => () => stopHolding.current?.(), []);
   // Checkbox ticks and the editor share one draft, so each starts from the other's latest body.
-  const saveDescription = async (body: string) => {
+  const saveDescription = async (body: string, baseBody: string) => {
     const key = detail.url;
     // The shown detail keeps its older stamp across refreshes; the draft must use the live one.
     setDescriptionDraft((draft) =>
       startDescriptionSave(draft, { url: detail.url, observedAt }, body),
     );
     descriptionSavesRunning.current += 1;
-    const result = await update({ environmentId, input: { ...reference, body } });
+    const result = await update({ environmentId, input: { ...reference, body, baseBody } });
     descriptionSavesRunning.current -= 1;
     const saved = result._tag === "Success";
     setDescriptionDraft((draft) => settleDescriptionSave(draft, key, saved));
     if (!saved) {
-      toastManager.add({ type: "error", title: resolve(msg("Could not save the description")) });
+      toastManager.add({
+        type: "error",
+        title: resolve(msg("Could not save the description")),
+        description: readableFailure(squashAtomCommandFailure(result), resolve(msg("Try again."))),
+      });
     }
     if (descriptionSavesRunning.current === 0) onRefresh();
     return saved;
   };
   const saveBody = async (body: string) => {
-    if (descriptionSaving) return;
+    if (descriptionSaving || bodyScope === null) return;
     const savedPullRequestUrl = detail.url;
-    if (await saveDescription(body)) {
+    if (await saveDescription(body, bodyScope.body)) {
       setBodyScope((current) => (current?.url === savedPullRequestUrl ? null : current));
     }
   };
   const toggleTask = ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
     const body = setMarkdownTaskChecked(description, markerOffset, checked);
-    if (body !== description) void saveDescription(body);
+    if (body !== description) void saveDescription(body, description);
   };
 
   const completionScope = pullRequestCompletionScope(detail, environmentId, reference);

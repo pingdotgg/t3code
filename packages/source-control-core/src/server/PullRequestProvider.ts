@@ -516,6 +516,11 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestDetail, PullRequestProviderError>;
 
+  /** The description alone, where the host has a cheaper read for it than `getChangeRequest`. */
+  readonly getChangeRequestBody?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<string, PullRequestProviderError>;
+
   /**
    * For a provider that holds change request reads of its own: called when the service drops its
    * reads, so a refresh or a finished turn reaches the host. No scope forgets everything; a scope

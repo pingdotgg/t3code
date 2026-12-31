@@ -116,6 +116,7 @@ import {
   type ProviderRepositoryRef,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { mergeDescription } from "./mergeDescription.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
@@ -736,6 +737,11 @@ function withRateLimitBackoff(
           listChangeRequestStats: wrap("listChangeRequestStats", api.listChangeRequestStats),
         }),
     getChangeRequest: wrap("getChangeRequest", api.getChangeRequest),
+    ...(api.getChangeRequestBody === undefined
+      ? {}
+      : {
+          getChangeRequestBody: wrap("getChangeRequestBody", api.getChangeRequestBody),
+        }),
     ...(api.forgetChangeRequestReads === undefined
       ? {}
       : { forgetChangeRequestReads: api.forgetChangeRequestReads }),
@@ -3035,6 +3041,40 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  /** Hosts replace the whole description, so what it gained since the caller's read goes along. */
+  const descriptionToWrite = Effect.fn("PullRequestService.descriptionToWrite")(function* (
+    project: SupportedProject,
+    target: Parameters<PullRequestProviderApi["getChangeRequest"]>[0],
+    input: PullRequestUpdateInput,
+  ) {
+    const { body, baseBody } = input;
+    if (body === undefined || baseBody === undefined) return body;
+    const current = yield* (
+      project.api.getChangeRequestBody?.(target) ??
+      project.api.getChangeRequest(target).pipe(Effect.map((detail) => detail.body))
+    ).pipe(
+      Effect.provideService(SourceControlRateLimit.Interactive, true),
+      Effect.mapError(toPullRequestError("update")),
+    );
+    const merged = mergeDescription({ base: baseBody, mine: body, current });
+    if (merged !== null) return merged;
+    yield* invalidateRefAndEmit(
+      {
+        ...input,
+        projectId: project.project.id,
+        host: project.host,
+        repository: project.repository,
+      },
+      "invalidate",
+      { project, inputRef: input },
+    );
+    return yield* new PullRequestOperationError({
+      operation: "update",
+      detail:
+        "The description changed in the meantime and your edit could not be combined with it. Copy anything you typed, then start again from the latest version.",
+    });
+  });
+
   // Hosts let authors edit without reporting that permission; checking it would wrongly deny access.
   const update: PullRequestService["Service"]["update"] = (input) =>
     requireProject(input).pipe(
@@ -3071,17 +3111,24 @@ const make = Effect.gen(function* () {
             }),
           );
         }
-        return rewrite({
+        const target = {
           cwd: project.project.workspaceRoot,
           repository: project.repository,
           host: project.host,
           number: input.number,
-          ...(input.maintainerCanModify === undefined
-            ? {}
-            : { maintainerCanModify: input.maintainerCanModify }),
-          ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.body === undefined ? {} : { body: input.body }),
-        }).pipe(Effect.mapError(toPullRequestError("update")));
+        };
+        return descriptionToWrite(project, target, input).pipe(
+          Effect.flatMap((body) =>
+            rewrite({
+              ...target,
+              ...(input.maintainerCanModify === undefined
+                ? {}
+                : { maintainerCanModify: input.maintainerCanModify }),
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(body === undefined ? {} : { body }),
+            }).pipe(Effect.mapError(toPullRequestError("update"))),
+          ),
+        );
       }),
     );
 

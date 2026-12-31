@@ -45,6 +45,9 @@ export function PullRequestEditScreen() {
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
+  // The native field keeps the text it mounted with, so a save compares with that, not a refresh.
+  const [loaded, setLoaded] = useState(original);
+  if (loaded === null && original !== null) setLoaded(original);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
   // Titles take no mentions or references, as in apps/mobile.
@@ -105,7 +108,9 @@ export function PullRequestEditScreen() {
               ...target,
               input: {
                 ...target.input,
-                ...(params.field === "title" ? { title: value.trim() } : { body: value }),
+                ...(params.field === "title"
+                  ? { title: value.trim() }
+                  : { body: value, ...(loaded === null ? {} : { baseBody: loaded }) }),
               },
             },
             { reportFailure: false },
