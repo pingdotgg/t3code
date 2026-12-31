@@ -316,7 +316,7 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  const tellAgentNotMoved = Effect.fnUntraced(
+  const tellAgentNotMoved = Effect.fn("ThreadHandoff.tellAgentNotMoved")(
     function* (
       threadId: ThreadId,
       handoffId: string,
@@ -620,7 +620,6 @@ const make = Effect.gen(function* () {
       for (const message of messages.toReversed()) {
         if (
           !waiting.has(message.id) ||
-          message.notification !== undefined ||
           message.delegatedCompletion !== undefined ||
           message.text.trim() === ""
         )

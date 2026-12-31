@@ -1739,7 +1739,8 @@ export function pendingHandoffUserActivity(
       message !== undefined &&
       isUserWritten(message) &&
       (DateTime.isGreaterThan(run.requestedAt, asked) ||
-        DateTime.isGreaterThan(message.createdAt, asked))
+        // An edit moves only this time.
+        DateTime.isGreaterThan(message.updatedAt, asked))
     );
   });
   return { writtenSince, queuedSince };
