@@ -82,7 +82,8 @@ const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
+// Match Expo's stack. Show the first 5 pt of each 12 pt icon and leave 1 pt before the next.
+export const HISTORY_ICON_LAYOUT = { width: 5, marginRight: 1, overflow: "hidden" } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;

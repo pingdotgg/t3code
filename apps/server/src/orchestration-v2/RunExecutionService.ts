@@ -2316,6 +2316,8 @@ export const layer: Layer.Layer<
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
+                  cwd: input.runtimePolicy.cwd,
+                  isUsageReportCurrent: input.session.usageLoginForEvent?.(event),
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:
                     (event.type === "turn_item.updated" && event.retryModel) ||
@@ -2426,6 +2428,34 @@ export const layer: Layer.Layer<
             yield* trackChildLifecycle(event, true);
           }
           yield* scheduleIdleFlush;
+        });
+        // Untraced: DelegateLaunches.finish already has a span.
+        const finishLaunch = Effect.fnUntraced(function* (succeeded: boolean) {
+          const { isUsageLoginCurrent } = input.session;
+          // A command the adapter answers itself has no native turn, so its
+          // success says nothing about the account's quota.
+          const rootTurn = yield* Ref.get(latestRootProviderTurn);
+          const usage = rootTurn?.turnTokenUsage;
+          const startedAt = rootTurn?.startedAt ?? input.attempt.startedAt;
+          yield* launches.finish(
+            input.attempt.id,
+            succeeded,
+            startedAt &&
+              isUsageLoginCurrent &&
+              rootTurn?.nativeTurnRef != null &&
+              rootTurn.model &&
+              !rootTurn.promptDropped &&
+              usage?.usageStatus === "complete" &&
+              !usage.localCommand &&
+              ((usage.inputTokens ?? 0) > 0 || (usage.outputTokens ?? 0) > 0)
+              ? {
+                  instanceId: input.run.providerInstanceId,
+                  model: rootTurn.model,
+                  startedAt,
+                  isUsageLoginCurrent,
+                }
+              : undefined,
+          );
         });
         const ingestEvent = Effect.fnUntraced(function* ({
           event,
@@ -2593,7 +2623,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* finishLaunch(event.status === "completed");
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
@@ -2693,7 +2723,7 @@ export const layer: Layer.Layer<
               (cause) =>
                 Effect.gen(function* () {
                   const terminal = yield* Ref.get(terminalEvent);
-                  yield* launches.finish(input.attempt.id, terminal?.status === "completed");
+                  yield* finishLaunch(terminal?.status === "completed");
                   const failureObservedAt = yield* DateTime.now;
                   const completedAt = (yield* Ref.get(terminalObservedAt)) ?? failureObservedAt;
                   const routing = yield* Ref.get(eventRouting);

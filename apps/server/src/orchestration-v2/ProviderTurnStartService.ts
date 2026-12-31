@@ -32,6 +32,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -128,6 +129,7 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
+import { SNOOZED_WAKE_NOTE } from "./pullRequestWatch.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -140,6 +142,7 @@ import {
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
+  restoreDroppedRestartNotes,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
@@ -522,6 +525,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
+    readonly resetAt?: string;
     /** Owner of a native thread that was never released; the next start releases it again. */
     readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
@@ -2058,6 +2062,26 @@ export const layer: Layer.Layer<
           projection.attempts.find(
             (candidate) => candidate.id === earliestCutTurn.run.activeAttemptId,
           )?.startedAt ?? earliestCutTurn.run.startedAt;
+        const { restored: restoredNotes, missing: missingWork } = restoreDroppedRestartNotes({
+          run,
+          runs: projection.runs,
+          droppedRunIds: new Set(droppedCutTurns.map((dropped) => dropped.run.id)),
+          providerTurns: projection.providerTurns,
+          attempts: projection.attempts,
+        });
+        // A steer or compaction replaces the server's message with one whose text is not ours to edit.
+        const restoredMessage =
+          missingWork.length === 0 || message.notification === undefined
+            ? undefined
+            : {
+                text: `${restartCancelledBackgroundWorkNote(missingWork)}\n\n${message.text}`,
+                notification: message.notification,
+              };
+        const notification = projection.turnItems.find(
+          (item) =>
+            item.type === "notification" &&
+            item.id === idAllocator.derive.userTurnItem({ messageId: message.id }),
+        );
         const settled = yield* eventSink.writeIfRunCurrent({
           threadId: projection.thread.id,
           runId: run.id,
@@ -2065,6 +2089,56 @@ export const layer: Layer.Layer<
           expectedStatus: "starting",
           whileProviderTurnsStopped: droppedCutTurns.map((dropped) => dropped.turn.id),
           events: [
+            ...(yield* Effect.forEach(restoredNotes, ({ run: source, work }) =>
+              Effect.map(allocateEventId(), (id) => ({
+                id,
+                type: "run.background-work-cancelled" as const,
+                threadId: projection.thread.id,
+                runId: source.id,
+                providerInstanceId: source.providerInstanceId,
+                occurredAt,
+                payload: { runId: source.id, restartCancelledBackgroundWork: work },
+              })),
+            )),
+            ...(restoredMessage === undefined
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "message.updated" as const,
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt,
+                    payload: {
+                      ...message,
+                      text: restoredMessage.text,
+                      notification: {
+                        ...restoredMessage.notification,
+                        detail: restoredMessage.text,
+                      },
+                      updatedAt: occurredAt,
+                    },
+                  },
+                ]),
+            ...(restoredMessage === undefined || notification?.type !== "notification"
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "turn-item.updated" as const,
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    nodeId: notification.nodeId ?? undefined,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt,
+                    payload: {
+                      ...notification,
+                      detail: restoredMessage.text,
+                      updatedAt: occurredAt,
+                    },
+                  },
+                ]),
             ...(yield* Effect.forEach(droppedCutTurns, (dropped) =>
               Effect.map(allocateEventId(), (id) => ({
                 id,
@@ -2215,16 +2289,25 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || plainText
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+      // Added here, not to the stored wake: the snooze can start or end while the wake is queued.
+      const wakeSource = providerMessage.notification?.source;
+      const wokenText =
+        wakeSource?.kind === "monitor" &&
+        wakeSource.pullRequest !== undefined &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.formatIso(projection.thread.snoozedUntil) === INDEFINITE_SNOOZE_UNTIL
+          ? `${askedText}\n\n${SNOOZED_WAKE_NOTE}`
+          : askedText;
       const untoldMoves =
         projection.thread.captain == null || plainText
           ? []
           : yield* readUntoldMoves(projectionStore, threadId);
       const notedText =
         projection.thread.captain == null || plainText
-          ? askedText
+          ? wokenText
           : withUntoldMoves(
               withCaptainNote(
-                manualResume && askedText === "" ? RESUME_PROMPT : askedText,
+                manualResume && wokenText === "" ? RESUME_PROMPT : wokenText,
                 providerMessage,
               ),
               untoldMoves,
@@ -4328,11 +4411,24 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
+              captureStartingRun(run);
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
                 run.activeAttemptId,
-                input.launchSlot,
+                {
+                  ...input.launchSlot,
+                  cwd: runtimePolicy
+                    .resolve({
+                      thread,
+                      modelSelection: run.modelSelection,
+                      includeWorkspace: false,
+                    })
+                    .pipe(
+                      Effect.map((policy) => policy.cwd),
+                      Effect.orElseSucceed(() => null),
+                    ),
+                },
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
               );
@@ -4414,6 +4510,21 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          Effect.catchTags({
+            DelegateQuotaExceeded: ({ resetAt }) => {
+              if (startingRun?.activeAttemptId == null || startingRun.rootNodeId == null)
+                return Effect.fail(
+                  new ProviderTurnStartRunStateMissingError({ runId: input.runId }),
+                );
+              return service.failStartingRun({
+                threadId: input.threadId,
+                runId: input.runId,
+                attemptId: startingRun.activeAttemptId,
+                rootNodeId: startingRun.rootNodeId,
+                resetAt,
+              });
+            },
+          }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
@@ -4441,10 +4552,18 @@ export const layer: Layer.Layer<
           ),
         ),
     );
-    return ProviderTurnStartServiceV2.of({
+    const service: ProviderTurnStartServiceV2Shape = ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
-        function* ({ threadId, runId, attemptId, rootNodeId, message, unreleasedProviderThread }) {
+        function* ({
+          threadId,
+          runId,
+          attemptId,
+          rootNodeId,
+          message,
+          resetAt,
+          unreleasedProviderThread,
+        }) {
           const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
           const run = projection.runs.find((candidate) => candidate.id === runId);
           if (
@@ -4491,7 +4610,13 @@ export const layer: Layer.Layer<
             item: {
               type: "error",
               title: "Turn failed to start",
-              failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
+              failure: resetAt
+                ? makeProviderFailure({
+                    class: "usage_limit",
+                    message: `Provider usage limit reached. Try again at ${resetAt}.`,
+                    resetAt,
+                  })
+                : makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
             },
           });
         },
@@ -4505,5 +4630,6 @@ export const layer: Layer.Layer<
           ),
       ),
     });
+    return service;
   }),
 );
