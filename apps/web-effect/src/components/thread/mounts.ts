@@ -1916,11 +1916,17 @@ export const KeepReadingPosition = Mount.make(
   (node: HTMLElement, initial, changes) =>
     Effect.gen(function* () {
       let enabled = initial.enabled;
-      yield* Effect.acquireRelease(
+      const reading = yield* Effect.acquireRelease(
         Effect.sync(() => preserveReadingPosition(node, () => enabled)),
-        (stop) => Effect.sync(stop),
+        ({ stop }) => Effect.sync(stop),
       );
-      yield* Stream.runForEach(changes, (next) => Effect.sync(() => (enabled = next.enabled)));
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          // As when the wheel lets go of following the end: that scroll was read while disabled.
+          if (next.enabled && !enabled) reading.enabled();
+          enabled = next.enabled;
+        }),
+      );
       return Component.noop;
     }),
 );

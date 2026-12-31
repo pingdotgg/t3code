@@ -1547,7 +1547,7 @@ export function createPromptEditor(
     onSelectionUpdate: ({ editor: updated, transaction }) => report(updated, transaction),
   });
   // apps/web: the visible text, or the caret, stays put while the composer's width changes.
-  const stopPreservingReadingPosition = preserveReadingPosition(editor.view.dom);
+  const stopPreservingReadingPosition = preserveReadingPosition(editor.view.dom).stop;
 
   const replaceChips = (replacements: ReturnType<typeof skillChipReplacements>) => {
     const transaction = editor.state.tr.setMeta("addToHistory", false);

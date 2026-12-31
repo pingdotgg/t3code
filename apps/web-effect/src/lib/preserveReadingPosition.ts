@@ -34,11 +34,13 @@ function collapsedRangeRect(range: Range, scroller: HTMLElement): DOMRect | null
 /**
  * apps/web's preserveReadingPosition: keeps the line in view through a width change. Native
  * anchoring keeps a paragraph's start fixed, losing the visible line in a long paragraph.
+ * `enabled()` turning true after the reader's last scroll calls for `enabled`, which captures
+ * their place on the next frame: until they scroll again there is none.
  */
 export function preserveReadingPosition(
   scroller: HTMLElement,
   enabled: () => boolean = () => true,
-): () => void {
+): { readonly stop: () => void; readonly enabled: () => void } {
   // A thread pop-out shows the scroller in another window's document.
   const document = scroller.ownerDocument;
   const view = document.defaultView ?? window;
@@ -160,13 +162,26 @@ export function preserveReadingPosition(
   };
   scroller.addEventListener("wheel", interrupt, { passive: true });
   scroller.addEventListener("touchmove", interrupt, { passive: true });
-  return () => {
+  let enabledFrame: number | null = null;
+  const stop = () => {
     observer.disconnect();
     if (frame !== null) view.cancelAnimationFrame(frame);
+    if (enabledFrame !== null) view.cancelAnimationFrame(enabledFrame);
     scroller.removeEventListener("scroll", capture);
     scroller.removeEventListener("input", captureInput);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);
     scroller.removeEventListener("touchmove", interrupt);
+  };
+  return {
+    stop,
+    enabled: () => {
+      if (enabledFrame !== null) return;
+      // Read once the frame's layout is done, not wherever the change is reported.
+      enabledFrame = view.requestAnimationFrame(() => {
+        enabledFrame = null;
+        capture();
+      });
+    },
   };
 }
