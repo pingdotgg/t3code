@@ -111,8 +111,6 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
-// so the project and environment pickers move into the composer controls instead.
 const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
@@ -932,11 +930,13 @@ export function NewTaskDraftScreen(props: {
     headerInset: number,
     bottomInset: number,
     viewportHeight: number,
+    availableHeight: number,
   ) => (
     <DraftHeadingViewport
       headerInset={headerInset}
       bottomInset={bottomInset}
       viewportHeight={viewportHeight}
+      availableHeight={availableHeight}
     >
       {hero}
     </DraftHeadingViewport>

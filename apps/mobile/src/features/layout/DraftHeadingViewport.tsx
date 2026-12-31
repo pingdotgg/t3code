@@ -1,10 +1,14 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { draftHeadingLayout } from "./draft-heading-layout";
 
+const HEADING_BOTTOM_PADDING = 24;
+
+// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
+// so the project and environment pickers move into the composer controls instead.
 export function hasRoomForDraftHeading(viewportHeight: number) {
   return viewportHeight >= 380;
 }
@@ -13,18 +17,22 @@ export function DraftHeadingViewport({
   headerInset,
   bottomInset,
   viewportHeight,
+  availableHeight,
   children,
 }: {
   headerInset: number;
   bottomInset: number;
   viewportHeight: number;
+  availableHeight: number;
   children: ReactNode;
 }) {
+  const [headingHeight, setHeadingHeight] = useState(0);
   if (!hasRoomForDraftHeading(viewportHeight)) return null;
 
   const { paddingTop, keyboardDismissMode, useSpacers } = draftHeadingLayout(
     headerInset,
     viewportHeight,
+    availableHeight - headingHeight - HEADING_BOTTOM_PADDING,
   );
 
   return (
@@ -47,7 +55,7 @@ export function DraftHeadingViewport({
           className="flex-1"
           contentInsetAdjustmentBehavior="never"
           contentContainerClassName="grow items-center"
-          contentContainerStyle={{ paddingTop, paddingBottom: 24 }}
+          contentContainerStyle={{ paddingTop, paddingBottom: HEADING_BOTTOM_PADDING }}
           keyboardDismissMode={keyboardDismissMode}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -55,7 +63,16 @@ export function DraftHeadingViewport({
           testID="new-task-hero-scroll"
         >
           {useSpacers ? <View style={{ flexGrow: 1 }} /> : null}
-          {children}
+          {useSpacers ? (
+            children
+          ) : (
+            <View
+              className="self-stretch items-center"
+              onLayout={(event) => setHeadingHeight(event.nativeEvent.layout.height)}
+            >
+              {children}
+            </View>
+          )}
           {useSpacers ? <View style={{ flexGrow: 2 }} /> : null}
         </ScreenScrollView>
       </View>

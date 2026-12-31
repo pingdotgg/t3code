@@ -1,6 +1,7 @@
 export const draftHeadingLayout: (
   headerInset: number,
   viewportHeight: number,
+  availablePadding: number,
 ) => {
   paddingTop: number;
   keyboardDismissMode: "on-drag" | "interactive";

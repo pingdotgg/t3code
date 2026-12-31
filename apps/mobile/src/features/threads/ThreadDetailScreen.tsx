@@ -282,6 +282,7 @@ export interface ThreadDetailScreenProps {
       headerInset: number,
       bottomInset: number,
       viewportHeight: number,
+      availableHeight: number,
     ) => React.ReactNode;
     readonly controls: (viewportHeight: number) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
@@ -1333,6 +1334,7 @@ function ThreadDetailBody(
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
   const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
+  const draftComposerInset = estimatedOverlayHeight + 24;
   const { height: keyboardTranslation, progress: keyboardProgress } =
     useReanimatedKeyboardAnimation();
   // Match KeyboardStickyView's translation so the menu stays below the header as the keyboard moves.
@@ -1916,8 +1918,9 @@ function ThreadDetailBody(
       {props.draftMode ? (
         props.draftMode.content(
           navigationHeaderHeight,
-          liveKeyboardHeight + estimatedOverlayHeight + 24,
+          liveKeyboardHeight + draftComposerInset,
           draftViewportHeight,
+          draftViewportHeight - draftComposerInset,
         )
       ) : showContent ? (
         <View
