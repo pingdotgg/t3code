@@ -5388,6 +5388,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const steerStatuses = () =>
         Object.fromEntries(h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]));
 
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "queued"));
       yield* h.claude.emitAndWait(F.assistantText("Still building."));
       yield* h.harness.awaitEventOf("message.updated", (e) => e.message.text === "Still building.");
       assert.deepEqual(steerStatuses(), {
@@ -7709,23 +7710,34 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         }
         if (steered) {
           yield* h.steerTurn(turn, "Include the hierarchy mock.");
-          assert.equal(h.claude.offers()[1]?.priority, thinking ? "now" : "next");
+          assert.equal(h.claude.offers()[1]?.priority, "next");
+          yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "queued"));
+          assert.equal(h.claude.interrupts(), 0);
         }
         const partialText = "The audit covers the `integ";
         if (thinking) {
-          yield* h.claude.emitAll([
+          yield* h.claude.emitAndWait(
             F.streamDelta({
               type: "content_block_delta",
               index: 0,
               delta: { type: "thinking_delta", thinking: "Weighing the mock" },
             }),
-            ...(streamed
+          );
+          if (streamed) {
+            // The final thinking delta and the start of the reply can arrive together.
+            yield* h.claude.emitAndWait(
+              F.streamDelta({
+                type: "content_block_start",
+                index: 1,
+                content_block: { type: "text", text: "" },
+              }),
+            );
+          }
+          yield* TestClock.adjust("100 millis");
+          assert.equal(h.claude.interrupts(), steered && !streamed ? 1 : 0);
+          yield* h.claude.emitAll(
+            streamed
               ? [
-                  F.streamDelta({
-                    type: "content_block_start",
-                    index: 1,
-                    content_block: { type: "text", text: "" },
-                  }),
                   F.streamDelta({
                     type: "content_block_delta",
                     index: 1,
@@ -7734,8 +7746,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
                   F.streamDelta({ type: "content_block_stop", index: 1 }),
                   F.streamDelta({ type: "message_stop" }),
                 ]
-              : [F.assistantText(partialText)]),
-          ]);
+              : [F.assistantText(partialText)],
+          );
         }
         yield* h.claude.emitAndWait(
           F.result({

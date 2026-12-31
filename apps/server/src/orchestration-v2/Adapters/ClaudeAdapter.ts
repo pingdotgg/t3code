@@ -522,6 +522,7 @@ const CLAUDE_SUBAGENT_TRANSCRIPT_LOCATE_ATTEMPTS = 10;
 // Claude Code can take about three seconds to register a shell as a movable task.
 const STEER_TOOL_GRACE_MS = 3_000;
 const STEER_MOVE_RETRY_WINDOW = "15 seconds";
+const CLAUDE_REASONING_FLUSH_MS = 50;
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 // A wake turn waits at most this long for the CLI to apply a changed model selection.
@@ -2746,25 +2747,30 @@ export const makeClaudeQueryRunner = (
           Effect.map(({ state }) => state.rules),
           Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
         ),
-        interrupt: Effect.tryPromise({
-          try: () => {
-            stopped = true;
-            return queryRuntime.interrupt();
-          },
-          catch: (cause) => queryRunnerError(cause, "interrupt"),
-        }).pipe(
-          // Rejected, so the CLI goes on and a later close is no Stop.
-          Effect.tapError(() => Effect.sync(() => (stopped = false))),
-          Effect.tap(() =>
-            logProtocolEvent({
-              direction: "outgoing",
-              stage: "decoded",
-              payload: {
-                type: "query.interrupt",
-              },
-            }),
+        interrupt: (reason) =>
+          Effect.tryPromise({
+            try: () => {
+              if (reason === "stop") stopped = true;
+              return queryRuntime.interrupt();
+            },
+            catch: (cause) => queryRunnerError(cause, "interrupt"),
+          }).pipe(
+            // Rejected, so the CLI goes on and a later close is no Stop.
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                if (reason === "stop") stopped = false;
+              }),
+            ),
+            Effect.tap(() =>
+              logProtocolEvent({
+                direction: "outgoing",
+                stage: "decoded",
+                payload: {
+                  type: "query.interrupt",
+                },
+              }),
+            ),
           ),
-        ),
         // A job started since the last poll is recorded before the CLI is told to exit.
         close: Effect.suspend(() => {
           stopper.beginTeardown();
@@ -4280,6 +4286,7 @@ const withClaudeAppContext = (
 const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly priority?: SDKUserMessage["priority"];
   readonly uuid?: SDKUserMessage["uuid"];
   readonly attachmentsDir: string;
   readonly fileSystem: FileSystem.FileSystem;
@@ -4294,6 +4301,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       ...(input.skillMentionsFrom === undefined
         ? {}
         : { skillMentionsFrom: input.skillMentionsFrom }),
+      ...(input.priority === undefined ? {} : { priority: input.priority }),
       ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
     });
     const bytes = Buffer.byteLength(encodeClaudeJson(message.message.content));
@@ -4462,6 +4470,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       content,
     },
     parent_tool_use_id: null,
+    ...(input.priority === undefined ? {} : { priority: input.priority }),
     ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
   } satisfies SDKUserMessage;
 });
@@ -6576,6 +6585,7 @@ interface ActiveClaudeTurnContext {
   };
   readonly reasoning: {
     messageId: string | null;
+    steer?: { readonly block: string; readonly uuid: string; scheduled: boolean };
     readonly streamBlocks: Map<number, string>;
     readonly nextBlockIndex: Map<string, number>;
     readonly snapshotBlockIndex: Map<string, number>;
@@ -6655,6 +6665,7 @@ interface ActiveClaudeTurnContext {
       /** The orchestrator requeues this steer if it stays unread, so nobody is asked to resend it. */
       readonly requeuedIfUnread: boolean;
       readonly direct: boolean;
+      readonly thinkingBlock: string | undefined;
       readonly liveQuery: ClaudeLiveQueryContext;
       readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
       readonly appContextOffered: ReadonlyMap<string, string> | undefined;
@@ -12131,7 +12142,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
         const reasoningDeltas = yield* makeProviderTextDeltaCoalescer({
-          flushIntervalMs: 50,
+          flushIntervalMs: CLAUDE_REASONING_FLUSH_MS,
           emit:
             /* Provider events include streaming deltas; avoid a span for each update. */
             Effect.fnUntraced(function* (update) {
@@ -12516,6 +12527,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        const interruptibleThinkingBlock = (context: ActiveClaudeTurnContext) =>
+          context.reasoning.messageId !== null &&
+          context.assistant.streamBlocks.size === 0 &&
+          context.unresolvedToolUseBatches.size === 0 &&
+          context.toolCalls.size === 0
+            ? context.reasoning.streamBlocks.values().next().value
+            : undefined;
+
+        // A final thinking delta and the first tool frame can arrive together. Give Claude
+        // one reasoning flush interval to finish the block, then check the live state.
+        const interruptThinking = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          uuid: string,
+        ) {
+          yield* Effect.sleep(CLAUDE_REASONING_FLUSH_MS);
+          const steer = context.pendingSteers.get(uuid);
+          if (steer?.thinkingBlock === undefined) return;
+          const live = steer.liveQuery;
+          if (
+            context.steersClosed ||
+            live.stopping ||
+            (yield* Ref.get(activeTurn)) !== context ||
+            (yield* Ref.get(queryContext)) !== live ||
+            (yield* Ref.get(interruptedTurns)).has(context.providerTurnId) ||
+            interruptibleThinkingBlock(context) !== steer.thinkingBlock ||
+            // A CLI interrupt also stops background agents.
+            (yield* liveProcessRunsBackgroundWork(live))
+          )
+            return;
+          yield* live.query.interrupt("steer").pipe(Effect.ignore);
+        });
+
         const markSteersAccepted = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           message: SDKMessage,
@@ -12523,6 +12566,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Completed alone is not proof of acceptance: Claude also completes
           // prompts it never started.
           const lifecycle = claudePromptLifecycle(message);
+          // Wait for Claude to queue the steer before interrupting. It is still unread.
+          if (lifecycle?.state === "queued") {
+            const block = context.pendingSteers.get(lifecycle.uuid)?.thinkingBlock;
+            if (block !== undefined && context.reasoning.steer?.block !== block) {
+              context.reasoning.steer = { block, uuid: lifecycle.uuid, scheduled: false };
+            }
+            return;
+          }
           const accepted =
             lifecycle === null
               ? claudeEchoedPromptUuids(message)
@@ -14645,6 +14696,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               const itemId = reasoning.streamBlocks.get(event.index);
               if (itemId !== undefined) {
+                // A tool can start while a steer is in transit. Require fresh progress on
+                // the same thought after Claude queues it.
+                const steer = reasoning.steer;
+                if (!input.replayed && steer?.block === itemId && !steer.scheduled) {
+                  steer.scheduled = true;
+                  yield* interruptThinking(context, steer.uuid).pipe(Effect.forkIn(sessionScope));
+                }
                 yield* reasoningDeltas.append({
                   turnId: context.nativeTurnId,
                   itemId,
@@ -18819,7 +18877,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.map((closed) => closed || existing.streamEnded),
             );
             if (!(yield* isClosed)) {
-              yield* existing.query.interrupt.pipe(
+              yield* existing.query.interrupt("stop").pipe(
                 Effect.timeoutOption("10 seconds"),
                 // Teardown can close the CLI between the check and the write.
                 Effect.catch((error) =>
@@ -18939,6 +18997,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const prompt = yield* makeClaudeUserMessageWithAttachments({
               text: promptText,
               attachments: turnInput.message.attachments,
+              // "now" can interrupt a reply or a tool that cannot move to the background.
+              priority: "next",
               uuid: steerUuid,
               attachmentsDir,
               fileSystem,
@@ -19011,6 +19071,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 text: turnInput.message.text,
                 requeuedIfUnread,
                 direct,
+                thinkingBlock: direct ? interruptibleThinkingBlock(currentTurn) : undefined,
                 liveQuery: existing,
                 pdfReservation,
                 appContextOffered,
@@ -19019,19 +19080,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* emitSteerStatus(currentTurn, messageId, "pending");
               const command = claudeCommandName(userMessage);
               if (command !== undefined && hookSkills.has(command)) existing.hasSkillHooks = true;
-              // Check at send time: Claude may have started a tool while attachments loaded.
-              // "now" interrupts the current step, including any foreground tool.
-              const interruptThinking =
-                direct &&
-                currentTurn.reasoning.messageId !== null &&
-                currentTurn.reasoning.streamBlocks.size > 0 &&
-                currentTurn.assistant.streamBlocks.size === 0 &&
-                currentTurn.unresolvedToolUseBatches.size === 0 &&
-                currentTurn.toolCalls.size === 0;
-              yield* existing.query.offer(
-                { ...userMessage, priority: interruptThinking ? "now" : "next" },
-                commitOffer,
-              );
+              yield* existing.query.offer(userMessage, commitOffer);
             }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
             yield* Effect.uninterruptibleMask((restore) =>
               restore(send).pipe(Effect.tap(() => Effect.sync(commitOffer))),

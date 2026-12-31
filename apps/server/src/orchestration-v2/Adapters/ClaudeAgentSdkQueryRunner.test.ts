@@ -442,10 +442,15 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
             const init = { type: "system", subtype: "init", session_id: "cleared" };
             const answer = Promise.withResolvers<void>();
             answer.promise.catch(() => {});
-            if (clis.length === 1) answer.reject(new Error("The first CLI rejects a Stop."));
+            let firstStopRejected = false;
             return {
               next: async () => ({ done: false, value: init }),
-              interrupt: () => answer.promise,
+              interrupt: () => {
+                if (clis.length !== 1) return answer.promise;
+                if (firstStopRejected) return Promise.resolve();
+                firstStopRejected = true;
+                return Promise.reject(new Error("The first CLI rejects a Stop."));
+              },
               // The SDK rejects the interrupts that wait, and every later one.
               close: () => answer.reject(new Error("Query closed before response received")),
             } as unknown as ClaudeSdk.Query;
@@ -470,7 +475,9 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
     // After `/clear` it writes the transcript of another session.
     yield* closed.messages.pipe(Stream.take(1), Stream.runDrain);
     // It goes on after a Stop that it rejects, so that Stop does not count.
-    yield* Effect.flip(closed.interrupt);
+    yield* Effect.flip(closed.interrupt("stop"));
+    // A successful steer also leaves the CLI writing the transcript.
+    yield* closed.interrupt("steer");
     yield* closed.close;
     const next = yield* Effect.forkChild(open("cleared"));
     clis[0]!.emit("error", new Error("An aborted CLI still runs."));
@@ -481,21 +488,20 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
 
     // From here on no CLI answers or exits. After a forced Stop the next one starts at once,
     // both while the Stop still waits and after a second Stop.
-    const stop = yield* Effect.forkChild(Effect.flip(stopped.interrupt), {
+    const stop = yield* Effect.forkChild(Effect.flip(stopped.interrupt("stop")), {
       startImmediately: true,
     });
     yield* stopped.close;
     yield* Fiber.join(stop);
     yield* stopped.close;
     const stoppedTwice = yield* open("cleared");
-    const firstStop = yield* stoppedTwice.interrupt.pipe(
-      Effect.timeoutOption("10 seconds"),
-      Effect.forkChild,
-    );
+    const firstStop = yield* stoppedTwice
+      .interrupt("stop")
+      .pipe(Effect.timeoutOption("10 seconds"), Effect.forkChild);
     yield* TestClock.adjust("10 seconds");
     yield* Fiber.join(firstStop);
     yield* stoppedTwice.close;
-    yield* Effect.flip(stoppedTwice.interrupt);
+    yield* Effect.flip(stoppedTwice.interrupt("stop"));
     yield* stoppedTwice.close;
     const hanging = yield* open("cleared");
 

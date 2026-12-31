@@ -813,9 +813,10 @@ function makeReplayQueryRunner(
         reconnectMcpServer: () => Effect.die("unexpected MCP reconnect in replay"),
         callMcpTool: () => Effect.die("unexpected MCP tool call in replay"),
         listPermissionRules: Effect.die("unexpected permission rules read in replay"),
-        interrupt: replayEffect(() => {
-          assertNextOutboundFrame({ type: "query.interrupt" });
-        }),
+        interrupt: () =>
+          replayEffect(() => {
+            assertNextOutboundFrame({ type: "query.interrupt" });
+          }),
         close: Effect.void,
       };
     },
