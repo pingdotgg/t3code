@@ -1279,6 +1279,15 @@ const ComposerUndoGroupingExtension = Extension.create<
   addStorage() {
     return { previous: null };
   },
+  // With Caps Lock on, Shift+Z arrives as a lowercase z. ProseMirror retries an unhandled one
+  // without Shift, so a redo with nothing left to redo has to claim the key or it would undo.
+  addKeyboardShortcuts() {
+    const redo = () => {
+      this.editor.commands.redo();
+      return true;
+    };
+    return { "Shift-Mod-z": redo, "Shift-Mod-я": redo };
+  },
   dispatchTransaction({ transaction, next }) {
     this.storage.previous = groupUndoByChangeKind(transaction, this.storage.previous);
     next(transaction);
