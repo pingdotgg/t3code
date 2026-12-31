@@ -446,7 +446,9 @@ export const layer: Layer.Layer<
           );
           const { lead } = yield* projections.getThread(input.threadId);
           const untoldMoves =
-            lead == null ? [] : yield* readUntoldMoves(projections, input.threadId);
+            lead == null
+              ? []
+              : yield* readUntoldMoves(projections, input.threadId, storedMessage.id);
           const leadText =
             lead == null
               ? steerText

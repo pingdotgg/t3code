@@ -3194,7 +3194,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Another message told the lead of its moved threads already, or the moves were undone.
     if (messageId.startsWith("message:lead-moved:")) {
       const threadId = projection.thread.id;
-      const untold = yield* readUntoldMoves(projectionStore, threadId).pipe(
+      const untold = yield* readUntoldMoves(projectionStore, threadId, messageId).pipe(
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
       return untold.every(({ leadThread }) => leadThread.said !== undefined);

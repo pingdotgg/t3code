@@ -20,12 +20,13 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 /** Threads moved together arrive as separate moves, and one wake covers them. */
 const MOVE_SETTLE = "1 second";
 
+/** A move its lead has not heard of, or one undone before it did. */
 const isUntoldMove = (
   event: OrchestrationV2DomainEvent,
 ): event is Extract<OrchestrationV2DomainEvent, { readonly type: "turn-item.updated" }> =>
   event.type === "turn-item.updated" &&
   event.payload.type === "system_notice" &&
-  event.payload.status === "completed" &&
+  (event.payload.status === "completed" || event.payload.status === "cancelled") &&
   event.payload.leadThread?.told === false &&
   event.payload.leadThread.said === undefined;
 
@@ -114,7 +115,10 @@ const make = Effect.gen(function* () {
         ({ leadThread }) => leadThread.said === undefined,
       );
       // An undone or delivered move is gone from these, and the last of several speaks for them all.
-      if (moves.at(-1)?.id !== event.payload.id) return;
+      // When that one is undone, the one before it speaks: its own wake had left it to the last.
+      const last = moves.at(-1);
+      if (last === undefined) return;
+      if (event.payload.status !== "cancelled" && last.id !== event.payload.id) return;
       const lead = yield* projections.getThreadRecords(threadId, ["runs"], {
         runStatuses: ["preparing", "starting", "running", "waiting"],
         includeLatestExecutedRun: true,
@@ -127,7 +131,7 @@ const make = Effect.gen(function* () {
         (run) =>
           run.status === "interrupted" &&
           run.completedAt !== null &&
-          DateTime.isGreaterThanOrEqualTo(run.completedAt, event.occurredAt),
+          DateTime.isGreaterThanOrEqualTo(run.completedAt, last.startedAt ?? last.updatedAt),
       );
       if (stopped && !active) return;
       // A thread that left matters now only to a lead that may be about to use it.
@@ -136,9 +140,9 @@ const make = Effect.gen(function* () {
       }
       yield* engine.dispatch(
         leadMovedMessage({
-          commandId: CommandId.make(`server:lead-moved:${event.payload.id}`),
+          commandId: CommandId.make(`server:lead-moved:${last.id}`),
           threadId,
-          messageId: MessageId.make(`message:lead-moved:${event.payload.id}`),
+          messageId: MessageId.make(`message:lead-moved:${last.id}`),
         }),
       );
     },

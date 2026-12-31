@@ -128,4 +128,47 @@ describe("Spec: what a working lead hears of moved threads", () => {
       ...turnsStarted(3),
     ),
   );
+
+  it.effect("undoing the last of two moves still tells an idle lead about the first", () =>
+    story(
+      ...[login, docs].flatMap(idleThread),
+      ...busyLead,
+      ...turnEnds,
+      Story.advance("10 seconds"),
+      Story.when(Thread.moveToLead(login, lead)),
+      Story.advance("600 millis"),
+      Story.when(Thread.moveToLead(docs, lead)),
+      // The first move's own wake left it to the second.
+      Story.advance("600 millis"),
+      ...reactorRuns,
+      ...turnsStarted(1),
+      Story.when(Thread.removeFromLead(docs)),
+      Story.advance("3 seconds"),
+      ...reactorRuns,
+      Story.turnStarts(lead, /assigned these threads(?![\s\S]*docs)[\s\S]*login/),
+    ),
+  );
+
+  it.effect("a lead stopped before it read about a move hears of it with its next message", () =>
+    story(
+      ...idleThread(login),
+      ...busyLead,
+      ...give(login),
+      Story.when(Thread.steer(lead, "take care of the login thread")),
+      Story.call(Provider.steerTurn, {
+        threadId: lead,
+        text: /assigned these threads[\s\S]*login/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(lead, { status: "pending" })),
+      Story.when(Thread.stop(lead)),
+      Story.call(Provider.interruptTurn, { threadId: lead }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(lead)),
+      Story.advance("10 seconds"),
+      ...reactorRuns,
+      Story.when(Thread.send(lead, "are you there?")),
+      Story.turnStarts(lead, /are you there[\s\S]*assigned these threads[\s\S]*login/),
+    ),
+  );
 });

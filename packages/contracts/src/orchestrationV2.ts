@@ -2527,6 +2527,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
           taken: Schema.Boolean,
           /** The lead's agent knows: it did this itself, or a message told it. */
           told: Schema.Boolean,
+          /** The message that told it. One the agent never read told it nothing. */
+          toldBy: Schema.optional(MessageId),
           /** The marker is no move: it holds what the user wrote straight to the thread. */
           said: Schema.optional(Schema.String),
         }),

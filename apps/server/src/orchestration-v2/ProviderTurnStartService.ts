@@ -2301,7 +2301,7 @@ export const layer: Layer.Layer<
       const untoldMoves =
         projection.thread.lead == null || plainText
           ? []
-          : yield* readUntoldMoves(projectionStore, threadId);
+          : yield* readUntoldMoves(projectionStore, threadId, providerMessage.id);
       const notedText =
         projection.thread.lead == null || plainText
           ? wokenText
