@@ -1,6 +1,7 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, type M } from "gt-i18n";
@@ -168,13 +169,14 @@ it("leaves the removed thread and its pages without losing independent forks", (
     ReadonlyArray<
       Pick<
         OrchestrationV2Subagent,
-        "threadId" | "childThreadId" | "remoteChild" | "origin" | "status"
+        "id" | "threadId" | "childThreadId" | "remoteChild" | "origin" | "status"
       >
     >
   >([]);
   const detail = Atom.family((id: ThreadId) =>
     Atom.make((get) => ({
       projection: {
+        updatedAt: DateTime.makeUnsafe(NOW),
         thread: { lineage: id === worker ? agent : sideChat },
         subagents: get(tasks),
       },
@@ -197,6 +199,7 @@ it("leaves the removed thread and its pages without losing independent forks", (
   const release = registry.mount(detail(side));
   expect(archive()).toEqual([child, inherited]);
   const task = {
+    id: NodeId.make("new-task"),
     threadId: side,
     childThreadId: missing,
     origin: "app_owned",
@@ -204,19 +207,28 @@ it("leaves the removed thread and its pages without losing independent forks", (
   } as const;
   const remote = {
     ...task,
+    id: NodeId.make("remote"),
     childThreadId: null,
     remoteChild: { ...other.params, label: "Remote" },
   };
   registry.set(tasks, [remote, { ...remote, status: "pending" }]);
   expect(archive()).toEqual([]);
+  const newerShell = { updatedAt: DateTime.makeUnsafe("2026-06-02T00:00:01.000Z") };
+  registry.set(
+    threads,
+    rows.map((row) => (row.id === side ? { ...row, source: newerShell } : row)),
+  );
+  expect(archive()).toEqual([child, inherited]);
   const pendingBackgroundTasks = [
-    { kind: "subagent", taskId: "new-task", childThreadId: missing },
+    { kind: "subagent", taskId: task.id, childThreadId: missing },
   ] as const;
   registry.set(
     threads,
     rows.map((row) => (row.id === side ? { ...row, pendingBackgroundTasks } : row)),
   );
   expect(archive()).toEqual([child, inherited]);
+  registry.set(tasks, [remote, { ...task, status: "completed" }]);
+  expect(archive()).toEqual([]);
   registry.set(tasks, [{ ...task, origin: "provider_native" }]);
   expect(archive()).toEqual([]);
   registry.set(tasks, [task]);

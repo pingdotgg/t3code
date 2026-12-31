@@ -25,6 +25,7 @@ import {
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import * as DateTime from "effect/DateTime";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
@@ -214,13 +215,18 @@ export function threadTitleRowActions(
 export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[number];
 
 type ThreadTasks = ReadonlyArray<
-  Pick<OrchestrationV2Subagent, "threadId" | "origin" | "childThreadId" | "remoteChild" | "status">
+  Pick<
+    OrchestrationV2Subagent,
+    "id" | "threadId" | "origin" | "childThreadId" | "remoteChild" | "status"
+  >
 >;
 type ThreadLineages = ReadonlyArray<
   Pick<EnvironmentThreadShell["source"], "id" | "lineage" | "creationSource" | "activityRunStatus">
 >;
 type RemovalTarget = Pick<EnvironmentThreadShell, "lineage"> & {
   readonly archivedAt?: string | EnvironmentThreadShell["source"]["archivedAt"];
+  readonly source?: Pick<EnvironmentThreadShell["source"], "updatedAt">;
+  readonly staleTasks?: boolean;
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly runningSubagentCount?: number | undefined;
   readonly subagents?: ThreadTasks | undefined;
@@ -236,7 +242,11 @@ export function threadRemovalLookup(
   },
   details: {
     threadAtom: (ref: ScopedThreadRef) => Atom.Atom<{
-      projection: { thread: Pick<RemovalTarget, "lineage" | "archivedAt">; subagents: ThreadTasks };
+      projection: {
+        thread: Pick<RemovalTarget, "lineage" | "archivedAt">;
+        subagents: ThreadTasks;
+        updatedAt: DateTime.Utc;
+      };
     } | null>;
   },
 ) {
@@ -252,6 +262,11 @@ export function threadRemovalLookup(
     return {
       lineage: target.lineage,
       archivedAt: target.archivedAt ?? null,
+      staleTasks: !!(
+        cached &&
+        shell?.source &&
+        DateTime.isLessThan(cached.updatedAt, shell.source.updatedAt)
+      ),
       pendingBackgroundTasks: shell?.pendingBackgroundTasks,
       runningSubagentCount: shell?.runningSubagentCount,
       subagents: cached?.subagents,
@@ -272,16 +287,25 @@ function archivesWithParent(id: ThreadId, chat: RemovalTarget) {
     else unlinked++;
   }
   if (!chat.runningSubagentCount) return true;
+  // Active runs omit pending child IDs, so an older task list cannot explain the count.
+  if (chat.staleTasks) return false;
   for (const agent of chat.environmentThreads?.() ?? []) {
     if (agent.lineage.parentThreadId !== id || !agent.activityRunStatus) continue;
     if (agent.lineage.relationshipToParent !== "subagent") continue;
     if (!isProviderNativeSubagentThread(agent)) return false;
     children.add(agent.id);
   }
-  // A new local child can replace a remote task without changing the count.
   for (const task of chat.pendingBackgroundTasks ?? []) {
-    if (task.kind === "subagent" && task.childThreadId != null && !children.has(task.childThreadId))
-      return false;
+    if (task.kind !== "subagent" || task.childThreadId == null || children.has(task.childThreadId))
+      continue;
+    // Finished delegates may still be listed while their result awaits delivery.
+    const finished = chat.subagents?.some(
+      (item) =>
+        item.threadId === id &&
+        item.id === task.taskId &&
+        !isOrchestrationV2WorkActive(item.status),
+    );
+    if (!finished) return false;
   }
   return children.size + unlinked === chat.runningSubagentCount;
 }
