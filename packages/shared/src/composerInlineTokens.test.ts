@@ -16,6 +16,24 @@ const collectComposerInlineTokens = (
 ) => collectWithoutMath(text, { findMath: markdownMathRanges, ...options });
 
 describe("collectComposerInlineTokens", () => {
+  it("does not chip file links or mentions inside Markdown code", () => {
+    const fencedText = [
+      "Use @outside.md",
+      "",
+      "```",
+      "@inside.md [inside.md](inside.md)",
+      "```",
+    ].join("\n");
+    const inlineText = "Use @outside.md with `@inline.md [inline.md](inline.md)` ";
+
+    expect(collectComposerInlineTokens(fencedText).map(({ value }) => value)).toEqual([
+      "outside.md",
+    ]);
+    expect(collectComposerInlineTokens(inlineText).map(({ value }) => value)).toEqual([
+      "outside.md",
+    ]);
+  });
+
   it("collects file links, mentions, and skills with source ranges", () => {
     const text = "Use $ui and inspect [Chat.tsx](src/Chat.tsx) with @AGENTS.md please";
 

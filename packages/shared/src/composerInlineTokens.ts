@@ -70,9 +70,9 @@ function excludeMarkdownCode<T extends { readonly start: number; readonly end: n
   text: string,
   items: ReadonlyArray<T>,
 ): T[] {
-  const last = items.at(-1);
-  if (!last) return [];
-  const lineEnd = text.indexOf("\n", last.end);
+  if (items.length === 0) return [];
+  const lastEnd = items.reduce((end, item) => Math.max(end, item.end), 0);
+  const lineEnd = text.indexOf("\n", lastEnd);
   const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
   return excludeOverlappingRanges(items, markdownCodeRanges(source));
 }
@@ -440,7 +440,10 @@ export function collectComposerInlineTokens(
 
   // Before the formula scan, which a text whose only tokens are variables in code then skips.
   const matches = [
-    ...found.filter((token) => token.type !== "skill"),
+    ...excludeMarkdownCode(
+      text,
+      found.filter((token) => token.type !== "skill"),
+    ),
     ...excludeMarkdownCode(
       text,
       found.filter((token) => token.type === "skill"),
