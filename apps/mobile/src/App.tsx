@@ -62,6 +62,7 @@ import {
   subscribeComposerDraftModelReconciliation,
   unsentComposerDraftKeysAtom,
 } from "./state/use-composer-drafts";
+import { installComposerDraftSync } from "./state/composer-draft-sync";
 import {
   environmentThreadShells,
   appOpenedAtAtom,
@@ -292,6 +293,7 @@ const appServiceDisposers = [
     catalogValueAtom: environmentCatalog.catalogValueAtom,
     move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
   }),
+  installComposerDraftSync(),
   installAppearanceRuntime(),
   installAgentThreadRowLayout(),
   installSubscriptionUsageRefresh(),

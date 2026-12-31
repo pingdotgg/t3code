@@ -425,6 +425,7 @@ it("keeps the first line's indentation in a multiline first message", async () =
   mocks.writeSettings(draftId, {
     text: '\n    if ready:\n        print("go")\n',
     modelSelection: { instanceId: "codex", model: "test-model" },
+    interactionMode: "plan",
     workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
   });
   await screen.render(true, undefined, draftId);
@@ -436,6 +437,7 @@ it("keeps the first line's indentation in a multiline first message", async () =
     createdAt: "2026-10-26T00:00:00Z",
   });
   expect(message?.text).toBe('    if ready:\n        print("go")');
+  expect(message?.interactionMode).toBe("plan");
 });
 
 it("owns a status stream only while the draft is active, retaining draft choices on reopen", async () => {

@@ -8,6 +8,11 @@ export function isNewTaskDraftKey(draftKey: string): boolean {
   return draftKey.startsWith(NEW_TASK_DRAFT_PREFIX);
 }
 
+/** The draft's own id, under which its text is shared with other devices. */
+export function newTaskDraftId(draftKey: string): string {
+  return draftKey.slice(NEW_TASK_DRAFT_PREFIX.length);
+}
+
 export function restoredNewTaskDraftKey(messageId: string): string {
   return newTaskDraftKey(`restored-${messageId}`);
 }

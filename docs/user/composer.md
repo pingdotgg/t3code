@@ -1,5 +1,11 @@
 # Messages and context
 
+## Unsent drafts
+
+Text you leave unsent, in a thread or a new one you haven't started, appears on your other devices and clears everywhere once you send it. A new thread brings its project, model, permissions and workspace. Later edits carry the text and project. Drafts with attachments or context chips stay on their device, as do new threads on a pull request or existing worktree.
+
+If you edit a draft on two devices at once, T3 Code keeps both versions, one after the other. **Everyone who can send messages on a shared environment sees its drafts.**
+
 ## Attach files
 
 Drag, paste or pick up to 100 files. Mobile also accepts shares from other apps. Uploads start immediately on the thread's machine. Wait for them to finish before sending or reloading.

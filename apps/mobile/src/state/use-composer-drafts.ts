@@ -2000,6 +2000,12 @@ export function subscribeComposerDraftModelReconciliation(input: {
   };
 }
 
+/** Shows text typed on another device, dropping edits the editor has not reported yet. */
+export function replaceComposerDraftText(draftKey: string, text: string): void {
+  markComposerDraftReset(draftKey);
+  setComposerDraftText(draftKey, text);
+}
+
 /** Drafts holding something the user wrote, which a thread's move takes along. */
 export const unsentComposerDraftKeysAtom = Atom.make((get) => {
   const keys = new Set(get(composerAttachmentImportKeysAtom));

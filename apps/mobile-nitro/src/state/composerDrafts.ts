@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts/composerContext";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   createDraftSaveReporter,
   mergeSavedDraftAttachments,
@@ -59,6 +59,7 @@ const NewChat = Schema.Struct({
   repositories: Schema.NullOr(Schema.Array(Schema.String)),
   pullRequestReference: Schema.optionalKey(Schema.String),
   group: Schema.optionalKey(ThreadGroup),
+  interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,
@@ -133,6 +134,25 @@ const state = Atom.make<{
 }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
 
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
+/** Unsent text by thread; null where the draft holds more than text. */
+export const composerDraftTextsAtom = Atom.map(composerDraftsAtom, (drafts) =>
+  Object.fromEntries(
+    Object.entries(drafts).flatMap(([key, draft]) =>
+      key.includes(QUEUED_EDIT_MARKER)
+        ? []
+        : [
+            [
+              key,
+              draft.records.length > 0 ||
+              draftFiles(draft).length > 0 ||
+              draft.newChat?.pullRequestReference !== undefined
+                ? null
+                : draft.text,
+            ],
+          ],
+    ),
+  ),
+);
 export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
@@ -145,7 +165,8 @@ const unsentMessages = new Set<{
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
-let writes: Promise<void> = Promise.resolve();
+/** Resolves with whether the drafts reached the file. */
+let writes: Promise<boolean> = Promise.resolve(true);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let retryNeeded = false;
 const reportDraftSave = createDraftSaveReporter(() => {
@@ -245,7 +266,7 @@ function save() {
   // After the read, so a save never drops drafts the file holds.
   writes = writes
     .then(load)
-    .then(() => {
+    .then(async () => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {
@@ -277,25 +298,24 @@ function save() {
               ],
         ),
       );
-      return t3Platform()
-        .writeDocumentFile(
-          DRAFTS_FILE,
-          encodeDocument({
-            version: 1,
-            drafts,
-            ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
-          }),
-        )
-        .then(() => {
-          retryNeeded = false;
-          reportDraftSave(true);
-          keepDraftFiles(Object.values(drafts));
-        });
+      await t3Platform().writeDocumentFile(
+        DRAFTS_FILE,
+        encodeDocument({
+          version: 1,
+          drafts,
+          ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+        }),
+      );
+      retryNeeded = false;
+      reportDraftSave(true);
+      keepDraftFiles(Object.values(drafts));
+      return true;
     })
     // A failed write leaves the draft in memory; the next edit or flush writes again.
     .catch(() => {
       retryNeeded = true;
       reportDraftSave(false);
+      return false;
     });
 }
 
@@ -308,7 +328,7 @@ function scheduleSave() {
 }
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
-export function flushComposerDrafts(): Promise<void> {
+export function flushComposerDrafts(): Promise<boolean> {
   if (timer !== undefined || retryNeeded) {
     clearTimeout(timer);
     timer = undefined;
