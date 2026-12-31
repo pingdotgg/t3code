@@ -43,7 +43,7 @@ const PARAM_MATCHER_ATOM = String.raw`(?:\[[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\
 // folder link may end in `/` (`patches/`, `docs/My Folder/`). A bare name with no slash still fails.
 const RELATIVE_PATH_NAME = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|${PARAM_MATCHER_ATOM})+(?: +(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|${PARAM_MATCHER_ATOM})+)*`;
 const RELATIVE_FILE_PATH_PATTERN = new RegExp(
-  String.raw`^(?:${RELATIVE_PATH_NAME}\/)+(?:${RELATIVE_PATH_NAME}(?::\d+(?::\d+|-\d+)?)?)?$`,
+  String.raw`^(?:${RELATIVE_PATH_NAME}\/)+(?:${RELATIVE_PATH_NAME}(?::\d+(?::\d+|[-\u2013]\d+)?)?)?$`,
   "u",
 );
 
@@ -54,20 +54,20 @@ const DOTFILE_NAME_PATTERN = new RegExp(`^${DOTFILE_NAME}$`, "u");
 // No `@` here: `me@example.com` is an address, not a file.
 const RELATIVE_FILE_NAME_WORD = String.raw`(?:[\p{L}\p{M}\p{N}._$+()[\]&',!#%?-]|${PARAM_MATCHER_ATOM})+`;
 const RELATIVE_FILE_NAME_PATTERN = new RegExp(
-  String.raw`^${RELATIVE_FILE_NAME_WORD}(?: +${RELATIVE_FILE_NAME_WORD})*\.[\p{L}\p{M}\p{N}_-]+(?::\d+(?::\d+|-\d+)?)?$`,
+  String.raw`^${RELATIVE_FILE_NAME_WORD}(?: +${RELATIVE_FILE_NAME_WORD})*\.[\p{L}\p{M}\p{N}_-]+(?::\d+(?::\d+|[-\u2013]\d+)?)?$`,
   "u",
 );
 
 const EXTERNAL_SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/;
 
-const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|-\d+)?$/;
+const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|[-\u2013]\d+)?$/;
 
-const HASH_POSITION_PATTERN = /#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i;
+const HASH_POSITION_PATTERN = /#L\d+(?:C\d+)?(?:[-\u2013]L?\d+(?:C\d+)?)?$/i;
 
 export const INLINE_CODE_POSITION_PATTERN =
-  /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
+  /(?::\d+(?::\d+|[-\u2013]\d+)?|#L\d+(?:C\d+)?(?:[-\u2013]L?\d+(?:C\d+)?)?)$/i;
 
-const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
+const POSITION_ONLY_PATTERN = /^\d+(?::\d+|[-\u2013]\d+)?$/;
 
 const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
 
@@ -182,7 +182,7 @@ const EXTENSIONLESS_FILE_NAME_PATTERN = [...EXTENSIONLESS_FILE_NAMES]
   .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
   .join("|");
 
-const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)`;
+const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|[-\u2013]\d+)?|#[Ll]\d+(?:[Cc]\d+)?(?:[-\u2013][Ll]?\d+(?:[Cc]\d+)?)?)`;
 
 /**
  * An inline code span that is a file path, matched whole. Native renderers link such spans;
@@ -230,7 +230,7 @@ const INLINE_CODE_MAC_APP = String.raw`\/Applications\/[^\s\x60#?*]+\.[aA][pP][p
 
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:${INLINE_CODE_MAC_APP}|(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?*]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?!\S*${VERSION_SUFFIX_PATTERN_SOURCE}$)(?:(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}))$`,
+    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:${INLINE_CODE_MAC_APP}|(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?*]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:[-\u2013][Ll]?\d+(?:[Cc]\d+)?)?)?|(?!\S*${VERSION_SUFFIX_PATTERN_SOURCE}$)(?:(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}))$`,
     "u",
   );
 
