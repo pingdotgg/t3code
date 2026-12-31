@@ -471,15 +471,15 @@ function snapshotIsCurrent(
   currentStates: ReadonlyArray<RelayAgentActivityState>,
   aggregate: RelayAgentActivityAggregateState | null,
   nowMs: number,
-  replay: boolean,
+  source: "publish" | "replay" | "first-result",
 ) {
   if (!aggregate) {
     return makeAggregateState({ activeStates: currentStates, terminalState: null, nowMs }) === null;
   }
   if (currentStates.length < aggregate.activeCount) return false;
-  // Only extra rows can hide a new wait or result from the per-row check below.
-  // Use snapshot time so expiry before delivery cannot suppress a valid update.
-  if (currentStates.length > aggregate.activities.length) {
+  // Before the first delivery a later job cannot repeat this result's alert.
+  // Allow extra rows in that case, but still verify every queued row below.
+  if (source !== "first-result" && currentStates.length > aggregate.activities.length) {
     const current = makeAggregateState({
       activeStates: currentStates,
       terminalState: null,
@@ -488,7 +488,7 @@ function snapshotIsCurrent(
     if ((current?.activeCount ?? 0) !== aggregate.activeCount) return false;
     // A host can publish a standalone result even after the replay window.
     const singleResult =
-      !replay && aggregate.activeCount === 0 && aggregate.activities.length === 1;
+      source !== "replay" && aggregate.activeCount === 0 && aggregate.activities.length === 1;
     if (!singleResult && (!current || rowPhasesChanged(current, aggregate))) return false;
   }
   const currentByThread = new Map(
@@ -664,7 +664,29 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
-    let alert = input.alert ?? null;
+    const queuedAlert = input.alert ?? null;
+    const deliveryAlert = (
+      preferences: RelayAgentAwarenessPreferences | null,
+      previousAggregate: RelayAgentActivityAggregateState | null,
+      nowMs: number,
+    ) => {
+      if (!queuedAlert || !preferences?.notificationsEnabled || !aggregate) return null;
+      const transition = { previousAggregate, nextAggregate: aggregate, preferences, nowMs };
+      if (previousAggregate) {
+        return (
+          alertForAttentionTransition(transition) ??
+          alertForNewlyTerminal({ ...transition, includeUnobserved: true })
+        );
+      }
+      return alertForFirstResult({
+        ...transition,
+        // The job names no thread, so its alert text identifies the published row.
+        isPublished: (row) => {
+          const rowAlert = alertForActivityRows([row]);
+          return rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body;
+        },
+      });
+    };
     const recoverTransportError = (cause: Apns.ApnsError) =>
       recoverApnsDeliveryTransportError(
         {
@@ -684,6 +706,7 @@ const make = Effect.gen(function* () {
     const matches = (
       states: ReadonlyArray<RelayAgentActivityState>,
       environmentId: string | undefined,
+      firstResult: boolean,
       nowMs = now.epochMilliseconds,
     ) =>
       snapshotIsCurrent(
@@ -692,23 +715,26 @@ const make = Effect.gen(function* () {
           : states.filter((row) => row.environmentId === environmentId),
         aggregate,
         aggregate ? Date.parse(input.createdAt) : nowMs,
-        input.replay === true,
+        input.replay ? "replay" : firstResult ? "first-result" : "publish",
       );
     if (!lease) {
       const target = yield* currentSignedJobTarget(input);
+      const preferences = target && parsePreferences(target.preferences_json);
       if (
         target &&
         (!aggregate ||
           matches(
             yield* activityRows.listForUser({ userId: card.userId }),
-            liveActivityEnvironmentId(target),
+            preferences?.liveActivityEnvironmentId,
+            target.last_aggregate_json === null &&
+              deliveryAlert(preferences, null, now.epochMilliseconds) !== null,
           ))
       ) {
         return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
       }
       return staleJobResult({ deviceId: card.deviceId, kind: input.kind });
     }
-    const needsClaim = input.kind === "live_activity_end" || alert !== null;
+    const needsClaim = input.kind === "live_activity_end" || queuedAlert !== null;
     const completeJob = (
       outcome: Omit<Parameters<typeof attempts.completeSourceJob>[0], "sourceJobId">,
     ) =>
@@ -752,13 +778,14 @@ const make = Effect.gen(function* () {
               target.activity_updated_at >= input.createdAt &&
               previousAggregate?.liveActivityEnvironmentId === environmentId));
         const nowMs = (yield* DateTime.now).epochMilliseconds;
+        const alert = deliveryAlert(preferences, previousAggregate, nowMs);
         const current =
           preferences?.liveActivitiesEnabled === false
             ? !aggregate
             : !supersededReplay &&
               (aggregate !== null || !freshlyArmed(target.remote_started_at, nowMs)) &&
-              matches(states, environmentId, nowMs);
-        if (current) return { ...target, preferences, previousAggregate };
+              matches(states, environmentId, previousAggregate === null && alert !== null, nowMs);
+        if (current) return { ...target, alert, preferences, previousAggregate };
       }
       yield* completeJob({ apnsReason: "Stale APNs delivery job skipped." });
       return "stale" as const;
@@ -783,39 +810,7 @@ const make = Effect.gen(function* () {
       }
       return staleJobResult({ deviceId: card.deviceId, kind: input.kind });
     }
-    const { preferences, previousAggregate } = currentTarget;
-    if (alert) {
-      const queuedAlert = alert;
-      alert =
-        !preferences?.notificationsEnabled || !aggregate
-          ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-              nowMs: now.epochMilliseconds,
-              includeUnobserved: true,
-            }) ??
-            (previousAggregate === null
-              ? alertForFirstResult({
-                  nextAggregate: aggregate,
-                  preferences,
-                  nowMs: now.epochMilliseconds,
-                  // The job names no thread, so its alert text identifies the published row.
-                  isPublished: (row) => {
-                    const rowAlert = alertForActivityRows([row]);
-                    return (
-                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
-                    );
-                  },
-                })
-              : null));
-    }
+    const { alert, preferences, previousAggregate } = currentTarget;
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
       apns,
       { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,

@@ -561,8 +561,12 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.do("redeliver the alert alongside its retry", ({ ctx }) => {
         ctx.queues.apnsJobs.push(ctx.queues.apnsJobs[0]);
       }),
+      Story.Host.publishActivity(box, "new-work"),
       Story.drainApns(),
-      expectAlerts("the first delivery alerts", ["Side question"]),
+      expectAlerts("the first result alerts once even if another thread starts", ["Side question"]),
+
+      Story.Host.publishActivity(box, "new-work", { removed: true }),
+      Story.drainApns(),
 
       // A later registration clears the baseline and repaints the finished card silently.
       Story.advance("1 second"),

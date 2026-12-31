@@ -147,12 +147,13 @@ export function alertForFirstResult(
     readonly isPublished: (row: RelayAgentActivityAggregateRow) => boolean;
   },
 ): AgentActivityAlert | null {
+  // Resolve the row before checking freshness. Identical alert text can match
+  // both the expired result and a newer one that already alerted.
+  const activities = input.nextAggregate.activities.filter(input.isPublished);
+  if (activities.length !== 1) return null;
   return alertForNewlyTerminal({
     previousAggregate: { activities: [] },
-    nextAggregate: {
-      ...input.nextAggregate,
-      activities: input.nextAggregate.activities.filter(input.isPublished),
-    },
+    nextAggregate: { ...input.nextAggregate, activities },
     preferences: input.preferences,
     nowMs: input.nowMs,
     includeUnobserved: true,
