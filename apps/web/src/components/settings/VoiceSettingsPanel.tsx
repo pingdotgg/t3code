@@ -2129,6 +2129,26 @@ export function VoiceSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
       <ReadAloudSettingsSection />
+      <SettingsSection
+        id="voice-call"
+        title={gt`Voice call`}
+        description={gt`Hands-free live voice conversation on a thread using your Dictation and Read Aloud settings.`}
+      >
+        <SettingsRow
+          title={gt`Enable voice call`}
+          devicePreference
+          description={gt`Show a Call button next to the composer microphone for continuous talk, auto-send on silence, spoken replies, and barge-in.`}
+          control={
+            <Switch
+              aria-label={gt`Enable voice call`}
+              checked={settings.voiceCallEnabled}
+              onCheckedChange={(checked) =>
+                void updateClientSettings({ voiceCallEnabled: checked })
+              }
+            />
+          }
+        />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }

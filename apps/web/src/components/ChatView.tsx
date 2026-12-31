@@ -4587,6 +4587,11 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
+                                activeThreadMessages={serverProjection?.messages}
+                                routeThreadKey={routeThreadKey}
+                                windowsDrivePaths={
+                                  serverConfig?.environment.capabilities.windowsDrivePaths
+                                }
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState

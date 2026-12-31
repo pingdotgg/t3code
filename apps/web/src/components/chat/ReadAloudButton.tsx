@@ -6,6 +6,7 @@ import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { useClientSettings } from "../../hooks/useSettings";
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
+import { resolveVoiceCallReadAloudSettings } from "../../speech/useVoiceCall";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
@@ -28,8 +29,15 @@ type ReadAloudButtonProps = {
 
 export function ReadAloudButton(props: ReadAloudButtonProps) {
   const settings = useClientSettings((value) => value.readAloud);
-  if (settings.provider === "off") return null;
-  return <EnabledReadAloudButton {...props} settings={settings} />;
+  const voiceCallEnabled = useClientSettings((value) => value.voiceCallEnabled);
+  const effectiveSettings =
+    settings.provider !== "off"
+      ? settings
+      : voiceCallEnabled
+        ? resolveVoiceCallReadAloudSettings(settings)
+        : null;
+  if (!effectiveSettings) return null;
+  return <EnabledReadAloudButton {...props} settings={effectiveSettings} />;
 }
 
 function EnabledReadAloudButton({

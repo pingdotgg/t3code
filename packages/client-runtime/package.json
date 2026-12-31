@@ -21,6 +21,7 @@
     "./browser-address-edit": "./src/browserAddressEdit.ts",
     "./list-format": "./src/listFormat.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./voice-call": "./src/voiceCall.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",

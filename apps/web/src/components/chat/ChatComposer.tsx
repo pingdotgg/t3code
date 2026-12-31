@@ -184,6 +184,11 @@ import {
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
+import { VoiceCallBar } from "./VoiceCallBar";
+import { VoiceCallButton } from "./VoiceCallButton";
+import type { VoiceCallMessage } from "@t3tools/client-runtime/voice-call";
+
+const EMPTY_VOICE_CALL_MESSAGES: ReadonlyArray<VoiceCallMessage> = [];
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -218,6 +223,7 @@ import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
+import { useVoiceCall } from "../../speech/useVoiceCall";
 import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
@@ -559,6 +565,9 @@ export interface ChatComposerProps {
   activeThreadId: ThreadId | null;
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
+  activeThreadMessages?: ReadonlyArray<VoiceCallMessage> | undefined;
+  routeThreadKey?: string | undefined;
+  windowsDrivePaths?: boolean | undefined;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
@@ -821,6 +830,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadId,
     activeThread,
     activeThreadRuns,
+    activeThreadMessages,
+    routeThreadKey,
+    windowsDrivePaths,
     readPromptHistory,
     forceExpandedOnMobile,
     projectSelectionRequired,
@@ -2485,7 +2497,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     allowDraftEdits: true,
-    readsActivity: false,
+    readsActivity: settings.voiceCallEnabled,
+    readsLevel: settings.voiceCallEnabled,
     offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
@@ -3256,6 +3269,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return true;
   };
   const submitComposerStable = useStableCallback(submitComposer);
+  const voiceCall = useVoiceCall({
+    enabled: settings.voiceCallEnabled,
+    environmentId,
+    windowsDrivePaths,
+    routeThreadKey: routeThreadKey ?? null,
+    messages: activeThreadMessages ?? EMPTY_VOICE_CALL_MESSAGES,
+    phase,
+    runtimeStatus: activeThread?.runtime?.status ?? null,
+    latestRunStatus: activeThreadRuns.at(-1)?.status ?? null,
+    speechInput,
+    clearDraft: () => {
+      const snapshot = readComposerSnapshot();
+      if (snapshot.value.length === 0) return;
+      applyPromptReplacement(0, snapshot.value.length, "", {
+        expectedText: snapshot.value,
+        selectionAfterReplace: { start: 0, end: 0 },
+        focusEditorAfterReplace: false,
+      });
+    },
+    sendText: (text) => {
+      const trimmed = text.trim();
+      if (!trimmed) return false;
+      const snapshot = readComposerSnapshot();
+      applyPromptReplacement(0, snapshot.value.length, trimmed, {
+        expectedText: snapshot.value,
+        selectionAfterReplace: { start: trimmed.length, end: trimmed.length },
+        focusEditorAfterReplace: false,
+      });
+      promptRef.current = trimmed;
+      return submitComposerStable();
+    },
+    interrupt: () => {
+      onInterrupt();
+    },
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed submission handler to the asynchronous dictation completion
   useLayoutEffect(() => {
     submitComposerRef.current = (mode, intent, options) =>
@@ -5240,7 +5288,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
-          <ReadAloudBar />
+          {settings.voiceCallEnabled ? (
+            <VoiceCallBar
+              snapshot={voiceCall.snapshot}
+              onSendNow={voiceCall.sendNow}
+              onBargeIn={voiceCall.bargeIn}
+              onToggleMute={voiceCall.toggleMute}
+              onHangUp={voiceCall.hangUp}
+              onDismissError={voiceCall.dismissError}
+            />
+          ) : null}
+          {voiceCall.snapshot.active ? null : <ReadAloudBar />}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -5706,6 +5764,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
+                    {settings.voiceCallEnabled ? (
+                      <VoiceCallButton
+                        active={voiceCall.snapshot.active}
+                        disabled={!canOperateThread || environmentUnavailable !== null}
+                        onToggle={voiceCall.toggleCall}
+                      />
+                    ) : null}
                     {speechControls}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
