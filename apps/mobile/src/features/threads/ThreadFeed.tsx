@@ -248,6 +248,7 @@ import { Toast } from "../../components/ui/Toast";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import {
   markdownFileEmbedLabel,
+  opensSvgInFileScreen,
   resolveMarkdownMediaPreview,
   retargetMarkdownMediaPreview,
 } from "../../lib/markdownMedia";
@@ -408,7 +409,6 @@ import { useV2ItemSupport } from "../../state/v2-item-support";
 import {
   fileRoutePathSegments,
   isAbsolutePath,
-  isSvgImagePreviewFile,
   resolveFileLinkPath,
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
@@ -4119,12 +4119,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       imageEmbed,
     });
     const presentation = resolveMarkdownLinkPresentation(href);
-    // The iOS viewer draws an SVG from its thumbnail, which links and pictures in text lack.
-    const opensSvgFile =
-      Platform.OS === "ios" &&
-      presentation.kind === "file" &&
-      isSvgImagePreviewFile(presentation.path);
-    if (media && media.kind !== "file" && !opensSvgFile) {
+    if (media && media.kind !== "file" && !opensSvgInFileScreen(presentation)) {
       void Haptics.selectionAsync();
       const scope = markdownLinkScope;
       const openMediaPreview = (preview = media) => {

@@ -14,7 +14,12 @@ import {
   mediaReferenceFileName,
 } from "@t3tools/client-runtime/media-reference";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { normalizeNativeMarkdownUrl, resolveMarkdownLinkPresentation } from "./markdownLinks";
+import { isSvgImagePreviewFile } from "../features/files/filePath";
+import {
+  normalizeNativeMarkdownUrl,
+  resolveMarkdownLinkPresentation,
+  type MarkdownLinkPresentation,
+} from "./markdownLinks";
 import { resolveMobileMarkdownMediaSource } from "./markdownMediaSource";
 
 import type { FilePreviewSource } from "../components/ui/FilePreviewModal";
@@ -163,6 +168,11 @@ export function resolveMarkdownMediaPreview(
   return kind === "video"
     ? { kind, source: { type: "media", name, mimeType, ...target, actionsSource } }
     : { kind, source: { kind, name, ...target, actionsSource } };
+}
+
+/** The iOS viewer draws an SVG from its thumbnail, which links and pictures in text lack. */
+export function opensSvgInFileScreen(link: MarkdownLinkPresentation): boolean {
+  return process.env.EXPO_OS === "ios" && link.kind === "file" && isSvgImagePreviewFile(link.path);
 }
 
 type MarkdownMediaPreview = NonNullable<ReturnType<typeof resolveMarkdownMediaPreview>>;
