@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -10,7 +11,11 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
+import {
+  BearerConnectionProfile,
+  type ConnectionCatalogEntry,
+  type ConnectionRoute,
+} from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
 import { BearerConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
@@ -29,6 +34,11 @@ const LEARNED = new BearerConnectionTarget({
   environmentId,
   label: "Host",
   connectionId: "learned:environment-1:https://old.example.test",
+});
+const READY_DIRECT = new BearerConnectionTarget({
+  environmentId,
+  label: "Host",
+  connectionId: "direct:environment-1:https://ready.example.test",
 });
 const RELAY_ENTRY: ConnectionCatalogEntry = {
   target: RELAY,
@@ -54,6 +64,25 @@ const LEARNED_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
 const LEARNED_THEN_SSH_ENTRY: ConnectionCatalogEntry = {
   ...LEARNED_THEN_RELAY_ENTRY,
   alternateRoutes: [{ target: SSH, profile: Option.none() }],
+};
+const LEARNED_THEN_RELAY_THEN_READY_ENTRY: ConnectionCatalogEntry = {
+  ...LEARNED_THEN_RELAY_ENTRY,
+  alternateRoutes: [
+    { target: RELAY, profile: Option.none() },
+    {
+      target: READY_DIRECT,
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: READY_DIRECT.connectionId,
+          environmentId,
+          label: "Host",
+          httpBaseUrl: "https://ready.example.test/",
+          wsBaseUrl: "wss://ready.example.test/",
+          authorization: "t3-connect",
+        }),
+      ),
+    },
+  ],
 };
 
 it.effect("a resume does not adopt a route withdrawn while its replacement connected", () =>
@@ -208,23 +237,17 @@ it.effect("a direct route that stalls during setup is not blamed on T3 Connect",
   }),
 );
 
-const uncheckedHttpOriginUpgrade = (
+const httpOriginUpgrade = (
   entry: ConnectionCatalogEntry,
-  fallback: RelayConnectionTarget | SshConnectionTarget,
+  fallback: RelayConnectionTarget | SshConnectionTarget | BearerConnectionTarget,
+  preflight: (
+    _entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+  ) => Effect.Effect<ConnectionDriver.RoutePreflight> = () => Effect.succeed("unchecked"),
 ) =>
   Effect.gen(function* () {
     let dials = 0;
-    const session = {
-      client: {} as WsRpcProtocolClient,
-      initialConfig: Effect.never,
-      subscribeServerConfig: () => Stream.never,
-      ready: Effect.void,
-      probe: Effect.never,
-      socketOpened: Effect.void,
-      inboundFrames: Effect.succeed(0),
-      awaitingReply: Effect.succeed(false),
-      closed: Effect.never,
-    };
+    const onlyRouteIds: Array<string | undefined> = [];
     const dependencies = Layer.mergeAll(
       Layer.succeed(
         Connectivity.Connectivity,
@@ -237,16 +260,32 @@ const uncheckedHttpOriginUpgrade = (
       Layer.succeed(
         ConnectionDriver.ConnectionDriver,
         ConnectionDriver.ConnectionDriver.of({
-          connect: (_entry, _reportProgress) =>
+          connect: (_entry, _reportProgress, options) =>
             Effect.sync(() => {
               dials += 1;
+              onlyRouteIds.push(options?.onlyRouteId);
               const target = dials === 1 ? LEARNED : fallback;
+              const session = {
+                client: {} as WsRpcProtocolClient,
+                initialConfig: Effect.never,
+                subscribeServerConfig: () => Stream.never,
+                ready: Effect.void,
+                probe: Effect.never,
+                socketOpened: Effect.void,
+                inboundFrames: Effect.succeed(0),
+                awaitingReply: Effect.succeed(false),
+                closed: Effect.never,
+              };
               return {
                 prepared: {
                   environmentId,
                   label: "Host",
                   httpBaseUrl:
-                    target === LEARNED ? "https://old.example.test" : "https://relay.example.test",
+                    target === LEARNED
+                      ? "https://old.example.test"
+                      : target === READY_DIRECT
+                        ? "https://ready.example.test"
+                        : "https://fallback.example.test",
                   socketUrl: "wss://host.example.test/ws",
                   httpAuthorization: null,
                   target,
@@ -255,8 +294,7 @@ const uncheckedHttpOriginUpgrade = (
                 refusedRouteIds: [],
               };
             }),
-          // Relay has no HTTP origin to preflight, so the driver reports it as unchecked.
-          preflight: () => Effect.succeed("unchecked"),
+          preflight,
           checkHost: () => Effect.succeed("silent"),
         }),
       ),
@@ -268,15 +306,29 @@ const uncheckedHttpOriginUpgrade = (
     yield* Effect.yieldNow;
     expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
 
+    const connectedGeneration2 = yield* SubscriptionRef.changes(supervisor.state).pipe(
+      Stream.filter((state) => state.phase === "connected" && state.generation === 2),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
     yield* supervisor.checkHttpOrigin!;
-    for (let turn = 0; turn < 10; turn += 1) yield* Effect.yieldNow;
+    yield* Fiber.join(connectedGeneration2);
     expect(dials).toBe(2);
+    expect(onlyRouteIds[1]).toBe(connectionRouteId(fallback));
+    const active = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared));
+    expect(connectionRouteId(active.target)).toBe(connectionRouteId(fallback));
   });
 
 it.effect("an HTTP origin check upgrades to an unchecked relay route", () =>
-  uncheckedHttpOriginUpgrade(LEARNED_THEN_RELAY_ENTRY, RELAY),
+  httpOriginUpgrade(LEARNED_THEN_RELAY_ENTRY, RELAY),
 );
 
 it.effect("an HTTP origin check upgrades to an unchecked SSH route", () =>
-  uncheckedHttpOriginUpgrade(LEARNED_THEN_SSH_ENTRY, SSH),
+  httpOriginUpgrade(LEARNED_THEN_SSH_ENTRY, SSH),
+);
+
+it.effect("an HTTP origin check prefers a ready direct route over an unchecked relay", () =>
+  httpOriginUpgrade(LEARNED_THEN_RELAY_THEN_READY_ENTRY, READY_DIRECT, (_entry, route) =>
+    Effect.succeed(route.target._tag === "RelayConnectionTarget" ? "unchecked" : "ready"),
+  ),
 );
