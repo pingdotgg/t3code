@@ -183,6 +183,7 @@
     "./state/thread-groups": "./src/state/threadGroups.ts",
     "./state/thread-list": "./src/state/threadList.ts",
     "./state/thread-status": "./src/state/threadStatus.ts",
+    "./state/agent-mood": "./src/state/agentMood.ts",
     "./state/thread-relationships": "./src/state/threadRelationships.ts",
     "./state/thread-checkpoints": "./src/state/threadCheckpoints.ts",
     "./state/thread-repositories": "./src/state/threadRepositories.ts",
