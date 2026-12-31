@@ -54,8 +54,13 @@ interface DiffPanelStoreState {
   branchBaseRefByThreadKey: Record<string, string | null>;
   /** A tracked repository the Git scopes read instead of the thread's folder. */
   gitRepositoryPathByThreadKey: Record<string, string>;
-  selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
-  selectDefaultScope: (ref: ScopedThreadRef) => void;
+  /** An explicit checkout opens its own changes. Omit it to stay on the current checkout. */
+  selectGitScope: (
+    ref: ScopedThreadRef,
+    scope: "branch" | "unstaged",
+    repositoryPath?: string | null,
+  ) => void;
+  selectDefaultScope: (ref: ScopedThreadRef, repositoryPath?: string | null) => void;
   setDefaultScope: (scope: DiffPanelDefaultScope) => void;
   selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
   selectToolCall: (ref: ScopedThreadRef, target: ToolCallDiffTarget) => void;
@@ -93,24 +98,25 @@ function withGitRepositoryPath(
 }
 
 function withScope(
-  state: Pick<DiffPanelStoreState, "byThreadKey" | "branchBaseRefByThreadKey">,
+  state: DiffPanelStoreState,
   ref: ScopedThreadRef,
   scope: DiffPanelDefaultScope,
-): Pick<DiffPanelStoreState, "byThreadKey" | "branchBaseRefByThreadKey"> {
+  repositoryPath?: string | null,
+) {
   const threadKey = scopedThreadKey(ref);
-  const previous = state.byThreadKey[threadKey];
+  const switching =
+    repositoryPath !== undefined && repositoryPath !== selectThreadGitRepositoryPath(state, ref);
+  const baseRef = switching ? null : branchBaseRef(state, threadKey);
   return {
     byThreadKey: {
       ...state.byThreadKey,
       [threadKey]:
-        scope === "branch"
-          ? { kind: "branch", baseRef: branchBaseRef(state, threadKey) }
-          : { ...DEFAULT_SELECTIONS[scope] },
+        scope === "branch" ? { kind: "branch" as const, baseRef } : DEFAULT_SELECTIONS[scope],
     },
-    branchBaseRefByThreadKey:
-      previous?.kind === "branch" || previous?.kind === "commit"
-        ? { ...state.branchBaseRefByThreadKey, [threadKey]: previous.baseRef }
-        : state.branchBaseRefByThreadKey,
+    branchBaseRefByThreadKey: { ...state.branchBaseRefByThreadKey, [threadKey]: baseRef },
+    gitRepositoryPathByThreadKey: switching
+      ? withGitRepositoryPath(state.gitRepositoryPathByThreadKey, threadKey, repositoryPath)
+      : state.gitRepositoryPathByThreadKey,
   };
 }
 
@@ -132,9 +138,10 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       defaultScope: "branch",
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
-      selectGitScope: (ref, scope) => setThread(ref, (state) => withScope(state, ref, scope)),
-      selectDefaultScope: (ref) =>
-        setThread(ref, (state) => withScope(state, ref, state.defaultScope)),
+      selectGitScope: (ref, scope, repositoryPath) =>
+        setThread(ref, (state) => withScope(state, ref, scope, repositoryPath)),
+      selectDefaultScope: (ref, repositoryPath) =>
+        setThread(ref, (state) => withScope(state, ref, state.defaultScope, repositoryPath)),
       setDefaultScope: (defaultScope) => {
         diffPanelStorage.claim("defaultScope");
         set({ defaultScope });

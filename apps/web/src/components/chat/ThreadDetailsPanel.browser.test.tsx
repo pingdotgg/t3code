@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   configLoaded: true,
   configAtom: null as unknown,
   hasServerThread: true,
+  trackedFolders: [] as string[],
   statusAtom: null as unknown,
   refsAtom: null as unknown,
   commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
@@ -97,6 +98,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
             title: state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain",
             workspaceRoot: state.workspaceRoot,
             scripts: [],
+            trackedFolders: state.trackedFolders,
           }) as never,
     useProjects: (() => []) as never,
     useQuietThreadShell: threadShell as never,
@@ -218,6 +220,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { GitActionsControl } from "../GitActionsControl";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -261,6 +264,7 @@ function setup(input: {
   );
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
+  state.trackedFolders = [];
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
@@ -308,6 +312,7 @@ function setup(input: {
   return {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
+    openChanges: vi.fn(),
     [Symbol.dispose]: () => {
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
@@ -397,6 +402,7 @@ function Panel({
           startFromOrigin={false}
           onStartFromOriginChange={noop}
           onComposerFocusRequest={noop}
+          onOpenChanges={fixture.openChanges}
           onRunProjectScript={noop}
           onAddProjectScript={scriptResult}
           onUpdateProjectScript={scriptResult}
@@ -460,6 +466,30 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("opens uncommitted changes from a pinned checkout under a plain folder", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work",
+    folder: "/work",
+    repo: { currentBranch: "five-circuits", refs: [] },
+    workingTree: { insertions: 84, deletions: 2, files: ["viewer.c"] },
+  });
+  const repositoryPath = "/work/tracks";
+  state.trackedFolders = ["/work/main", repositoryPath];
+  const pins = useThreadRepositoryPinsStore.getState();
+  pins.pin(threadRef, { repositoryPath, name: "tracks" });
+  try {
+    await using _screen = await render(<Panel fixture={fixture} worktreePath={null} />);
+    const row = page.getByRole("group", { name: "Repository tracks" });
+    await row.getByRole("button", { name: "tracks five-circuits", exact: true }).click();
+    const changes = row.getByRole("button", { name: /^Changes/ });
+    await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+    await changes.click();
+    expect(fixture.openChanges).toHaveBeenCalledWith(repositoryPath, "unstaged");
+  } finally {
+    pins.unpin(threadRef, repositoryPath);
+  }
 });
 
 it("names the Changes row's line counts in words for screen readers", async () => {

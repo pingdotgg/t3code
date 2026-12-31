@@ -145,8 +145,7 @@ import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
 import {
   isRelativePathInsideFolder,
   repositorySectionForPath,
-  threadChangedRepositories,
-  threadGitRepositories,
+  resolveThreadGitCheckout,
   turnDiffSections,
   type TurnDiffSection,
 } from "@t3tools/client-runtime/state/thread-repositories";
@@ -156,7 +155,6 @@ type DiffThemeType = "light" | "dark";
 const AUTOMATIC_BASE_REF = "__automatic_base_ref__";
 const ALL_REPOSITORIES = "__all_repositories__";
 const THREAD_FOLDER = "__thread_folder__";
-const NO_GIT_REPOSITORIES: ReturnType<typeof threadChangedRepositories> = Object.freeze([]);
 const NO_TURN_DIFF_SECTIONS: ReadonlyArray<TurnDiffSection> = [];
 const EMPTY_FILE_TREE_ENTRIES: ReturnType<typeof diffFileTreeEntries> = [];
 const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
@@ -379,7 +377,6 @@ export default function DiffPanel({
   const storedDiffSelection = useDiffPanelStore((state) =>
     selectThreadDiffPanelSelection(state, panelThreadRef),
   );
-  const threadFolderIsRepo = gitStatusData?.isRepo ?? true;
   // The checkout the Git scopes read: the thread's folder, or a repository the thread changed.
   // A plain folder has no history of its own, so it starts on the latest one changed.
   const repositoryStructure = useQuietThreadProjection(
@@ -389,11 +386,11 @@ export default function DiffPanel({
   const threadWorktreePath = activeThread?.worktreePath ?? null;
   // Unchanged repositories are listed too: work done outside a turn only shows in these scopes.
   const taskFolderScopeKey =
-    tracksFolders && activeThread != null && threadWorktreePath !== null
+    activeThread != null && threadWorktreePath !== null
       ? JSON.stringify([activeThread.environmentId, threadWorktreePath])
       : null;
   const taskFolderQuery = useEnvironmentQuery(
-    visible && tracksFolders && activeThread != null && threadWorktreePath !== null
+    visible && activeThread != null && threadWorktreePath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId: activeThread.environmentId,
           input: { worktreePath: threadWorktreePath },
@@ -423,29 +420,21 @@ export default function DiffPanel({
     repositoryStructure,
     !visible,
   );
-  const gitRepositories = threadGitRepositories({
-    changed:
-      retainedRepositoryStructure === null
-        ? NO_GIT_REPOSITORIES
-        : threadChangedRepositories(retainedRepositoryStructure.projection),
-    taskFolder: taskFolderData?.taskFolder ?? null,
-    folders: projectFoldersData?.folders ?? null,
-    threadCwd: activeCwd ?? null,
-  });
   const gitRepositoryPath = useDiffPanelStore((state) =>
     selectThreadGitRepositoryPath(state, panelThreadRef),
   );
-  const savedGitRepository = gitRepositories.find(
-    (repository) => repository.repositoryPath === gitRepositoryPath,
-  );
-  // Until the listing names the saved repository, reading the thread folder would show its history.
-  const gitRepositoryResolving =
-    gitRepositoryPath !== null &&
-    savedGitRepository === undefined &&
-    (taskFolderQuery.isPending || projectFoldersQuery.isPending);
-  const gitRepository =
-    savedGitRepository ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
-  const gitCwd = gitRepositoryResolving ? null : (gitRepository?.cwd ?? activeCwd);
+  const { gitRepositories, threadFolderIsRepo, gitRepository, gitCwd, gitRepositoryResolving } =
+    resolveThreadGitCheckout({
+      projection: retainedRepositoryStructure?.projection ?? null,
+      taskFolder: taskFolderData?.taskFolder ?? null,
+      folders: projectFoldersData?.folders ?? null,
+      threadCwd: activeCwd ?? null,
+      threadFolderIsRepo: gitStatusData?.isRepo ?? true,
+      repositoryPath: gitRepositoryPath,
+      isPending:
+        (taskFolderQuery.isPending && taskFolderData === null) ||
+        (projectFoldersQuery.isPending && projectFoldersData === null),
+    });
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
   const turnDiffSummaries = useThreadCheckpointSummaries(threadRef);
   const orderedTurnDiffSummaries = turnDiffSummaries.toSorted((left, right) => {
