@@ -702,7 +702,7 @@ index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/HybridListView.swift b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
-index cc7d74d95406bdfcf3ea792f859fa3802947307c..86207f572efa52e786c30ceb7ec085783800d885 100644
+index cc7d74d95406bdfcf3ea792f859fa3802947307c..e4957827989070bf64f9d0b4efef5e2a7c352d9a 100644
 --- a/Sources/NitroUIRenderer/Components/List/HybridListView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
 @@ -13,6 +13,15 @@ final class HybridListView: HybridListViewSpec {
@@ -749,7 +749,7 @@ index cc7d74d95406bdfcf3ea792f859fa3802947307c..86207f572efa52e786c30ceb7ec08578
    }
  
    func setFrame(frame: Frame) throws {
-@@ -160,14 +178,23 @@ final class HybridListView: HybridListViewSpec {
+@@ -160,14 +178,25 @@ final class HybridListView: HybridListViewSpec {
    private func applyPendingUpdates() {
      isApplyScheduled = false
      let collectionView = view.collectionView
@@ -772,7 +772,9 @@ index cc7d74d95406bdfcf3ea792f859fa3802947307c..86207f572efa52e786c30ceb7ec08578
 +        collectionView.updateContentLayout(crossAxisChanged: crossAxisChanged)
 +      }
 +    }
-+    if update != nil || collectionView.frame.size != view.bounds.size {
++    let resizes = collectionView.frame.size != view.bounds.size
++    if resizes { collectionView.pausePrefetchingDuringAnimation() }
++    if update != nil || resizes {
 +      collectionView.holdingPosition(apply)
      } else {
 -      collectionView.updateContentLayout(crossAxisChanged: crossAxisChanged)
@@ -829,7 +831,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d870942422 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..4b008d40617d20820159c29e48f0813787c81924 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,27 @@
@@ -1068,7 +1070,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d8
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
      nativeSnapshot.appendSections([0])
      let animated: Bool
-@@ -174,30 +237,445 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +237,476 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1215,6 +1217,37 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d8
 +    update()
 +    isUpdating = false
 +    positionBeforeUpdate = nil
++  }
++
++  /// Resizes whose animation is still running.
++  private var animatedResizes = 0 {
++    didSet {
++      let prefetches = animatedResizes == 0
++      if isPrefetchingEnabled != prefetches { isPrefetchingEnabled = prefetches }
++    }
++  }
++  /// Animates along with a resize to tell when it ends. Rows can start animations that never do.
++  private lazy var resizeMarker: UIView = {
++    let marker = UIView()
++    marker.isUserInteractionEnabled = false
++    addSubview(marker)
++    return marker
++  }()
++
++  /// An animated resize fades out the rows it pushes off screen. After the fade, UIKit keeps each cell as
++  /// prefetched for the index it had. A snapshot can have put another type of row there meanwhile, and
++  /// reconfiguring that row then crashes. With prefetching off, UIKit recycles the cells instead.
++  func pausePrefetchingDuringAnimation() {
++    let duration = UIView.inheritedAnimationDuration
++    guard duration > 0 else { return }
++    let marker = resizeMarker
++    animatedResizes += 1
++    UIView.animate(withDuration: duration) {
++      marker.alpha = marker.alpha == 0 ? 1 : 0
++    } completion: { [weak self] _ in
++      // UIKit's own completion for the fade can run after this one.
++      DispatchQueue.main.async { self?.animatedResizes -= 1 }
++    }
 +  }
 +
 +  private struct HeldPosition {
@@ -1524,7 +1557,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d8
      layoutIfNeeded()
    }
  
-@@ -205,19 +683,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +714,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1551,7 +1584,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d8
      }
    }
  
-@@ -227,9 +700,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +731,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1565,7 +1598,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d8
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +744,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +775,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
