@@ -222,11 +222,9 @@ function LinkRequestDialog(props: {
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Enter then a click can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-  // Set when a tap found another offer than the one it answered. The rest of a double tap must not
-  // answer that one unseen, so the next tap only accepts it. The ref also stops a tap that ends
-  // before the re-render.
-  const unseen = useRef(false);
-  const [changed, setChanged] = useState(false);
+  // The offer last tapped. The link list can change under the card at any time, and a tap meant for
+  // one offer must not answer another, so on a different one the next tap only accepts it.
+  const [accepted, setAccepted] = useState<string | null>(null);
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "answer link request",
     // The failure cause holds the request, and with it the code; keep it out of the console.
@@ -255,6 +253,10 @@ function LinkRequestDialog(props: {
       machines.some((machine) => machine.environmentId === target.environmentId)
     );
   const targetId = target.kind === "machine" ? target.environmentId : null;
+  const offer = target.kind === "machine" ? `${targetId} ${target.linked}` : target.kind;
+  const changed = accepted !== null && accepted !== offer;
+  // Forgotten once another offer shows, so changing back needs a new look too.
+  if (changed && accepted !== "") setAccepted("");
   const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
@@ -294,11 +296,6 @@ function LinkRequestDialog(props: {
     target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0);
   const ready = machineReady && (useExisting || canMint || pairingCode.trim().length > 0);
 
-  const acceptChange = () => {
-    unseen.current = false;
-    setChanged(false);
-  };
-
   const reset = () => {
     setChoice(null);
     setAddress(item.url ?? "");
@@ -306,7 +303,7 @@ function LinkRequestDialog(props: {
     setPasted({ key: "", code: "" });
     setManualFor(null);
     setMintFailed(new Set());
-    acceptChange();
+    setAccepted(null);
     setStep("machine");
     setError(null);
   };
@@ -331,11 +328,7 @@ function LinkRequestDialog(props: {
         return null;
       }
       const current = linkRequestTarget(item, machines, selected, links.value.links);
-      if (current.kind === "machine" && current.linked !== target.linked) {
-        unseen.current = true;
-        setChanged(true);
-        return null;
-      }
+      if (current.kind === "machine" && current.linked !== target.linked) return null;
       if (target.linked) {
         return linkRequestAnswerInput(item, {
           type: "use-existing",
@@ -372,7 +365,9 @@ function LinkRequestDialog(props: {
   };
 
   const submit = async () => {
-    if (inFlight.current || unseen.current || target.kind === "none") return;
+    if (inFlight.current) return;
+    setAccepted(offer);
+    if (changed || target.kind === "none") return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -439,7 +434,7 @@ function LinkRequestDialog(props: {
               if (finishesHere) void submit();
               else if (machineReady) {
                 setStep("access");
-                acceptChange();
+                setAccepted(offer);
               }
             }}
           >
@@ -452,6 +447,7 @@ function LinkRequestDialog(props: {
                     disabled={busy}
                     onChange={(next) => {
                       setChoice(next);
+                      setAccepted(null);
                       setError(null);
                     }}
                   />

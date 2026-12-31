@@ -313,11 +313,9 @@ function LinkRequestSheet(props: {
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-  // Set when a tap found another offer than the one it answered. The rest of a double tap must not
-  // answer that one unseen, so the next tap only accepts it. The ref also stops a tap that ends
-  // before the re-render.
-  const unseen = useRef(false);
-  const [changed, setChanged] = useState(false);
+  // The offer last tapped. The link list can change under the card at any time, and a tap meant for
+  // one offer must not answer another, so on a different one the next tap only accepts it.
+  const [accepted, setAccepted] = useState<string | null>(null);
   const selected = choice ?? linkRequestInitialMachine(item, machines);
   const target = linkRequestTarget(
     item,
@@ -333,6 +331,10 @@ function LinkRequestSheet(props: {
         ? null
         : linkDestination(item.url);
   const targetId = target.kind === "machine" ? target.environmentId : null;
+  const offer = target.kind === "machine" ? `${targetId} ${target.linked}` : target.kind;
+  const changed = accepted !== null && accepted !== offer;
+  // Forgotten once another offer shows, so changing back needs a new look too.
+  if (changed && accepted !== "") setAccepted("");
   const prepared = useAtomValue(
     targetId === null
       ? NO_PREPARED_CONNECTION
@@ -373,11 +375,6 @@ function LinkRequestSheet(props: {
     target.kind !== "none" &&
     (useExisting || ((!needsAddress || address.trim().length > 0) && (canMint || hasCode)));
 
-  const acceptChange = () => {
-    unseen.current = false;
-    setChanged(false);
-  };
-
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
     // Naming the machine lets the server move its link, which a typed address must not do. Links
@@ -395,11 +392,7 @@ function LinkRequestSheet(props: {
         return null;
       }
       const current = linkRequestTarget(item, machines, selected, links.value.links);
-      if (current.kind === "machine" && current.linked !== target.linked) {
-        unseen.current = true;
-        setChanged(true);
-        return null;
-      }
+      if (current.kind === "machine" && current.linked !== target.linked) return null;
       if (target.linked) {
         return linkRequestAnswerInput(item, {
           type: "use-existing",
@@ -436,7 +429,9 @@ function LinkRequestSheet(props: {
   };
 
   const submit = async () => {
-    if (inFlight.current || unseen.current || target.kind === "none") return;
+    if (inFlight.current) return;
+    setAccepted(offer);
+    if (changed || target.kind === "none") return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -520,6 +515,7 @@ function LinkRequestSheet(props: {
                 disabled={busy}
                 onPress={() => {
                   setChoice(machine.environmentId);
+                  setAccepted(null);
                   setError(null);
                 }}
               />
@@ -535,6 +531,7 @@ function LinkRequestSheet(props: {
               disabled={busy}
               onPress={() => {
                 setChoice(ANOTHER_ADDRESS);
+                setAccepted(null);
                 setError(null);
               }}
             />,
@@ -639,7 +636,7 @@ function LinkRequestSheet(props: {
           tone="primary"
           fullWidth
           disabled={busy || (!changed && !ready)}
-          onPress={() => (changed ? acceptChange() : void submit())}
+          onPress={() => void submit()}
         />
         <Button
           label={m(msg("Cancel"))}
