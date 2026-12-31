@@ -48,7 +48,7 @@ describe("mobile-nitro i18n (GT v12)", () => {
     );
   });
 
-  it.each(["de", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"])(
+  it.each(["de", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "uk", "zh"])(
     "shows an empty license search in %s",
     async (language) => {
       await applyLanguage(language, []);
@@ -61,6 +61,7 @@ describe("mobile-nitro i18n (GT v12)", () => {
     expect(ask(new Intl.PluralRules("en"))).toEqual(["one", "other"]);
     expect(ask(new Intl.PluralRules("en", { type: "ordinal" }))).toEqual(["one", "two"]);
     expect(ask(new Intl.PluralRules("ru"))).toEqual(["one", "few"]);
+    expect(ask(new Intl.PluralRules("uk"))).toEqual(["one", "few"]);
     expect(new Intl.PluralRules("en", { minimumFractionDigits: 1 }).select(1)).toBe("other");
   });
 });
