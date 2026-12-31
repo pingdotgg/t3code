@@ -2136,32 +2136,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     once: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input: CaptureInput) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
       const preparing = input.prepareObjectsIn !== undefined;
-      // First and alone: after a branch switch the reflog and config read below must be at least as
-      // new as this HEAD, or the switch would count as the turn's own edits.
+      // git add rejects a pathspec naming an ignored folder, and skips that folder anyway. Only a
+      // folder with nested repositories has exclusions, so this rarely starts a process.
+      const exclusionPathspecs = excludedPathspecs(
+        yield* filterIgnoredPaths(input.cwd, input.excludePaths ?? []),
+      );
+      // Alone: after a branch switch the reflog and config read below must be at least as new as
+      // this HEAD, or the switch would count as the turn's own edits.
       const { gitCommonDir, indexPath, topLevel, prefix, headExists, head } =
         yield* resolveCaptureRepository(input.cwd);
       if (preparing && input.prepareObjectsIn !== gitCommonDir) return null;
       // On a busy server every process a capture waits for in turn can take a second, so what does
       // not depend on another answer is read side by side. The reflog has to be read before staging:
       // a branch switch during staging belongs to the next checkpoint.
-      const { stageableExclusions, headMoves, config, workspaceIgnored, previous } =
-        yield* Effect.all(
-          {
-            // git add rejects a pathspec naming an ignored folder, and skips that folder anyway.
-            stageableExclusions: filterIgnoredPaths(input.cwd, input.excludePaths ?? []),
-            headMoves:
-              preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
-            config: readCaptureConfig(input.cwd),
-            workspaceIgnored: isWorkspaceIgnored(input.cwd, prefix),
-            // Both where a branch switch is replayed from and the turn's range.
-            previous:
-              input.previousCheckpointRef === undefined
-                ? Effect.succeed(null)
-                : readPreviousCheckpoint(input.cwd, input.previousCheckpointRef),
-          },
-          { concurrency: "unbounded" },
-        );
-      const exclusionPathspecs = excludedPathspecs(stageableExclusions);
+      const { headMoves, config, workspaceIgnored, previous } = yield* Effect.all(
+        {
+          headMoves:
+            preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
+          config: readCaptureConfig(input.cwd),
+          workspaceIgnored: isWorkspaceIgnored(input.cwd, prefix),
+          // Both where a branch switch is replayed from and the turn's range.
+          previous:
+            input.previousCheckpointRef === undefined
+              ? Effect.succeed(null)
+              : readPreviousCheckpoint(input.cwd, input.previousCheckpointRef),
+        },
+        { concurrency: "unbounded" },
+      );
       const hostEnv = yield* HostProcess.Environment;
       // VcsProcess clears inherited object selectors, so every other command uses this store.
       const sharedObjects = path.join(gitCommonDir, "objects");
@@ -3069,7 +3070,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   .toReversed();
                 const landedOn = switches.at(-1)?.to;
                 if (landedOn === undefined) return null;
-                // The check reads the scratch index this rewrites, and rejects the capture below.
+                // A stale index rejects the capture below, so nothing read here would be used.
                 if (yield* attributesChanged) return null;
 
                 yield* execute({
