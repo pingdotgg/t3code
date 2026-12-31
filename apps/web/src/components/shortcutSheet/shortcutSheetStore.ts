@@ -96,12 +96,7 @@ function readSheetInput(router: AnyRouter): ShortcutSheetInput {
   return {
     page: modal ? "modal" : "app",
     keybindings: primary,
-    handled: handledCommands(
-      primary,
-      (command) =>
-        !modal &&
-        (pageHandles?.(command) === true || (command === "rightPanel.new" && rightPanelOpen)),
-    ),
+    handled: handledCommands(primary, (command) => !modal && pageHandles?.(command) === true),
     context: {
       ...threadShortcutContext(threadRef),
       rightPanelOpen,
