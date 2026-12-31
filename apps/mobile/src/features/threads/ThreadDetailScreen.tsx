@@ -250,6 +250,7 @@ import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-d
 import {
   COMPOSER_PANEL_MAX_HEIGHT,
   derivePendingUserInputMaxHeight,
+  deriveQuestionCardMaxHeight,
   ESTIMATED_KEYBOARD_HEIGHT,
   USER_INPUT_TOGGLE_DURATION_MS,
 } from "./pendingUserInputLayout";
@@ -1368,17 +1369,20 @@ function ThreadDetailBody(
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
   // the header while the keyboard moves.
-  const pendingUserInputMaxHeight = useDerivedValue(() =>
-    derivePendingUserInputMaxHeight({
+  const pendingUserInputMaxHeight = useDerivedValue(() => {
+    // The floating status sits on top of the question card, below the header.
+    const statusCoverage =
+      activeUserInputRequestId !== null && showFloatingStatus
+        ? FLOATING_WORKING_CONTROL_COVERAGE
+        : 0;
+    const room = derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      // An in-flow question shares the room above it with the floating control.
-      composerOverlapHeight:
-        composerBottomInset +
-        (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
-    }),
-  );
+      composerOverlapHeight: composerBottomInset + statusCoverage,
+    });
+    return deriveQuestionCardMaxHeight(room, FLOATING_WORKING_CONTROL_COVERAGE - statusCoverage);
+  });
   const composerPanelsHeightStyle = useAnimatedStyle(() => ({
     // A question pads itself clear of the bottom inset, below the card's own height limit.
     maxHeight:

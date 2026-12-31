@@ -25,6 +25,15 @@ export function derivePendingUserInputMaxHeight(input: {
   return Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight);
 }
 
+/**
+ * Past the panel height, a question leaves room for the scroll-to-end button above it. Never
+ * depend on whether the button shows: resizing the card moves the feed's end, which toggles it.
+ */
+export function deriveQuestionCardMaxHeight(room: number, scrollButtonCoverage: number): number {
+  "worklet";
+  return Math.max(Math.min(COMPOSER_PANEL_MAX_HEIGHT, room), room - scrollButtonCoverage);
+}
+
 // Card padding, border and the gaps around the question text and the footer.
 const QUESTION_CARD_SPACING = 60;
 const QUESTION_TEXT_MIN_HEIGHT = 80;

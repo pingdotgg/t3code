@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   derivePendingUserInputMaxHeight,
+  deriveQuestionCardMaxHeight,
   deriveQuestionTextMaxHeight,
 } from "./pendingUserInputLayout";
 
@@ -24,5 +25,11 @@ describe("question card height", () => {
         hasNext: true,
       }),
     ).toBeGreaterThanOrEqual(fiveLineQuestionHeight);
+  });
+
+  it("leaves the scroll-to-end button room on a tall screen without shrinking a short card", () => {
+    expect(deriveQuestionCardMaxHeight(920, 58)).toBe(862);
+    expect(deriveQuestionCardMaxHeight(590, 58)).toBe(560);
+    expect(deriveQuestionCardMaxHeight(300, 58)).toBe(300);
   });
 });
