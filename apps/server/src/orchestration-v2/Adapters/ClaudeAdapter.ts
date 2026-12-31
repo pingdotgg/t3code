@@ -16117,13 +16117,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? "failed"
                 : terminalStatusFromResult(message, failureHint);
             // Claude answers a steer it has not read yet as the next native turn, which echoes
-            // the steer. A result without echoes cannot prove that turn will come.
+            // the steer. A result without echoes cannot prove that turn will come, unless Claude
+            // started the turn itself: that one has no prompt to echo.
             if (
               status === "completed" &&
               terminalFailure === null &&
               context.pendingSteers.size > 0 &&
               !liveQuery.streamEnded &&
-              claudeEchoedPromptUuids(message).length > 0
+              (claudeEchoedPromptUuids(message).length > 0 ||
+                (liveQuery.promptEchoMode !== "unknown" &&
+                  message.origin !== undefined &&
+                  message.origin.kind !== "human"))
             ) {
               context.heldResult = message;
               // Claude ended its native turn on this reply; the run continues only for the steer.
