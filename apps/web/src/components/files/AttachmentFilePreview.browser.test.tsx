@@ -1482,62 +1482,65 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   }
 });
 
-it.each(["reload", "refresh"] as const)("keeps standalone HTML until explicit %s", async (action) => {
-  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  const preview = (mutation: string, refreshRevision = 0) => (
-    <WorkspaceBrowserPreview
-      environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/outside/report.html"
-      title="Report"
-      workspaceMutationId={mutation}
-      refreshRevision={refreshRevision}
-    />
-  );
-  using _timers = fakeTimers();
-  vi.setSystemTime(0);
-  const grant = (name: string, minutes: number) =>
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: `data:text/html,${name}`,
-      expiresAt: minutes * 60_000,
-      fileRevision: "one",
-    });
-  grant("original", 60);
-  await using screen = await render(preview("first"));
-  const opened = screen.container.querySelector("iframe");
-  expect(opened).not.toBeNull();
-  grant("renewed", 90);
-  await screen.rerender(preview("second"));
-  await act(() => vi.advanceTimersByTime(59 * 60_000));
-  expect(screen.container.querySelector("iframe")).toBe(opened);
-  expect(opened?.getAttribute("src")).toMatch(/^data:text\/html,original/);
+it.each(["reload", "refresh"] as const)(
+  "keeps standalone HTML until explicit %s",
+  async (action) => {
+    const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+    const preview = (mutation: string, refreshRevision = 0) => (
+      <WorkspaceBrowserPreview
+        environmentId={EnvironmentId.make("test")}
+        threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+        draft={false}
+        workspaceRoot="/repo"
+        absolutePath="/outside/report.html"
+        title="Report"
+        workspaceMutationId={mutation}
+        refreshRevision={refreshRevision}
+      />
+    );
+    using _timers = fakeTimers();
+    vi.setSystemTime(0);
+    const grant = (name: string, minutes: number) =>
+      assetUrlState.mockReturnValue({
+        _tag: "Success",
+        url: `data:text/html,${name}`,
+        expiresAt: minutes * 60_000,
+        fileRevision: "one",
+      });
+    grant("original", 60);
+    await using screen = await render(preview("first"));
+    const opened = screen.container.querySelector("iframe");
+    expect(opened).not.toBeNull();
+    grant("renewed", 90);
+    await screen.rerender(preview("second"));
+    await act(() => vi.advanceTimersByTime(59 * 60_000));
+    expect(screen.container.querySelector("iframe")).toBe(opened);
+    expect(opened?.getAttribute("src")).toMatch(/^data:text\/html,original/);
 
-  expect(screen.container.querySelector('[role="status"] button')).not.toBeNull();
-  await act(() => vi.advanceTimersByTime(30 * 60_000));
-  expect(screen.container.querySelector('[role="status"] button:disabled')).not.toBeNull();
-  expect(screen.container.querySelector("iframe")).toBe(opened);
-  grant("latest", 150);
-  await screen.rerender(preview("third"));
-  expect(screen.container.querySelector("iframe")).toBe(opened);
-  const reload = screen.container.querySelector<HTMLButtonElement>('[role="status"] button');
-  expect(reload?.disabled).toBe(false);
-  if (action === "reload") {
-    if (!reload) throw new Error("Missing standalone reload action");
-    await act(() => reload.click());
-  } else {
-    await screen.rerender(preview("third", 1));
-  }
-  await act(() => vi.advanceTimersByTime(5_000));
-  expect(opened?.isConnected).toBe(false);
-  expect(screen.container.querySelectorAll("iframe")).toHaveLength(1);
-  expect(screen.container.querySelector<HTMLIFrameElement>("iframe:not([inert])")?.src).toMatch(
-    /^data:text\/html,latest/,
-  );
-  expect(screen.container.querySelector('[role="status"]')).toBeNull();
-});
+    expect(screen.container.querySelector('[role="status"] button')).not.toBeNull();
+    await act(() => vi.advanceTimersByTime(30 * 60_000));
+    expect(screen.container.querySelector('[role="status"] button:disabled')).not.toBeNull();
+    expect(screen.container.querySelector("iframe")).toBe(opened);
+    grant("latest", 150);
+    await screen.rerender(preview("third"));
+    expect(screen.container.querySelector("iframe")).toBe(opened);
+    const reload = screen.container.querySelector<HTMLButtonElement>('[role="status"] button');
+    expect(reload?.disabled).toBe(false);
+    if (action === "reload") {
+      if (!reload) throw new Error("Missing standalone reload action");
+      await act(() => reload.click());
+    } else {
+      await screen.rerender(preview("third", 1));
+    }
+    await act(() => vi.advanceTimersByTime(5_000));
+    expect(opened?.isConnected).toBe(false);
+    expect(screen.container.querySelectorAll("iframe")).toHaveLength(1);
+    expect(screen.container.querySelector<HTMLIFrameElement>("iframe:not([inert])")?.src).toMatch(
+      /^data:text\/html,latest/,
+    );
+    expect(screen.container.querySelector('[role="status"]')).toBeNull();
+  },
+);
 
 it.each(["draft", "thread"] as const)(
   "reloads unchanged %s workspace HTML on explicit refresh before grant renewal",
