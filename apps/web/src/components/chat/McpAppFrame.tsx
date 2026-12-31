@@ -23,6 +23,7 @@ import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
   MCP_APP_DEFAULT_HEIGHT,
+  MCP_APP_INPUT_MESSAGE,
   MCP_APP_MAX_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
@@ -346,12 +347,21 @@ export function McpAppFrame(props: {
     // A later click or key in T3 is the user moving on.
     const activatedHere = () =>
       activatedAt >= lastPageInputAt && performance.now() - activatedAt < PAGE_ACTIVATION_MS;
-    // Input in another app's frame activates the page too and is never seen here. A browser that
-    // cannot tell which frame it was in counts it as this app's while no other app is on screen.
+    // Other apps report their input too, and one can be gone by the time this app asks.
+    let otherAppInputAt = Number.NEGATIVE_INFINITY;
+    const onOtherAppInput = (event: MessageEvent) => {
+      if (event.data?.t3 === MCP_APP_INPUT_MESSAGE && event.source !== frame.contentWindow) {
+        otherAppInputAt = performance.now();
+      }
+    };
+    view.addEventListener("message", onOtherAppInput);
+    // Input in another frame activates the page too and is never seen here. A browser that cannot
+    // tell which frame it was in counts it as this app's while no other frame is on screen.
     const clickWasInThisApp = () =>
       activatedHere() ||
       (!("userActivation" in MessageEvent.prototype) &&
         !pageInputIsRecent() &&
+        performance.now() - otherAppInputAt >= PAGE_ACTIVATION_MS &&
         Array.from(view.document.querySelectorAll("iframe")).every(
           (other) => other === frame || !other.checkVisibility({ visibilityProperty: true }),
         ));
@@ -547,6 +557,7 @@ export function McpAppFrame(props: {
     return () => {
       hostRef.current = null;
       frameRef.current = null;
+      view.removeEventListener("message", onOtherAppInput);
       void host.teardown();
       host.dispose();
       documentLink.dispose();
