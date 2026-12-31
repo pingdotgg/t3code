@@ -170,6 +170,7 @@ export const AppModel = Schema.Struct({
         thread: ScopedThreadRef,
         x: Schema.Number,
         y: Schema.Number,
+        popout: Schema.optional(ScopedThreadRef),
       }),
     ),
   ),
@@ -327,7 +328,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The palette's "New group…": the sidebar's group dialog opens for the thread. */
   RequestedAddThreadToGroup: { thread: ScopedThreadRef },
   /** apps/web ChatHeader's parent link: that thread's menu, from the sidebar's. */
-  RequestedThreadMenu: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
+  RequestedThreadMenu: {
+    thread: ScopedThreadRef,
+    x: Schema.Number,
+    y: Schema.Number,
+    /** Asked in this popped-out thread's window, which draws the menu. */
+    fromPopout: Schema.optional(ScopedThreadRef),
+  },
   ClosedThreadHandoffDialog: {},
   /** The dialog's Move: it closes, and the move outlasts it. */
   RequestedThreadHandoffMove: {

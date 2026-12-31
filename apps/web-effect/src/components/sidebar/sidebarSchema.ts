@@ -116,6 +116,8 @@ export const SidebarProps = Schema.Struct({
         thread: ScopedThreadRef,
         x: Schema.Number,
         y: Schema.Number,
+        /** Asked in this popped-out thread's window, which then draws the menu at x/y in it. */
+        popout: Schema.optional(ScopedThreadRef),
       }),
     ),
   ),
@@ -152,6 +154,8 @@ export const SidebarMenu = Schema.Union([
     target: Schema.Literals(["thread", "bulk"]),
     thread: ScopedThreadRef,
     ...MenuAnchor,
+    /** Drawn in this popped-out thread's window, where it was asked, as apps/web's menus. */
+    popout: Schema.optional(ScopedThreadRef),
   }),
   Schema.Struct({ target: Schema.Literal("project"), project: ScopedProjectRef, ...MenuAnchor }),
   /** An unsent draft's menu, by its `UnsentDraft` key. */
@@ -503,7 +507,12 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedGroupIcon: { icon: Schema.NullOr(ProjectIconOverride) },
   PressedRemoveGroupIcon: {},
   ReceivedGroupRequest: { threads: Schema.Array(ScopedThreadRef) },
-  ReceivedThreadMenuRequest: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
+  ReceivedThreadMenuRequest: {
+    thread: ScopedThreadRef,
+    x: Schema.Number,
+    y: Schema.Number,
+    popout: Schema.optional(ScopedThreadRef),
+  },
   /** The time on Effect's clock, which the sidebar's readers decide from. */
   /** A group heading's ⋯ button or right click; the ⋯ button gives its own corner. */
   OpenedGroupMenu: {

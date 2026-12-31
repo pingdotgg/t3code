@@ -104,7 +104,7 @@ import {
   resolveStageVariant,
   StageBackdrop,
 } from "./sidebar/StageBackdrop.ts";
-import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
+import { currentSnoozePresets, type SidebarMenuItem } from "./sidebar/sidebarMenus.ts";
 import { switcherKeyEvent } from "./sidebar/recentThreadSwitcher.ts";
 import { sameProjectRef, sameThreadRef } from "../model.ts";
 import { projectOf, type SidebarDerived, threadOf } from "./sidebar/sidebarDerive.ts";
@@ -128,8 +128,10 @@ import {
   ProjectScopePopover,
   environmentFilterOf,
   SidebarContextMenu,
+  sidebarMenuMessages,
   UndoNotice,
 } from "./sidebar/SidebarOverlays.ts";
+import { type PopoutMenuResult, SidebarPopoutMenu } from "./sidebar/popoutMenu.ts";
 import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import {
   DragBoundary,
@@ -154,6 +156,7 @@ import {
   SETTLED_INITIAL_COUNT,
   SIDEBAR_DEFAULT_WIDTH,
   SidebarEvents,
+  type SidebarMenu,
   SidebarMessage,
   SidebarModel,
   SidebarOperation,
@@ -964,6 +967,41 @@ const recentSearchId = (index: number) => `sidebar-recent-search-${index}`;
 const EMPTY_LIST_CHIP =
   "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground";
 
+/** The open menu, in this window or in the pop-out it was asked from. */
+function sidebarMenu(
+  h: Html.H<SidebarMessage>,
+  menu: SidebarMenu,
+  items: ReadonlyArray<SidebarMenuItem>,
+  label: string,
+) {
+  const popout = menu.target === "thread" || menu.target === "bulk" ? menu.popout : undefined;
+  if (popout === undefined) return SidebarContextMenu(h, menu, items, label, sidebarMenuMessages);
+  return h.div
+    .key(`popout-menu:${threadKey(popout)}`)
+    .attr("hidden", "")
+    .onMount(
+      SidebarPopoutMenu({ popout, menu, items, label }).pipe(
+        Mount.map((result: PopoutMenuResult) => {
+          switch (result._tag) {
+            case "Dismissed":
+              return SidebarMessage.DismissedMenu();
+            case "Picked":
+              return SidebarMessage.PressedMenuItem({ menuItemId: result.menuItemId });
+            case "OpenedSubmenu":
+              return SidebarMessage.OpenedSubmenu({ menuItemId: result.menuItemId });
+            case "ClosedSubmenu":
+              return SidebarMessage.ClosedSubmenu();
+            case "PickedSubmenuItem":
+              return SidebarMessage.PickedSubmenuItem({
+                menuItemId: result.menuItemId,
+                menu: result.menu,
+              });
+          }
+        }),
+      ),
+    );
+}
+
 export const SidebarNoDeps = SidebarDef.make({
   init: () => {
     return {
@@ -1076,10 +1114,13 @@ export const SidebarNoDeps = SidebarDef.make({
       $.combine(droppedOnGroupHeading(groupId, section, dragged)),
     DroppedGroup: ($, input) => $.combine(droppedGroup(input)),
     // Only that thread's menu: the sidebar's selection is not what was right-clicked.
-    ReceivedThreadMenuRequest: ($, { thread, x, y }) => {
-      const menu = threadMenuOf([], thread, x, y);
-      return $.evolve({ menu });
-    },
+    ReceivedThreadMenuRequest: ($, { thread, x, y, popout }) =>
+      $.evolve({
+        menu:
+          popout === undefined
+            ? threadMenuOf([], thread, x, y)
+            : { target: "thread", thread, x, y, submenu: null, popout },
+      }),
     ReceivedGroupRequest: ($, { threads }) =>
       $.evolve({ groupDialog: { kind: "add", threads, group: null, name: "" } }),
     ToggledThreadGroup: ($, { section, groupId }) =>
@@ -2909,7 +2950,7 @@ export const SidebarNoDeps = SidebarDef.make({
 
           model.menu !== null &&
             menuItems.length > 0 &&
-            SidebarContextMenu(
+            sidebarMenu(
               h,
               model.menu,
               menuItems,

@@ -106,7 +106,7 @@ function kitItems(items: ReadonlyArray<SidebarMenuItem>) {
   }));
 }
 
-function MenuEntryContent(h: H, item: SidebarMenuItem) {
+function MenuEntryContent<Msg>(h: Html.H<Msg>, item: SidebarMenuItem) {
   return [
     item.checked === undefined && item.icon !== undefined ? MenuIcon(h, item.icon) : null,
     h.span.class("min-w-0 flex-1 truncate").children(item.label),
@@ -114,7 +114,7 @@ function MenuEntryContent(h: H, item: SidebarMenuItem) {
   ];
 }
 
-function LeafEntry(h: H, menu: Menu.MenuParts, item: SidebarMenuItem) {
+function LeafEntry<Msg>(h: Html.H<Msg>, menu: Menu.MenuParts, item: SidebarMenuItem) {
   return item.checked !== undefined
     ? Menu.CheckboxItem(h, menu, { value: item.id, closeOnClick: true })
         .attr("aria-label", item.label)
@@ -127,26 +127,54 @@ function LeafEntry(h: H, menu: Menu.MenuParts, item: SidebarMenuItem) {
         .children(MenuEntryContent(h, item));
 }
 
-function SeparatorBefore(h: H, menu: Menu.MenuParts, item: SidebarMenuItem, index: number) {
+function SeparatorBefore<Msg>(
+  h: Html.H<Msg>,
+  menu: Menu.MenuParts,
+  item: SidebarMenuItem,
+  index: number,
+) {
   return item.separatorBefore && index > 0 ? Menu.Separator(h, menu).key(`sep:${item.id}`) : null;
 }
 
-function SidebarSubmenu(h: H, parent: Menu.MenuParts, item: SidebarMenuItem, owner: SidebarMenu) {
+/** What a sidebar menu's choices send: the sidebar's own messages, or a pop-out's that relay them. */
+export interface SidebarMenuMessages<Msg> {
+  readonly dismissed: () => Msg;
+  readonly picked: (menuItemId: string) => Msg;
+  readonly openedSubmenu: (menuItemId: string) => Msg;
+  readonly closedSubmenu: () => Msg;
+  /** Picking in a submenu also closes the root, which may land first; carry the menu along. */
+  readonly pickedSubmenuItem: (menuItemId: string, menu: SidebarMenu) => Msg;
+}
+
+export const sidebarMenuMessages: SidebarMenuMessages<SidebarMessage> = {
+  dismissed: () => SidebarMessage.DismissedMenu(),
+  picked: (menuItemId) => SidebarMessage.PressedMenuItem({ menuItemId }),
+  openedSubmenu: (menuItemId) => SidebarMessage.OpenedSubmenu({ menuItemId }),
+  closedSubmenu: () => SidebarMessage.ClosedSubmenu(),
+  pickedSubmenuItem: (menuItemId, menu) => SidebarMessage.PickedSubmenuItem({ menuItemId, menu }),
+};
+
+function SidebarSubmenu<Msg>(
+  h: Html.H<Msg>,
+  parent: Menu.MenuParts,
+  item: SidebarMenuItem,
+  owner: SidebarMenu,
+  on: SidebarMenuMessages<Msg>,
+) {
   const children = item.children ?? [];
   return Menu.Root(h, {
     key: item.id,
     props: { open: owner.submenu === item.id, items: kitItems(children), parentItem: item.id },
     onEmit: Menu.events(h, {
-      onOpen: () => SidebarMessage.OpenedSubmenu({ menuItemId: item.id }),
-      onClose: () => SidebarMessage.ClosedSubmenu(),
-      // Picking in a submenu also closes the root, which may land first; carry the menu along.
-      onPick: (value) => SidebarMessage.PickedSubmenuItem({ menuItemId: value, menu: owner }),
+      onOpen: () => on.openedSubmenu(item.id),
+      onClose: () => on.closedSubmenu(),
+      onPick: (value) => on.pickedSubmenuItem(value, owner),
     }),
     view: (submenu) =>
       h.div.class("contents").children(
         Menu.SubmenuTrigger(h, parent, submenu, {
           value: item.id,
-          onOpen: SidebarMessage.OpenedSubmenu({ menuItemId: item.id }),
+          onOpen: on.openedSubmenu(item.id),
         })
           .attr("aria-label", item.label)
           .children(MenuEntryContent(h, item), Menu.SubmenuChevron(h)),
@@ -164,11 +192,12 @@ function SidebarSubmenu(h: H, parent: Menu.MenuParts, item: SidebarMenuItem, own
 }
 
 /** A context menu at the pointer, with one level of submenus beside it. */
-export function SidebarContextMenu(
-  h: H,
+export function SidebarContextMenu<Msg>(
+  h: Html.H<Msg>,
   menu: SidebarMenu,
   items: ReadonlyArray<SidebarMenuItem>,
   label: string,
+  on: SidebarMenuMessages<Msg>,
 ) {
   const submenuIds = new Set(items.filter((item) => item.children).map((item) => item.id));
   return Menu.Root(h, {
@@ -182,9 +211,8 @@ export function SidebarContextMenu(
       align: "start",
     },
     onEmit: Menu.events(h, {
-      onClose: () => SidebarMessage.DismissedMenu(),
-      onPick: (value) =>
-        submenuIds.has(value) ? undefined : SidebarMessage.PressedMenuItem({ menuItemId: value }),
+      onClose: () => on.dismissed(),
+      onPick: (value) => (submenuIds.has(value) ? undefined : on.picked(value)),
     }),
     view: (root) =>
       // apps/web: a thread's menu gets more room than the popup's default minimum.
@@ -198,7 +226,7 @@ export function SidebarContextMenu(
           items.flatMap((item, index) => [
             SeparatorBefore(h, root, item, index),
             item.children !== undefined
-              ? SidebarSubmenu(h, root, item, menu)
+              ? SidebarSubmenu(h, root, item, menu, on)
               : LeafEntry(h, root, item),
           ]),
         ),

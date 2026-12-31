@@ -958,6 +958,14 @@ export function AppView(
               mode: event.mode,
               fromPopout: true,
             });
+          // The parent's menu opens at the pointer in this window.
+          case "RequestedThreadMenu":
+            return AppMessage.RequestedThreadMenu({
+              thread: { environmentId: ref.environmentId, threadId: event.threadId },
+              x: event.x,
+              y: event.y,
+              fromPopout: ref,
+            });
           // apps/web's pop-out router: a thread opens in its own window, or else the main one.
           case "CreatedFork":
             return AppMessage.SelectedThread({
