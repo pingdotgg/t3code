@@ -1785,6 +1785,10 @@ describe("CursorAdapter", () => {
         );
         yield* endShell("7", { stopped: true });
         assert.deepStrictEqual(yield* nextThreadUpdate(), { tasks: [], sessionScoped: true });
+        // The server can still list the shells when the live session is resumed.
+        assert.lengthOf(providerThread.pendingBackgroundTasks ?? [], 2);
+        const resumed = yield* harness.session.resumeThread({ providerThread });
+        assert.deepStrictEqual(resumed.pendingBackgroundTasks, []);
 
         yield* turn.interrupt({
           providerTurnId: terminal.providerTurnId,
@@ -2279,6 +2283,39 @@ describe("CursorAdapter", () => {
         yield* turn.interrupt();
         assert.equal(cancelled, 1);
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("does not load a skill named only in handed-off history", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sent: Array<string> = [];
+      const { workspace, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-handoff",
+        onSend: ({ input, agentId, runId }) => {
+          sent.push(typeof input.message === "string" ? input.message : input.message.text);
+          return Effect.succeed({
+            agentId,
+            runId,
+            wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+            cancel: Effect.void,
+          });
+        },
+      });
+      for (const name of ["deploy", "review"]) {
+        const dir = path.join(workspace, ".cursor", "skills", name);
+        yield* fileSystem.makeDirectory(dir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(dir, "SKILL.md"),
+          `---\nname: ${name}\ndisable-model-invocation: true\n---\nInstructions for ${name}.`,
+        );
+      }
+      const userText = "$review this";
+      const text = `Earlier conversation:\nUser: $deploy the release\n\nUser message:\n${userText}`;
+      yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
+      assert.include(sent[0], "Instructions for review.");
+      assert.notInclude(sent[0], "Instructions for deploy.");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>

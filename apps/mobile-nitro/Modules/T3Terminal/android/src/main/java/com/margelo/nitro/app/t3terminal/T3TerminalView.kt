@@ -97,6 +97,8 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
 
   private var terminalHandle = 0L
   private var streamedOutput: TerminalOutputBuffer? = null
+  // Bytes at the end of streamedOutput that no terminal has read, so their queries are unanswered.
+  private var unreadBytes = 0
   private var cols = 0
   private var rows = 0
   private var cellSize = 0 to 0
@@ -118,6 +120,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       contentDescription = "t3-terminal-$value"
       if (hadKey) {
         streamedOutput = null
+        unreadBytes = 0
         recreateTerminal()
       }
     }
@@ -232,6 +235,8 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   init {
     orientation = VERTICAL
     terminalCanvas.fontSizeSp = fontSize
+    // Hardware keys need input focus even while the soft keyboard stays closed.
+    terminalCanvas.onRequestFocus = { if (!readOnly) inputView.requestFocus() }
     terminalCanvas.onRequestKeyboard = { requestKeyboardFocus() }
     terminalCanvas.onPasteText = { text -> if (!readOnly) onPaste?.invoke(text) }
     terminalCanvas.onScrollRows = { delta ->
@@ -378,9 +383,11 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     val bytes = data.toByteArray(Charsets.UTF_8)
     output.write(bytes, reset)
     streamedOutput = output
+    unreadBytes = if (reset) bytes.size else unreadBytes + bytes.size
     if (reset) {
       recreateTerminal()
     } else if (terminalHandle != 0L) {
+      unreadBytes = 0
       feedOutput(bytes)
       renderSnapshot()
     }
@@ -631,7 +638,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   }
 
   private fun createTerminal() {
-    if (terminalHandle != 0L || cols <= 0 || rows <= 0) return
+    if (terminalHandle != 0L || !isAttachedToWindow || cols <= 0 || rows <= 0) return
     terminalHandle = GhosttyBridge.nativeCreate(
       cols,
       rows,
@@ -642,7 +649,12 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       cursorColorValue,
       paletteColors,
     )
-    streamedOutput?.let { output -> feedOutput(output.data) }
+    val replay = streamedOutput?.data ?: return
+    val readBytes = max(0, replay.size - unreadBytes)
+    unreadBytes = 0
+    // An earlier terminal already answered the queries in this part.
+    if (readBytes > 0) GhosttyBridge.nativeFeed(terminalHandle, replay.copyOfRange(0, readBytes))
+    feedOutput(replay.copyOfRange(readBytes, replay.size))
   }
 
   private fun recreateTerminal() {

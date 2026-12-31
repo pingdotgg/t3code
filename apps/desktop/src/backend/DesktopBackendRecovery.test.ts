@@ -21,6 +21,7 @@ const loadNative = () =>
 
 const childCode = `
   import { createServer } from "node:net";
+  process.send("up");
   process.once("message", () => {
     const listener = createServer();
     listener.listen(0, "127.0.0.1", () => process.send(listener.address().port));
@@ -45,7 +46,9 @@ const launcherCode = `
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     detached: true,
   });
-  await once(backend, "spawn");
+  // Vite+ file tracking runs children through its loader, which shows as the
+  // executable for a moment after "spawn"; the backend's first message comes from node.
+  await once(backend, "message");
   const record = await recovery.track(backend.pid);
   if (!record) throw new Error("Backend fixture was not recorded");
   const listening = once(backend, "message");

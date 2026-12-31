@@ -1358,6 +1358,11 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         yield* o.push(
           ev.user(o.promptIds[0]!),
           ev.status("busy"),
+          // OpenCode reports a skipped skill without a session.
+          {
+            type: "session.error",
+            properties: { error: { name: "UnknownError", data: { message: "Bad SKILL.md" } } },
+          },
           ev.error("ContextOverflowError", { message: "maximum context length exceeded" }),
           ev.compacted(),
           ev.status("busy"),
@@ -1389,6 +1394,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
                 ev.asst("assistant", "root", pid),
                 ev.step("one"),
                 ev.step("two"),
+                ev.step("empty", "assistant", {
+                  input: 0,
+                  output: 0,
+                  reasoning: 0,
+                  cache: { read: 0, write: 0 },
+                }),
                 {
                   type: "message.part.removed",
                   properties: { sessionID: "root", messageID: "assistant", partID: "one" },
@@ -2337,6 +2348,44 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       assert.isUndefined(dyn[3]?.toolSource);
       assert.equal(statusReads, 1);
     }),
+  );
+
+  it.effect.each([{ listed: true }, { listed: false }])(
+    "[#65641] holds pending context back only from a grouped command that runs: $listed",
+    ({ listed }) =>
+      Effect.gen(function* () {
+        const sent: Array<unknown> = [];
+        const steps: Array<string> = [];
+        const receive = async (i: { messageID: string }) => {
+          sent.push(i);
+          steps.push("sent");
+          return ok(true);
+        };
+        const { thread, harness } = yield* openHarness({
+          suffix: `grouped-${listed}`,
+          sdk: { command: { list: async () => ok(listed ? [{ name: "git/hello" }] : []) } },
+          session: { command: receive, promptAsync: receive },
+        });
+        const text = "Earlier history\n\nUser message:\n/git/hello WORLD";
+        yield* thread.startTurn(text, {
+          onPromptOffer: Effect.sync(() => void steps.push("context")),
+          bareCommand: {
+            text: "/git/hello WORLD",
+            onSend: Effect.sync(() => void steps.push("bare")),
+          },
+        });
+        assert.deepEqual(steps, [listed ? "bare" : "context", "sent"]);
+        assert.deepInclude(
+          sent[0],
+          listed
+            ? { command: "git/hello", arguments: "WORLD", parts: [] }
+            : { parts: [{ type: "text", text }] },
+        );
+        assert.equal(
+          harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.contextDeferred,
+          listed ? true : undefined,
+        );
+      }),
   );
 
   it.effect(

@@ -592,7 +592,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
-          next: expect.stringContaining("t3_thread_organize unsettle"),
+          next: expect.stringContaining("settleThread:false"),
         });
         const missing = yield* harness.call("unlink_pull_request", {
           url: "https://github.com/t3tools/t3code/pull/9",
@@ -612,13 +612,42 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
-          next: expect.stringContaining("t3_thread_organize unsettle"),
+          next: expect.stringContaining("settleThread:false"),
         });
         expect(
           yield* harness
             .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
             .pipe(Effect.flip),
         ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
+      }),
+    );
+
+    it.effect("unlinks a PR linked by URL when named by its Bitbucket web path", () =>
+      Effect.gen(function* () {
+        const url = "https://acme.test/bitbucket/projects/WEB/repos/shop/pull-requests/7";
+        const project = makeProject({
+          canonicalKey: "acme.test/web/shop",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://acme.test/bitbucket/scm/web/shop.git",
+          },
+          provider: SourceControlProviderKind.make("bitbucket-data-center"),
+          displayName: "WEB/shop",
+          webUrl: "https://acme.test/bitbucket/projects/WEB/repos/shop",
+        });
+        const linking = yield* makeHarness({ project });
+        const { host, repository } = yield* linking.call("link_pull_request", { url });
+        const harness = yield* makeHarness({
+          project,
+          thread: makeThread([{ ...makeLink(7), host, repository, url }]),
+        });
+        expect(
+          yield* harness.call("unlink_pull_request", {
+            repository: "bitbucket/projects/WEB/repos/shop",
+            number: 7,
+          }),
+        ).toMatchObject({ host: "acme.test", repository: "web/shop", wasLinked: true });
       }),
     );
 
@@ -1052,6 +1081,41 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("keeps a bot's open details blocks and shortens the collapsed ones in them", () =>
+      Effect.gen(function* () {
+        const collapsed = `<details class="open" open-x="1" title= open><summary>Log</summary>${"x".repeat(500)}</details>`;
+        const body = ['<details class="files" open>', '<details title="1 < 2 > 0" open>']
+          .map((tag) => `${tag}\nNeeds approval: **pkg/proxy/OWNERS**\n\n${collapsed}\n</details>`)
+          .join("\n\n");
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () =>
+              Effect.succeed({
+                ...activity,
+                comments: [
+                  {
+                    id: "status",
+                    kind: "issue-comment",
+                    author: { login: "prow", name: null, avatarUrl: null, isBot: true },
+                    body,
+                    createdAt: "2026-07-01T00:00:00Z",
+                    url: null,
+                    path: null,
+                    reviewState: null,
+                  },
+                ],
+                commentCount: 1,
+              }),
+          },
+        });
+        const read = yield* harness.call("pull_request_read", { include: ["comments"] });
+        const marker = `[Log: ${collapsed.length} characters left out, read with fullTextCursor]`;
+        expect(read.conversation?.comments?.[0]?.body).toBe(body.replaceAll(collapsed, marker));
+      }),
+    );
+
     it.effect("reads an Azure DevOps PR by number at its organization and project", () =>
       Effect.gen(function* () {
         const asked: Array<PullRequestRef> = [];
@@ -1392,9 +1456,31 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("a settlement write defect never turns an accepted merge into a failed merge", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            runAction: () => Effect.succeed(makeSummary({ state: "merged" })),
+          },
+          reject: () => {
+            throw new Error("Settlement write failed");
+          },
+        });
+        const result = yield* harness.call("pull_request_merge", {
+          expectedHeadSha: "abc123",
+          settleThread: true,
+        });
+        expect(result.state).toBe("merged");
+        expect(result.next).toContain("Do not merge again");
+        expect(result.next).not.toContain("unsettle");
+      }),
+    );
+
     it.effect("a stack merge pins every open layer up to the PR", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];
+        let landsStack = false;
         let lowerHead: string | undefined = "bbb";
         let targetHead = "stale";
         const layer = (number: number, state: "open" | "merged", headSha: string | undefined) => ({
@@ -1406,6 +1492,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
+            mergeLandsStack: () => Effect.succeed(landsStack),
             stack: (_input, options) =>
               options?.bypassCache !== true
                 ? Effect.die("a merge must not pin heads from the cache")
@@ -1432,8 +1519,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const result = yield* harness.call("pull_request_merge", {
           expectedHeadSha: "ccc",
           stack: true,
+          settleThread: false,
         });
         expect(result).toMatchObject({ number: 42, state: "merged" });
+        expect(result.next).toBeUndefined();
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          {
+            type: "thread.pull-request.merge-settlement",
+            settleThread: false,
+            pullRequests: [{ number: 41 }, { number: 42 }],
+          },
+        ]);
         expect(actions).toMatchObject([
           {
             number: 42,
@@ -1458,6 +1554,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           .pipe(Effect.flip);
         expect(unpinned._tag).toBe("PullRequestForgeError");
         expect(actions).toHaveLength(2);
+
+        landsStack = true;
+        yield* harness.call("pull_request_merge", {
+          expectedHeadSha: fullHead,
+          settleThread: false,
+        });
+        expect(actions[2]?.expectedStackHeads).toBeUndefined();
+        expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
+          pullRequests: [{ number: 41 }, { number: 42 }],
+        });
+
+        yield* harness.call("pull_request_merge", { expectedHeadSha: fullHead });
+        expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
+          settleThread: null,
+          pullRequests: [{ number: 41 }, { number: 42 }],
+        });
       }),
     );
 
@@ -2121,17 +2233,35 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const small =
-          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\n--- a comment\n+++ b\n";
+          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\r+50%\r-10%\n--- a comment\n+++ b\n";
         const large = `${small}diff --git a/gen.ts b/gen.ts\n--- a/gen.ts\n+++ b/gen.ts\n@@ -0,0 +1,900 @@\n${"+export const generated = 1;\n".repeat(900)}`;
+        // GitHub keeps a file's header when it withholds the hunks.
+        const firstPatch =
+          large +
+          "diff --git a/empty b/empty\nnew file mode 100644\n" +
+          "diff --git a/gone b/gone\ndeleted file mode 100644\n" +
+          "diff --git a/run b/run\nold mode 100644\nnew mode 100755\n" +
+          "diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n" +
+          "diff --git a/logo b/logo\nBinary files a/logo and b/logo differ\n" +
+          "diff --git a/old.csv b/new.csv\nrename from old.csv\nrename to new.csv\n--- a/old.csv\n+++ b/new.csv\n";
         const pages: Record<string, PullRequestDiffResult> = {
           first: {
-            patch: large,
+            patch: firstPatch,
             truncated: true,
             nextCursor: "2",
-            omittedFileStats: [{ path: "huge.json", additions: 7, deletions: 5 }],
+            omittedFileStats: [
+              { path: "new.csv", additions: 12, deletions: 3 },
+              { path: "huge.json", additions: 7, deletions: 5 },
+            ],
           },
           "2": { patch: large, truncated: false, nextCursor: "3" },
-          "3": { patch: small, truncated: false, nextCursor: null },
+          "3": {
+            patch: "diff --git a/unknown b/unknown\n",
+            truncated: true,
+            omittedFileStats: [{ path: "unknown", additions: 0, deletions: 0 }],
+            nextCursor: "4",
+          },
+          "4": { patch: small, truncated: false, nextCursor: null },
         };
         const harness = yield* makeHarness({
           thread: branchThread,
@@ -2143,17 +2273,30 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         const first = (yield* harness.call("pull_request_read", { include: ["diff"] })).diff!;
         expect(first).toMatchObject({
-          files: "1\t1\told.sql => new.sql\n900\t0\tgen.ts\n7\t5\thuge.json (not in the patch)",
+          files: [
+            "1\t1\told.sql => new.sql",
+            "900\t0\tgen.ts",
+            "0\t0\tempty (created)",
+            "0\t0\tgone (deleted)",
+            "0\t0\trun (mode 100644 => 100755)",
+            "0\t0\told => new",
+            "-\t-\tlogo (binary)",
+            "12\t3\told.csv => new.csv (not in the patch)",
+            "7\t5\thuge.json (not in the patch)",
+          ].join("\n"),
           truncated: true,
         });
         expect(first.patch).toBeUndefined();
         expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
-        expect(yield* fs.readFileString(first.patchFile!)).toBe(large);
+        expect(yield* fs.readFileString(first.patchFile!)).toBe(firstPatch);
         expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
         const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
           .diff!;
         expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);
-        const last = yield* harness.call("pull_request_read", { cursor: second.nextCursor! });
+        const third = (yield* harness.call("pull_request_read", { cursor: second.nextCursor! }))
+          .diff!;
+        expect(third.files).toBe("?\t?\tunknown (not in the patch)");
+        const last = yield* harness.call("pull_request_read", { cursor: third.nextCursor! });
         expect(last.diff).toEqual({ patch: small, truncated: false, nextCursor: null });
       }),
     );
@@ -2171,7 +2314,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           second: {
             patch:
               "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n" +
-              "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
+              "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n" +
+              "diff --git a/ old.txt  b/ renamed.txt \n--- a/ old.txt \t\n+++ b/ renamed.txt \t\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
             truncated: false,
             nextCursor: null,
           },
@@ -2190,6 +2334,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
             { path: "a.ts", line: 1, side: "old", body: "Keep this." },
             { path: "renamed.ts", line: 2, startLine: 1, body: "Check rename." },
+            { path: " renamed.txt ", line: 2, body: "Check spaced path." },
           ],
         });
         expect(reviews).toMatchObject([
@@ -2209,6 +2354,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                 oldPath: "old.ts",
                 position: { kind: "added", newLine: 2 },
                 startPosition: { kind: "context", oldLine: 1, newLine: 1, side: "right" },
+              },
+              {
+                path: " renamed.txt ",
+                oldPath: " old.txt ",
+                position: { kind: "added", newLine: 2 },
               },
             ],
           },
