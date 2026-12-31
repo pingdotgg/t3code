@@ -225,6 +225,38 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("reproduces split-index corruption during pack", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* sh(laptop, ["config", "core.splitIndex", "true"]);
+        yield* sh(laptop, ["config", "splitIndex.sharedIndexExpire", "now"]);
+        yield* sh(laptop, ["config", "splitIndex.maxPercentChange", "0"]);
+        yield* sh(laptop, ["update-index", "--split-index"]);
+        yield* fileSystem.writeFileString(
+          path.join(laptop, "app.ts"),
+          "export const version = 2;\n",
+        );
+        yield* handoff.pack({ cwd: laptop, handoffId: "split-index", outDir });
+        const result = yield* VcsProcess.VcsProcess.pipe(
+          Effect.flatMap((processes) =>
+            processes.run({
+              operation: "HandoffGit.test",
+              command: "git",
+              cwd: laptop,
+              args: ["status", "--porcelain"],
+              allowNonZeroExit: true,
+            }),
+          ),
+        );
+        assert.equal(result.exitCode, 0);
+      }),
+    ),
+  );
+
   it.effect("refuses to move a thread mid-merge and keeps the conflict", () =>
     Effect.scoped(
       Effect.gen(function* () {
