@@ -13,6 +13,7 @@ import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -25,6 +26,8 @@ import {
   getAddProjectInitialQuery,
   getCloneDestinationForPickedFolder,
   getDefaultCloneUrl,
+  getNewProjectPublishTarget,
+  getNewProjectPublishTargets,
   githubIncompleteOwnerRepositoryMessage,
   projectPathWhitespaceMessage,
 } from "@t3tools/client-runtime/operations/projects";
@@ -209,6 +212,7 @@ import {
 import {
   addProjectOperation,
   addProjectRemoteSources,
+  newProjectOptionGroups,
   browsePlatformOf,
   cloneDestination,
   cloneLeafName,
@@ -252,6 +256,7 @@ import type { SettingsAvailability } from "./settings/CoreSettingsSearch.ts";
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
 import {
+  makeNewProjectCreator,
   makeOperationRunner,
   makeProjectAdder,
   operationErrorText,
@@ -332,6 +337,8 @@ export const CommandPaletteModel = Schema.Struct({
   /** The host a "clone-repository" step looks the repository up on, and that lookup in flight. */
   cloneProvider: Schema.NullOr(SourceControlProviderKind),
   cloneLookingUp: Schema.Boolean,
+  /** apps/web's new project "Create private repository" option. */
+  newProjectPublishes: Schema.Boolean,
   /** Connected environments with display labels, for the add-project machine step. */
   environments: Schema.Array(PaletteEnvironmentSchema),
   /** The environment rows' order when one was pinned, so rows stay in place while open. */
@@ -418,6 +425,9 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   RequestedCloseDialog: {},
   Ticked: { now: Schema.String },
   FailedPaletteOperation: { message: Schema.String },
+  /** A new project's private repository was made on `label`, or not, for `message`. */
+  PublishedNewProject: { label: Schema.String, nameWithOwner: Schema.String },
+  FailedPublishNewProject: { label: Schema.String, message: Schema.String },
   AddedProject: { project: ScopedProjectRef, key: Schema.String },
   FailedAddProject: { key: Schema.String, message: Schema.String },
   OpenedInMode: { mode: Schema.Literals(["files", "contents"]) },
@@ -562,6 +572,50 @@ export class RunPaletteOperations extends Command.Service<RunPaletteOperations>(
         Effect.forEach(operations, run, { discard: true }).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              CommandPaletteMessage.FailedPaletteOperation({ message: operationErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** apps/web's new project: made on its machine, then published when its option is on. */
+export class CreatePaletteProject extends Command.Service<CreatePaletteProject>()(
+  "commandPalette/CreatePaletteProject",
+  {
+    args: {
+      environmentId: Schema.NullOr(EnvironmentId),
+      name: Schema.String,
+      publish: Schema.NullOr(
+        Schema.Struct({
+          provider: SourceControlProviderKind,
+          owner: Schema.NullOr(Schema.String),
+          label: Schema.String,
+        }),
+      ),
+    },
+    success: Schema.Union([CommandPaletteMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const create = yield* makeNewProjectCreator;
+      return ({ environmentId, name, publish }) =>
+        create({ environmentId, name, publish }).pipe(
+          Effect.match({
+            onSuccess: (outcome) =>
+              outcome === null || publish === null
+                ? Component.noop
+                : outcome._tag === "Published"
+                  ? CommandPaletteMessage.PublishedNewProject({
+                      label: publish.label,
+                      nameWithOwner: outcome.nameWithOwner,
+                    })
+                  : CommandPaletteMessage.FailedPublishNewProject({
+                      label: publish.label,
+                      message: outcome.message,
+                    }),
             onFailure: (error) =>
               CommandPaletteMessage.FailedPaletteOperation({ message: operationErrorText(error) }),
           }),
@@ -1364,6 +1418,10 @@ function browseEnvironmentOf(props: CommandPaletteProps, model: CommandPaletteMo
 
 /** The machine whose add-project sources show: the picked one, or the only one connected. */
 function sourcesEnvironmentOf(props: CommandPaletteProps, model: CommandPaletteModel) {
+  // A new project's Options offer a repository on the machine's signed-in hosts.
+  if (model.inputMode === "new-project") {
+    return model.inputEnvironment ?? props.primaryEnvironmentId ?? null;
+  }
   if (model.inputMode !== null) return null;
   if (model.submenu === "add-project") {
     return model.environments.length === 1 ? (model.environments[0]?.id ?? null) : null;
@@ -1517,6 +1575,34 @@ function groupsFor(
   return groups;
 }
 
+/** apps/web's new-project publish target: the first host signed in on the project's machine. */
+function newProjectPublishTargetsOf(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  results: PaletteResults,
+) {
+  const environmentId = sourcesEnvironmentOf(props, model);
+  return getNewProjectPublishTargets(
+    Option.getOrNull(AsyncResult.value(results.discovery)),
+    configIn(results.configs, environmentId)?.settings.offeredSourceControlProviders,
+  );
+}
+
+function newProjectGroupsOf(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  m: M,
+  results: PaletteResults,
+) {
+  return newProjectOptionGroups({
+    targets: newProjectPublishTargetsOf(props, model, results),
+    publishes: model.newProjectPublishes,
+    name: model.query,
+    newProjectsRoot: configIn(results.configs, sourcesEnvironmentOf(props, model))?.newProjectsRoot,
+    resolve: m,
+  });
+}
+
 function buildGroups(
   props: CommandPaletteProps,
   model: CommandPaletteModel,
@@ -1525,6 +1611,7 @@ function buildGroups(
 ) {
   const browse = browseOf(props, model, m, results);
   if (browse.browsing) return browse.groups;
+  if (model.inputMode === "new-project") return newProjectGroupsOf(props, model, m, results);
   if (model.inputMode !== null) return [];
   if (isSearchMode(model.submenu)) return searchModeGroups(props, model, model.submenu, m);
   // Rows rank and label by the time, which the clock reports once the palette opens.
@@ -1648,6 +1735,7 @@ type Resolution =
       readonly stop: boolean;
     }
   | { readonly kind: "open-url"; readonly url: string }
+  | { readonly kind: "toggle-publish" }
   | { readonly kind: "none" };
 
 function resolveThreadAction(
@@ -1892,6 +1980,8 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
         environmentId: action.environmentId ?? null,
         provider: action.provider ?? null,
       };
+    case "ToggleNewProjectPublish":
+      return { kind: "toggle-publish" };
     case "OpenFile":
       return events(
         CommandPaletteEvents.RequestedOpenFile({
@@ -1914,6 +2004,7 @@ const reset = {
   cloneSource: null,
   cloneProvider: null,
   cloneLookingUp: false,
+  newProjectPublishes: false,
   inputMode: null,
   searchResults: [],
   searchQuery: "",
@@ -2251,6 +2342,7 @@ function PaletteRow(
     .attr("id", `palette-item-${item.id}`)
     .attr("role", "option")
     .attr("aria-selected", options.active ? "true" : "false")
+    .attr("aria-checked", item.toggled === undefined ? undefined : item.toggled ? "true" : "false")
     .attr("aria-disabled", item.disabled ? "true" : undefined)
     .attr("aria-label", item.label)
     .attr("data-active", options.active ? "true" : undefined)
@@ -2298,6 +2390,17 @@ function PaletteRow(
           "class",
           "ms-auto size-4 shrink-0 text-muted-foreground/70",
         ),
+      // apps/web's Options checkbox, which only shows the row's state.
+      item.toggled !== undefined &&
+        h.span
+          .attr("aria-hidden", "true")
+          .class(
+            "pointer-events-none ms-auto inline-flex size-4 shrink-0 items-center justify-center rounded-[.25rem] border",
+            item.toggled
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-foreground/55 bg-background",
+          )
+          .children(item.toggled && LucideIcon(h, Check, { size: 14 })),
       item.trailing !== undefined &&
         h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
       // apps/web's Setup Required button; the row itself opens the host's settings here.
@@ -2676,6 +2779,8 @@ const choose = (item: PaletteItem | undefined) =>
     switch (resolution.kind) {
       case "none":
         return $.model;
+      case "toggle-publish":
+        return $.evolve({ newProjectPublishes: !$.model.newProjectPublishes });
       case "submenu": {
         // apps/web opens a submenu with no row highlighted until the keyboard or pointer picks one.
         const step = $.evolve({
@@ -2709,8 +2814,11 @@ const choose = (item: PaletteItem | undefined) =>
             resolution.mode === "add-project-path"
               ? getAddProjectInitialQuery(settings?.addProjectBaseDirectory)
               : "",
-          activeIndex: resolution.mode === "add-project-path" ? -1 : 0,
+          // apps/web starts a new project with its options off and none highlighted.
+          activeIndex:
+            resolution.mode === "add-project-path" || resolution.mode === "new-project" ? -1 : 0,
           activeItem: null,
+          newProjectPublishes: false,
         }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
       }
       case "operations":
@@ -3088,7 +3196,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       ).browsing;
       return $.evolve({
         query: value,
-        activeIndex: browsing ? -1 : 0,
+        // apps/web highlights no row in the new-project flow either, so Enter creates.
+        activeIndex: browsing || $.model.inputMode === "new-project" ? -1 : 0,
         activeItem: null,
         error: null,
         cloneLookingUp: false,
@@ -3187,12 +3296,36 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         );
       }
       if (mode === "new-project") {
-        const operation = addProjectOperation(mode, $.model.query, $.model.inputEnvironment, null);
-        return operation === null
-          ? $.model
-          : $.evolve(reset)
-              .run(RunPaletteOperations.make({ operations: [operation] }))
-              .emit(CommandPaletteEvents.RequestedClose());
+        // A highlighted option takes Enter; Mod+Enter creates, as apps/web.
+        const items = itemsOf($);
+        const at = activeIndexIn($.model, items);
+        if (at >= 0 && items[at] !== undefined && primaryModifier !== true) {
+          return $.combine(choose(items[at]));
+        }
+        const name = $.model.query.trim();
+        if (name.length === 0) return $.model;
+        const target = $.model.newProjectPublishes
+          ? getNewProjectPublishTarget(
+              newProjectPublishTargetsOf($.props, $.model, $.queries),
+              null,
+            )
+          : null;
+        return $.evolve(reset)
+          .run(
+            CreatePaletteProject.make({
+              environmentId: $.model.inputEnvironment,
+              name,
+              publish:
+                target === null
+                  ? null
+                  : {
+                      provider: target.definition.kind,
+                      owner: target.owner,
+                      label: target.definition.label,
+                    },
+            }),
+          )
+          .emit(CommandPaletteEvents.RequestedClose());
       }
       const items = itemsOf($);
       const browse = browseOf($.props, $.model, m, $.queries);
@@ -3235,6 +3368,30 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         ? $.model
         : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
     FailedPaletteOperation: ($, { message }) => $.combine(failedOperation(message)),
+    PublishedNewProject: ($, { label, nameWithOwner }) =>
+      $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "palette-new-project-publish",
+          variant: "success",
+          title: messagesFor($.reads.i18n.locale)(msg`Published to ${{ label }}`),
+          description: nameWithOwner,
+        }),
+      ),
+    FailedPublishNewProject: ($, { label, message }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "palette-new-project-publish",
+          variant: "error",
+          title: m(msg`Could not create the ${{ label }} repository`),
+          description: m(
+            msg`${{ error: message }} Use Publish Repository in the Git menu to try again.`,
+          ),
+        }),
+      );
+    },
     FailedAddProject: ($, { key, message }) =>
       $.combine(failedOperation(message)).evolve({
         pendingProjectAdds: (pending) => pending.filter((candidate) => candidate !== key),
@@ -4178,7 +4335,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
 
 export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(RunPaletteOperations.layer),
-  Component.provide(AddPaletteProject.layer),
+  Component.provide(Layer.mergeAll(AddPaletteProject.layer, CreatePaletteProject.layer)),
   Component.provide(PickProjectFolder.layer),
   Component.provide(LookupCloneRepository.layer),
   Component.provide(BrowseFilesystem.layer),

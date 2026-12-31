@@ -6,6 +6,8 @@ import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { getNewProjectRepository } from "@t3tools/client-runtime/operations/projects";
 
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
@@ -85,6 +87,65 @@ export const makeProjectAdder = Effect.gen(function* () {
           ? add(root)
           : Effect.provide(Effect.flatMap(servicesNow, add), environments.get(environmentId))
       ).pipe(Effect.map((projectId) => ({ environmentId, projectId })));
+    });
+});
+
+/** Where a new project's repository goes: a host, and the account or group that holds it. */
+export interface NewProjectPublish {
+  readonly provider: SourceControlProviderKind;
+  readonly owner: string | null;
+}
+
+export type NewProjectPublishOutcome =
+  | { readonly _tag: "Published"; readonly nameWithOwner: string }
+  | { readonly _tag: "PublishFailed"; readonly message: string };
+
+/**
+ * apps/web's useNewProject: makes the project on its machine, then, when asked, a private
+ * repository for it on the host. A failed publish leaves the project; it says why.
+ */
+export const makeNewProjectCreator = Effect.gen(function* () {
+  const root = yield* servicesNow;
+  const environments = yield* EnvironmentServices.EnvironmentServices;
+  return (input: {
+    readonly environmentId: EnvironmentId | null;
+    readonly name: string;
+    readonly publish: NewProjectPublish | null;
+  }): Effect.Effect<NewProjectPublishOutcome | null, OperationError> =>
+    Effect.flatMap(environments.primaryId, (primaryId) => {
+      const environmentId = input.environmentId ?? primaryId;
+      const create = ({ server }: Services) =>
+        Effect.flatMap(server.createNewProject(input.name), ({ workspaceRoot }) => {
+          const publish = input.publish;
+          if (publish === null) return Effect.succeed(null);
+          return server
+            .publishRepository({
+              cwd: workspaceRoot,
+              provider: publish.provider,
+              repository: getNewProjectRepository(publish, workspaceRoot),
+              visibility: "private",
+            })
+            .pipe(
+              Effect.map((result): NewProjectPublishOutcome => ({
+                _tag: "Published",
+                nameWithOwner: result.repository.nameWithOwner,
+              })),
+              Effect.catch((error) =>
+                Effect.succeed<NewProjectPublishOutcome>({
+                  _tag: "PublishFailed",
+                  message:
+                    error._tag === "T3ServerRequestError" &&
+                    error.cause instanceof Error &&
+                    error.cause.message.trim().length > 0
+                      ? error.cause.message
+                      : error.message,
+                }),
+              ),
+            );
+        });
+      return environmentId === primaryId
+        ? create(root)
+        : Effect.provide(Effect.flatMap(servicesNow, create), environments.get(environmentId));
     });
 });
 

@@ -81,7 +81,20 @@ export const install = (ctx: ServerContext, options: SourceControlOptions = {}) 
   const refreshes = answer(ctx.host, WS_METHODS.vcsRefreshStatus, () => ({
     omitted: true as const,
   }));
-  return { status, refLists, stars, worktreeRemovals, worktreesAhead, refreshes };
+  // A repository published from a folder is made on the host and pushed.
+  const publishes = answer(ctx.host, WS_METHODS.sourceControlPublishRepository, (input) => ({
+    repository: {
+      provider: input.provider,
+      nameWithOwner: input.repository,
+      url: `https://github.com/${input.repository}`,
+      sshUrl: `git@github.com:${input.repository}.git`,
+    },
+    remoteName: "origin",
+    remoteUrl: `https://github.com/${input.repository}.git`,
+    branch: "main",
+    status: "pushed" as const,
+  }));
+  return { status, refLists, stars, worktreeRemovals, worktreesAhead, refreshes, publishes };
 };
 
 export type FakeSourceControl = ReturnType<typeof install>;
