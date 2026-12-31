@@ -366,10 +366,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       isElementOfAnyWindow(event.target) &&
       event.target.closest("[data-type-to-composer]") !== null &&
       composerElement?.contains(event.target) &&
-      shouldTypeFromComposerHint(event) &&
-      input.composerRef.current?.insertTextAtEnd(event.key) === true
+      shouldTypeFromComposerHint(event)
     ) {
-      event.preventDefault();
+      // Focus moves before the hint unmounts, so the browser types this key into the editor.
+      input.composerRef.current?.focusAtEnd();
       event.stopPropagation();
     }
   });
