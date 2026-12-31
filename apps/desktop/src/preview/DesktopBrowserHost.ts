@@ -212,6 +212,11 @@ interface AttachedTab {
    */
   agentUsed: boolean;
   focusReleasing: boolean;
+  /** Whether Chromium's Network recording is on for this guest, as far as this host sent it. */
+  networkRecording: boolean;
+  /** Recording the client asked for that this host is holding off while nobody needs it. */
+  networkSuspended: boolean;
+  networkEnableParams: Record<string, unknown>;
   /** The sessions sharing the guest's one Chromium screencast; it stops with the last of them. */
   readonly screencasts: Map<string | undefined, { started: boolean; pending: number }>;
   readonly onMessage: (
@@ -600,6 +605,7 @@ export const make = Effect.gen(function* () {
   /** An owner that leaves without stopping would otherwise keep the screencast running unseen. */
   const leaveScreencast = (tab: AttachedTab, owner: string | undefined) => {
     if (!tab.screencasts.delete(owner) || tab.screencasts.size > 0) return;
+    syncNetworkRecording(tab);
     void tab.debuggee.debugger.sendCommand("Page.stopScreencast").catch(() => {});
   };
 
@@ -622,6 +628,39 @@ export const make = Effect.gen(function* () {
   };
 
   /**
+   * Recording follows the same holds as focus: a running turn, a shown guest, a recording
+   * or a viewer needs it. A missing shown report counts as shown until the renderer
+   * reports the guest hidden. Playwright's enable is held off while nobody needs it.
+   */
+  const wantsNetworkRecording = (tab: AttachedTab) =>
+    agentTurns.has(tab.key.threadId) ||
+    shownTabs.get(keyOf(tab.key)) !== false ||
+    recordingTabs.has(keyOf(tab.key)) ||
+    tab.screencasts.size > 0;
+
+  const syncNetworkRecording = (tab: AttachedTab) => {
+    if (wantsNetworkRecording(tab)) {
+      if (!tab.networkSuspended) return;
+      tab.networkSuspended = false;
+      tab.networkRecording = true;
+      void tab.debuggee.debugger
+        .sendCommand("Network.enable", tab.networkEnableParams)
+        .catch(() => {
+          tab.networkRecording = false;
+          tab.networkSuspended = true;
+        });
+      return;
+    }
+    if (tab.networkSuspended || !tab.networkRecording) return;
+    tab.networkSuspended = true;
+    tab.networkRecording = false;
+    void tab.debuggee.debugger.sendCommand("Network.disable").catch(() => {
+      tab.networkSuspended = false;
+      tab.networkRecording = true;
+    });
+  };
+
+  /**
    * A command the server stopped waiting on, such as a timed-out screenshot or evaluation,
    * may never settle; the turn's end ends every focus hold. The agent also sends on its own extra
    * session, so this cannot spare other sessions; a viewer's screencast still holds.
@@ -634,6 +673,7 @@ export const make = Effect.gen(function* () {
       // Still sent in turn, so the queue keeps moving, but no longer kept focused.
       for (const waiting of tab.waitingScreenshots) waiting.held = false;
       dropFocusHolds(tab);
+      syncNetworkRecording(tab);
     }
   };
 
@@ -740,6 +780,22 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
+          // The client's one Network.enable at attach must not start recording a guest
+          // nobody needs events from; hold it until a turn, showing, recording or viewer
+          // asks, then send the same enable straight to the shared debugger.
+          if (sessionId === undefined && method === "Network.enable") {
+            tab.networkEnableParams = params;
+            tab.networkRecording = true;
+            if (!wantsNetworkRecording(tab)) {
+              tab.networkSuspended = true;
+              tab.networkRecording = false;
+              return Promise.resolve({});
+            }
+            tab.networkSuspended = false;
+          } else if (sessionId === undefined && method === "Network.disable") {
+            tab.networkRecording = false;
+            tab.networkSuspended = false;
+          }
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -749,9 +805,11 @@ export const make = Effect.gen(function* () {
             stream.pending += 1;
             tab.screencasts.set(owner, stream);
             if (owner !== undefined) streamingOwners.add(owner);
+            syncNetworkRecording(tab);
             syncPainting(tab);
           } else if (sessionId === undefined && method === "Page.stopScreencast") {
             tab.screencasts.delete(owner);
+            if (tab.screencasts.size === 0) syncNetworkRecording(tab);
             syncPainting(tab);
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
@@ -971,6 +1029,9 @@ export const make = Effect.gen(function* () {
       painting: false,
       agentUsed: false,
       focusReleasing: false,
+      networkRecording: false,
+      networkSuspended: false,
+      networkEnableParams: {},
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
@@ -1093,11 +1154,15 @@ export const make = Effect.gen(function* () {
     const id = keyOf(key);
     if (shown === undefined) {
       shownTabs.delete(id);
+      const tab = tabs.get(id);
+      if (tab) syncNetworkRecording(tab);
       return;
     }
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
-    if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
+    const tab = tabs.get(id);
+    if (tab) syncNetworkRecording(tab);
+    if (tab?.stopWaiting === null) emit({ type: "shown", ...key, shown });
   };
 
   const setRecording = (key: DesktopBrowserTabKey, recording: boolean) => {
@@ -1105,7 +1170,9 @@ export const make = Effect.gen(function* () {
     if (recordingTabs.has(id) === recording) return;
     if (recording) recordingTabs.add(id);
     else recordingTabs.delete(id);
-    if (tabs.get(id)?.stopWaiting === null) emit({ type: "recording", ...key, recording });
+    const tab = tabs.get(id);
+    if (tab) syncNetworkRecording(tab);
+    if (tab?.stopWaiting === null) emit({ type: "recording", ...key, recording });
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
@@ -1128,8 +1195,12 @@ export const make = Effect.gen(function* () {
       const command = decodeCommand(line);
       if (Option.isNone(command)) return;
       if (command.value.type === "turn") {
-        if (command.value.active) agentTurns.add(command.value.threadId);
-        else endAgentTurn(command.value.threadId);
+        if (command.value.active) {
+          agentTurns.add(command.value.threadId);
+          for (const tab of tabs.values()) {
+            if (tab.key.threadId === command.value.threadId) syncNetworkRecording(tab);
+          }
+        } else endAgentTurn(command.value.threadId);
         return;
       }
       const tab = tabs.get(keyOf(command.value));

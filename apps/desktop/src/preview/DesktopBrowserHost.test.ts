@@ -740,6 +740,73 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  // regression: Chromium keeps an unbounded record of every request while Network
+  // is enabled, and Playwright enables it for the guest's whole attached life.
+  it.effect(
+    "suspends Network recording for a hidden guest with no turn, and resumes it when needed",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const turn = (active: boolean) =>
+          host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+
+        // The renderer reports this guest hidden and no turn is running, so Playwright's
+        // attach-time enable is held back from the shared debugger.
+        host.setShown(key, false);
+        yield* command(host, 1, "Network.enable");
+        yield* settle;
+        expect(debuggee.methods).toEqual([]);
+
+        // The next turn sends that same enable, and the turn's end takes recording back off.
+        yield* turn(true);
+        yield* settle;
+        expect(debuggee.methods).toEqual(["Network.enable"]);
+        debuggee.release();
+        yield* settle;
+
+        yield* command(host, 2, "Runtime.evaluate");
+        yield* settle;
+        expect(debuggee.methods).toEqual(["Network.enable", "Runtime.evaluate"]);
+        debuggee.release();
+        yield* settle;
+
+        yield* turn(false);
+        yield* settle;
+        expect(debuggee.methods).toEqual(["Network.enable", "Runtime.evaluate", "Network.disable"]);
+        debuggee.release();
+        yield* settle;
+
+        // Showing the guest asks for recording again, and its end no longer turns it off
+        // while a person is looking at the page. Hiding it does.
+        host.setShown(key, true);
+        yield* settle;
+        expect(debuggee.methods).toEqual([
+          "Network.enable",
+          "Runtime.evaluate",
+          "Network.disable",
+          "Network.enable",
+        ]);
+        debuggee.release();
+        yield* settle;
+
+        yield* turn(false);
+        yield* settle;
+        expect(debuggee.methods).toHaveLength(4);
+
+        host.setShown(key, false);
+        yield* settle;
+        expect(debuggee.methods).toEqual([
+          "Network.enable",
+          "Runtime.evaluate",
+          "Network.disable",
+          "Network.enable",
+          "Network.disable",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps a streamed guest focused until its screencast ends", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
