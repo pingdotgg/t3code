@@ -37,7 +37,6 @@ import {
   type DraftAttachment,
   draftAttachmentsAtom,
   moveDraftAttachments,
-  readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
 import {
@@ -197,7 +196,7 @@ function restoreThreadDraftFiles() {
   if (threadFilesRestored) return;
   threadFilesRestored = true;
   for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
-    if (files && !newChat && readDraftAttachments(key).length === 0) {
+    if (files && !newChat) {
       restoreDraftAttachments(key, files.environmentId, files.attachments);
     }
   }
@@ -230,9 +229,7 @@ export async function restoreUnsentNewChats(): Promise<void> {
     if (Object.keys(appAtomRegistry.get(settings)).length === 0) {
       appAtomRegistry.set(settings, picks);
     }
-    if (readDraftAttachments(key).length === 0) {
-      restoreDraftAttachments(key, newChat.environmentId, attachments);
-    }
+    restoreDraftAttachments(key, newChat.environmentId, attachments);
   }
   appAtomRegistry.set(unsentNewChatsReadyAtom, true);
 }

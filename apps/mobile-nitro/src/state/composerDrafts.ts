@@ -155,7 +155,6 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let retryNeeded = false;
 type DraftField = "text" | "records" | "files" | "newChat" | "newChatPicks";
 const editedBeforeLoad = new Map<string, Set<DraftField>>();
-const clearedBeforeLoad = new Set<string>();
 const reportDraftSave = createDraftSaveReporter(() => {
   void import("../ui/uikit.ts").then(({ showAlert }) =>
     showAlert(
@@ -198,11 +197,10 @@ function mergeDraft(
   for (const field of changed) {
     if (field === "files") {
       if (current.files === undefined) {
-        const { files: _files, ...withoutFiles } = merged;
-        merged = withoutFiles;
+        // The composer cannot show saved files until hydration finishes, so an empty live list
+        // before then is not an instruction to discard files the user has not seen.
       } else {
-        merged = {
-          ...merged,
+        Object.assign(merged, {
           files: saved.files
             ? {
                 ...current.files,
@@ -212,27 +210,26 @@ function mergeDraft(
                 ),
               }
             : current.files,
-        };
+        });
       }
     } else if (field === "newChatPicks") {
       if (current.newChatPicks === undefined) {
         const { newChatPicks: _newChatPicks, ...withoutNewChatPicks } = merged;
         merged = withoutNewChatPicks;
       } else {
-        merged = {
-          ...merged,
+        Object.assign(merged, {
           newChatPicks: mergeNewChatPicks(current.newChatPicks, saved.newChatPicks),
-        };
+        });
       }
     } else if (field === "newChat") {
       if (current.newChat === undefined) {
         const { newChat: _newChat, ...withoutNewChat } = merged;
         merged = withoutNewChat;
-      } else merged = { ...merged, newChat: current.newChat };
+      } else Object.assign(merged, { newChat: current.newChat });
     } else if (field === "text") {
-      merged = { ...merged, text: current.text };
+      Object.assign(merged, { text: current.text });
     } else {
-      merged = { ...merged, records: current.records };
+      Object.assign(merged, { records: current.records });
     }
   }
   return merged;
@@ -246,13 +243,8 @@ function load() {
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
-        unreadableDrafts = read.unreadableDrafts.filter(({ key, draft }) => {
-          if (!clearedBeforeLoad.has(key)) return true;
-          discardAttachmentFiles(unreadableFiles(draft));
-          return false;
-        });
+        unreadableDrafts = read.unreadableDrafts;
         for (const [key, draft] of read.drafts) {
-          if (clearedBeforeLoad.has(key)) continue;
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
@@ -279,17 +271,14 @@ function load() {
       const current = appAtomRegistry.get(state).drafts;
       const drafts: Record<string, ComposerDraft> = { ...saved };
       for (const [key, draft] of Object.entries(current)) {
-        if (clearedBeforeLoad.has(key)) drafts[key] = draft;
-        else {
-          drafts[key] =
-            key in saved ? mergeDraft(saved[key]!, draft, editedBeforeLoad.get(key)) : draft;
-        }
+        drafts[key] =
+          key in saved ? mergeDraft(saved[key]!, draft, editedBeforeLoad.get(key)) : draft;
       }
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
-        if (marker === -1 || key in current || clearedBeforeLoad.has(key)) continue;
+        if (marker === -1 || key in current) continue;
         delete drafts[key];
         const threadKey = key.slice(0, marker);
         // Attachment chips with no record are the queued message's own, which stay with it.
@@ -306,7 +295,6 @@ function load() {
         }
       }
       appAtomRegistry.set(state, { drafts, ready: true });
-      clearedBeforeLoad.clear();
       editedBeforeLoad.clear();
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));
@@ -504,9 +492,6 @@ export function composerDraftContext(
 }
 
 export function clearComposerDraft(key: string): void {
-  const draft = readComposerDraft(key);
-  if (!appAtomRegistry.get(state).ready) clearedBeforeLoad.add(key);
-  if (draft.text === "" && draft.records.length === 0) return;
   update(
     key,
     ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }),
