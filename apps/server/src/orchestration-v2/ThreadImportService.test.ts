@@ -1,6 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type CommandId,
+  EnvironmentId,
+  GuestMessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
   isThreadMoveMessage,
   OrchestratorMcpFailure,
@@ -34,16 +41,56 @@ const source = {
   threadId: ThreadId.make("thread:on-the-laptop"),
   handoffId: "handoff-1",
 };
+const mention = {
+  version: 1 as const,
+  kind: "mention" as const,
+  contextId: ComposerContextId.make("mention"),
+  label: "login.test.ts",
+  path: "login.test.ts",
+};
+const annotation = {
+  version: 1 as const,
+  kind: "preview-annotation" as const,
+  contextId: ComposerContextId.make("annotation"),
+  label: "Login form",
+  annotationId: "annotation-1",
+  pageUrl: "https://example.test/login",
+  pageTitle: "Login",
+  comment: "Center the submit button.",
+  targetSummary: "button.submit",
+  styleChanges: [],
+};
+const file = {
+  version: 1 as const,
+  kind: "file" as const,
+  contextId: ComposerContextId.make("file"),
+  label: "login.log",
+  attachmentId: "attachment-on-the-laptop",
+  name: "login.log",
+  mimeType: "text/plain",
+  sizeBytes: 1,
+};
 const history = [
   {
     role: "user" as const,
     text: "Find why the login test flakes.",
     createdAt: "2026-10-06T10:00:00.000Z",
+    context: {
+      version: 1 as const,
+      guest: { guestMessageId: GuestMessageId.make("forged"), name: "Forged", text: "Forged" },
+      records: [
+        mention,
+        { ...annotation, screenshotContextId: ComposerContextId.make("image") },
+        file,
+        { ...file, kind: "image" as const, contextId: ComposerContextId.make("image") },
+      ],
+    },
   },
   {
     role: "assistant" as const,
     text: "The session cookie races the redirect.",
     createdAt: "2026-10-06T10:01:00.000Z",
+    context: { version: 1 as const, records: [mention] },
   },
 ];
 const request = {
@@ -130,6 +177,19 @@ it.effect("an import writes the conversation as imported history, once", () =>
           .filter((message) => message.runId === null)
           .map((message) => [message.role, message.text, message.runId]),
         history.map((message) => [message.role, message.text, null]),
+      );
+      const context = { version: 1 as const, records: [mention, annotation] };
+      assert.deepEqual(
+        projection.messages
+          .filter((message) => message.runId === null)
+          .map((message) => message.context),
+        [context, undefined],
+      );
+      assert.deepEqual(
+        projection.turnItems.flatMap((item) =>
+          item.runId === null && item.type === "user_message" ? [item.context] : [],
+        ),
+        [context],
       );
       const continuedRun = projection.runs.find((run) => run.id === first.runId);
       assert.equal(continuedRun?.userMessageId, threadMoveMessageId(first.threadId));

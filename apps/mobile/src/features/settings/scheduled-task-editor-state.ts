@@ -1,11 +1,17 @@
+import { rebaseMobileScheduledTaskDraft } from "@t3tools/client-runtime/scheduled-task-draft-rebase";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import type { NavigationState, PartialState } from "@react-navigation/native";
 import * as Atom from "effect/reactivity/Atom";
 
 import { findLinkedRoute } from "../../lib/appLinking";
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { hasScheduledTaskDraftChanges, type ScheduledTaskDraft } from "./scheduledTaskDraft";
+import {
+  editDraft,
+  hasScheduledTaskDraftChanges,
+  type ScheduledTaskDraft,
+} from "./scheduledTaskDraft";
 
 export type ScheduledTaskEditor = {
   readonly environmentId: EnvironmentId;
@@ -15,6 +21,7 @@ export type ScheduledTaskEditor = {
 
 type ScheduledTaskEditorSession = {
   readonly id: number;
+  /** What the form opened with; fields the user has not changed follow live task updates. */
   readonly initial: ScheduledTaskEditor | null;
   readonly current: ScheduledTaskEditor | null;
   readonly saving: boolean;
@@ -62,6 +69,24 @@ export function updateScheduledTaskEditor(
     initial: session ? session.initial : previous,
     current: typeof update === "function" ? update(previous) : update,
     saving: session?.saving ?? false,
+  });
+}
+
+/** Takes a live update of the task being edited: what the user changed stays, the rest follows. */
+export function rebaseScheduledTaskEditor(environmentId: EnvironmentId, task: ScheduledTask): void {
+  const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
+  if (!session?.initial || !session.current) return;
+  const { initial, current } = session;
+  const edited = current.draft.task;
+  if (current.environmentId !== environmentId || edited?.id !== task.id || edited === task) return;
+  const { base, draft } = rebaseMobileScheduledTaskDraft(
+    { base: initial.draft, draft: current.draft },
+    editDraft(task),
+  );
+  appAtomRegistry.set(scheduledTaskEditorSessionAtom, {
+    ...session,
+    initial: { ...initial, draft: base },
+    current: { ...current, draft },
   });
 }
 

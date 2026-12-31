@@ -199,7 +199,7 @@ describe("rightPanelStore", () => {
     ).toEqual([expect.objectContaining({ target: ios })]);
   });
 
-  it.each(["one"])("keeps device tabs dismissed across reload after closing %s", (mode) => {
+  it("keeps device tabs dismissed across reload after closing one", () => {
     const store = useRightPanelStore.getState();
     const target = {
       hostId: "nucbox",
@@ -209,10 +209,8 @@ describe("rightPanelStore", () => {
     } as const;
     store.open(refA, "files");
     store.openDevice(refA, target);
-    if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
-    if (mode === "all") store.closeAllSurfaces(refA);
-    if (mode === "others") store.closeOtherSurfaces(refA, "files");
-    if (mode === "right") store.closeSurfacesToRight(refA, "files");
+    store.closeSurface(refA, "device:nucbox:emulator-5580");
+
     const persisted = JSON.parse(
       JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
     );

@@ -11,10 +11,12 @@ import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadPro
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
+  findSameRepositoryFolderProject,
   isRepositoryRootProject,
   isSubfolderOfRepositoryGroup,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
+  selectGroupProjectPerEnvironment,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -22,12 +24,13 @@ const environmentId = EnvironmentId.make("environment");
 
 describe("load balancing shared project machines", () => {
   const now = 100_000;
+  const gib = 1024 ** 3;
   const resources = {
     sampledAt: now,
     cpuUtilization: 0.2,
     cpuCount: 8,
-    availableMemoryBytes: 8e9,
-    totalMemoryBytes: 16e9,
+    availableMemoryBytes: 8 * gib,
+    totalMemoryBytes: 16 * gib,
   };
 
   it("compares three machines using free capacity and preference", () => {
@@ -475,5 +478,98 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+});
+
+describe("a new chat moving between machines", () => {
+  const at = (machine: string, rootPath: string, folder: string, archived = false) =>
+    makeProject(`${machine}:${rootPath}${folder}`, `${rootPath}${folder}`, {
+      environmentId: EnvironmentId.make(machine),
+      repositoryIdentity: { ...repositoryIdentity, rootPath },
+      ...(archived ? { archivedAt: "2026-07-01T00:00:00.000Z" } : {}),
+    });
+  const byRepository: ProjectGroupingSettings = {
+    sidebarProjectGroupingMode: "repository",
+    sidebarProjectGroupingOverrides: {},
+  };
+  const moveTo = (
+    from: EnvironmentProject,
+    machine: string,
+    projects: ReadonlyArray<EnvironmentProject>,
+    settings = byRepository,
+  ) =>
+    selectGroupProjectPerEnvironment(from, projects, settings, { sameFolder: true }).find(
+      (project) => project.environmentId === machine,
+    );
+
+  it("keeps the folder of the repository, in both directions", () => {
+    const macRoot = at("mac", "/work/demo", "");
+    const macApp = at("mac", "/work/demo", "/apps/web");
+    const serverRoot = at("server", "/srv/demo", "");
+    const serverApp = at("server", "/srv/demo", "/apps/web");
+    // Each machine lists the other folder first.
+    const projects = [macRoot, macApp, serverApp, serverRoot];
+
+    expect(moveTo(macRoot, "server", projects)).toBe(serverRoot);
+    expect(moveTo(serverRoot, "mac", projects)).toBe(macRoot);
+    expect(moveTo(macApp, "server", [macRoot, macApp, serverRoot, serverApp])).toBe(serverApp);
+    expect(moveTo(serverApp, "mac", projects)).toBe(macApp);
+    // The chat's own machine offers the chat's project, not the first of its group.
+    expect(moveTo(macApp, "mac", projects)).toBe(macApp);
+    // Without that folder on the other machine, its first member still takes the chat.
+    expect(moveTo(macApp, "server", [macRoot, macApp, serverRoot])).toBe(serverRoot);
+  });
+
+  it("can return to a Windows machine from a folder spelled in another case", () => {
+    const windows = at("windows", "C:\\repo", "\\apps\\Web");
+    const serverRoot = at("server", "/repo", "");
+    const serverApp = at("server", "/repo", "/apps/Web");
+    const projects = [windows, serverRoot, serverApp];
+
+    expect(moveTo(windows, "server", projects)).toBe(serverApp);
+    expect(moveTo(serverApp, "windows", projects)).toBe(windows);
+    // Grouped by path, the Windows folder's group holds only the lowercase spelling.
+    const byPath = { ...byRepository, sidebarProjectGroupingMode: "repository_path" as const };
+    const lowercase = at("server", "/repo", "/apps/web");
+    const withLowercase = [windows, serverApp, lowercase];
+    expect(moveTo(windows, "server", withLowercase, byPath)).toBe(lowercase);
+    expect(moveTo(lowercase, "windows", withLowercase, byPath)).toBe(windows);
+  });
+
+  it("returns from a Windows machine to the folder spelled the same, not the first in any case", () => {
+    const lowercase = at("server", "/repo", "/apps/web");
+    const capital = at("server", "/repo", "/apps/Web");
+    const windowsRoot = at("windows", "C:\\repo", "");
+    const windows = at("windows", "C:\\repo", "\\apps\\Web");
+    const projects = [lowercase, capital, windowsRoot, windows];
+
+    expect(moveTo(lowercase, "windows", projects)).toBe(windows);
+    expect(moveTo(windows, "server", projects)).toBe(capital);
+    expect(findSameRepositoryFolderProject(windows, [lowercase, capital])).toBe(capital);
+    expect(findSameRepositoryFolderProject(windows, [lowercase])).toBe(lowercase);
+  });
+
+  it("passes over an archived checkout of the folder for a live one", () => {
+    const macRoot = at("mac", "/work/demo", "");
+    const retired = at("server", "/srv/demo-old", "", true);
+    const serverApp = at("server", "/srv/demo", "/apps/web");
+    const live = at("server", "/srv/demo", "");
+    const onServer = [retired, serverApp, live];
+
+    expect(findSameRepositoryFolderProject(macRoot, onServer)).toBe(live);
+    expect(findSameRepositoryFolderProject(macRoot, [retired, serverApp])).toBeUndefined();
+    expect(moveTo(macRoot, "server", [macRoot, ...onServer])).toBe(live);
+  });
+
+  it("lists a started thread's machines by their first member", () => {
+    const macApp = at("mac", "/work/demo", "/apps/web");
+    const serverRoot = at("server", "/srv/demo", "");
+    const serverApp = at("server", "/srv/demo", "/apps/web");
+
+    expect(
+      selectGroupProjectPerEnvironment(macApp, [macApp, serverRoot, serverApp], byRepository, {
+        sameFolder: false,
+      }),
+    ).toEqual([macApp, serverRoot]);
   });
 });

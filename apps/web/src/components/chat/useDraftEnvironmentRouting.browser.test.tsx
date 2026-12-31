@@ -699,48 +699,54 @@ function fanoutSetup() {
 }
 
 it.each([
-  { branch: "source-only", expected: "remote-base" },
-  { branch: "shared", expected: "shared" },
-])("sends on a usable destination worktree base from $branch", async ({ branch, expected }) => {
-  const { a, b, draftId, input, store } = fanoutSetup();
-  store.setDraftThreadContext(draftId, {
-    envMode: "local",
-    branch,
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: a,
-  });
-  resources.refs = [
-    { name: "remote-base", current: true, isDefault: true, worktreePath: null },
-    { name: "shared", current: false, isDefault: false, worktreePath: null },
-    { name: "release", current: false, isDefault: false, worktreePath: null },
-    {
-      name: "origin/release",
-      isRemote: true,
-      current: false,
-      isDefault: false,
-      worktreePath: null,
-    },
-  ];
-  const resolveFile = holdProjectFile();
-  const onPrepared = vi.fn();
-  await using screen = await render(
-    <Harness
-      input={{ ...input, draftThread: store.getDraftSession(draftId) }}
-      onPrepared={onPrepared}
-    />,
-  );
+  { envMode: "local", branch: "source-only", readable: true, expected: "remote-base" },
+  { envMode: "local", branch: "shared", readable: true, expected: "shared" },
+  { envMode: "local", branch: "shared", readable: false, expected: null },
+  { envMode: "worktree", branch: "shared", readable: false, expected: "shared" },
+] as const)(
+  "sends a $envMode draft on $branch to a machine with branches readable: $readable on base $expected",
+  async ({ envMode, branch, readable, expected }) => {
+    const { a, b, draftId, input, store } = fanoutSetup();
+    store.setDraftThreadContext(draftId, {
+      envMode,
+      branch,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: a,
+    });
+    if (readable)
+      resources.refs = [
+        { name: "remote-base", current: true, isDefault: true, worktreePath: null },
+        { name: "shared", current: false, isDefault: false, worktreePath: null },
+        { name: "release", current: false, isDefault: false, worktreePath: null },
+        {
+          name: "origin/release",
+          isRemote: true,
+          current: false,
+          isDefault: false,
+          worktreePath: null,
+        },
+      ];
+    const resolveFile = holdProjectFile();
+    const onPrepared = vi.fn();
+    await using screen = await render(
+      <Harness
+        input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+        onPrepared={onPrepared}
+      />,
+    );
 
-  await screen.getByRole("button", { name: "Send" }).click();
-  await vi.waitFor(() => expect(resources.getProjectFileQueryAtom).toHaveBeenCalled());
-  expect(onPrepared).not.toHaveBeenCalled();
-  await act(async () => resolveFile('{"defaultThreadEnvMode":"worktree"}'));
-  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
-  expect(store.getDraftSession(draftId)).toMatchObject({
-    environmentId: b,
-    envMode: "worktree",
-    branch: expected,
-  });
-});
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(resources.getProjectFileQueryAtom).toHaveBeenCalled());
+    expect(onPrepared).not.toHaveBeenCalled();
+    await act(async () => resolveFile('{"defaultThreadEnvMode":"worktree"}'));
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: b,
+      envMode: "worktree",
+      branch: expected,
+    });
+  },
+);
 
 it("keeps the selected models when the draft switches machine by hand", async () => {
   const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup();
@@ -960,23 +966,38 @@ it("keeps a remote base the user picked when the draft switches machine by hand"
   expect(store.getDraftSession(draftId)?.branch).toBe("origin/release/next");
 });
 
-it("takes the destination's default base when the picked one is missing there", async () => {
-  const { b, draftId, input, store } = fanoutSetup();
-  resources.refs = [{ name: "main", current: true, isDefault: true, worktreePath: null }];
-  store.setDraftThreadContext(draftId, {
-    envMode: "worktree",
-    workspaceExplicit: true,
-    branch: "origin/release/next",
-  });
-  await using screen = await render(
-    <Harness
-      input={{ ...input, automaticEnvironment: false, draftThread: store.getDraftSession(draftId) }}
-    />,
-  );
-  await screen.getByRole("button", { name: `Switch to ${b}` }).click();
-  await expect.element(screen.getByText(b)).toBeInTheDocument();
-  expect(store.getDraftSession(draftId)?.branch).toBe("main");
-});
+it.each([
+  { destination: ["main"], expected: "main" },
+  { destination: [], expected: "origin/release/next" },
+])(
+  "switches by hand to base $expected when the destination lists $destination",
+  async ({ destination, expected }) => {
+    const { b, draftId, input, store } = fanoutSetup();
+    resources.refs = destination.map((name) => ({
+      name,
+      current: true,
+      isDefault: true,
+      worktreePath: null,
+    }));
+    store.setDraftThreadContext(draftId, {
+      envMode: "worktree",
+      workspaceExplicit: true,
+      branch: "origin/release/next",
+    });
+    await using screen = await render(
+      <Harness
+        input={{
+          ...input,
+          automaticEnvironment: false,
+          draftThread: store.getDraftSession(draftId),
+        }}
+      />,
+    );
+    await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+    await expect.element(screen.getByText(b)).toBeInTheDocument();
+    expect(store.getDraftSession(draftId)?.branch).toBe(expected);
+  },
+);
 
 it("keeps a remote base the user picked when the draft switches to Auto balance", async () => {
   const { draftId, input, store } = fanoutSetup();

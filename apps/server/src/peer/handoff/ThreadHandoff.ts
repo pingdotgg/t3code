@@ -11,6 +11,7 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
+  isCompactionCommandMessage,
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2AppThread,
@@ -19,13 +20,16 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2PendingThreadHandoff,
   type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHandoffScratchFolder,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  ORCHESTRATOR_MCP_TITLE_MAX_LENGTH,
   isThreadMoveMessage,
   OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpImportedSender,
   type OrchestratorMcpThreadImportInput,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
@@ -49,6 +53,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
+import { trimToCodeUnits } from "@t3tools/shared/String";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -56,6 +61,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import { importableContext } from "../../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
@@ -232,6 +238,14 @@ const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
 const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 
+const CONTEXT_LEFT_NOTICE =
+  " Context attached to earlier messages, such as review comments and terminal excerpts, did not arrive because T3 Code on this machine is older. Ask the user for it if you need it.";
+
+const importTitle = (title: string): string =>
+  trimToCodeUnits(title, ORCHESTRATOR_MCP_TITLE_MAX_LENGTH) ||
+  // One grapheme can exceed the limit, and the import refuses an empty title.
+  title.trim().slice(0, ORCHESTRATOR_MCP_TITLE_MAX_LENGTH).toWellFormed().trimEnd();
+
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
   const slug = (from ?? "")
@@ -241,7 +255,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group or pin, but must not silently lose the branches.
+// An older peer can omit the group, pin or message context, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -320,6 +334,8 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
   }
   return reports;
 };
+
+type MoveDestination = Pick<OrchestrationV2ThreadHandoff, "environmentId" | "label">;
 
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
@@ -724,6 +740,40 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /** Who sent a prompt the user did not type, as `destination` can name them. */
+  const senderFor = Effect.fnUntraced(function* (
+    item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+    destination: MoveDestination,
+    titles: Map<ThreadId, string>,
+  ) {
+    const { createdBy, creationSource, scheduledTaskId, senderThreadId } = item;
+    if (createdBy === "user" && scheduledTaskId === undefined) return undefined;
+    let from = item.linkedSender;
+    if (from === undefined && senderThreadId !== undefined) {
+      let title = titles.get(senderThreadId);
+      if (title === undefined) {
+        // Only a label: clients show a generic name without it.
+        const shell = yield* threads
+          .getThreadShell(senderThreadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        title = shell?.title ?? "";
+        titles.set(senderThreadId, title);
+      }
+      from = { environmentId: hereId, threadId: senderThreadId, title };
+    }
+    const sender: OrchestratorMcpImportedSender = {
+      createdBy,
+      creationSource,
+      ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+      ...(from === undefined
+        ? {}
+        : from.environmentId === destination.environmentId
+          ? { senderThreadId: from.threadId }
+          : { linkedSender: { ...from, receiverLabel: destination.label } }),
+    };
+    return sender;
+  });
+
   /**
    * The conversation the thread shows: with what a fork inherits, without what was rewound or is
    * still queued. The thread there has no runs, so each run's last reply is marked as the one that
@@ -732,9 +782,11 @@ const make = Effect.gen(function* () {
   const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
     threadId: ThreadId,
     queued: ReadonlySet<string>,
+    destination: MoveDestination,
   ) {
     const answeredRuns = new Set<RunId>();
     const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
+    const titles = new Map<ThreadId, string>();
     let beforePosition = Number.POSITIVE_INFINITY;
     while (newestFirst.length < 2_000) {
       const page = yield* threads.getTimelinePage(threadId, {
@@ -758,10 +810,15 @@ const make = Effect.gen(function* () {
           item.type === "assistant_message" &&
           (item.runId === null ? item.phase === "final_answer" : !answeredRuns.has(item.runId));
         if (isFinal && item.runId !== null) answeredRuns.add(item.runId);
+        const context = item.type === "user_message" ? importableContext(item.context) : undefined;
+        const sender =
+          item.type === "user_message" ? yield* senderFor(item, destination, titles) : undefined;
         newestFirst.push({
           role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
           text: item.text.slice(0, 200_000),
           createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+          ...(context ? { context } : {}),
+          ...(sender ? { sender } : {}),
           ...(isFinal ? { phase: "final_answer" as const } : {}),
         });
       }
@@ -771,40 +828,75 @@ const make = Effect.gen(function* () {
     return newestFirst;
   });
 
+  /** Picks the messages a move carries. Without context, its room goes to older messages. */
   const conversation = (
     threadId: ThreadId,
     queued: ReadonlySet<string>,
+    destination: MoveDestination,
     reports: ReadonlyArray<string>,
   ) =>
-    shownMessages(threadId, queued).pipe(
-      Effect.flatMap((items) =>
-        DateTime.now.pipe(
-          Effect.map((now) => {
-            const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+    shownMessages(threadId, queued, destination).pipe(
+      Effect.zipWith(
+        DateTime.now,
+        (items, now) => (withContext: boolean, notices: ReadonlyArray<string>) => {
+          const chunks: Array<OrchestratorMcpImportedMessage> = [...reports, ...notices].map(
+            (text) => ({
               role: "assistant",
               text,
               createdAt: DateTime.formatIso(now),
-            }));
-            const messages: Array<OrchestratorMcpImportedMessage> = [];
-            let bytes = chunks.reduce(
-              (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-              0,
-            );
-            for (const imported of items) {
-              if (messages.length + chunks.length === 2_000) break;
-              bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-              if (bytes > 4 * 1024 * 1024) break;
-              messages.push(imported);
+            }),
+          );
+          const sizeOf = (message: OrchestratorMcpImportedMessage) =>
+            Buffer.byteLength(JSON.stringify(message)) + 1;
+          let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+          // Automated prompts can fill a move by themselves. Hold room for the instructions the
+          // agent's history protects there: the first and the last the user typed.
+          const held = new Set<OrchestratorMcpImportedMessage>();
+          if (items.some((item) => item.sender !== undefined)) {
+            const typed = (item: OrchestratorMcpImportedMessage) =>
+              item.role === "user" &&
+              item.sender === undefined &&
+              !isCompactionCommandMessage(item);
+            for (const item of [items.find(typed), items.findLast(typed)]) {
+              if (item === undefined || held.has(item)) continue;
+              held.add(item);
+              const { context: _context, ...textOnly } = item;
+              room -= sizeOf(textOnly);
             }
-            if (chunks.length > 0) {
-              // Both import budgets favor recent messages. Keep the last exchange after the reports.
-              const user = messages.findIndex((message) => message.role === "user");
-              const assistant = messages.findIndex((message) => message.role === "assistant");
-              messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+          }
+          let slots = 2_000 - chunks.length - held.size;
+          let full = false;
+          // Newest first, so recent context outlasts old messages. The cap keeps it from
+          // taking the whole conversation's place.
+          let contextRoom = 2 * 1024 * 1024;
+          const messages: Array<OrchestratorMcpImportedMessage> = [];
+          for (const item of items) {
+            if (full && !held.has(item)) continue;
+            const { context, ...textOnly } = item;
+            const textBytes = sizeOf(textOnly);
+            if (!held.has(item)) {
+              full = slots === 0 || textBytes > room;
+              if (full) continue;
+              slots -= 1;
+              room -= textBytes;
             }
-            return messages.reverse();
-          }),
-        ),
+            const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
+            if (!withContext || contextBytes > Math.min(room, contextRoom)) {
+              messages.push(textOnly);
+              continue;
+            }
+            room -= contextBytes;
+            contextRoom -= contextBytes;
+            messages.push(item);
+          }
+          if (chunks.length > 0) {
+            // Both import budgets favor recent messages. Keep the last exchange after the reports.
+            const user = messages.findIndex((message) => message.role === "user");
+            const assistant = messages.findIndex((message) => message.role === "assistant");
+            messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+          }
+          return messages.reverse();
+        },
       ),
       Effect.mapError(
         (cause) =>
@@ -1170,6 +1262,20 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const messagesToMove = yield* conversation(
+        threadId,
+        queue.messageIds,
+        handoff,
+        subagentReports(subagents, extras),
+      );
+      const messagesWith = (withContext: boolean) => {
+        const notice = lfsNotice + (withContext ? "" : CONTEXT_LEFT_NOTICE);
+        // An idle move starts no turn there, so its notices arrive as a message instead.
+        return messagesToMove(
+          withContext,
+          handoff.idle === true && notice !== "" ? [notice.trim()] : [],
+        );
+      };
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -1179,15 +1285,11 @@ const make = Effect.gen(function* () {
         ...(projectId === undefined
           ? { scratch: folder === undefined ? {} : { folder } }
           : { projectId }),
-        title: thread.title,
+        title: importTitle(thread.title),
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        // An idle move starts no turn there, so its LFS notice arrives as a message instead.
-        messages: yield* conversation(threadId, queue.messageIds, [
-          ...subagentReports(subagents, extras),
-          ...(handoff.idle === true && lfsNotice !== "" ? [lfsNotice.trim()] : []),
-        ]),
+        messages: messagesWith(true),
         ...(queuedMessages.length === 0 ? {} : { queuedMessages }),
         ...(queuedMessages.length > 0 && queue.held ? { queuedMessagesHeld: true as const } : {}),
         // Auto moves it, so turning Auto off for the next machine moves it again. A user's
@@ -1198,15 +1300,15 @@ const make = Effect.gen(function* () {
       };
       // Only an agent's own request carries on there; a move of an idle thread stays idle,
       // unless its watches or its close could not move with it, so its agent asks again.
-      const continuing = (reminder: string) =>
+      const continuing = (reminder: string, notice: string) =>
         handoff.idle === true
           ? reminder === ""
             ? {}
             : { continuationPrompt: reminder }
           : {
               continuationPrompt:
-                continuation.slice(0, 120_000 - lfsNotice.length - reminder.length - 1) +
-                lfsNotice +
+                continuation.slice(0, 120_000 - notice.length - reminder.length - 1) +
+                notice +
                 (reminder === "" ? "" : `\n${reminder}`),
             };
       const importWith = (
@@ -1217,6 +1319,7 @@ const make = Effect.gen(function* () {
           readonly pullRequests?: ReadonlyArray<ImportedPullRequest>;
           readonly pullRequestWatches?: OrchestratorMcpThreadImportInput["pullRequestWatches"];
           readonly closeAfterTurn?: OrchestratorMcpThreadImportInput["closeAfterTurn"];
+          readonly messageContext?: OrchestratorMcpThreadImportInput["messageContext"];
         },
       ) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
@@ -1256,6 +1359,9 @@ const make = Effect.gen(function* () {
         ...(pullRequests.length === 0 ? {} : { pullRequests }),
         ...(pullRequestWatches.length === 0 ? {} : { pullRequestWatches }),
         ...(closeAfterTurn === undefined ? {} : { closeAfterTurn }),
+        ...(importArgs.messages.some((message) => message.context)
+          ? { messageContext: true as const }
+          : {}),
       };
       const importOmitting = (
         omitted: ReadonlyArray<keyof typeof optional>,
@@ -1278,7 +1384,13 @@ const make = Effect.gen(function* () {
         ]
           .filter((part) => part !== "")
           .join("\n");
-        return importWith({ ...importArgs, ...continuing(reminder), ...kept }).pipe(
+        const contextStays = omitted.includes("messageContext");
+        return importWith({
+          ...importArgs,
+          ...(contextStays ? { messages: messagesWith(false) } : {}),
+          ...continuing(reminder, lfsNotice + (contextStays ? CONTEXT_LEFT_NOTICE : "")),
+          ...kept,
+        }).pipe(
           Effect.catch((error) => {
             const refused = (Object.keys(kept) as Array<keyof typeof optional>).filter((key) =>
               refusesArgument(error, key),
@@ -1698,6 +1810,16 @@ const make = Effect.gen(function* () {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "Only an agent running in a T3 thread can ask to move it.",
+        });
+      }
+      if (
+        input.environmentId === hereId ||
+        (input.environmentId === undefined && input.projectId !== undefined)
+      ) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message:
+            "This tool only moves threads to another machine; projectId needs that machine's environmentId. To change the project on this machine, tell the user to choose Move to project… from the thread's menu once your turn ends. Side chats and subagents cannot change projects.",
         });
       }
       const threadId = scope.thread.threadId;

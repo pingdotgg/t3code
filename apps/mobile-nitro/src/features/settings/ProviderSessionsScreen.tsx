@@ -78,7 +78,7 @@ export function ProviderSessionsScreen() {
                 <ValueRow
                   label={m(msg("Project"))}
                   value={project.title}
-                  chevron="down"
+                  chevron="menu"
                   menu={
                     <MenuOverlay
                       accessibilityTitle={`${m(msg("Project"))}, ${project.title}`}

@@ -1396,6 +1396,42 @@ describe("filterVisibleThreadListThreads", () => {
       "thread-left",
     ]);
   });
+
+  it("lists a thread that moved twice once while the machine in between is not connected", () => {
+    const [a, b, c] = ["a", "b", "c"].map((name) => EnvironmentId.make(`environment-${name}`)) as [
+      EnvironmentId,
+      EnvironmentId,
+      EnvironmentId,
+    ];
+    const thread = (environmentId: EnvironmentId, id: string) => ({
+      environmentId,
+      id: ThreadId.make(id),
+      projectId: "project",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const first = {
+      ...thread(a, "thread-first"),
+      handoff: {
+        state: "departed" as const,
+        environmentId: b,
+        handoffId: "handoff-1",
+        label: "B",
+        threadId: ThreadId.make("thread-second"),
+      },
+    };
+    const third = {
+      ...thread(c, "thread-third"),
+      movedFrom: { environmentId: b, threadId: ThreadId.make("thread-second") },
+    };
+    expect(filterVisibleThreadListThreads([first, third]).map(({ id }) => id)).toEqual([
+      "thread-third",
+    ]);
+  });
 });
 
 describe("runningSubagentCount", () => {

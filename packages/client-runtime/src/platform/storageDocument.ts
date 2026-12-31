@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -8,7 +9,7 @@ import {
   ConnectionProfile,
 } from "../connection/catalog.ts";
 import { type ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
-import { connectionRouteId } from "../connection/routes.ts";
+import { connectionRouteId, RELAY_ROUTE_ID, routesAfterRemoving } from "../connection/routes.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import { StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
 
@@ -38,6 +39,9 @@ export const ConnectionCatalogDocument = Schema.Struct({
   ),
   // Environments removed on this device. T3 Connect does not add these back by itself.
   removedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
+  // Environments the T3 Connect account stopped listing. Their data stays for when it lists them
+  // again, and goes with a sign-out.
+  unlistedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
   // The same, but a T3 Connect sign-out does not reset it: linked environments stay removed.
   // Missing in a document from before linked environments were added by themselves.
   dismissedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
@@ -176,19 +180,19 @@ export function registerConnectionInCatalog(
   if (adoption === "linked" && knownEnvironmentIds(document).includes(environmentId))
     return document;
   const routed = setRoutesInCatalog(document, environmentId, routes);
-  const without = (ids: ReadonlyArray<EnvironmentId>) => ids.filter((id) => id !== environmentId);
-  const next =
+  const next = { ...routed };
+  if (
     routed.removedEnvironmentIds?.includes(environmentId) === true ||
     routed.dismissedEnvironmentIds?.includes(environmentId) === true
-      ? {
-          ...routed,
-          removedEnvironmentIds: without(routed.removedEnvironmentIds ?? []),
-          dismissedEnvironmentIds:
-            adoption === "account"
-              ? dismissedEnvironmentIds(routed)
-              : without(dismissedEnvironmentIds(routed)),
-        }
-      : routed;
+  ) {
+    const dismissed = dismissedEnvironmentIds(routed);
+    next.dismissedEnvironmentIds =
+      adoption === "account" ? dismissed : dismissed.filter((id) => id !== environmentId);
+  }
+  for (const key of ["removedEnvironmentIds", "unlistedEnvironmentIds"] as const) {
+    const ids = routed[key];
+    if (ids?.includes(environmentId)) next[key] = ids.filter((id) => id !== environmentId);
+  }
 
   switch (registration._tag) {
     case "RelayConnectionRegistration":
@@ -210,12 +214,47 @@ export function registerConnectionInCatalog(
   }
 }
 
+/** What is left of an environment's routes without T3 Connect. */
+export function routesWithoutConnect(
+  targets: ReadonlyArray<PersistedConnectionTarget>,
+  profileOf: (connectionId: string) => ConnectionProfile | undefined,
+): ReadonlyArray<PersistedConnectionTarget> {
+  const kept = routesAfterRemoving(
+    targets.map((target) => ({
+      target,
+      profile: Option.fromUndefinedOr(profileOf(routeKey(target))),
+    })),
+    RELAY_ROUTE_ID,
+  );
+  return targets.filter((target) => kept.some((route) => route.target === target));
+}
+
 /** Records the removal, so T3 Connect discovery does not add the environment back. */
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
-  options?: { readonly preservePin?: boolean; readonly signedOut?: boolean },
+  options?: {
+    readonly preservePin?: boolean;
+    readonly connectOnly?: boolean;
+    readonly signedOut?: boolean;
+  },
 ): ConnectionCatalogDocument {
+  if (options?.connectOnly === true) {
+    const kept = routesWithoutConnect(catalogRoutes(document, environmentId), (connectionId) =>
+      document.profiles.find((profile) => profile.connectionId === connectionId),
+    );
+    const next = setRoutesInCatalog(document, environmentId, kept);
+    if (kept.length > 0) return next;
+    const switchedOn = setConnectionEnabledInCatalog(next, environmentId, true);
+    return {
+      // Added again it is a new machine, neither switched off nor pinned.
+      ...setConnectionPinnedInCatalog(switchedOn, environmentId, false),
+      unlistedEnvironmentIds: [
+        ...(next.unlistedEnvironmentIds ?? []).filter((id) => id !== environmentId),
+        environmentId,
+      ],
+    };
+  }
   const next = setRoutesInCatalog(document, environmentId, []);
   return {
     ...next,
@@ -270,12 +309,10 @@ export function setConnectionEnabledInCatalog(
 export function forgetRemovedConnectionsInCatalog(
   document: ConnectionCatalogDocument,
 ): ConnectionCatalogDocument {
-  if ((document.removedEnvironmentIds ?? []).length === 0) return document;
-  return {
-    ...document,
-    removedEnvironmentIds: [],
-    dismissedEnvironmentIds: dismissedEnvironmentIds(document),
-  };
+  const { removedEnvironmentIds: removed, unlistedEnvironmentIds: _unlisted, ...rest } = document;
+  return removed === undefined || removed.length === 0
+    ? rest
+    : { ...rest, dismissedEnvironmentIds: dismissedEnvironmentIds(document) };
 }
 
 export function setConnectionPinnedInCatalog(
@@ -334,6 +371,21 @@ export function setLastConnectedRouteInCatalog(
       environmentId,
       routeId,
     }),
+  };
+}
+
+export function markDpopTunnelFailedInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  tunnelUrl: string,
+): ConnectionCatalogDocument {
+  return {
+    ...document,
+    remoteDpopTokens: document.remoteDpopTokens.map((token) =>
+      token.environmentId === environmentId && token.endpoint.httpBaseUrl === tunnelUrl
+        ? new TokenStore.RemoteDpopAccessToken({ ...token, tunnelFailed: true })
+        : token,
+    ),
   };
 }
 

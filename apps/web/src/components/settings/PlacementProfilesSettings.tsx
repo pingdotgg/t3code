@@ -150,7 +150,7 @@ function PlacementProfilesSettings() {
             )
           }
           triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-          triggerAriaLabel={input.label}
+          settingLabel={input.label}
           {...(input.triggerLabel === undefined ? {} : { triggerLabel: input.triggerLabel })}
           onInstanceModelChange={(instanceId, model) =>
             input.onPick(pickModelSelection(input.selection, instanceId, model))

@@ -34,7 +34,7 @@ export type ConnectionRouteKind =
   | "public"
   | "ssh";
 
-const RELAY_ROUTE_ID = "relay";
+export const RELAY_ROUTE_ID = "relay";
 
 export function connectionRouteId(target: ConnectionTarget): string {
   switch (target._tag) {
@@ -527,6 +527,23 @@ export function credentialConnectionId(connectionId: string): string {
 export function isLearned(route: ConnectionRoute): boolean {
   const profile = Option.getOrNull(route.profile);
   return profile?._tag === "BearerConnectionProfile" && profile.learned === true;
+}
+
+/**
+ * The route whose address the user typed, and can change. One found through another route borrows
+ * that route's sign-in, and T3 Connect keeps its own routes current.
+ */
+export const typedAddressRoute = (entry: ConnectionCatalogEntry): ConnectionRoute | undefined =>
+  connectionRoutes(entry).find(
+    (route) => route.target._tag === "BearerConnectionTarget" && !isLearned(route),
+  );
+
+/** Whether a route's address can be changed here. T3 Connect keeps the ones it knows current. */
+export function canEditRouteAddress(entry: ConnectionCatalogEntry, routeId: string): boolean {
+  const typed = typedAddressRoute(entry);
+  return (
+    typed !== undefined && !hasRelayRoute(entry) && connectionRouteId(typed.target) === routeId
+  );
 }
 
 export function isRelayLearnedRoute(route: ConnectionRoute): boolean {

@@ -1,3 +1,4 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -47,6 +48,7 @@ import * as Result from "effect/Result";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -504,6 +506,45 @@ const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("EventSinkV2 batching and isolation", () => {
+  it.effect("does not start a provider batch while another process locks the database", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-batch-" });
+      const filename = path.join(directory, "statev2.sqlite");
+      const layerDatabase = SqlitePersistence.layerFromPath(filename);
+      const layerSink = EventSink.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            EventStore.layer,
+            ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          ),
+        ),
+        Layer.provideMerge(layerDatabase),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA busy_timeout = 0`;
+        const other = yield* Effect.acquireRelease(
+          Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+          (database) => Effect.sync(() => database.close()),
+        );
+        yield* Effect.sync(() => other.exec("BEGIN IMMEDIATE"));
+        let runs = 0;
+        const batch = sink.withProviderBatch(Effect.sync(() => ++runs));
+        const error = yield* Effect.flip(batch);
+        assert.isTrue(
+          SqlError.isSqlError(error.cause) && error.cause.reason._tag === "LockTimeoutError",
+        );
+        // Normalization mutates run-local state, so a retry is only safe before it starts.
+        assert.equal(runs, 0);
+        yield* Effect.sync(() => other.exec("ROLLBACK"));
+        assert.equal(yield* batch, 1);
+      }).pipe(Effect.provide(layerSink));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "commits an ordered provider batch atomically and publishes only after the outer commit",
     () =>
