@@ -1,3 +1,4 @@
+import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import {
   addProjectRemoteSourceLabel,
@@ -105,6 +106,7 @@ function useEnvironmentFromParam(environmentId: EnvironmentId | undefined) {
 function Field(props: {
   readonly placeholder: string;
   readonly defaultValue: string;
+  readonly disabled?: boolean;
   readonly onChange: (text: string) => void;
   readonly inputRef?: Ref<TextInputRef>;
 }) {
@@ -115,6 +117,7 @@ function Field(props: {
           {...(props.inputRef === undefined ? {} : { ref: props.inputRef })}
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
+          onBeforeTextChange={(edit) => (props.disabled === true ? edit.text : edit.proposedText)}
           onTextChanged={(change) => props.onChange(change.text)}
           layout={{ height: 44 }}
         />
@@ -437,6 +440,7 @@ function FolderBrowser(props: {
   readonly onNavigate: (path: string) => void;
   /** A clone's folder name: browsing keeps it on the end of the path. */
   readonly pinnedDirectoryName?: string;
+  readonly disabled?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -513,7 +517,13 @@ function FolderBrowser(props: {
         </View>
       ) : null}
       {browsePath.canBrowseUp ? (
-        <GroupedRow key="up" icon="arrow.turn.left.up" title=".." onPress={up} />
+        <GroupedRow
+          key="up"
+          icon="arrow.turn.left.up"
+          title=".."
+          disabled={props.disabled === true}
+          onPress={up}
+        />
       ) : null}
       {visibleEntries.map((entry) => (
         <GroupedRow
@@ -521,6 +531,7 @@ function FolderBrowser(props: {
           icon="folder"
           iconColor={theme.iconMuted}
           title={entry.name}
+          disabled={props.disabled === true}
           onPress={() => open(entry.name)}
         />
       ))}
@@ -880,6 +891,7 @@ export function AddProjectDestinationScreen() {
             inputRef={inputRef}
             placeholder="~/projects/my-app"
             defaultValue={seed}
+            disabled={submitting}
             onChange={onTextChanged}
           />
           <Button
@@ -898,6 +910,7 @@ export function AddProjectDestinationScreen() {
           environment={environment}
           path={path}
           pinnedDirectoryName={cloneDirectoryName}
+          disabled={submitting}
           onNavigate={browseTo}
         />
       )}
@@ -983,7 +996,7 @@ export function AddProjectNewScreen() {
         if (published._tag === "Failure") {
           alert(
             mNow(
-              msg`Could not create the ${{ provider: publishTarget.definition.label }} repository`,
+              msg`Could not create the ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }} repository`,
             ),
             failureMessage(published) ?? mNow(msg("An error occurred.")),
           );
@@ -1053,19 +1066,20 @@ export function AddProjectNewScreen() {
                 key="toggle"
                 icon={`sourcecontrol.${publishTarget.definition.kind}`}
                 title={m(
-                  msg`Create private repository on ${{ provider: publishTarget.definition.label }}`,
+                  msg`Create private repository on ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }}`,
                 )}
                 subtitle={
                   trimmed.length > 0 && pathPreview !== null
                     ? getNewProjectRepository(publishTarget, pathPreview)
-                    : (publishTarget.owner ?? publishTarget.definition.label)
+                    : (publishTarget.owner ??
+                      sourceControlProviderName(publishTarget.definition.kind))
                 }
                 accessory={
                   <Switch
                     inRow
                     value={publishes}
                     accessibilityTitle={m(
-                      msg`Create private repository on ${{ provider: publishTarget.definition.label }}`,
+                      msg`Create private repository on ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }}`,
                     )}
                     onChange={setPublishes}
                   />
@@ -1077,7 +1091,7 @@ export function AddProjectNewScreen() {
                     <GroupedRow
                       key={target.definition.kind}
                       icon={`sourcecontrol.${target.definition.kind}`}
-                      title={target.definition.label}
+                      title={sourceControlProviderName(target.definition.kind)}
                       disabled={submitting}
                       accessory={
                         target.definition.kind === publishTarget.definition.kind ? (

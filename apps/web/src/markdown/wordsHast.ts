@@ -34,6 +34,11 @@ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuatio
 import { createHeadingIds, rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
+import {
+  bareThreadLinkMatches,
+  bareThreadLinkUnderscores,
+  THREAD_LINK_PROTOCOL,
+} from "@t3tools/shared/threadLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import { CLOSES_PARAGRAPH, hastSize, type HtmlBlock, htmlBlocks, TAG, VOID } from "./htmlBlocks";
 
@@ -520,11 +525,15 @@ interface MarkdownHtml {
 }
 
 function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
-  const source = options.texDelimiters ? markdownWithWholeDisplayMath(markdown, false) : markdown;
+  const text = options.texDelimiters ? markdownWithWholeDisplayMath(markdown, false) : markdown;
+  const escapes = bareThreadLinkUnderscores(text);
+  const source = escapes
+    ? text.replaceAll("_", (character, offset: number) => (escapes.has(offset) ? "\\_" : character))
+    : text;
   return {
     markdown,
     options,
-    offsetOf: utf16Offsets(markdown),
+    offsetOf: utf16Offsets(markdown, escapes),
     render: (respell, escapeHtml) =>
       decoder.decode(
         renderToHtml(
@@ -771,11 +780,12 @@ interface Walk {
 const OFFSET_STEP = 256;
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
-function utf16Offsets(source: string): (byte: number) => number {
-  if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
+function utf16Offsets(source: string, escapes?: ReadonlySet<number>): (byte: number) => number {
+  if (!escapes && !/[^\x00-\x7f]/.test(source)) return (byte) => byte;
   const bytesAt = (index: number) => {
     const code = source.charCodeAt(index);
-    if (code < 0x80) return 1;
+    // An escaped underscore consumes two bytes in Words and one character in the source.
+    if (code < 0x80) return escapes?.has(index) ? 2 : 1;
     if (code < 0x800) return 2;
     return source.codePointAt(index)! >= 0x10000 ? 4 : 3;
   };
@@ -987,8 +997,29 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
-/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
 function linkText(value: string, walk: Walk): ElementContent[] | null {
+  if (!value.includes(`${THREAD_LINK_PROTOCOL}://`)) return linkFilesAndReferences(value, walk);
+  const parts: ElementContent[] = [];
+  let offset = 0;
+  const appendText = (end: number) => {
+    if (end === offset) return;
+    const text = value.slice(offset, end);
+    const linked = linkFilesAndReferences(text, walk);
+    if (linked) parts.push(...linked);
+    else parts.push({ type: "text", value: text });
+  };
+  for (const match of bareThreadLinkMatches(value)) {
+    appendText(match.index);
+    parts.push(link(match[0], match[0]));
+    offset = match.index + match[0].length;
+  }
+  if (offset === 0) return linkFilesAndReferences(value, walk);
+  appendText(value.length);
+  return parts;
+}
+
+/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
+function linkFilesAndReferences(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
   const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
@@ -1408,7 +1439,7 @@ interface MathSearchTarget {
 }
 
 /** Search text normalized as ordinary Markdown without math, matching `threadFindText.ts`. */
-function populateMathSearchText(walk: Walk): void {
+function populateMathSearchText(walk: Walk, normalize = walk.options.mathSearch === true): void {
   const targets: MathSearchTarget[] = [];
   let needsParse = false;
   for (const entry of walk.mathEntries) {
@@ -1428,11 +1459,11 @@ function populateMathSearchText(walk: Walk): void {
     if (MATH_SEARCH_MARKDOWN_SYNTAX.test(raw)) needsParse = true;
     targets.push({ entry, start, end, raw });
   }
-  if (!needsParse || !walk.options.mathSearch) return;
+  if (!needsParse || !normalize) return;
   normalizeMathSearchText(targets, walk);
 }
 
-const SVG_POSITION = /<svg [^>]*?data-sourcepos="(\d+)-(\d+)"/g;
+const SVG_POSITION = /<svg [^<>]*?data-sourcepos="(\d+)-(\d+)"/g;
 
 /** Search text for all of a file's math at once, by `positionKey`: it takes a parse of the file. */
 function documentMathSearchTexts(
@@ -2035,9 +2066,9 @@ function walks(
 }
 
 /** Words' hast with the chat's additions, sanitized. Its math waits for `restoreMath`. */
-function chatHast(tree: Root, walk: Walk): Root {
+function chatHast(tree: Root, walk: Walk, normalizeMath = walk.options.mathSearch === true): Root {
   transform(tree, walk, false, false);
-  if (walk.mathEntries.length > 0) populateMathSearchText(walk);
+  if (walk.mathEntries.length > 0) populateMathSearchText(walk, normalizeMath);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   return sanitizeChatHast(tree);
@@ -2121,12 +2152,14 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
       (html) => html,
     );
   const nextWalk = walks(markdown, options, source.options);
+  const searchOptions: WordsHastOptions = { ...options, mathSearch: true };
   let searchTexts: ReadonlyMap<string, string> | undefined;
   const contentOf = (first: number, last: number, mathSearch: boolean) => {
-    const walk = nextWalk();
-    const hast = chatHast(parseRange(first, last), walk);
+    const baseWalk = nextWalk();
+    const walk = mathSearch ? { ...baseWalk, options: searchOptions } : baseWalk;
+    const hast = chatHast(parseRange(first, last), walk, mathSearch && isWhole);
     if (walk.math.size === 0) return hast;
-    if (mathSearch) {
+    if (mathSearch && !isWhole && walk.mathEntries.length > 0) {
       searchTexts ??= documentMathSearchTexts(render().html, walk, source.offsetOf);
       for (const entry of walk.mathEntries) {
         entry.searchText = searchTexts.get(positionKey(entry.svg)) ?? entry.searchText;

@@ -27,8 +27,9 @@ export function patchFiles(
       stat.additions || stat.deletions ? `${stat.additions}\t${stat.deletions}` : "?\t?";
     return `${counts}\t${path} (not in the patch)`;
   };
-  for (const section of patch.split(/^(?=diff --git )/m)) {
-    const hunks = section.search(/^@@ /m);
+  // Git splits lines only at LF. A bare CR or Unicode line separator can be file content.
+  for (const section of patch.split(/\n(?=diff --git )/)) {
+    const hunks = section.indexOf("\n@@ ");
     const header = hunks === -1 ? section : section.slice(0, hunks);
     const [file] = parseDiffFilePaths(header);
     if (file === undefined) continue;
@@ -38,16 +39,16 @@ export function patchFiles(
     let name = quoteGitPatchPath(path);
     if (oldPath !== null && oldPath !== path) {
       name = `${quoteGitPatchPath(oldPath)} => ${name}`;
-      if (/^copy from /m.test(header)) name += " (copied)";
+      if (header.includes("\ncopy from ")) name += " (copied)";
     }
-    if (oldPath === null || /^new file mode /m.test(header)) name += " (created)";
-    if (newPath === null || /^deleted file mode /m.test(header)) name += " (deleted)";
-    const modes = /^old mode ([0-7]+)\r?\nnew mode ([0-7]+)$/m.exec(header);
+    if (oldPath === null || header.includes("\nnew file mode ")) name += " (created)";
+    if (newPath === null || header.includes("\ndeleted file mode ")) name += " (deleted)";
+    const modes = /\nold mode ([0-7]+)\r?\nnew mode ([0-7]+)\r?(?:\n|$)/.exec(header);
     if (modes) name += ` (mode ${modes[1]} => ${modes[2]})`;
     // GitHub and GitCafe keep a withheld file's header in the patch.
     const stat = remaining.get(path);
     remaining.delete(path);
-    if (/^(?:Binary files .* differ|GIT binary patch)$/m.test(header)) {
+    if (/\n(?:Binary files [^\n]* differ|GIT binary patch)\r?(?:\n|$)/.test(header)) {
       lines.push(`-\t-\t${name} (binary)`);
       continue;
     }
@@ -56,7 +57,7 @@ export function patchFiles(
       continue;
     }
     const body = hunks === -1 ? "" : section.slice(hunks);
-    lines.push(`${body.match(/^\+/gm)?.length ?? 0}\t${body.match(/^-/gm)?.length ?? 0}\t${name}`);
+    lines.push(`${body.match(/\n\+/g)?.length ?? 0}\t${body.match(/\n-/g)?.length ?? 0}\t${name}`);
   }
   for (const stat of remaining.values()) lines.push(omittedLine(stat));
   return lines.join("\n");
