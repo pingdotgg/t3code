@@ -1918,7 +1918,7 @@ function isPowerShellScript(command: string): boolean {
     const statement = firstCommand.trim();
     if (
       /^\$(?:env|global|local|script):/iu.test(statement) ||
-      /^\$[A-Za-z_]\w*\s+=/u.test(statement) ||
+      /^\$[A-Za-z_]\w*\s*=/u.test(statement) ||
       isPowerShellCmdlet(statement.match(/^\S+/u)?.[0] ?? "")
     ) {
       return true;
