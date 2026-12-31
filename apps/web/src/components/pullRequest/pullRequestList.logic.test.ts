@@ -31,6 +31,7 @@ import {
   applyPullRequestOverrides,
   settlePullRequestOverrides,
   isPullRequestSearchShortcut,
+  withDiffStat,
 } from "./pullRequestList.logic";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
@@ -95,6 +96,48 @@ describe("visible pull request line-count targets", () => {
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
       { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
     ]);
+  });
+});
+
+describe("rows with separately loaded line counts", () => {
+  const row = entry({ number: 1, additions: 0, deletions: 0 });
+  const count = (number: number, additions: number, deletions: number, host?: string) => ({
+    environmentId: ENV_1,
+    projectId: "project-1",
+    host,
+    repository: "pingdotgg/t3code",
+    number,
+    additions,
+    deletions,
+  });
+  const counts = (...stats: ReadonlyArray<ReturnType<typeof count>>) =>
+    mergePullRequestDiffStats(new Map(), stats);
+
+  it("keeps every measured row when another row's counts arrive", () => {
+    const rows = Array.from({ length: 99 }, (_, index) => ({ ...row, number: index + 1 }));
+    const loaded = rows.map(({ number }) => count(number, 5, 2, "github.com"));
+    const before = rows.map((item) => withDiffStat(item, counts(...loaded)));
+    const next = counts(...loaded, count(100, 1, 1, "github.com"));
+    const copied = rows.filter((item, index) => withDiffStat(item, next) !== before[index]);
+    expect(copied.length, "measured rows copied by an unrelated stats update").toBe(0);
+  });
+
+  it("shows the current counts on the current source row", () => {
+    const first = counts(count(1, 5, 2, "GitHub.com"));
+    expect(withDiffStat(row, first)).toEqual({ ...row, additions: 5, deletions: 2 });
+    const changed = withDiffStat(row, counts(count(1, 5, 3, "github.com")));
+    expect(changed).toEqual({ ...row, additions: 5, deletions: 3 });
+    // Older servers send counts without a host; a count for the row's own host wins.
+    const legacy = count(1, 8, 1);
+    expect(withDiffStat(row, counts(legacy))).toEqual({ ...row, additions: 8, deletions: 1 });
+    expect(withDiffStat(row, counts(legacy, count(1, 0, 0, "github.com")))).toEqual(row);
+    expect(withDiffStat(row, counts(count(1, 5, 2, "ghe.example.com")))).toBe(row);
+    expect(withDiffStat(row, counts())).toBe(row);
+
+    const edited = { ...row, title: "Renamed", isDraft: true };
+    expect(withDiffStat(edited, first)).toEqual({ ...edited, additions: 5, deletions: 2 });
+    const inline = { ...row, deletions: 4 };
+    expect(withDiffStat(inline, first)).toBe(inline);
   });
 });
 
