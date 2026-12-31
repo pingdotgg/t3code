@@ -141,18 +141,13 @@ export const codexHookTrustLaunchArgs = Effect.fn("CodexHomeLayout.codexHookTrus
     if (layout.mode !== "authOverlay" || shadowHomePath === undefined) return launchArgs;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const configPath = path.join(layout.sharedHomePath, "config.toml");
+    // The config Codex loads: the shared one through its link, or the copy where links are refused.
+    const configPath = path.join(shadowHomePath, "config.toml");
     const text = yield* fileSystem.readFileString(configPath).pipe(Effect.orElseSucceed(() => ""));
     if (!text.includes("trusted_hash")) return launchArgs;
 
     const realPath = (value: string) =>
       fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
-    // Where Windows refuses the link, the shadow home keeps its own config and approvals.
-    if (
-      (yield* realPath(path.join(shadowHomePath, "config.toml"))) !== (yield* realPath(configPath))
-    ) {
-      return launchArgs;
-    }
     const states = yield* Effect.try({
       try: () => parseHookStates(text),
       catch: () => "unreadable" as const,
@@ -266,6 +261,10 @@ export const CodexShadowHomeError = Schema.Union([
   CodexShadowHomePrivateEntrySymlinkError,
 ]);
 export type CodexShadowHomeError = typeof CodexShadowHomeError.Type;
+
+const isUnlinkedEntryError = (error: CodexShadowHomeError) =>
+  error._tag === "CodexShadowHomeEntryConflictError" ||
+  (error._tag === "CodexShadowHomeFileSystemError" && error.operation === "symlink");
 
 type LinkState =
   | {
@@ -494,6 +493,78 @@ const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsP
   },
 );
 
+// Files the user writes for Codex and Codex reads at session start.
+const SHARED_SESSION_FILE_NAMES: ReadonlySet<string> = new Set([
+  "config.toml",
+  "AGENTS.md",
+  "AGENTS.override.md",
+  "hooks.json",
+]);
+const SESSION_FILE_COPIES = ".t3-shared-copies";
+
+/**
+ * Where the host refuses file links, the shadow home gets a copy of a shared session file. The
+ * copy follows the shared file until Codex or the user changes it, then it is left alone.
+ */
+const copySharedSessionFile = Effect.fn("CodexHomeLayout.copySharedSessionFile")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly entryName: string;
+}): Effect.fn.Return<void, never, Path.Path> {
+  const path = yield* Path.Path;
+  const { fileSystem } = input;
+  const local = path.join(input.effectiveHomePath, input.entryName);
+  const copied = path.join(input.effectiveHomePath, SESSION_FILE_COPIES, input.entryName);
+  const read = (filePath: string) =>
+    fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined));
+  const source = yield* read(path.join(input.sharedHomePath, input.entryName));
+  const current = yield* read(local);
+  if (source === undefined || current === source) return;
+  if (current !== undefined && current !== (yield* read(copied))) return;
+  yield* fileSystem
+    .makeDirectory(path.dirname(copied), { recursive: true })
+    .pipe(
+      Effect.andThen(fileSystem.writeFileString(copied, source)),
+      Effect.andThen(fileSystem.writeFileString(local, source)),
+      Effect.ignoreCause({ log: true }),
+    );
+});
+
+/**
+ * Brings a shared session file created or changed after setup into the shadow home. Leaves a
+ * file the shadow home already has for itself alone.
+ */
+export const shareCodexSessionFile = Effect.fn("CodexHomeLayout.shareCodexSessionFile")(
+  function* (layout: CodexHomeLayout, entryName: string) {
+    const effectiveHomePath = layout.effectiveHomePath;
+    if (layout.mode !== "authOverlay" || effectiveHomePath === undefined) return;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const input = {
+      fileSystem,
+      sharedHomePath: layout.sharedHomePath,
+      effectiveHomePath,
+      entryName,
+    };
+    if (!(yield* fileSystem.exists(path.join(layout.sharedHomePath, entryName)))) return;
+    const state = yield* readLinkState({
+      ...input,
+      linkPath: path.join(effectiveHomePath, entryName),
+    });
+    if (state._tag === "Symlink") return;
+    const linked =
+      state._tag === "Missing"
+        ? yield* ensureSymlink(input).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          )
+        : false;
+    if (!linked && (yield* HostProcess.isWindows)) yield* copySharedSessionFile(input);
+  },
+  Effect.ignoreCause({ log: true }),
+);
+
 export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
   layout: CodexHomeLayout,
 ) {
@@ -592,22 +663,39 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         effectiveHomePath,
         entryName,
       });
-      // Without Developer Mode, Windows refuses to symlink a file, and Codex then creates its own
-      // copy in the shadow home. Either way the entry stays local instead of disabling the provider.
-      return isWindows && !KNOWN_SHARED_DIRECTORY_NAMES.has(entryName)
-        ? linked.pipe(
-            Effect.catchIf(
-              (error) =>
-                error._tag === "CodexShadowHomeEntryConflictError" ||
-                (error._tag === "CodexShadowHomeFileSystemError" && error.operation === "symlink"),
-              (error) =>
-                Effect.logDebug("Codex shadow home entry is not shared.", {
-                  entryName,
-                  detail: error.message,
-                }),
-            ),
-          )
-        : linked;
+      if (KNOWN_SHARED_DIRECTORY_NAMES.has(entryName)) return linked;
+      const input = {
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        entryName,
+      };
+      const keepLocal = (error: CodexShadowHomeError) =>
+        Effect.logDebug("Codex shadow home entry is not shared.", {
+          entryName,
+          detail: error.message,
+        });
+      if (SHARED_SESSION_FILE_NAMES.has(entryName)) {
+        // Without Developer Mode, Windows refuses to symlink a file, so the shadow home gets a
+        // copy. Elsewhere a session file of its own is a mistaken setup and stays an error.
+        return isWindows
+          ? linked.pipe(
+              Effect.catchIf(isUnlinkedEntryError, (error) =>
+                keepLocal(error).pipe(Effect.andThen(copySharedSessionFile(input))),
+              ),
+            )
+          : linked;
+      }
+      // Codex creates its own runtime files (session_index.jsonl, locks) in whichever home runs
+      // first, so one that exists in both stays local instead of disabling the provider.
+      return linked.pipe(
+        Effect.catchIf(
+          (error) =>
+            error._tag === "CodexShadowHomeEntryConflictError" ||
+            (isWindows && isUnlinkedEntryError(error)),
+          keepLocal,
+        ),
+      );
     },
     { discard: true },
   );
@@ -618,14 +706,6 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     effectiveHomePath,
   });
 });
-
-// Files Codex reads from its home at session start. One created after setup has no link yet.
-const LATE_SHARED_FILE_NAMES: ReadonlySet<string> = new Set([
-  "config.toml",
-  "AGENTS.md",
-  "AGENTS.override.md",
-  "hooks.json",
-]);
 
 /**
  * Names of the shared home's session files as they change. Watches the folder, because editors
@@ -638,7 +718,7 @@ export const codexSharedFileChanges = (layout: CodexHomeLayout) =>
       const path = yield* Path.Path;
       return fileSystem.watch(layout.sharedHomePath).pipe(
         Stream.map((event) => path.basename(event.path)),
-        Stream.filter((name) => LATE_SHARED_FILE_NAMES.has(name)),
+        Stream.filter((name) => SHARED_SESSION_FILE_NAMES.has(name)),
       );
     }),
   ).pipe(Stream.ignoreCause({ log: true }));

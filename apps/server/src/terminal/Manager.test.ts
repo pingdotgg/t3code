@@ -2401,7 +2401,6 @@ it.layer(
   it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
@@ -2410,7 +2409,6 @@ it.layer(
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,
-            fileSystem,
             stateDir: "/state",
             rawProviderInstanceId,
             env,
@@ -2462,13 +2460,11 @@ it.layer(
   ])("prefers $name over the instance environment", ({ driver, variable, config, expectedHome }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
         deriveProviderInstanceConfigMap,
         serverSettings,
         path,
-        fileSystem,
         stateDir: "/state",
         rawProviderInstanceId: "configured_home",
         env: undefined,
@@ -2490,36 +2486,36 @@ it.layer(
     ),
   );
 
-  it.effect("opens an added Codex instance's terminal in its own account folder", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
-        deriveProviderInstanceConfigMap,
-        serverSettings,
-        path,
-        fileSystem,
-        stateDir: "/state",
-        rawProviderInstanceId: "codex_second",
-        env: undefined,
-      }).pipe(Effect.provideService(HostProcess.Platform, "linux"));
+  it.effect.each(["linux", "win32"] as const)(
+    "opens an added Codex instance's terminal in its own account folder on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
+          deriveProviderInstanceConfigMap,
+          serverSettings,
+          path,
+          stateDir: "/state",
+          rawProviderInstanceId: "codex_second",
+          env: undefined,
+        }).pipe(Effect.provideService(HostProcess.Platform, platform));
 
-      expect(environment.env.CODEX_HOME).toBe(
-        path.resolve("/state", "providers", "codex", "codex_second", "shadow"),
-      );
-    }).pipe(
-      Effect.provide(
-        ServerSettings.layerTest({
-          providerInstances: {
-            [ProviderInstanceId.make("codex_second")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: { setupMode: "existing" },
+        expect(environment.env.CODEX_HOME).toBe(
+          path.resolve("/state", "providers", "codex", "codex_second", "shadow"),
+        );
+      }).pipe(
+        Effect.provide(
+          ServerSettings.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("codex_second")]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { setupMode: "existing" },
+              },
             },
-          },
-        }),
+          }),
+        ),
       ),
-    ),
   );
 
   it.effect.each([
@@ -2528,7 +2524,6 @@ it.layer(
   ])("$name in a Codex shadow terminal", ({ host, expected }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: host,
@@ -2537,7 +2532,6 @@ it.layer(
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,
-            fileSystem,
             stateDir: "/state",
             rawProviderInstanceId,
             env,
@@ -2570,7 +2564,6 @@ it.layer(
   it.effect("passes an inherited relative CODEX_HOME through to a direct Codex terminal", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const host = { CODEX_HOME: "./.codex" };
       const { manager, ptyAdapter } = yield* createManager(5, {
@@ -2580,7 +2573,6 @@ it.layer(
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,
-            fileSystem,
             stateDir: "/state",
             rawProviderInstanceId,
             env,

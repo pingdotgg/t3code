@@ -669,13 +669,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
   );
 
   it.effect.each([
-    { name: "the default Config folder chosen in settings", windowsWithoutLinks: false },
-    { name: "a Windows host that cannot link files", windowsWithoutLinks: true },
-  ])("leaves an added Codex instance on the shared sign-in for $name", ({ windowsWithoutLinks }) =>
+    { name: "shares the sign-in when settings name the default Config folder", shared: true },
+    { name: "keeps the sign-in apart on a Windows host that cannot link files", shared: false },
+  ])("an added Codex instance $name", ({ shared }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
+      yield* fs.makeDirectory(path.join(home, ".codex"));
+      yield* fs.writeFileString(path.join(home, ".codex", "config.toml"), 'model = "gpt-5.4"\n');
       const create = (id: string, homePath: string) =>
         CodexDriver.create({
           instanceId: ProviderInstanceId.make(id),
@@ -686,8 +688,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }).pipe(
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.Environment, {}),
-          windowsWithoutLinks
-            ? (effect) =>
+          shared
+            ? (effect) => effect
+            : (effect) =>
                 effect.pipe(
                   Effect.provideService(HostProcess.Platform, "win32"),
                   Effect.provideService(FileSystem.FileSystem, {
@@ -702,15 +705,18 @@ it.layer(layerTest)("CodexDriver", (it) => {
                         }),
                       ),
                   }),
-                )
-            : (effect) => effect,
+                ),
         );
       const original = yield* create("codex", "");
-      const added = yield* create(
-        "codex_second",
-        windowsWithoutLinks ? "" : path.join(home, ".codex"),
-      );
-      expect(added.auth?.credentialBinding?.key).toBe(original.auth?.credentialBinding?.key);
+      const added = yield* create("codex_second", shared ? path.join(home, ".codex") : "");
+      const originalKey = original.auth?.credentialBinding?.key;
+      const addedKey = added.auth?.credentialBinding?.key;
+      if (shared) return expect(addedKey).toBe(originalKey);
+      expect(addedKey).not.toBe(originalKey);
+      // Its account folder still gets the shared config, as a copy.
+      expect(
+        yield* fs.readFileString(path.join(addedKey!.slice("codex:".length), "config.toml")),
+      ).toBe('model = "gpt-5.4"\n');
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
   );
 

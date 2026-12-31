@@ -80,6 +80,7 @@ import {
   codexSharedFileChanges,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  shareCodexSessionFile,
   withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
@@ -564,25 +565,19 @@ export const CodexDriver: ProviderDriver<
       }),
     );
     if (effectiveConfig.enabled) {
-      // A shared file created after overlay setup has no link yet. Only add the
-      // missing file before debouncing both events. Leave local files and live locks alone.
-      const linkSharedFile = Effect.fn("CodexDriver.linkSharedFile")(
-        function* (name: string) {
-          const shared = pathService.join(homeLayout.sharedHomePath, name);
-          const local = pathService.join(accountKey, name);
-          if ((yield* fileSystem.exists(local)) || !(yield* fileSystem.exists(shared))) return;
-          yield* fileSystem
-            .symlink(shared, local)
-            .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
-        },
-        Effect.ignoreCause({ log: true }),
-      );
+      // A shared file created after overlay setup has no link yet. Add it before
+      // debouncing both events.
+      const shareSessionFile = (name: string) =>
+        shareCodexSessionFile(homeLayout, name).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, pathService),
+        );
       const changes =
         homeLayout.mode === "authOverlay"
           ? Stream.merge(
               homeChanges,
               codexSharedFileChanges(homeLayout).pipe(
-                Stream.tap(linkSharedFile),
+                Stream.tap(shareSessionFile),
                 // Only the config changes what the provider snapshot reports.
                 Stream.filter((name) => name === "config.toml"),
                 Stream.as(undefined),

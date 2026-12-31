@@ -14,6 +14,7 @@ import {
   codexHookTrustLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  shareCodexSessionFile,
   withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -419,32 +420,82 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       }),
     );
 
-    it.effect("keeps shared files local when Windows refuses symlinks", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
-        const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
-        const shadowHome = path.join(shadowRoot, "shadow");
-        yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
-        yield* writeTextFile(path.join(sharedHome, "installation_id"), "shared\n");
-        // Codex created its own copy after an earlier pass could not link the shared one.
-        yield* writeTextFile(path.join(shadowHome, "installation_id"), "shadow\n");
+    it.effect(
+      "copies session files and keeps other files local when Windows refuses symlinks",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const sharedConfig = path.join(sharedHome, "config.toml");
+          const shadowConfig = path.join(shadowHome, "config.toml");
+          yield* writeTextFile(sharedConfig, 'model = "gpt-5-codex"\n');
+          yield* writeTextFile(path.join(sharedHome, "installation_id"), "shared\n");
+          // Codex created its own copy after an earlier pass could not link the shared one.
+          yield* writeTextFile(path.join(shadowHome, "installation_id"), "shadow\n");
 
-        const layout = yield* resolveCodexHomeLayout(
-          decodeCodexSettings({
-            homePath: sharedHome,
-            shadowHomePath: shadowHome,
-          }),
-        );
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
 
-        yield* onWindowsWithoutSymlinks(materializeCodexShadowHome(layout));
+          yield* onWindowsWithoutSymlinks(materializeCodexShadowHome(layout));
 
-        expect(yield* fileSystem.exists(path.join(shadowHome, "config.toml"))).toBe(false);
-        expect(yield* fileSystem.readFileString(path.join(shadowHome, "installation_id"))).toBe(
-          "shadow\n",
-        );
-      }),
+          expect(yield* fileSystem.readFileString(shadowConfig)).toBe('model = "gpt-5-codex"\n');
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "installation_id"))).toBe(
+            "shadow\n",
+          );
+
+          // The copy follows the shared file, and a shared file created later arrives too.
+          yield* writeTextFile(sharedConfig, 'model = "gpt-5.4"\n');
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "Answer in French.");
+          yield* onWindowsWithoutSymlinks(shareCodexSessionFile(layout, "config.toml"));
+          yield* onWindowsWithoutSymlinks(shareCodexSessionFile(layout, "AGENTS.md"));
+          expect(yield* fileSystem.readFileString(shadowConfig)).toBe('model = "gpt-5.4"\n');
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "Answer in French.",
+          );
+
+          // Once Codex or the user changes the copy, it is theirs.
+          yield* writeTextFile(shadowConfig, 'model = "local"\n');
+          yield* writeTextFile(sharedConfig, 'model = "gpt-5.5"\n');
+          yield* onWindowsWithoutSymlinks(materializeCodexShadowHome(layout));
+          expect(yield* fileSystem.readFileString(shadowConfig)).toBe('model = "local"\n');
+        }),
+    );
+
+    // Codex writes these in whichever home runs a thread first.
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps a runtime file local when both homes already have their own",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(sharedHome, "session_index.jsonl"), "shared\n");
+          yield* writeTextFile(path.join(shadowHome, "session_index.jsonl"), "shadow\n");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+          );
+
+          expect(
+            yield* fileSystem.readFileString(path.join(shadowHome, "session_index.jsonl")),
+          ).toBe("shadow\n");
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(sharedHome, "config.toml"),
+          );
+        }),
     );
   });
 });

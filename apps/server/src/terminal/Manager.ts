@@ -2276,7 +2276,6 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   readonly deriveProviderInstanceConfigMap: typeof deriveProviderInstanceConfigMap;
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly path: Path.Path;
-  readonly fileSystem: FileSystem.FileSystem;
   readonly stateDir: string;
   readonly rawProviderInstanceId: string;
   readonly env: Record<string, string> | undefined;
@@ -2302,10 +2301,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
         instanceId: providerInstanceId,
         config: decoded.value,
         environment: instance.environment,
-      }).pipe(
-        Effect.provideService(Path.Path, input.path),
-        Effect.provideService(FileSystem.FileSystem, input.fileSystem),
-      );
+      }).pipe(Effect.provideService(Path.Path, input.path));
       // The terminal overlays `resolved` on the host env; decide as the driver does, on both.
       const effective = yield* mergeProviderInstanceEnvironment(instance.environment, {
         ...(yield* HostProcess.Environment),
@@ -2371,7 +2367,6 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const path = yield* Path.Path;
-  const fileSystem = yield* FileSystem.FileSystem;
   const resolveProviderInstanceEnvironment = Effect.fn(
     "terminal.resolveProviderInstanceEnvironment",
   )((rawProviderInstanceId: string, env: Record<string, string> | undefined) =>
@@ -2379,7 +2374,6 @@ export const make = Effect.fn("TerminalManager.make")(function* (
       deriveProviderInstanceConfigMap: deriveConfigMap,
       serverSettings,
       path,
-      fileSystem,
       stateDir: config.stateDir,
       rawProviderInstanceId,
       env,
