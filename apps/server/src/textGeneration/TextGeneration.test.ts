@@ -182,6 +182,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ),
       };
     });
+    const fallbackDisabledForProject = primaryState.endsWith("fallback disabled for project");
     const settingsLayer = ServerSettings.layerTest({
       providerInstances: {
         [fallback]: {
@@ -190,30 +191,16 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         },
       },
       defaultModelSelection: threadDefault,
-      ...(primaryState === "disabled, fallback disabled for project"
-        ? {
-            projectSettingsOverrides: {
-              [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
-            },
-          }
-        : primaryState === "project disabled"
-          ? {
-              projectSettingsOverrides: {
-                [projectId]: { providerInstances: { [primary]: { enabled: false } } },
-              },
-            }
-          : primaryState === "project disabled, fallback disabled for project"
-            ? {
-                projectSettingsOverrides: {
-                  [projectId]: {
-                    providerInstances: {
-                      [primary]: { enabled: false },
-                      [fallback]: { enabled: false },
-                    },
-                  },
-                },
-              }
-            : {}),
+      projectSettingsOverrides: {
+        [projectId]: {
+          providerInstances: {
+            ...(primaryState.startsWith("project disabled")
+              ? { [primary]: { enabled: false } }
+              : {}),
+            ...(fallbackDisabledForProject ? { [fallback]: { enabled: false } } : {}),
+          },
+        },
+      },
     });
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
@@ -244,10 +231,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           : selection,
       projectId,
     });
-    if (
-      primaryState === "disabled, fallback disabled for project" ||
-      primaryState === "project disabled, fallback disabled for project"
-    ) {
+    if (fallbackDisabledForProject) {
       const failure = yield* Effect.flip(run);
       expect(failure.detail).toContain("No text generation provider is available.");
       expect(calls).toEqual([]);
