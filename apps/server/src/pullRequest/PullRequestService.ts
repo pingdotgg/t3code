@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -1273,6 +1274,7 @@ const make = Effect.gen(function* () {
     );
     // A multi-repository project's folder is usually not a repository itself: each tracked
     // repository stands in as the project, checked out at its own folder.
+    const found = new Set<OrchestrationProjectShell>();
     const expanded = (yield* Effect.forEach(
       withIdentities,
       (project) =>
@@ -1281,11 +1283,12 @@ const make = Effect.gen(function* () {
           (folder) =>
             repositoryIdentities.resolve(folder.path).pipe(
               Effect.orElseSucceed(() => null),
-              Effect.map((repositoryIdentity) =>
-                repositoryIdentity === null
-                  ? []
-                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
-              ),
+              Effect.map((repositoryIdentity) => {
+                if (repositoryIdentity === null) return [];
+                const tracked = { ...project, workspaceRoot: folder.path, repositoryIdentity };
+                if (folder.discovered === true) found.add(tracked);
+                return [tracked];
+              }),
             ),
           { concurrency: REPOSITORY_CONCURRENCY },
         ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
@@ -1354,10 +1357,7 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
-      const found = project.trackedFolders?.some(
-        (folder) => folder.discovered === true && folder.path === project.workspaceRoot,
-      );
-      if (found !== true) added.add(key);
+      if (!found.has(project)) added.add(key);
       if (seen.has(key)) continue;
       seen.add(key);
       if (api === null) {
@@ -1900,17 +1900,55 @@ const make = Effect.gen(function* () {
     };
   };
 
+  /**
+   * Starts the read that leaves nothing out while it is still unknown whether any clone needs it,
+   * so that somebody without such a clone does not wait for the answer first.
+   */
+  const leavingOutClones = Effect.fnUntraced(function* <A, E, R>(
+    projects: ReadonlyArray<SupportedProject>,
+    read: (clones: ReadonlySet<string>) => Effect.Effect<A, E, R>,
+  ) {
+    const whole = yield* Effect.forkChild(read(new Set()));
+    const clones = yield* publicReadOnlyClones(projects);
+    if (clones.size === 0) return yield* Fiber.join(whole);
+    yield* Fiber.interrupt(whole);
+    return yield* read(clones);
+  });
+
   const listUncached: PullRequestService["Service"]["list"] = Effect.fn(
     "PullRequestService.listUncached",
   )(function* (input) {
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
-    const {
-      supported: projects,
-      unimplemented,
-      viewerRoots,
-      refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    const workspace = yield* listWorkspaceProjects(input);
+    const read = (mineOnly: ReadonlySet<string>) =>
+      listRows(input, { epochAtStart, continuation, workspace, mineOnly });
+    return yield* (input.involvement ?? "all") === "all" &&
+    input.everyAuthor !== true &&
+    input.filters?.author === undefined
+      ? leavingOutClones(workspace.supported, read)
+      : read(new Set());
+  });
+
+  const listRows = Effect.fn("PullRequestService.listRows")(function* (
+    input: Parameters<PullRequestService["Service"]["list"]>[0],
+    {
+      epochAtStart,
+      continuation,
+      workspace: { supported: projects, unimplemented, viewerRoots, refinedProjectIdsByHost },
+      mineOnly,
+    }: {
+      readonly epochAtStart: number;
+      readonly continuation: ReadonlyMap<string, ListCursor | undefined> | null;
+      readonly workspace: WorkspaceProjects;
+      /** Cursor keys of the repositories to list only the viewer's own pull requests of. */
+      readonly mineOnly: ReadonlySet<string>;
+    },
+  ): Effect.fn.Return<
+    Effect.Success<ReturnType<PullRequestService["Service"]["list"]>>,
+    PullRequestError
+  > {
+    const involvement = input.involvement ?? "all";
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -1922,13 +1960,6 @@ const make = Effect.gen(function* () {
         : projects.filter(({ cursorKey }) => continuation.has(cursorKey));
     const accountOf = (project: SupportedProject) =>
       credentialKey(project.host, project.credentialScope);
-    const requested = input.involvement ?? "all";
-    const authoredOnly =
-      requested === "all" && input.everyAuthor !== true && input.filters?.author === undefined
-        ? yield* publicReadOnlyClones(selected)
-        : new Set<string>();
-    const involvementIn = (project: SupportedProject) =>
-      authoredOnly.has(project.cursorKey) ? "authored" : requested;
     // A batch must release its permit before its fallback repositories can acquire theirs.
     const requests = yield* Semaphore.make(REPOSITORY_CONCURRENCY);
     const accounts = new Map<string, Effect.Effect<ResolvedViewer>>();
@@ -1957,7 +1988,8 @@ const make = Effect.gen(function* () {
             repository: project.repository,
             host: project.host,
             state: input.state,
-            involvement: involvementIn(project),
+            involvement,
+            ...(mineOnly.has(project.cursorKey) ? { mineOnly: true } : {}),
             viewer,
             limit,
             query: input.query,
@@ -2076,12 +2108,14 @@ const make = Effect.gen(function* () {
       if (readAcross === undefined) return separately();
 
       const cursor = cursorOf(first);
+      const mine = chunk.filter((project) => mineOnly.has(project.cursorKey));
       return readAcross({
         cwd: first.project.workspaceRoot,
         host: first.host,
         repositories: chunk.map((project) => project.repository),
         state: input.state,
-        involvement: involvementIn(first),
+        involvement,
+        ...(mine.length === 0 ? {} : { mineOnly: mine.map((project) => project.repository) }),
         viewer,
         limit,
         query: input.query,
@@ -2163,7 +2197,7 @@ const make = Effect.gen(function* () {
         separate.push(project);
         continue;
       }
-      const key = `${accountOf(project)}\n${involvementIn(project)}\n${cursorOf(project)?.updatedBefore ?? ""}`;
+      const key = `${credentialKey(project.host, project.credentialScope)}\n${cursorOf(project)?.updatedBefore ?? ""}`;
       const group = together.get(key);
       if (group === undefined) together.set(key, [project]);
       else group.push(project);
@@ -3422,15 +3456,10 @@ const make = Effect.gen(function* () {
     "PullRequestService.filterOptions",
   )(function* (input) {
     const { supported } = yield* listWorkspaceProjects(input);
-    // The composer names what it refers to, so only the list's own filters leave clones out.
-    const leftOut =
-      input.kind === "references" || input.everyAuthor === true
-        ? new Set<string>()
-        : yield* publicReadOnlyClones(supported);
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
       ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
-    ].filter((project) => !leftOut.has(project.cursorKey));
+    ];
     const refOf = (project: SupportedProject) => ({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
@@ -3442,20 +3471,26 @@ const make = Effect.gen(function* () {
       read: (
         project: SupportedProject,
       ) => Effect.Effect<ProviderFilterOptionPage<A>, PullRequestProviderError> | undefined,
-    ) =>
-      Effect.forEach(
-        repositories,
-        (project): Effect.Effect<ReadonlyArray<ProviderFilterOptionPage<A>>> => {
-          const page = read(project);
-          return page === undefined
-            ? Effect.succeed([])
-            : page.pipe(
-                Effect.map((answered) => [answered]),
-                Effect.orElseSucceed(() => []),
-              );
-        },
-        { concurrency: REPOSITORY_CONCURRENCY },
-      ).pipe(Effect.map((pages) => pages.flat()));
+    ) => {
+      const readFrom = (leftOut: ReadonlySet<string>) =>
+        Effect.forEach(
+          repositories.filter((project) => !leftOut.has(project.cursorKey)),
+          (project): Effect.Effect<ReadonlyArray<ProviderFilterOptionPage<A>>> => {
+            const page = read(project);
+            return page === undefined
+              ? Effect.succeed([])
+              : page.pipe(
+                  Effect.map((answered) => [answered]),
+                  Effect.orElseSucceed(() => []),
+                );
+          },
+          { concurrency: REPOSITORY_CONCURRENCY },
+        ).pipe(Effect.map((pages) => pages.flat()));
+      // The composer names what it refers to, so only the list's own filters leave clones out.
+      return input.kind === "references" || input.everyAuthor === true
+        ? readFrom(new Set())
+        : leavingOutClones(repositories, readFrom);
+    };
     if (input.kind === "labels") {
       const pages = yield* gather<PullRequestLabel>((project) =>
         project.api.listRepositoryLabels?.(refOf(project)),

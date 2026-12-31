@@ -432,8 +432,9 @@ export const PullRequestListInput = Schema.Struct({
   cursors: Schema.optional(PullRequestListCursors),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   /**
-   * Reads found clones of other people's repositories whole. Without it or an author filter they
-   * list only what the viewer opened there.
+   * Reads found clones of other people's repositories whole. Without it or an author filter, an
+   * `all` list has only what the viewer opened or is asked to review in those the host reports as
+   * public and read-only.
    */
   everyAuthor: Schema.optional(Schema.Boolean),
 });

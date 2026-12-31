@@ -1947,6 +1947,23 @@ layer("GitHubPullRequestApi.layer", (it) => {
         'is:pr is:open label:"needs design" label:"quote" -label:"wip" author:"octocat" ' +
           "draft:false review:changes_requested status:failure sort:updated-desc repo:acme/web",
       );
+      mockedExecute.mockClear();
+      yield* cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web", "upstream/engine"],
+        mineOnly: ["upstream/engine"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      });
+      expect(searchOfCall(0)).toBe(
+        "is:pr is:open sort:updated-desc (repo:acme/web OR " +
+          "((repo:upstream/engine) AND (author:bilal OR review-requested:bilal)))",
+      );
+      // The plain search answers a group with no rows at all.
+      expect(variablesOf("PullRequestSearch")[0]?.["type"]).toBe("ISSUE_ADVANCED");
     }),
   );
 

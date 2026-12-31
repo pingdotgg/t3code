@@ -457,6 +457,11 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly state: PullRequestListState;
       readonly involvement: PullRequestInvolvement;
+      /**
+       * With `all`, only what the viewer opened or is asked to review. Sent only for a repository
+       * `isPublicReadOnly` said yes to.
+       */
+      readonly mineOnly?: boolean | undefined;
       readonly viewer: string;
       readonly limit: number;
       /** Hosts may ignore unsupported search; the caller filters returned rows. */
@@ -487,6 +492,8 @@ export interface PullRequestProviderApi {
     readonly repositories: ReadonlyArray<string>;
     readonly state: PullRequestListState;
     readonly involvement: PullRequestInvolvement;
+    /** Those of `repositories` to read as `listChangeRequests` does with `mineOnly`. */
+    readonly mineOnly?: ReadonlyArray<string> | undefined;
     readonly viewer: string;
     readonly limit: number;
     readonly query?: string | undefined;
