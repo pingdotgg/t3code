@@ -12,7 +12,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -463,6 +466,42 @@ describe("MuseAdapter", () => {
       assert.isTrue(harness.requests().some((request) => request.status === "cancelled"));
       yield* startTurn(thread, fake);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect.each([false, true])(
+    "marks an edit stopped at its approval as never run (approved first: %s)",
+    (approved) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/started", {
+          item: {
+            itemId: "edit-1",
+            turnId: nativeId,
+            kind: "toolCall",
+            status: "inProgress",
+            revision: 1,
+            tool: "edit_file",
+            args: JSON.stringify({ path: "a.ts" }),
+          },
+        });
+        yield* fake.emit("approval/requested", { ...approval(nativeId), itemId: "edit-1" });
+        yield* turn.awaitRequest();
+        if (approved)
+          yield* fake.emit("approval/resolved", { approvalId: "approval-1", decision: "approved" });
+        const interrupt = yield* turn.interrupt().pipe(Effect.forkScoped);
+        yield* fake.takeCall("turn/interrupt");
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+        yield* Fiber.join(interrupt);
+        yield* turn.awaitTerminal();
+        const edit = harness.turnItems(turn).find(({ type }) => type === "file_change");
+        assert.include(["interrupted", "cancelled"], edit?.status);
+        assert.equal(
+          edit?.toolNonExecutionKind,
+          approved ? undefined : TOOL_STOPPED_AWAITING_APPROVAL,
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect.each(["normal", "inherited pipe"] as const)(
