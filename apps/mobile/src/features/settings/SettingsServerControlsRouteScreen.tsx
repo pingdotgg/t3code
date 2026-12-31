@@ -3,10 +3,7 @@ import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachine
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import {
-  offersFastWorktreeCheckout,
-  scopedSettingsAreMixed,
-} from "@t3tools/client-runtime/scoped-settings";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
   REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
@@ -329,7 +326,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         environment.serverConfig.environment.capabilities.worktreesDirectory === true,
     );
   const offersFastCheckout =
-    props.page === "worktrees" && offersFastWorktreeCheckout(selectedTargets, projectSelected);
+    props.page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.fastWorktreeCheckout === true,
+    );
   const texts = useWorktreeTexts({
     targetsKey,
     saved: {

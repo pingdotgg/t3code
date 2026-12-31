@@ -33,7 +33,6 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { useHiddenSettingsState, useOpenHiddenSettings } from "./useHiddenSettings";
 import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
-import { offersFastWorktreeCheckout } from "@t3tools/client-runtime/scoped-settings";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -309,15 +308,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
           "arrow.triangle.branch",
           gt`Source control & issues`,
         ),
-        {
-          ...serverPage("SettingsWorktrees", "square.on.square", gt`Worktrees`),
-          terms: offersFastWorktreeCheckout(selectedTargets, selectedProjectKey !== null)
-            ? [
-                msg({ context: "settings search keyword" })`fast worktree checkout`,
-                msg({ context: "settings search keyword" })`clone cache`,
-              ]
-            : [],
-        },
+        serverPage("SettingsWorktrees", "square.on.square", gt`Worktrees`),
         page("SettingsDiffs", "file.diff", gt`Diffs`),
       ],
     },

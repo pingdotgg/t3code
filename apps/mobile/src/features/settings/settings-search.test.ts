@@ -68,6 +68,7 @@ describe("filterSettingsSections", () => {
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
     },
     { query: "boring sidebar", expected: [["Preferences", ["General"]]] },
+    { query: "fast worktree checkout", expected: [["Code", ["Worktrees"]]] },
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);
   });

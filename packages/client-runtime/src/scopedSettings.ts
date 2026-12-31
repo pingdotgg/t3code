@@ -1,5 +1,4 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   isNullableProjectSettingsOverride,
   type ProjectScopedServerSettingKey,
@@ -18,17 +17,6 @@ const MODEL_SELECTION_KEYS: ReadonlySet<string> = new Set<ProjectScopedServerSet
   "reviewGuideModelSelection",
   "textGenerationModelSelection",
 ]);
-
-/** Whether a mobile settings scope shows Fast worktree checkout, on its page and in search. */
-export const offersFastWorktreeCheckout = (
-  environments: ReadonlyArray<{ readonly serverConfig: Pick<ServerConfig, "environment"> }>,
-  projectSelected: boolean,
-): boolean =>
-  !projectSelected &&
-  environments.length > 0 &&
-  environments.every(
-    ({ serverConfig }) => serverConfig.environment.capabilities.fastWorktreeCheckout === true,
-  );
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

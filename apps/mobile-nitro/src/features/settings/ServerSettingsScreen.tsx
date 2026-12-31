@@ -8,10 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/shared-settings";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
-import {
-  offersFastWorktreeCheckout,
-  scopedSettingsAreMixed,
-} from "@t3tools/client-runtime/scoped-settings";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -424,7 +421,13 @@ export function ServerSettingsScreen() {
         environment.serverConfig.environment.capabilities.worktreesDirectory === true,
     );
   const offersFastCheckout =
-    page === "worktrees" && offersFastWorktreeCheckout(selectedTargets, projectSelected);
+    page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.fastWorktreeCheckout === true,
+    );
   const texts = useWorktreeTexts({
     targetsKey,
     saved: {
