@@ -305,7 +305,10 @@ export function WrappedRouteScreen() {
           paddingBottom: insets.bottom + 24,
         }}
       >
-        <UsageAccessCard prompts={live.accessPrompts} />
+        <UsageAccessCard
+          prompts={live.accessPrompts}
+          shownEnvironments={live.environments.length}
+        />
         <View className="mt-6">
           <Button label={gt`Back`} fullWidth onPress={handleClose} />
         </View>

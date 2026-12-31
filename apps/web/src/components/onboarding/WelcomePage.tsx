@@ -34,6 +34,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { isUsageAccessLocked } from "@t3tools/client-runtime/state/usage-access";
 import { Link, useBlocker } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -1001,6 +1002,7 @@ function FindProjectsSection({
         if (!provider.enabled || !isImportSource(provider.driver)) return [];
         const instance = serverConfig.settings.providerInstances[provider.instanceId];
         if (instance?.usageAccess !== undefined) return [];
+        if (isUsageAccessLocked(serverConfig, provider.instanceId)) return [];
         return [
           persistProviderInstance({
             operation: "upsert",

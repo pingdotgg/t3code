@@ -6,6 +6,7 @@ import {
   type UsageAccessAgent,
   usageAccessAgentKeys,
   usageAccessAgents,
+  usageAccessEnvironmentLabel,
   type UsageAccessPrompt,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -26,7 +27,14 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ProblemRow } from "../settings/ProblemRow.tsx";
 
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
-export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
+export function UsageAccessCard({
+  prompts,
+  shownEnvironments,
+}: {
+  readonly prompts: readonly UsageAccessPrompt[];
+  /** How many environments the page shows, whether or not they ask. */
+  readonly shownEnvironments: number;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
@@ -34,6 +42,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agents = usageAccessAgents(prompts, providersByEnvironment);
+  const environmentLabel = usageAccessEnvironmentLabel(prompts, shownEnvironments);
   const isDeclined = (agent: UsageAccessAgent) =>
     usageAccessAgentKeys(agent).some((key) => declined.has(key));
   const allowed = agents.filter((agent) => !isDeclined(agent));
@@ -76,7 +85,11 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           {m(msg("Pick the agents whose usage T3 Code may read."))}
         </Text>
       </View>
-      <GroupedSection separated footer={m(msg("You can change this in Settings → Providers."))}>
+      <GroupedSection
+        separated
+        {...(environmentLabel === null ? {} : { title: environmentLabel })}
+        footer={m(msg("You can change this in Settings → Providers."))}
+      >
         {agents.map((agent) => (
           <UsageAccessRow
             key={agent.key}

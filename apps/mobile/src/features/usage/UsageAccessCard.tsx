@@ -4,6 +4,7 @@ import {
   type UsageAccessAgent,
   usageAccessAgentKeys,
   usageAccessAgents,
+  usageAccessEnvironmentLabel,
   type UsageAccessPrompt,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -26,7 +27,14 @@ import { ProblemRow } from "../settings/components/ProblemRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
-export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
+export function UsageAccessCard({
+  prompts,
+  shownEnvironments,
+}: {
+  readonly prompts: readonly UsageAccessPrompt[];
+  /** How many environments the page shows, whether or not they ask. */
+  readonly shownEnvironments: number;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
@@ -38,6 +46,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agents = usageAccessAgents(prompts, providersByEnvironment);
+  const environmentLabel = usageAccessEnvironmentLabel(prompts, shownEnvironments);
   const isDeclined = (agent: UsageAccessAgent) =>
     usageAccessAgentKeys(agent).some((key) => declined.has(key));
   const allowed = agents.filter((agent) => !isDeclined(agent));
@@ -78,7 +87,11 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
         detail={gt`Pick the agents whose usage T3 Code may read.`}
       />
       <View className="gap-5">
-        <SettingsSection separated footer={gt`You can change this in Settings → Providers.`}>
+        <SettingsSection
+          separated
+          {...(environmentLabel === null ? {} : { title: environmentLabel })}
+          footer={gt`You can change this in Settings → Providers.`}
+        >
           {agents.map((agent) => (
             <ListRowLayout
               key={agent.key}

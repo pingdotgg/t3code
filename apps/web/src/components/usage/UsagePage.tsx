@@ -551,7 +551,10 @@ export function UsagePage() {
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
             {accessPrompts.length > 0 ? (
-              <UsageAccessQuestion prompts={accessPrompts} />
+              <UsageAccessQuestion
+                prompts={accessPrompts}
+                shownEnvironments={selectedEnvironments.length}
+              />
             ) : selectedEnvironments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {environments.length === 0

@@ -32,6 +32,7 @@ import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { isUsageAccessLocked } from "@t3tools/client-runtime/state/usage-access";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -309,7 +310,9 @@ function UsageAccessRow({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const canAnswer = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canAnswer = canManage && !isUsageAccessLocked(config, instanceId);
   const provider = providers.find((entry) => entry.instanceId === instanceId);
   if (provider === undefined) return null;
   return (
@@ -338,6 +341,7 @@ function UsageAccessRow({
               driver: provider.driver,
             },
           ]}
+          shownEnvironments={1}
           onOpenChange={setOpen}
         />
       ) : null}

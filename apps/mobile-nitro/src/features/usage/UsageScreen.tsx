@@ -350,7 +350,12 @@ export function UsageScreen() {
   add("view", viewBlock);
 
   if (accessPrompts.length > 0) {
-    add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
+    const shownEnvironments = selectedEnvironments.length;
+    add(
+      "access",
+      <UsageAccessCard prompts={accessPrompts} shownEnvironments={shownEnvironments} />,
+      JSON.stringify([shownEnvironments, accessPrompts]),
+    );
   } else if (showingLimits) {
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {

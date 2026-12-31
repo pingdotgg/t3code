@@ -28,7 +28,12 @@ import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { type createServerEnvironmentAtoms, isUnknownRequestTag } from "./server.ts";
 import type { createEnvironmentSessionAtoms } from "./session.ts";
-import { type UsageAccessPrompt, unansweredUsageAccessRequests } from "./usageAccess.ts";
+import {
+  isUsageAccessLocked,
+  type UsageAccessPrompt,
+  unansweredUsageAccessRequests,
+  usageAccessReadsSentence,
+} from "./usageAccess.ts";
 
 export interface WrappedAtomOptions {
   readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
@@ -307,11 +312,16 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                 usage,
                 hasUnreadAgents:
                   accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
-                  config?.providers.some(
-                    ({ instanceId, enabled }) =>
-                      enabled &&
-                      config.settings.providerInstances[instanceId]?.usageAccess === "denied",
-                  ) === true,
+                  config?.providers.some(({ driver, instanceId, enabled }) => {
+                    if (!enabled) return false;
+                    const access = config.settings.providerInstances[instanceId]?.usageAccess;
+                    return (
+                      access === "denied" ||
+                      (access === undefined &&
+                        isUsageAccessLocked(config, instanceId) &&
+                        usageAccessReadsSentence(driver) !== null)
+                    );
+                  }) === true,
               };
             });
       const isPending =

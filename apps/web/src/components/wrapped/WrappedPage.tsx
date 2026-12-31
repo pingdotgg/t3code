@@ -337,6 +337,7 @@ function StartPage({
       {asksForUsage ? (
         <UsageAccessDialog
           prompts={openPrompts}
+          shownEnvironments={live.environments.length}
           onOpenChange={() =>
             setDismissedPrompts(
               (keys) => new Set([...keys, ...openPrompts.map(usageAccessPromptKey)]),

@@ -4,6 +4,7 @@ import {
   type SessionGrantInput,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   type ProviderDriverKind,
   type ProviderInstanceConfig,
@@ -61,6 +62,12 @@ export function resolveUsageAccess(
   };
 }
 
+/** Whether an administrator's policy fixes the agent's settings, so no answer for it can be saved. */
+export const isUsageAccessLocked = (
+  config: Pick<ServerConfig, "managedPolicy"> | null,
+  instanceId: ProviderInstanceId,
+): boolean => isManagedSettingPath(config?.managedPolicy, `providerInstances.${instanceId}`);
+
 /**
  * The agents a session can still answer for. A summary lists who was unanswered when its scan
  * began, and a first scan can run long, so it is checked against the live settings.
@@ -69,7 +76,7 @@ export function unansweredUsageAccessRequests(input: {
   readonly canAnswer: boolean;
   readonly summary: Pick<UsageSummary, "accessRequests"> | null;
   /** Null until the environment's settings and provider list have loaded. */
-  readonly config: Pick<ServerConfig, "settings" | "providers"> | null;
+  readonly config: Pick<ServerConfig, "settings" | "providers" | "managedPolicy"> | null;
 }): readonly UsageAccessRequest[] {
   const { config } = input;
   // An answer is saved by rewriting the instance from live settings, so nothing is asked before they load.
@@ -77,6 +84,7 @@ export function unansweredUsageAccessRequests(input: {
   return (input.summary?.accessRequests ?? []).filter(
     (request) =>
       config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&
+      !isUsageAccessLocked(config, request.instanceId) &&
       // An agent removed or turned off since the scan must not be saved back into settings.
       config.providers.some(
         (provider) => provider.instanceId === request.instanceId && provider.enabled,
@@ -89,13 +97,14 @@ export function unansweredUsageAccessRequests(input: {
  * summary names them, which a page that shows none need not load otherwise.
  */
 export const mayAskForUsageAccess = (
-  config: Pick<ServerConfig, "settings" | "providers"> | null,
+  config: Pick<ServerConfig, "settings" | "providers" | "managedPolicy"> | null,
 ): boolean =>
   config?.providers.some(
     ({ driver, enabled, instanceId }) =>
       enabled &&
       usageAccessReadsSentence(driver) !== null &&
-      config.settings.providerInstances[instanceId]?.usageAccess === undefined,
+      config.settings.providerInstances[instanceId]?.usageAccess === undefined &&
+      !isUsageAccessLocked(config, instanceId),
   ) ?? false;
 
 /** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
@@ -145,6 +154,22 @@ export interface UsageAccessPrompt {
 
 export const usageAccessPromptKey = ({ environmentId, instanceId }: UsageAccessPrompt): string =>
   `${environmentId}\0${instanceId}`;
+
+/**
+ * The environment to name above the question: the only one that asks, while others are shown too.
+ * Null when there is no other, or when several ask.
+ */
+export function usageAccessEnvironmentLabel(
+  prompts: readonly UsageAccessPrompt[],
+  shownEnvironments: number,
+): string | null {
+  const [first] = prompts;
+  return first !== undefined &&
+    shownEnvironments > 1 &&
+    prompts.every(({ environmentId }) => environmentId === first.environmentId)
+    ? first.environmentLabel
+    : null;
+}
 
 /** One agent to ask about once, for every environment that waits for its answer. */
 export interface UsageAccessAgent {

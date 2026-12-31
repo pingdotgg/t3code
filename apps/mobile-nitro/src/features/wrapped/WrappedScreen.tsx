@@ -190,7 +190,10 @@ export function WrappedScreen() {
               paddingRight: insets.right + 16,
             }}
           >
-            <UsageAccessCard prompts={live.accessPrompts} />
+            <UsageAccessCard
+              prompts={live.accessPrompts}
+              shownEnvironments={live.environments.length}
+            />
           </ScrollViewContent>
         </ScrollView>
       </View>

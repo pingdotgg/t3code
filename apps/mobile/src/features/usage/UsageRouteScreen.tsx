@@ -388,7 +388,10 @@ function UsageScreen(props: {
               className="gap-4"
             >
               {accessPrompts.length > 0 ? (
-                <UsageAccessCard prompts={accessPrompts} />
+                <UsageAccessCard
+                  prompts={accessPrompts}
+                  shownEnvironments={selectedEnvironments.length}
+                />
               ) : showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}

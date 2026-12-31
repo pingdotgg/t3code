@@ -46,7 +46,10 @@ it("says what each agent's access reads and saves only the agents left on", asyn
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   await using screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <UsageAccessQuestion prompts={[prompt("claudeAgent"), prompt("codex")]} />
+      <UsageAccessQuestion
+        prompts={[prompt("claudeAgent"), prompt("codex")]}
+        shownEnvironments={1}
+      />
     </RegistryContext.Provider>,
   );
   await expect.element(screen.getByText("Session history and sign-in")).toBeVisible();

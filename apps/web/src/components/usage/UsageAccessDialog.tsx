@@ -2,6 +2,7 @@ import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/stat
 import {
   saveUsageAccess,
   type UsageAccessPrompt,
+  usageAccessEnvironmentLabel,
   usageAccessPromptKey as promptKey,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -95,11 +96,13 @@ function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
 
 function UsageAccessRows({
   prompts,
+  shownEnvironments,
   declined,
   disabled,
   onToggle,
 }: {
   readonly prompts: readonly UsageAccessPrompt[];
+  readonly shownEnvironments: number;
   readonly declined: ReadonlySet<string>;
   readonly disabled: boolean;
   readonly onToggle: (prompt: UsageAccessPrompt, checked: boolean) => void;
@@ -107,13 +110,15 @@ function UsageAccessRows({
   const m = useMessages();
   const agents = usePromptLabels(prompts);
   const environments = [...new Set(prompts.map((prompt) => prompt.environmentId))];
+  const namesEnvironments =
+    environments.length > 1 || usageAccessEnvironmentLabel(prompts, shownEnvironments) !== null;
   return (
     <div className="flex flex-col gap-4">
       {environments.map((environmentId) => {
         const group = agents.filter((agent) => agent.prompt.environmentId === environmentId);
         return (
           <section key={environmentId} className="flex flex-col gap-2">
-            {environments.length > 1 ? (
+            {namesEnvironments ? (
               <h3 className="px-1 text-xs font-medium text-muted-foreground">
                 {group[0]?.prompt.environmentLabel}
               </h3>
@@ -179,8 +184,11 @@ function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices 
 /** The Usage page's own content until every listed agent has an answer. The rest of the app stays usable. */
 export function UsageAccessQuestion({
   prompts,
+  shownEnvironments,
 }: {
   readonly prompts: readonly UsageAccessPrompt[];
+  /** How many environments the page shows, whether or not they ask. */
+  readonly shownEnvironments: number;
 }) {
   const choices = useUsageAccessChoices(prompts, () => {});
   return (
@@ -198,6 +206,7 @@ export function UsageAccessQuestion({
       </div>
       <UsageAccessRows
         prompts={prompts}
+        shownEnvironments={shownEnvironments}
         declined={choices.declined}
         disabled={choices.saving}
         onToggle={choices.toggle}
@@ -212,9 +221,11 @@ export function UsageAccessQuestion({
 /** Asks for one agent from outside the Usage page. Closing without an answer asks again next time. */
 export function UsageAccessDialog({
   prompts,
+  shownEnvironments,
   onOpenChange,
 }: {
   readonly prompts: readonly UsageAccessPrompt[];
+  readonly shownEnvironments: number;
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const choices = useUsageAccessChoices(prompts, () => onOpenChange(false));
@@ -232,6 +243,7 @@ export function UsageAccessDialog({
         <DialogPanel>
           <UsageAccessRows
             prompts={prompts}
+            shownEnvironments={shownEnvironments}
             declined={choices.declined}
             disabled={choices.saving}
             onToggle={choices.toggle}
