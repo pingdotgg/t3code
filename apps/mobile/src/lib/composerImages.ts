@@ -179,6 +179,21 @@ function safeComposerAttachmentName(name: string): string {
   return name.replace(/[^\w. -]/g, "-") || "file";
 }
 
+/**
+ * Copies an Android `content:` URI, stopping at the limit: its provider may report no size or a
+ * wrong one. False when the content is longer; no copy is left then.
+ */
+export async function copyContentWithinLimit(
+  uri: string,
+  destinationUri: string,
+  maxBytes: number,
+): Promise<boolean> {
+  const { requireNativeModule } = await import("expo");
+  return requireNativeModule<{
+    copyContentWithinLimit(uri: string, target: string, maxBytes: number): Promise<boolean>;
+  }>("T3NativeControls").copyContentWithinLimit(uri, destinationUri, maxBytes);
+}
+
 export async function persistComposerAttachmentFile(
   uri: string,
   name: string,
@@ -196,12 +211,7 @@ export async function persistComposerAttachmentFile(
     prefix + safeComposerAttachmentName(name).slice(-nameBudget),
   );
   if (maxBytes !== undefined && uri.startsWith("content:")) {
-    // Android providers may report no size or a wrong one, and copy() would store the whole file.
-    const { requireNativeModule } = await import("expo");
-    const fits = await requireNativeModule<{
-      copyContentWithinLimit(uri: string, target: string, maxBytes: number): Promise<boolean>;
-    }>("T3NativeControls").copyContentWithinLimit(uri, destination.uri, maxBytes);
-    if (!fits) {
+    if (!(await copyContentWithinLimit(uri, destination.uri, maxBytes))) {
       throw new ComposerFileValidationError({
         message: fileAttachmentTooLargeMessage(name, maxBytes, m),
       });

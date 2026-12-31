@@ -2,8 +2,6 @@ configurations.configureEach {
   resolutionStrategy.force("com.google.guava:listenablefuture:1.0")
 }
 
-android.sourceSets.test.java.srcDir(new File(rootProject.projectDir, "../Modules/T3UIKit/android/src/test/java"))
-
 dependencies {
   implementation("androidx.webkit:webkit:1.14.0")
   implementation("com.google.guava:listenablefuture:1.0")

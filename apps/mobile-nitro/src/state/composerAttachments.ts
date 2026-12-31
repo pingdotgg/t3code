@@ -676,9 +676,7 @@ export async function pickTextFile(
   tooLarge: string,
 ): Promise<{ readonly name: string; readonly text: string } | null> {
   picker ??= new T3UIKit();
-  const { attachments, failedNames } = await picker.pickDocuments(
-    pickerOptions(1, Math.max(0, maxBytes)),
-  );
+  const { attachments, failedNames } = await picker.pickDocuments(pickerOptions(1, maxBytes));
   try {
     const [file] = attachments;
     if (file === undefined) {
@@ -1111,7 +1109,7 @@ async function importPickedAttachments(
     return;
   }
   picker ??= new T3UIKit();
-  // Android truncates document URIs at this size, and the draft may move to a server that takes
+  // Android drops files over this size, and the draft may move to a server that takes
   // more, so only a camera recording stops at this server's limit. Keep the draft's import limit
   // so an oversized file doesn't hide a later valid pick.
   const options = pickerOptions(
@@ -1149,12 +1147,11 @@ async function importPickedAttachments(
     current.length -
     (target.moved ? 0 : input.readExistingCount());
   const fileLimit = readFileLimit(target.environmentId);
+  // Android keeps no copy past the picker's limit, even if the draft's new server takes more.
   const maxFileBytes =
-    fileLimit === null
-      ? null
-      : options.maxVideoBytes > 0
-        ? Math.min(fileLimit, options.maxVideoBytes)
-        : fileLimit;
+    fileLimit !== null && options.includeVideos
+      ? Math.min(fileLimit, options.maxVideoBytes)
+      : fileLimit;
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
