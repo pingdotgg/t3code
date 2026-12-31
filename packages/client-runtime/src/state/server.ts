@@ -1904,22 +1904,23 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
-      execute: (input, _emit, saved) =>
-        Option.isSome(saved) &&
-        saved.value.fromThreads !== 1 &&
-        saved.value.namesRetired === 1 &&
-        saved.value.countsPaths === 1 &&
-        saved.value.spend?.byQuarterHour !== undefined &&
-        saved.value.spend.items.every(({ d }) => d !== undefined)
-          ? Effect.succeed(saved.value)
+      execute: (input, _emit, saved) => {
+        const complete = Option.filter(
+          saved,
+          ({ fromThreads, namesRetired, countsPaths, spend }) =>
+            fromThreads !== 1 &&
+            namesRetired === 1 &&
+            countsPaths === 1 &&
+            spend?.byDay !== undefined &&
+            spend.items.every(({ d }) => d !== undefined),
+        );
+        return Option.isSome(complete) && complete.value.spend?.byQuarterHour !== undefined
+          ? Effect.succeed(complete.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
-              // A server that cannot load prices now answers without spend, which would erase it.
+              // A server that cannot load prices now answers without spend. A year that only lacks
+              // quarter hours has nothing else to gain from that answer.
               Effect.map((history) =>
-                history.spend === undefined &&
-                Option.isSome(saved) &&
-                saved.value.spend !== undefined
-                  ? saved.value
-                  : history,
+                history.spend === undefined ? Option.getOrElse(complete, () => history) : history,
               ),
               Effect.catchCauseIf(
                 (cause) => isUnknownRequestTag(cause),
@@ -1949,7 +1950,8 @@ export function createServerEnvironmentAtoms<R, E>(
                 duration: "2 minutes",
                 orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
               }),
-            ),
+            );
+      },
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
