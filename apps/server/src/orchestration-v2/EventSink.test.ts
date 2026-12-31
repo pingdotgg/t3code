@@ -1,3 +1,4 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -12,8 +13,6 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -22,12 +21,15 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -46,6 +48,7 @@ import * as Result from "effect/Result";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -147,6 +150,57 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
+it.effect("guards sparse provider rows without ignoring changes or unknown fields", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const id = ThreadId.make("guard");
+    const empty = makeProviderThread(id, ProviderThreadId.make("guard-source"), now);
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("create", makeThread(id, now)),
+        providerThreadUpdatedEvent("source", {
+          ...empty,
+          pendingBackgroundTasks: [{ taskId: "work", kind: "background_task" }],
+        }),
+      ],
+    });
+    const {
+      providerThreads: [expected],
+    } = yield* store.getThreadRecords(id, ["providerThreads"]);
+    assert.isDefined(expected);
+    const clearTasks = sink.writeIfProviderThreadUnchanged({
+      expected,
+      events: [providerThreadUpdatedEvent("cleared", empty)],
+    });
+    const readPayload = sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_provider_threads
+      WHERE provider_thread_id = ${empty.id}
+    `.pipe(Effect.map((rows) => rows[0]?.payload_json));
+    const original = yield* readPayload;
+    assert.isDefined(original);
+    assert.doesNotHaveAnyKeys(JSON.parse(original), ["contextUsage", "nativeMetadata", "goal"]);
+    assert.isNull(expected.nativeMetadata);
+    for (const field of [
+      "$.future",
+      "$.nativeMetadata.title",
+      "$.pendingBackgroundTasks[0].kind",
+    ]) {
+      yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json =
+        json_set(${original}, ${field}, 'new') WHERE provider_thread_id = ${empty.id}`;
+      const changed = yield* readPayload;
+      assert.notEqual(changed, original, field);
+      assert.isFalse((yield* clearTasks).committed, field);
+      assert.equal(yield* readPayload, changed);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json =
+      ${original} WHERE provider_thread_id = ${empty.id}`;
+    assert.isTrue((yield* clearTasks).committed);
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
 it.effect("keeps usage reported after a turn settled over the run's older snapshots", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
@@ -164,7 +218,9 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
         providerInstanceId,
         status: "active",
         contextUsage: { usedTokens: 22_468 },
-        nativeMetadata: null,
+        nativeMetadata: {
+          deliveredInstructions: { nativeThreadId: "late-usage-native", instructions: "digest" },
+        },
       },
     );
     const runId = RunId.make("late-usage-run");
@@ -199,7 +255,8 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     });
     const at = (milliseconds: number) => DateTime.add(settledAt, { milliseconds });
     // The run snapshots the thread while active (t=0) and at its close (t=10), both with
-    // 22,468 tokens; the agent reports 22,521 at t=11; the run settles at t=15.
+    // 22,468 tokens; the agent reports 22,521 at t=11, after a compaction dropped T3's delivered
+    // instructions; the run settles at t=15.
     const runTurn = (name: string) => {
       const thread = { ...providerThread, id: ProviderThreadId.make(name) };
       const write = (id: string, payload: OrchestrationV2ProviderThread, fromRun: boolean) =>
@@ -207,7 +264,13 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
       return {
         report: write(
           "report",
-          { ...thread, status: "idle", contextUsage: { usedTokens: 22_521 }, updatedAt: at(11) },
+          {
+            ...thread,
+            status: "idle",
+            contextUsage: { usedTokens: 22_521 },
+            nativeMetadata: null,
+            updatedAt: at(11),
+          },
           false,
         ),
         active: write("active", thread, true),
@@ -223,13 +286,11 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
             ),
           ],
         }),
-        storedUsage: projections
+        stored: projections
           .getThreadRecords(threadId, ["providerThreads"])
           .pipe(
-            Effect.map(
-              ({ providerThreads }) =>
-                providerThreads.find((candidate) => candidate.id === thread.id)?.contextUsage
-                  ?.usedTokens,
+            Effect.map(({ providerThreads }) =>
+              providerThreads.find((candidate) => candidate.id === thread.id),
             ),
           ),
       };
@@ -241,7 +302,9 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     yield* reportFirst.active;
     yield* reportFirst.closing;
     yield* reportFirst.settle;
-    assert.equal(yield* reportFirst.storedUsage, 22_521);
+    const storedFirst = yield* reportFirst.stored;
+    assert.equal(storedFirst?.contextUsage?.usedTokens, 22_521);
+    assert.isUndefined(storedFirst?.nativeMetadata?.deliveredInstructions);
 
     // The run settles before the report is stored.
     const reportLast = runTurn("report-last");
@@ -249,7 +312,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     yield* reportLast.closing;
     yield* reportLast.settle;
     yield* reportLast.report;
-    assert.equal(yield* reportLast.storedUsage, 22_521);
+    assert.equal((yield* reportLast.stored)?.contextUsage?.usedTokens, 22_521);
 
     // A compaction resets usage in the closing snapshot, in the same tick as the run's last update.
     const compacted = runTurn("compacted");
@@ -269,7 +332,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
       ],
     });
     yield* compacted.settle;
-    assert.isUndefined(yield* compacted.storedUsage);
+    assert.isUndefined((yield* compacted.stored)?.contextUsage?.usedTokens);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
@@ -443,6 +506,45 @@ const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("EventSinkV2 batching and isolation", () => {
+  it.effect("does not start a provider batch while another process locks the database", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-batch-" });
+      const filename = path.join(directory, "statev2.sqlite");
+      const layerDatabase = SqlitePersistence.layerFromPath(filename);
+      const layerSink = EventSink.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            EventStore.layer,
+            ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          ),
+        ),
+        Layer.provideMerge(layerDatabase),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA busy_timeout = 0`;
+        const other = yield* Effect.acquireRelease(
+          Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+          (database) => Effect.sync(() => database.close()),
+        );
+        yield* Effect.sync(() => other.exec("BEGIN IMMEDIATE"));
+        let runs = 0;
+        const batch = sink.withProviderBatch(Effect.sync(() => ++runs));
+        const error = yield* Effect.flip(batch);
+        assert.isTrue(
+          SqlError.isSqlError(error.cause) && error.cause.reason._tag === "LockTimeoutError",
+        );
+        // Normalization mutates run-local state, so a retry is only safe before it starts.
+        assert.equal(runs, 0);
+        yield* Effect.sync(() => other.exec("ROLLBACK"));
+        assert.equal(yield* batch, 1);
+      }).pipe(Effect.provide(layerSink));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "commits an ordered provider batch atomically and publishes only after the outer commit",
     () =>
@@ -590,6 +692,9 @@ describe("EventSinkV2 batching and isolation", () => {
           const writeProgress = (event: typeof first) =>
             sink.write({ events: [event], skipUnchangedNode: true });
           assert.deepEqual(yield* writeProgress(repeat), []);
+          // The same event again must not read its payload from another insert.
+          assert.deepEqual(yield* writeProgress(first), []);
+          assert.isTrue(yield* projections.isNodeStored(first.payload));
 
           const acquired = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
@@ -637,6 +742,45 @@ describe("EventSinkV2 batching and isolation", () => {
               WHERE projection_name = 'thread-projections'`,
             [{ last_sequence: before + 1 }],
           );
+
+          // Settling keeps the node's IDs. A late parent changes one, so it takes the full update.
+          // Cleanup is not thread activity.
+          for (const [minutes, parentNodeId, cleanup] of [
+            [2, null, false],
+            [3, NodeId.make("node:late-parent"), false],
+            [4, null, true],
+          ] as const) {
+            const at = DateTime.add(now, { minutes });
+            const settled = {
+              ...first,
+              id: EventId.make(`settled:${minutes}`),
+              occurredAt: at,
+              ...(cleanup ? { cleanup } : {}),
+              payload: {
+                ...first.payload,
+                status: "completed" as const,
+                completedAt: at,
+                parentNodeId,
+              },
+            };
+            assert.lengthOf(yield* writeProgress(settled), 1);
+            assert.isTrue(yield* projections.isNodeStored(settled.payload));
+            assert.deepEqual(
+              yield* sql`SELECT status, completed_at, parent_node_id
+                FROM orchestration_v2_projection_nodes WHERE node_id = ${first.payload.id}`,
+              [
+                {
+                  status: "completed",
+                  completed_at: DateTime.formatIso(at),
+                  parent_node_id: parentNodeId,
+                },
+              ],
+            );
+            assert.deepEqual(
+              (yield* projections.getThread(first.threadId)).updatedAt,
+              cleanup ? DateTime.add(now, { minutes: 3 }) : at,
+            );
+          }
         }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -1520,6 +1664,103 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       }),
   );
 
+  it.effect("keeps a prompt whose provider completion is already being stored", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:stopped-history");
+      const runId = RunId.make("run:checked-start");
+      const activeAttemptId = RunAttemptId.make("attempt:checked-start");
+      const oldRun = RunId.make("run:previous");
+      const stopped = {
+        id: ProviderTurnId.make("turn:stopped"),
+        providerThreadId: ProviderThreadId.make("provider-thread:stopped"),
+        nodeId: NodeId.make("node:stopped"),
+        runAttemptId: RunAttemptId.make("attempt:stopped"),
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "interrupted" as const,
+        startedAt: now,
+        completedAt: now,
+      };
+      const prior = {
+        id: EventId.make("event:stopped"),
+        type: "provider-turn.updated" as const,
+        threadId,
+        runId: oldRun,
+        occurredAt: now,
+        payload: stopped,
+      };
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("stopped:thread", makeThread(threadId, now)),
+          runEvent(
+            "stopped:previous",
+            "run.created",
+            makeRun(threadId, oldRun, now, {
+              status: "interrupted",
+              activeAttemptId: stopped.runAttemptId,
+              completedAt: now,
+            }),
+          ),
+          runEvent(
+            "stopped:current",
+            "run.created",
+            makeRun(threadId, runId, now, { status: "starting", ordinal: 2, activeAttemptId }),
+          ),
+          prior,
+        ],
+      });
+      const received = yield* Deferred.make<void>();
+      const store = yield* Deferred.make<void>();
+      const finished = { ...stopped, status: "completed" as const };
+      const consumer = yield* sink
+        .consumeProviderEvents(
+          Stream.make({
+            type: "provider_turn.updated",
+            driver: TEST_PROVIDER_DRIVER,
+            providerTurn: finished,
+          } satisfies ProviderAdapter.ProviderAdapterEvent),
+          ({ providerTurn }) =>
+            Deferred.succeed(received, undefined).pipe(
+              Effect.andThen(Deferred.await(store)),
+              Effect.andThen(
+                sink.write({
+                  events: [
+                    { ...prior, id: EventId.make("event:completed"), payload: providerTurn },
+                  ],
+                }),
+              ),
+              Effect.asVoid,
+            ),
+          Effect.succeed(true),
+          Effect.succeed(true),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(received);
+      // Start recovery before letting the provider store the completion.
+      const marking = yield* sink
+        .writeIfRunCurrent({
+          threadId,
+          runId,
+          activeAttemptId,
+          expectedStatus: "starting",
+          whileProviderTurnsStopped: [stopped.id],
+          events: [
+            {
+              ...prior,
+              id: EventId.make("event:lost"),
+              payload: { ...stopped, promptDropped: true },
+            },
+          ],
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(store, undefined);
+      yield* Fiber.join(consumer);
+      assert.isFalse((yield* Fiber.join(marking)).committed);
+    }),
+  );
+
   it.effect("does not publish a stale provider start after an interrupt wins", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1802,6 +2043,166 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       assert.equal(providerThread?.status, "active");
       assert.deepEqual(providerThread?.pendingBackgroundTasks ?? [], []);
     }),
+  );
+});
+
+describe("EventSinkV2 background roster before a newer turn", () => {
+  it.effect("stores only the older run's roster, and only until the newer turn exists", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:roster-before-turn");
+      const providerThreadId = ProviderThreadId.make("provider-thread:roster-before-turn");
+      const rootNodeId = NodeId.make("node:roster-before-turn");
+      const oldAttemptId = RunAttemptId.make("attempt:roster-before-turn:1");
+      const newAttemptId = RunAttemptId.make("attempt:roster-before-turn:2");
+      const oldRun = makeRun(threadId, RunId.make("run:roster-before-turn:1"), now, {
+        providerThreadId,
+        activeAttemptId: oldAttemptId,
+        status: "completed",
+      });
+      const newRun = makeRun(threadId, RunId.make("run:roster-before-turn:2"), now, {
+        ordinal: 2,
+        providerThreadId,
+        activeAttemptId: newAttemptId,
+        status: "running",
+      });
+      const task = { taskId: "build", kind: "command" as const, runId: oldRun.id };
+      const claimed = makeProviderThread(threadId, providerThreadId, now, {
+        status: "active",
+        lastRunOrdinal: 2,
+        pendingBackgroundTasks: [task],
+      });
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent("event:roster-before-turn:thread", makeThread(threadId, now)),
+          runEvent("event:roster-before-turn:run-1", "run.created", oldRun),
+          runEvent("event:roster-before-turn:run-2", "run.created", newRun),
+          providerThreadUpdatedEvent("event:roster-before-turn:claimed", claimed),
+        ],
+      });
+      const writeFromOldRun = (
+        suffix: string,
+        pendingBackgroundTasks: ReadonlyArray<typeof task>,
+      ) =>
+        eventSink.writeIfProviderThreadOwner({
+          providerThreadId,
+          runId: oldRun.id,
+          activeAttemptId: oldAttemptId,
+          expectedLastRunOrdinal: 1,
+          events: [
+            providerThreadUpdatedEvent(`event:roster-before-turn:${suffix}`, {
+              ...claimed,
+              status: "idle",
+              lastRunOrdinal: 1,
+              pendingBackgroundTasks,
+            }),
+          ],
+        });
+      const stored = projectionStore
+        .getThreadProjection(threadId)
+        .pipe(Effect.map((projection) => projection.providerThreads[0]));
+
+      assert.isTrue((yield* writeFromOldRun("clear", [])).committed);
+      const cleared = yield* stored;
+      assert.deepEqual(cleared?.pendingBackgroundTasks, []);
+      assert.equal(cleared?.lastRunOrdinal, 2);
+      assert.equal(cleared?.status, "active");
+
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:roster-before-turn:turn"),
+            type: "provider-turn.updated",
+            threadId,
+            runId: newRun.id,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make("provider-turn:roster-before-turn"),
+              providerThreadId,
+              nodeId: rootNodeId,
+              runAttemptId: newAttemptId,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+        ],
+      });
+      assert.isFalse((yield* writeFromOldRun("late", [task])).committed);
+      assert.deepEqual((yield* stored)?.pendingBackgroundTasks, []);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+});
+
+describe("EventSinkV2 background roster of a starting run", () => {
+  it.effect("applies what the provider load found and dropped to the stored roster", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:roster-load");
+      const providerThreadId = ProviderThreadId.make("provider-thread:roster-load");
+      const attemptId = RunAttemptId.make("attempt:roster-load");
+      const run = makeRun(threadId, RunId.make("run:roster-load"), now, {
+        providerThreadId,
+        activeAttemptId: attemptId,
+        status: "starting",
+      });
+      const task = (taskId: string) => ({ taskId, kind: "command" as const, runId: run.id });
+      const stored = makeProviderThread(threadId, providerThreadId, now, {
+        pendingBackgroundTasks: [task("kept"), task("dropped"), task("reported-since")],
+      });
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent("event:roster-load:thread", makeThread(threadId, now)),
+          runEvent("event:roster-load:run", "run.created", run),
+          providerThreadUpdatedEvent("event:roster-load:stored", stored),
+        ],
+      });
+
+      const written = yield* eventSink.writeIfRunCurrent({
+        threadId,
+        runId: run.id,
+        activeAttemptId: attemptId,
+        expectedStatus: "starting",
+        loadedFromBackgroundTasks: [task("kept"), task("dropped"), task("ended-since")],
+        events: [
+          providerThreadUpdatedEvent("event:roster-load:running", {
+            ...stored,
+            pendingBackgroundTasks: [task("kept"), task("ended-since"), task("found")],
+          }),
+        ],
+      });
+      assert.isTrue(written.committed);
+      const { providerThreads } = yield* projectionStore.getThreadProjection(threadId);
+      assert.deepEqual(
+        providerThreads[0]?.pendingBackgroundTasks?.map((entry) => entry.taskId),
+        ["kept", "reported-since", "found"],
+      );
+
+      yield* eventSink.writeIfRunCurrent({
+        threadId,
+        runId: run.id,
+        activeAttemptId: attemptId,
+        expectedStatus: "starting",
+        loadedFromBackgroundTasks: [],
+        events: [
+          providerThreadUpdatedEvent("event:roster-load:empty", {
+            ...stored,
+            pendingBackgroundTasks: [],
+          }),
+        ],
+      });
+      assert.lengthOf(
+        (yield* projectionStore.getThreadProjection(threadId)).providerThreads[0]
+          ?.pendingBackgroundTasks ?? [],
+        3,
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });
 

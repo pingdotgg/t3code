@@ -213,6 +213,26 @@ function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
 // macOS has no `timeout`, so agents write `perl -e 'alarm shift; exec @ARGV' 30 CMD`.
 const PERL_TIMEOUT = /^\s*alarm[\s(]+(shift|\d+)\)?\s*;\s*exec\s+@ARGV[\s;]*$/u;
 
+// `complete` options stand alone; a `valued` option takes the next token too.
+const OPTION_WRAPPERS: ReadonlyMap<string, { complete: RegExp; valued: RegExp }> = new Map([
+  [
+    "stdbuf",
+    {
+      complete: /^(?:-[ioe].+|--(?:input|output|error)=.+)$/u,
+      valued: /^-[ioe]$|^--(?:input|output|error)$/u,
+    },
+  ],
+  ["setsid", { complete: /^(?:-[cfw]+|--(?:ctty|fork|wait))$/u, valued: /^$/u }],
+  ["caffeinate", { complete: /^-(?:[dimsu]+|[dimsu]*[tw]\d+)$/u, valued: /^-[dimsu]*[tw]$/u }],
+  [
+    "ionice",
+    {
+      complete: /^(?:-t|-t?[cn].+|--ignore|--class(?:data)?=.+)$/u,
+      valued: /^(?:-t?[cn]|--class(?:data)?)$/u,
+    },
+  ],
+]);
+
 export function wrappedCommand(
   wrapper: string,
   tokens: ReadonlyArray<string>,
@@ -256,6 +276,19 @@ export function wrappedCommand(
       if (!option?.startsWith("-")) return option ? targetIndex : null;
       if (/^(?:-[ahlpqv]*[fo]|--(?:format|output))$/u.test(option)) targetIndex += 2;
       else if (TIME_OPTION.test(option)) targetIndex += 1;
+      else return null;
+    }
+  }
+
+  const options = OPTION_WRAPPERS.get(wrapper);
+  if (options) {
+    let targetIndex = index + 1;
+    while (true) {
+      const option = tokens[targetIndex];
+      if (option === "--") return tokens[targetIndex + 1] ? targetIndex + 1 : null;
+      if (!option?.startsWith("-")) return option ? targetIndex : null;
+      if (options.valued.test(option)) targetIndex += 2;
+      else if (options.complete.test(option)) targetIndex += 1;
       else return null;
     }
   }

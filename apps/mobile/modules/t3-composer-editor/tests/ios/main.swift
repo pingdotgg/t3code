@@ -64,6 +64,38 @@ do {
         "An unfocused composer must not hold back the back gesture")
 }
 
+// The grey inline prediction shows in the editor but is not part of the draft until it is accepted.
+do {
+  let view = makeEditor("In the grand sch")
+  view.editor.selectedRange = NSRange(location: 16, length: 0)
+  let prediction = NSAttributedString(string: "eme of", attributes: [.foregroundColor: UIColor.systemGray])
+  view.editor.setAttributedMarkedText(prediction, selectedRange: NSRange(location: 0, length: 0))
+  check(view.editor.text == "In the grand scheme of", "The prediction must stay visible: \(view.editor.text!)")
+  let state = view.readState()
+  check(state["value"] as? String == "In the grand sch", "The draft included an unaccepted prediction: \(state["value"]!)")
+  check(state["selection"] as? [String: Int] == ["start": 16, "end": 16], "The caret must stay after the typed text")
+  let revision = state["eventCount"] as! Int
+  view.setControlledDocumentJson(document("In the grand sch", revision: revision, isNativeEcho: true))
+  check(view.editor.text == "In the grand scheme of", "An echo of the draft removed the prediction")
+  view.editor.unmarkText()
+  view.textViewDidChange(view.editor)
+  check(view.readState()["value"] as? String == "In the grand scheme of", "An accepted prediction must join the draft")
+
+  view.editor.setAttributedMarkedText(prediction, selectedRange: NSRange(location: 0, length: 0))
+  view.setControlledDocumentJson(document("", revision: view.readState()["eventCount"] as! Int, resetGeneration: 1))
+  check(view.editor.text == "", "Send clear left the prediction behind: \(view.editor.text!)")
+}
+
+// A composition is typed text, so it stays in the draft even with the caret at its start.
+do {
+  let view = makeEditor("hello ")
+  view.editor.selectedRange = NSRange(location: 6, length: 0)
+  let composition = NSAttributedString(string: "にほ", attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+  view.editor.setAttributedMarkedText(composition, selectedRange: NSRange(location: 0, length: 0))
+  check(view.readState()["value"] as? String == "hello にほ", "The draft lost a composition")
+}
+print("Inline predictions stay out of the draft: passed")
+
 // A send clears the draft after an autocorrection the parent had not received yet.
 do {
   let view = makeEditor("hello wrold")
@@ -168,6 +200,21 @@ do {
   let view = makeEditor("@\u{00E9}", tokensJson: mention("e", at: 0, source: "@\u{00E9}"))
   view.setControlledDocumentJson(document("@e\u{0301}", revision: 0, tokensJson: mention("e", at: 0, source: "@e\u{0301}")))
   check(view.text.utf16.elementsEqual("@e\u{0301}".utf16), "A renormalized chip source kept the old text")
+}
+
+// The hint can make one line slightly taller than the configured line height.
+do {
+  let view = makeEditor("")
+  let scale: CGFloat = 14.0 / 17
+  view.setFontSize(16 * scale)
+  view.setLineHeight(23 * scale)
+  view.setPlaceholder("Show the remaining changes next")
+  view.setPlaceholderHint("Space to use")
+  view.frame.size.width = 370
+  view.setNeedsLayout()
+  view.layoutIfNeeded()
+  let size = view.onComposerContentSizeChange.payloads.last
+  check((size?["width"] as? CGFloat ?? 0) > 210, "A one-line suggestion must retain its width after expansion")
 }
 
 // The placeholder label is hidden from VoiceOver, so the text view must carry it.

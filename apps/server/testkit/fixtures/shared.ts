@@ -1,12 +1,9 @@
 import { assert } from "@effect/vitest";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ChatAttachment,
-  CommandId,
   isOrchestrationV2WorkActive,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type ModelSelection,
   type OrchestrationV2Command,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2RunStatus,
@@ -14,13 +11,14 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserMessageInputIntent,
-  ProviderInstanceId,
-  type ProviderInteractionMode,
-  type ProviderDriverKind,
   type ProviderReplayTranscript,
-  type ProviderUserInputAnswers,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderInteractionMode,
+  ProviderUserInputAnswers,
+  RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -170,6 +168,10 @@ export type OrchestratorFixtureInputStep =
       readonly targetRunIndex: number;
       readonly status: OrchestrationV2RunStatus;
       readonly waitForTurnItemType?: OrchestrationV2TurnItem["type"];
+      readonly waitForTurnItemStatus?: OrchestrationV2TurnItem["status"];
+    }
+  | {
+      readonly type: "await_no_background_work";
     }
   | {
       /** Replay finishes background-held runs through the adapter's debounce receipt. */
@@ -625,8 +627,14 @@ export function materializeFixtureInput(input: {
               threadId: ids.threadId,
               runId: runIdFor(step.targetRunIndex),
               itemType: step.waitForTurnItemType,
+              ...(step.waitForTurnItemStatus === undefined
+                ? {}
+                : { itemStatus: step.waitForTurnItemStatus }),
             });
           }
+          break;
+        case "await_no_background_work":
+          steps.push({ type: "await_no_background_work", threadId: ids.threadId });
           break;
         case "finish_held_run":
           steps.push({

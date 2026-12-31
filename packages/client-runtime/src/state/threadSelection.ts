@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { threadRuntimeCanArchive } from "./models.ts";
 import type { EnvironmentThreadShell } from "./shell.ts";
@@ -92,18 +92,27 @@ export function toggleSelectAllThreads(
   return { active: true, phase: "selecting", selectedKeys: new Set(visibleKeys) };
 }
 
+/** The selected keys that are available, in selection order. The same set when all of them are. */
+export function availableSelectedKeys(
+  selectedKeys: ReadonlySet<string>,
+  availableKeys: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const next = new Set<string>();
+  for (const key of selectedKeys) {
+    if (availableKeys.has(key)) next.add(key);
+  }
+  return next.size === selectedKeys.size ? selectedKeys : next;
+}
+
 export function pruneThreadSelection(
   state: ThreadSelectionState,
   availableKeys: ReadonlySet<string>,
 ): ThreadSelectionState {
-  if (!state.active || state.selectedKeys.size === 0) return state;
-  let changed = false;
-  const next = new Set<string>();
-  for (const key of state.selectedKeys) {
-    if (availableKeys.has(key)) next.add(key);
-    else changed = true;
-  }
-  return changed ? { active: true, phase: state.phase, selectedKeys: next } : state;
+  if (!state.active) return state;
+  const selectedKeys = availableSelectedKeys(state.selectedKeys, availableKeys);
+  return selectedKeys === state.selectedKeys
+    ? state
+    : { active: true, phase: state.phase, selectedKeys };
 }
 
 export type BulkPrimaryThreadAction = "settle" | "unsettle" | "archive" | null;
@@ -126,9 +135,8 @@ export interface BulkThreadActionsPlan {
 }
 
 /**
- * Mark unread rewinds the visit to just before the latest run ended, and a stopped or cancelled
- * run or a scheduled check that said nothing never reads as unread, so none of those can be
- * marked unread.
+ * A stopped or cancelled run and a scheduled check that said nothing have no result of their own
+ * to mark unread, so the menus leave the action out after one.
  */
 export function canMarkThreadUnread(
   thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime" | "source">,

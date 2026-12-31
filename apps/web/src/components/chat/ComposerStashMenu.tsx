@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
@@ -172,6 +172,13 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     onClose();
   });
 
+  const handleDelete = (entry: PromptStashEntry) => {
+    const index = entries.findIndex(({ id }) => id === entry.id);
+    const neighbor = entries[index + 1] ?? entries[index - 1];
+    setHighlightedId(neighbor?.id ?? null);
+    onDelete(entry);
+  };
+
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return;
     const drawer = drawerRef.current;
@@ -249,7 +256,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       event.stopPropagation();
       if (event.repeat) return;
       suppressHeldKey("Backspace", composerFormRef.current);
-      onDelete(highlightedEntry);
+      handleDelete(highlightedEntry);
     }
   });
 
@@ -285,7 +292,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       view.document.removeEventListener("pointerdown", onPointerDown, true);
       view.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [view]);
+  }, [composerFormRef, view]);
 
   return (
     <ComposerBanner.Root
@@ -416,7 +423,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                       className="z-10"
                       aria-label={gt`Delete stashed prompt`}
                       onPointerDown={(event) => event.preventDefault()}
-                      onClick={() => onDelete(entry)}
+                      onClick={() => handleDelete(entry)}
                     />
                   </ComposerBanner.Actions>
                 </ComposerBanner.Row>

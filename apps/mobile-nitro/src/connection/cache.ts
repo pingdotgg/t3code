@@ -1,7 +1,9 @@
 import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   Persistence,
+  StoredServerConfig,
   decodeOrDiscardOrchestrationCache,
+  decodeStoredServerConfig,
   decodeStoredThreadSnapshot,
   makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
@@ -12,7 +14,8 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ServerConfig, ServerProviders } from "@t3tools/contracts/server";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -52,14 +55,6 @@ const persistenceError = (operation: Operation) => (cause: unknown) =>
     message: `Could not ${operation.replaceAll("-", " ")}: ${String(cause)}`,
   });
 
-const StoredServerConfig = Schema.Struct({
-  schemaVersion: Schema.Literal(1),
-  environmentId: EnvironmentId,
-  config: ServerConfig,
-});
-const decodeStoredServerConfig = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredServerConfig),
-);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettingsFullWire);
 
 type CachedShellSnapshot = Persistence.CachedShellSnapshot;
@@ -83,6 +78,7 @@ const THREAD_OPTIONAL_DATE_KEYS = [
   "pinnedAt",
   "autoSettleDisabledAt",
   "activeOrderAt",
+  "lastResultAt",
   "lastVisitedAt",
   "deletedAt",
 ] as const;
@@ -434,7 +430,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         const path = paths.thread(environmentId, threadId);
         const stored = yield* read(path, "save-thread");
         // This app is the store's only writer, and `wanted` rules out its own readers.
-        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot.snapshotSequence)) return false;
+        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot)) return false;
         yield* writeThread(path, encoded.value);
         return true;
       },
@@ -451,13 +447,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             serverConfigReuse.load(environmentId, raw, (text) => {
               const fast = tryFastDecodeStoredServerConfig(text, environmentId);
               if (fast !== null) return Effect.succeed(fast);
-              return decodeStoredServerConfig(text).pipe(
-                Effect.map((stored) =>
-                  stored.environmentId === environmentId
-                    ? Option.some(stored.config)
-                    : Option.none(),
-                ),
-              );
+              return decodeStoredServerConfig(text, environmentId);
             }),
             remove(paths.serverConfig(environmentId), "load-server-config"),
           );

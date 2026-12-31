@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAccessTokenType,
   type RelayAgentActivityState,
@@ -356,6 +356,7 @@ export const User = {
     options?: {
       readonly signer?: Runner.HostRef;
       readonly tamperEnvironmentId?: string;
+      readonly hostClockOffsetSeconds?: number;
       readonly challenge?: string;
       readonly jti?: string;
       readonly notificationsEnabled?: boolean;
@@ -368,6 +369,7 @@ export const User = {
         readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
       };
       readonly registerResponder?: boolean;
+      readonly renewOnly?: boolean;
     },
   ): Runner.StoryStep =>
     step("user", `${user.userId} completes link for ${host.id}`, (state) =>
@@ -380,7 +382,7 @@ export const User = {
             message: "no link challenge available; call User.startLink first",
           });
         }
-        const now = yield* state.nowSeconds;
+        const now = (yield* state.nowSeconds) + (options?.hostClockOffsetSeconds ?? 0);
         let proof = yield* Crypto.signLinkProof({
           host: hostIdentity,
           ...(options?.signer ? { signer: state.ensureHost(options.signer) } : {}),
@@ -414,6 +416,7 @@ export const User = {
             notificationsEnabled: options?.notificationsEnabled ?? true,
             liveActivitiesEnabled: options?.liveActivitiesEnabled ?? true,
             managedTunnelsEnabled: options?.managedTunnelsEnabled ?? true,
+            ...(options?.renewOnly === undefined ? {} : { renewOnly: options.renewOnly }),
           }),
         });
         if (res.status === 200) {
@@ -444,11 +447,16 @@ export const User = {
     ok(),
   ],
 
-  unlink: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
+  unlink: (
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    options?: { readonly linkedAt: () => string },
+  ): Runner.StoryStep =>
     step("user", `${user.userId} unlinks ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
-        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}`, {
+        const query = options ? `?linkedAt=${encodeURIComponent(options.linkedAt())}` : "";
+        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}${query}`, {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
         });
       }),
@@ -549,13 +557,18 @@ export const User = {
   connect: (
     user: Runner.UserRef,
     host: Runner.HostRef,
-    options?: { readonly dpop?: Runner.DpopRef },
+    options?: {
+      readonly dpop?: Runner.DpopRef;
+      readonly jti?: string;
+      readonly replayLast?: boolean;
+    },
   ): Runner.StoryStep =>
     step("user", `${user.userId} connects to ${host.id}`, (state) =>
       Effect.gen(function* () {
         const dpopRef = options?.dpop ?? DEFAULT_DPOP;
         const session = state.ensureDpop(dpopRef);
         yield* state.dpopHttp(user, dpopRef, "POST", `/v1/environments/${host.id}/connect`, {
+          ...options,
           body: { clientProofKeyThumbprint: session.key.thumbprint },
         });
       }),
@@ -837,6 +850,7 @@ export const Host = {
     options?: {
       readonly cloudUser?: Runner.UserRef;
       readonly origin?: RelayManagedEndpointOrigin;
+      readonly dnsMissing?: boolean;
     },
   ): Runner.StoryStep =>
     step("host", `${host.id} recovers managed tunnel`, (state) =>
@@ -852,6 +866,7 @@ export const Host = {
           nowSeconds: now,
           action: "recover",
           origin,
+          ...(options?.dnsMissing === undefined ? {} : { dnsMissing: options.dnsMissing }),
         });
         const res = yield* state.http("POST", `/v1/environments/${host.id}/tunnel`, {
           headers: {
