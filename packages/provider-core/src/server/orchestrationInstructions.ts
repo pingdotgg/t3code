@@ -26,7 +26,7 @@ export const t3CodeOrchestrationSections = (
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-Ordinary coding tasks need no T3 tools.
+Ordinary coding tasks, T3 Code's source included, need no T3 tools. A question about the T3 Code app the user runs: check the relevant T3 tools first, such as \`t3_environment_read\`, then files or the web for what they can't answer.
 
 - ${
     nativeSubagents
