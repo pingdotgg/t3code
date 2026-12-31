@@ -1,4 +1,5 @@
 import { isWindowsPlatform } from "@t3tools/client-runtime/state/projects";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { NotificationMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -13,7 +14,7 @@ import type {
   DesktopThreadNotification,
   DesktopThreadNotificationTarget,
 } from "@t3tools/contracts/ipc";
-import { desktopBridge } from "../../lib/desktop.ts";
+import { DesktopBridgeRef, desktopBridge } from "../../lib/desktop.ts";
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
 
@@ -47,6 +48,8 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
   let badgeFavicon: HTMLLinkElement | undefined;
 
   function badgeImage(count: number): string | null {
+    // Stories drive the app without a page to draw on.
+    if (typeof document === "undefined") return null;
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 64;
     const context = canvas.getContext("2d");
@@ -94,8 +97,15 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
     }
   }
 
-  /** A shown notification; on Windows desktop it lives in the main process, with its `nativeId`. */
-  type PendingNotification = Pick<Notification, "close"> & { readonly nativeId?: string };
+  /**
+   * A shown notification. On Windows desktop it lives in the main process, with its `nativeId`,
+   * its thread, and when that thread was last visited as it showed.
+   */
+  type PendingNotification = Pick<Notification, "close"> & {
+    readonly nativeId?: string;
+    readonly thread?: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+    readonly visitedAtMs?: number;
+  };
   const pending = new Map<string, PendingNotification>();
   /** The shown notifications the badge still counts; on macOS focus clears it, not them. */
   const badged = new Set<string>();
@@ -166,10 +176,37 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
     pending.set(tag, notification);
     badged.add(tag);
   };
-  const nativeHandle = (nativeId: string): PendingNotification => ({
-    nativeId,
-    close: () => void native?.close(nativeId).catch(() => undefined),
+  const nativeHandle = (
+    shown: Pick<DesktopThreadNotification, "id" | "environmentId" | "threadId" | "visitedAtMs">,
+  ): PendingNotification => ({
+    nativeId: shown.id,
+    thread: { environmentId: shown.environmentId, threadId: shown.threadId },
+    visitedAtMs: shown.visitedAtMs ?? Number.NEGATIVE_INFINITY,
+    close: () => void native?.close(shown.id).catch(() => undefined),
   });
+  const restoreListeners = new Set<() => void>();
+
+  /**
+   * apps/web's reconcileNativeNotifications: each desktop notification for one of `environments`
+   * stays only while `threads` lists its thread (listed, in the sidebar's scope) unvisited since it
+   * showed. Notifications restored after a restart are matched to their threads here.
+   */
+  function reconcileNative(
+    environments: ReadonlyArray<EnvironmentId>,
+    threads: ReadonlyMap<string, number>,
+  ) {
+    for (const [tag, notification] of pending) {
+      const thread = notification.thread;
+      if (notification.nativeId === undefined || thread === undefined) continue;
+      if (!environments.includes(thread.environmentId)) continue;
+      const visited = threads.get(threadKey(thread));
+      if (visited !== undefined && visited <= (notification.visitedAtMs ?? -Infinity)) continue;
+      notification.close();
+      pending.delete(tag);
+      badged.delete(tag);
+    }
+    setNotificationBadge(badged.size);
+  }
 
   /**
    * Shows a browser notification while the page is in the background and permission is granted;
@@ -182,6 +219,8 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
     readonly tag: string;
     readonly thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
     readonly sideChatOf?: ThreadId | undefined;
+    /** When the thread was last visited, so a later visit elsewhere reads the notification. */
+    readonly visitedAt?: string | undefined;
     /** Keeps the toast up until clicked, where Windows would move it unclickable into its center. */
     readonly sticky: boolean;
     readonly onClick: () => void;
@@ -194,13 +233,13 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
       environmentId: input.thread.environmentId,
       threadId: input.thread.threadId,
       sideChatParentId: input.sideChatOf ?? null,
-      visitedAtMs: null,
+      visitedAtMs: input.visitedAt ? Date.parse(input.visitedAt) : null,
       completion: input.sticky,
       tag: input.tag,
       title: input.title.slice(0, 128),
       body: input.body.slice(0, 1024),
     };
-    track(input.tag, nativeHandle(shown.id));
+    track(input.tag, nativeHandle(shown));
     setNotificationBadge(badged.size);
     void native
       .show(shown)
@@ -234,11 +273,12 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
   const stopNativeEvents = native?.onEvent((event) => {
     if (event.type === "failed") return fallback(event.notification);
     if (event.type === "restore") {
-      // Shown before this page loaded; opening or reading their threads closes them as usual.
+      // Shown before this page loaded. They count once the saved settings say notifications
+      // are on and their threads are matched (`reconcileNative`); off, they close.
       for (const input of event.notifications) {
-        if (!pending.has(input.tag)) track(input.tag, nativeHandle(input.id));
+        if (!pending.has(input.tag)) track(input.tag, nativeHandle(input));
       }
-      setNotificationBadge(badged.size);
+      for (const listener of restoreListeners) listener();
       return;
     }
     const { id, ...target } = event.target;
@@ -364,6 +404,27 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
         (listener) => Effect.sync(() => activationListeners.delete(listener)),
       ),
     ),
+    /**
+     * Ticks when the desktop restores notifications shown before this page loaded, and once at
+     * the start when it already has, so they can be matched to their threads.
+     */
+    restored: Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const listener = () => void Queue.offerUnsafe(queue, undefined);
+          restoreListeners.add(listener);
+          if ([...pending.values()].some((notification) => notification.nativeId !== undefined)) {
+            listener();
+          }
+          return listener;
+        }),
+        (listener) => Effect.sync(() => restoreListeners.delete(listener)),
+      ),
+    ),
+    reconcileNative: (
+      environments: ReadonlyArray<EnvironmentId>,
+      threads: ReadonlyMap<string, number>,
+    ) => Effect.sync(() => reconcileNative(environments, threads)),
     clearOnFocus: Effect.sync(clearOnFocus),
     closeThread: (tag: string, reason: Parameters<typeof closeThreadNotification>[1]) =>
       Effect.sync(() => closeThreadNotification(tag, reason)),
@@ -385,7 +446,7 @@ export class SystemNotifications extends Context.Service<
   static readonly layer = Layer.effect(
     SystemNotifications,
     Effect.acquireRelease(
-      Effect.sync(() => makeSystemNotifications()),
+      Effect.map(Effect.service(DesktopBridgeRef), (bridge) => makeSystemNotifications(bridge)),
       (service) => Effect.andThen(service.clearPending, service.release),
     ),
   );

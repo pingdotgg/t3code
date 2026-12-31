@@ -6,6 +6,7 @@ import * as Component from "effect/ui/Component";
 import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { DesktopWindow } from "../../lib/desktop.ts";
 import { LOCAL_ENVIRONMENT_ID, SHELL_STATE } from "../../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../../ui/index.ts";
 import {
@@ -40,7 +41,9 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
       inAppNotifications: true,
       notificationMode: "off",
     });
-    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+    s.shared(I18n, { locale: "en" })
+      .shared(DesktopWindow, false)
+      .loaded("shells", env, SHELL_STATE);
     // Filtered to another project: the completed run is no news here.
     s.loaded("shells", env, done("2026-11-25T22:05:00.000Z"));
     s.props((props) => ({ ...props, scopedProjects: null }));
@@ -97,7 +100,9 @@ it.effect("threads in an environment the sidebar hides stay quiet, as apps/web (
       inAppNotifications: true,
       notificationMode: "off",
     });
-    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+    s.shared(I18n, { locale: "en" })
+      .shared(DesktopWindow, false)
+      .loaded("shells", env, SHELL_STATE);
     // Its environment hidden: the completed run is no news here.
     s.loaded("shells", env, done("2026-11-25T22:05:00.000Z"));
     s.props((props) => ({ ...props, excludedEnvironmentIds: [] }));
@@ -146,7 +151,9 @@ it.effect("a run that ended on blocked tool calls asks for the user, as apps/web
       inAppNotifications: true,
       notificationMode: "off",
     });
-    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+    s.shared(I18n, { locale: "en" })
+      .shared(DesktopWindow, false)
+      .loaded("shells", env, SHELL_STATE);
     s.loaded("shells", env, {
       ...SHELL_STATE,
       threads: [
@@ -194,7 +201,9 @@ it.effect("opening a side chat closes its finished notification, as apps/web (#6
       inAppNotifications: true,
       notificationMode: "off",
     });
-    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+    s.shared(I18n, { locale: "en" })
+      .shared(DesktopWindow, false)
+      .loaded("shells", env, SHELL_STATE);
     const parent = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: ThreadId.make("parent") };
     s.subscription(
       `active::${threadKey(parent)}`,
@@ -252,7 +261,9 @@ it.effect("a toast closes once the tag filter hides its thread, as apps/web (#29
       inAppNotifications: true,
       notificationMode: "off",
     });
-    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+    s.shared(I18n, { locale: "en" })
+      .shared(DesktopWindow, false)
+      .loaded("shells", env, SHELL_STATE);
     s.loaded("shells", env, {
       ...SHELL_STATE,
       threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:05:00.000Z" }],
@@ -298,7 +309,9 @@ it.effect(
         notificationMode: "notifications-and-sound",
         notificationsOnlyWhenNeeded: true,
       });
-      s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+      s.shared(I18n, { locale: "en" })
+        .shared(DesktopWindow, false)
+        .loaded("shells", env, SHELL_STATE);
       const notify = (kind: "completion" | "failed") => ({
         thread,
         projectId: base.projectId,
@@ -363,7 +376,9 @@ it.effect(
         inAppNotifications: true,
         notificationMode: "off",
       });
-      s.shared(I18n, { locale: "en" }).loaded("shells", env, withSide({}));
+      s.shared(I18n, { locale: "en" })
+        .shared(DesktopWindow, false)
+        .loaded("shells", env, withSide({}));
       // Its approval notifies through the parent's row, not as its own.
       s.loaded("shells", env, withSide({ hasPendingApproval: true })).expectNone();
       const notification = {
@@ -432,7 +447,9 @@ it.effect(
         inAppNotifications: true,
         notificationMode: "off",
       });
-      s.shared(I18n, { locale: "en" }).loaded("shells", env, shells("2026-09-13T07:00:01.000Z"));
+      s.shared(I18n, { locale: "en" })
+        .shared(DesktopWindow, false)
+        .loaded("shells", env, shells("2026-09-13T07:00:01.000Z"));
       s.loaded("shells", env, shells("2026-09-13T07:05:00.000Z")).expectExact(CheckPageInView);
       assert.deepStrictEqual(s.pending[0]?.command.args, { notification });
       s.resolve(

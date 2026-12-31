@@ -20,7 +20,7 @@ import { msg } from "gt-i18n";
 import { CircleAlert, CircleCheck, MessageCircleQuestion, ShieldQuestion } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { isElectron } from "../../lib/desktop.ts";
+import { DesktopWindow, isElectron } from "../../lib/desktop.ts";
 import { isPopoutFocused } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -28,7 +28,7 @@ import { LucideIcon, Toast } from "../../ui/index.ts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type ThreadItem, threadRefOf } from "../../model.ts";
+import { type ShellState, type ThreadItem, threadRefOf } from "../../model.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import { tagFilterOf, tagFilterShows } from "./appState.ts";
 import {
@@ -56,6 +56,8 @@ export const ThreadNotification = Schema.Struct({
   kind: ThreadNotificationKind,
   /** A side chat's parent, whose panel shows it as a tab. */
   sideChatOf: Schema.optional(ThreadId),
+  /** When the thread was last visited, so a later visit elsewhere reads the notification. */
+  visitedAt: Schema.optional(Schema.String),
 });
 export type ThreadNotification = typeof ThreadNotification.Type;
 
@@ -99,6 +101,8 @@ export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
   Interacted: {},
   LeftProjectScope: { thread: ScopedThreadRef },
   HidThreadByTag: { thread: ScopedThreadRef },
+  AppliedNotificationMode: { mode: NotificationMode },
+  RestoredNativeNotifications: {},
 });
 
 /** What a thread showed at the last push: what a new one is compared against. */
@@ -192,6 +196,51 @@ class ClearPending extends Command.Service<ClearPending>()("t3/ClearPendingNotif
   );
 }
 
+/** apps/web's clearPending: closes every system notification, as turning them off does. */
+class CloseAllNotifications extends Command.Service<CloseAllNotifications>()(
+  "t3/CloseAllNotifications",
+  { args: {}, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) => () => notifications.clearPending.pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+/**
+ * apps/web's reconcileNativeNotifications: a Windows desktop notification for one of these loaded
+ * `environments` stays while `visited` lists its thread (by `threadKey`, with its last visit)
+ * unvisited since it showed, also one restored after a restart.
+ */
+export class ReconcileNativeNotifications extends Command.Service<ReconcileNativeNotifications>()(
+  "t3/ReconcileNativeNotifications",
+  {
+    args: {
+      environments: Schema.Array(EnvironmentId),
+      visited: Schema.Record(Schema.String, Schema.NullOr(Schema.Number)),
+    },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ environments, visited }) =>
+          notifications
+            .reconcileNative(
+              environments,
+              new Map(
+                Object.entries(visited).map(([key, at]) => [key, at ?? Number.NEGATIVE_INFINITY]),
+              ),
+            )
+            .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
 class UnlockAudio extends Command.Service<UnlockAudio>()("t3/UnlockNotificationAudio", {
   args: {},
   success: Component.Noop,
@@ -280,6 +329,7 @@ export class ShowSystemNotification extends Command.Service<ShowSystemNotificati
       body: Schema.String,
       kind: ThreadNotificationKind,
       sideChatOf: Schema.optional(ThreadId),
+      visitedAt: Schema.optional(Schema.String),
     },
     success: Schema.Union([ThreadNotificationsMessage, Component.Noop]),
   },
@@ -288,7 +338,7 @@ export class ShowSystemNotification extends Command.Service<ShowSystemNotificati
     Effect.map(
       SystemNotifications,
       (notifications) =>
-        ({ thread, title, body, kind, sideChatOf }) =>
+        ({ thread, title, body, kind, sideChatOf, visitedAt }) =>
           Effect.callback<ThreadNotificationsMessage | Component.Noop>((resume) => {
             const shown = notifications.show({
               title,
@@ -296,6 +346,7 @@ export class ShowSystemNotification extends Command.Service<ShowSystemNotificati
               tag: threadNotificationTag(thread.environmentId, thread.threadId),
               thread,
               sideChatOf,
+              visitedAt,
               // Windows drops clicks after a toast moves into Notification Center.
               sticky: kind === "completion",
               onClick: () =>
@@ -337,11 +388,18 @@ const ThreadNotificationsDef = Html.component({
     excludedEnvironmentIds: Schema.optional(Schema.Array(EnvironmentId)),
     inAppNotifications: Schema.Boolean,
     notificationMode: NotificationMode,
+    /**
+     * Whether the saved settings loaded, until which `notificationMode` is only the default. Only
+     * saved settings may close desktop notifications restored after a restart, as apps/web.
+     */
+    settingsLoaded: Schema.optional(Schema.Boolean),
     /** Sounds and system notifications skip finished turns; toasts are their own setting. */
     notificationsOnlyWhenNeeded: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     audioUnlocked: Schema.Boolean,
+    /** The notification mode last applied; any change closes the system notifications. */
+    appliedMode: Schema.NullOr(NotificationMode),
     /** Each listed thread at the last push, by `threadKey`. */
     seen: Schema.Record(Schema.String, SeenThread),
     /** Threads with an open toast, closed when the filter leaves their project. */
@@ -358,7 +416,7 @@ const ThreadNotificationsDef = Html.component({
   }),
   message: ThreadNotificationsMessage,
   events: ThreadNotificationsEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, desktop: DesktopWindow },
   // Back starts the comparison over rather than replay what was seen.
   restore: (model) => ({ ...model, seen: {}, toasted: [] }),
   queries: {
@@ -384,6 +442,49 @@ const inScope = (
     props.scopedProjects.some(
       (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
     ));
+
+/** The threads the loaded shells list, as notifications see them, with the tag filter applied. */
+const listedThreads = (
+  queries: ReadonlyArray<{
+    readonly args: { readonly environmentId: EnvironmentId };
+    readonly result: AsyncResult.AsyncResult<ShellState, unknown>;
+  }>,
+) => {
+  const shells = queries.flatMap(({ args, result }) =>
+    AsyncResult.isSuccess(result) ? [[args.environmentId, result.value] as const] : [],
+  );
+  const filter = tagFilterOf(shells);
+  // Side chats are no sidebar rows, yet a finished one notifies like any thread, as apps/web.
+  const threads = shells.flatMap(([, shell]) => {
+    const listed = [
+      ...shell.threads,
+      ...(shell.unlistedThreads ?? []).filter((thread) => thread.sideChatParentId !== undefined),
+    ];
+    return filter === null ? listed : listed.filter((thread) => tagFilterShows(filter, thread));
+  });
+  return { environments: shells.map(([environmentId]) => environmentId), filter, threads };
+};
+
+/**
+ * Matches the desktop's notifications to the threads listed in the sidebar's scope: one whose
+ * thread left (archived, filtered away) or was visited since closes, as apps/web.
+ */
+const reconcileNative = (
+  props: Parameters<typeof inScope>[0],
+  environments: ReadonlyArray<EnvironmentId>,
+  threads: ReadonlyArray<ThreadItem>,
+) =>
+  ReconcileNativeNotifications.make({
+    environments,
+    visited: Object.fromEntries(
+      threads
+        .filter((thread) => inScope(props, thread))
+        .map((thread) => [
+          threadKey(threadRefOf(thread)),
+          thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : null,
+        ]),
+    ),
+  });
 
 /** The sound and system notification mode for one alert: off for a finished turn when only needed. */
 const alertModeFor = (
@@ -415,23 +516,10 @@ const closeThreadToasts = (thread: ScopedThreadRef) =>
   });
 
 export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
-  init: ($) => $.set({ audioUnlocked: false, seen: {}, toasted: [] }),
+  init: ($) => $.set({ audioUnlocked: false, appliedMode: null, seen: {}, toasted: [] }),
   update: {
     ReceivedShells: ($) => {
-      const shells = $.queries.shells.flatMap(({ args, result }) =>
-        AsyncResult.isSuccess(result) ? [[args.environmentId, result.value] as const] : [],
-      );
-      const filter = tagFilterOf(shells);
-      // Side chats are no sidebar rows, yet a finished one notifies like any thread, as apps/web.
-      const threads = shells.flatMap(([, shell]) => {
-        const listed = [
-          ...shell.threads,
-          ...(shell.unlistedThreads ?? []).filter(
-            (thread) => thread.sideChatParentId !== undefined,
-          ),
-        ];
-        return filter === null ? listed : listed.filter((thread) => tagFilterShows(filter, thread));
-      });
+      const { environments, filter, threads } = listedThreads($.queries.shells);
       const seen: Record<string, SeenThread> = {};
       for (const thread of threads) {
         seen[threadKey(threadRefOf(thread))] = {
@@ -467,7 +555,14 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
           filter === null || !toasted.some((entry) => hides(entry.thread))
             ? toasted
             : toasted.map((entry) => (hides(entry.thread) ? { ...entry, hidden: true } : entry)),
-      }).run(...read);
+      }).run(
+        ...read,
+        ...($.reads.desktop &&
+        $.props.settingsLoaded !== false &&
+        hasDesktopNotifications($.props.notificationMode)
+          ? [reconcileNative($.props, environments, threads)]
+          : []),
+      );
       const enabled = $.props.inAppNotifications || $.props.notificationMode !== "off";
       if (!enabled || Object.keys($.model.seen).length === 0) return step;
       // Every thread, other than the open one, that newly finished or started waiting.
@@ -490,6 +585,7 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
                 projectId: thread.projectId,
                 title: thread.title,
                 kind,
+                ...(thread.lastVisitedAt ? { visitedAt: thread.lastVisitedAt } : {}),
                 ...(thread.sideChatParentId === undefined
                   ? {}
                   : { sideChatOf: thread.sideChatParentId }),
@@ -552,6 +648,9 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
               ...(notification.sideChatOf === undefined
                 ? {}
                 : { sideChatOf: notification.sideChatOf }),
+              ...(notification.visitedAt === undefined
+                ? {}
+                : { visitedAt: notification.visitedAt }),
             }),
           )
         : $;
@@ -568,6 +667,21 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
     OpenedThread: ($, { thread }) => $.combine(closeThreadToasts(thread)),
     LeftProjectScope: ($, { thread }) => $.combine(closeThreadToasts(thread)),
     HidThreadByTag: ($, { thread }) => $.combine(closeThreadToasts(thread)),
+    // apps/web's applyMode: turning system notifications off, or any later change, closes them.
+    AppliedNotificationMode: ($, { mode }) => {
+      if (mode === $.model.appliedMode) return $;
+      const close = $.model.appliedMode !== null || !hasDesktopNotifications(mode);
+      const step = $.evolve({ appliedMode: mode });
+      return close ? step.run(CloseAllNotifications.make({})) : step;
+    },
+    // Ones shown before a restart close while notifications are off, else follow their threads.
+    RestoredNativeNotifications: ($) => {
+      if (!hasDesktopNotifications($.props.notificationMode)) {
+        return $.run(CloseAllNotifications.make({}));
+      }
+      const { environments, threads } = listedThreads($.queries.shells);
+      return $.run(reconcileNative($.props, environments, threads));
+    },
   },
   subscriptions: ({ props, model }) => [
     // A toast whose project or environment the sidebar filter leaves closes, as apps/web.
@@ -617,6 +731,26 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
           ),
         ),
       ),
+    // Only saved settings decide notifications, so before they load the mode is no change.
+    props.settingsLoaded !== false &&
+      Subscription.make(
+        `notification-mode:${props.notificationMode}`,
+        Stream.make(
+          ThreadNotificationsMessage.AppliedNotificationMode({ mode: props.notificationMode }),
+        ),
+      ),
+    // Windows desktop notifications restored after a restart are matched to their threads.
+    props.settingsLoaded !== false &&
+      Subscription.make(
+        "native-restored",
+        Stream.unwrap(
+          Effect.map(SystemNotifications, (notifications) =>
+            notifications.restored.pipe(
+              Stream.map(() => ThreadNotificationsMessage.RestoredNativeNotifications()),
+            ),
+          ),
+        ),
+      ),
     // A Windows desktop notification opens its thread, also one shown before this page loaded.
     isElectron &&
       Subscription.make(
@@ -654,6 +788,8 @@ export const ThreadNotifications = ThreadNotificationsNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       ClearPending.layer,
+      CloseAllNotifications.layer,
+      ReconcileNativeNotifications.layer,
       UnlockAudio.layer,
       PlaySound.layer,
       CloseThreadNotification.layer,
