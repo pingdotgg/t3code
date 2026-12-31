@@ -45,7 +45,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
+import { automaticFeedbackNote, FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
@@ -1584,7 +1584,21 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           Layer.succeed(
             Feedback.FeedbackService,
             Feedback.FeedbackService.of({
-              submit: () => Effect.die("unused feedback"),
+              submit: (input, caller) =>
+                Effect.succeed({
+                  kind: input.kind,
+                  subject: "general",
+                  expected: input.expected,
+                  actual: input.actual,
+                  workaround: input.workaround,
+                  userRequested: false,
+                  trace: null,
+                  id: "report",
+                  threadId: caller.threadId ?? null,
+                  createdAt: "2026-12-31T00:00:00.000Z",
+                  source: caller.source,
+                  sent: true,
+                }),
             }),
           ),
         ),
@@ -1664,6 +1678,10 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       expect(yield* found).toEqual(expect.arrayContaining(["t3_feedback"]));
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual(["t3_feedback"]);
+        // The answer repeats the report text next to `sent`, so it says the text was not sent.
+        expect(yield* report(token), token === "cliToken" ? "cli" : "agent").toMatchObject({
+          result: { structuredContent: { sent: true, note: automaticFeedbackNote(true) } },
+        });
       }
 
       yield* settings.updateSettings({ agentFeedback: { mode: "off" } });
