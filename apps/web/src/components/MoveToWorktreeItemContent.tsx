@@ -5,6 +5,7 @@ import { useGT, useMessages } from "gt-react";
 import { FolderGit2Icon } from "lucide-react";
 
 import { useEnvironmentSettings } from "../hooks/useSettings";
+import { cn } from "../lib/utils";
 import { useProject } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { vcsEnvironment } from "../state/vcs";
@@ -30,14 +31,16 @@ export function MoveToWorktreeItemContent({
   const leftBehind = worktreePromotionLeavesBehind({ status: status.data, settings, project });
 
   return (
-    <span className="flex min-w-0 items-start gap-1.5">
-      <FolderGit2Icon className="mt-1 size-3 shrink-0" />
-      <span className="flex min-w-0 max-w-56 flex-col">
+    <span className={cn("flex min-w-0 gap-1.5", leftBehind ? "items-start" : "items-center")}>
+      <FolderGit2Icon className={cn("size-3 shrink-0", leftBehind && "mt-1.5 sm:mt-1")} />
+      <span className="flex min-w-0 flex-col">
         <span className="min-w-0 truncate">
           {isMoving ? gt`Moving to worktree…` : gt`Move to new worktree`}
         </span>
         {leftBehind ? (
-          <span className="min-w-0 text-pretty text-xs text-muted-foreground">{m(leftBehind)}</span>
+          <span className="max-w-56 min-w-0 text-pretty text-xs text-muted-foreground">
+            {m(leftBehind)}
+          </span>
         ) : null}
       </span>
     </span>

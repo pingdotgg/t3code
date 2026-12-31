@@ -176,7 +176,10 @@ function PaletteRow(props: {
       {POP_DIRECTIONAL_ISOLATE}
     </Text>
   ) : props.item.detail ? (
-    <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
+    <Text
+      numberOfLines={props.item.key === "moveToNewWorktree" ? undefined : 1}
+      className={cn("text-sm", mutedForegroundClassName)}
+    >
       {props.item.detail}
     </Text>
   ) : null;

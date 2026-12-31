@@ -244,7 +244,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
               <Text
                 fontSize={14}
                 color={muted}
-                numberOfLines={1}
+                numberOfLines={item.key === "moveToNewWorktree" ? 0 : 1}
                 iosRenderer="label"
                 ellipsizeMode="tail"
               >
