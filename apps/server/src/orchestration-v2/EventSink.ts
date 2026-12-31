@@ -1793,9 +1793,13 @@ const layerBase: Layer.Layer<
       };
       let started = false;
       const result = yield* commitThenPublishNow(
-        Effect.sync(() => {
-          started = true;
-        }).pipe(
+        // BEGIN goes out with the first statement, so run one before the body can start.
+        sql`SELECT 1`.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              started = true;
+            }),
+          ),
           Effect.andThen(
             effect.pipe(
               Effect.provideService(CurrentProviderBatch, batch),
