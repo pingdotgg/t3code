@@ -348,7 +348,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
         const entryPath = path.join(dir, "cli.mjs");
         yield* fs.writeFileString(
           entryPath,
-          "console.log(process.pid); setInterval(() => {}, 10_000);",
+          "console.log(String(process.pid)); setInterval(() => {}, 10_000);",
         );
         const cmd = yield* bindAgentDeviceLauncher({
           entryPath,
