@@ -583,11 +583,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     scroll.reportedOffset = offset;
     if (!isAtEnd && readFollow().mode === "following") {
       // A paused list lets a growing reply leave the reader short of the end. Offer the way
-      // back without releasing follow, so closing Find resumes at the live end. A list that
-      // moved is on its own way to the end, not outgrown.
-      if (liveFollowPaused && timelineAnchorMessageId === null && !listMoved) {
-        // Every chunk lands here; re-arming the debounce each time would never let it fire.
-        if (!showScrollToBottom && !scroll.showScrollDebouncer.store.state.isPending) {
+      // back without releasing follow, so closing Find resumes at the live end.
+      if (liveFollowPaused && timelineAnchorMessageId === null) {
+        // A moving list restarts the delay, so its own scroll to the end shows nothing on the
+        // way. Growth under a still list must not, or a steady stream would never show it.
+        if (
+          !showScrollToBottom &&
+          (listMoved || !scroll.showScrollDebouncer.store.state.isPending)
+        ) {
           scroll.showScrollDebouncer.maybeExecute();
         }
       } else {
