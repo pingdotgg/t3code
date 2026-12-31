@@ -292,6 +292,16 @@ describe("workEntriesViewedImages", () => {
         read("missing", "/repo/c.png", "failed"),
         read("declined", "/repo/d.png", "declined"),
         read("stopped", "/repo/e.png", "stopped"),
+        {
+          id: "answered-approval",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          label: "Approval requested",
+          tone: "tool",
+          itemType: "approval_request",
+          requestKind: "file-read",
+          detail: "/repo/f.png",
+          toolLifecycleStatus: "completed",
+        },
         read("again", "/repo/a.png", "inProgress"),
       ]),
     ).toEqual([

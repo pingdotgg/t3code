@@ -690,6 +690,8 @@ export function workEntryViewedImageDimensions(
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   const status = entry.toolLifecycleStatus;
   if (status === "failed" || status === "declined" || status === "stopped") return null;
+  // An approval names the file it asks for, and "completed" only means it was answered.
+  if (entry.itemType === "approval_request") return null;
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
     (toolGroupAction(entry) === "read" ? viewedImagePreviewPath(entry.detail) : undefined) ??
