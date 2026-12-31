@@ -160,37 +160,43 @@ const make = Effect.gen(function* () {
     readonly id: ThreadWidgetId;
   }>();
 
-  const readFiles = Effect.fn("ThreadWidgetService.readFiles")(function* () {
-    const names = yield* fileSystem.readDirectory(directory).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed([]),
-      ),
-      Effect.mapError((cause) => fail("Could not read the widgets.", cause)),
-    );
-    const stored = yield* Effect.forEach(
-      names.filter((name) => name.endsWith(".json")),
-      (name) =>
-        fileSystem.readFileString(path.join(directory, name)).pipe(
-          Effect.flatMap(decodeStored),
-          Effect.filterOrFail(
-            ({ widget }) => fileName(widget.id) === name,
-            () => fail("The file is not named after its widget."),
-          ),
-          // One damaged file must not take the other widgets with it.
-          Effect.catch((cause) =>
-            Effect.logWarning("Skipped an unreadable widget file.", { name, cause }),
-          ),
+  const readFiles = Effect.fn("ThreadWidgetService.readFiles")(
+    function* () {
+      const names = yield* fileSystem.readDirectory(directory).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed([]),
         ),
-      { concurrency: 16 },
-    );
-    return new Map(
-      stored
-        .filter((entry) => entry !== undefined)
-        .toSorted((a, b) => a.order - b.order)
-        .map((entry) => [entry.widget.id, entry]),
-    );
-  });
+      );
+      const stored = yield* Effect.forEach(
+        names.filter((name) => name.endsWith(".json")),
+        (name) =>
+          // A file that is only locked for now fails the load, which the next call tries again.
+          fileSystem.readFileString(path.join(directory, name)).pipe(
+            Effect.flatMap((json) =>
+              decodeStored(json).pipe(
+                Effect.filterOrFail(
+                  ({ widget }) => fileName(widget.id) === name,
+                  () => fail("The file is not named after its widget."),
+                ),
+                // One damaged file must not take the other widgets with it.
+                Effect.catch((cause) =>
+                  Effect.logWarning("Skipped a damaged widget file.", { name, cause }),
+                ),
+              ),
+            ),
+          ),
+        { concurrency: 16 },
+      );
+      return new Map(
+        stored
+          .filter((entry) => entry !== undefined)
+          .toSorted((a, b) => a.order - b.order)
+          .map((entry) => [entry.widget.id, entry]),
+      );
+    },
+    Effect.mapError((cause) => fail("Could not read the widgets.", cause)),
+  );
   const load = Effect.suspend(() =>
     loaded === undefined
       ? lock.withPermits(1)(
@@ -414,18 +420,20 @@ const make = Effect.gen(function* () {
   const deleteForThread = Effect.fn("ThreadWidgetService.deleteForThread")(function* (
     threadId: ThreadId,
   ) {
-    for (const { widget } of yield* readThread(threadId)) {
-      yield* commit(
+    yield* load;
+    // Listed under the lock, so a widget still being saved is deleted too.
+    yield* lock
+      .withPermits(1)(
         Effect.gen(function* () {
-          // Read again: its page may have been replaced while this waited for its turn.
-          const { app, source } = (yield* load).get(widget.id)?.widget ?? widget;
-          // The page first: one that cannot be deleted keeps its widget, so a retry finds it.
-          if (source === undefined) yield* deletePage(app);
-          yield* forget(widget.id);
-          return widget;
+          for (const { widget } of yield* readThread(threadId)) {
+            // The page first: one that cannot be deleted keeps its widget, so a retry finds it.
+            if (widget.source === undefined) yield* deletePage(widget.app);
+            yield* forget(widget.id);
+            yield* PubSub.publish(changes, { id: widget.id, threadId });
+          }
         }),
-      ).pipe(Effect.mapError((cause) => fail("Could not delete the thread's widgets.", cause)));
-    }
+      )
+      .pipe(Effect.mapError((cause) => fail("Could not delete the thread's widgets.", cause)));
   }, Effect.uninterruptible);
 
   return ThreadWidgetService.of({
