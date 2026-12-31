@@ -121,9 +121,15 @@ const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
 const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceError);
+const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
+/** Leaves out missing Node.js, which every health check looks for, and passing resource shortages. */
+const isLastingProfileFailure = (error: ProviderSetupError) =>
+  isAcpTransportError(error.cause) &&
+  !isNodeRuntimeUnavailableError(error.cause.cause) &&
+  !isAntigravityHelperResourceError(error.cause.cause);
 /**
  * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
  * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
@@ -657,36 +663,8 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
 
-    let profileFailed = false;
-    const prepareProfile = prepareAntigravityProfile({
-      profileDirectory,
-      baseEnv: processEnvironment,
-      auth,
-      userHome,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.catch((cause) =>
-        Effect.gen(function* () {
-          profileFailed = true;
-          const reason = cause.detail ?? cause.message;
-          const detail = isNodeRuntimeUnavailableError(cause.cause)
-            ? nodeRuntimeUnavailableMessage("Antigravity sign-in")
-            : isAntigravityHelperResourceError(cause.cause)
-              ? ANTIGRAVITY_HELPER_RESOURCE_MESSAGE
-              : (yield* antigravityHelperReplaced)
-                ? `${reason} ${ANTIGRAVITY_APP_REPLACED_MESSAGE}`
-                : reason;
-          return yield* new ProviderSetupError({ instanceId, operation: "start", detail, cause });
-        }),
-      ),
-      Effect.tap(() =>
-        Effect.sync(() => {
-          profileFailed = false;
-        }),
-      ),
-    );
+    // Health checks stay passive, so they report what the last model refresh found.
+    let refreshProfileFailure: ProviderSetupError | undefined;
 
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
@@ -720,7 +698,39 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const profile = yield* prepareProfile;
+      const profile = yield* prepareAntigravityProfile({
+        profileDirectory,
+        baseEnv: processEnvironment,
+        auth,
+        userHome,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError((cause) =>
+          isNodeRuntimeUnavailableError(cause.cause)
+            ? new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
+                cause,
+              })
+            : isAntigravityHelperResourceError(cause.cause)
+              ? new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                  cause,
+                })
+              : new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: cause.detail ?? "Antigravity could not prepare its profile.",
+                  cause,
+                }),
+        ),
+      );
+      refreshProfileFailure = undefined;
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
@@ -1221,8 +1231,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      // Preparing the profile launches a process, so only repeat it to see if a known failure is over.
-      if (profileFailed) yield* prepareProfile;
+      if (refreshProfileFailure) return yield* refreshProfileFailure;
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
@@ -1437,6 +1446,20 @@ export const AntigravityDriver: ProviderDriver<
               detail: "Antigravity model refresh timed out. Try again or check Google sign-in.",
             }),
           ),
+      }),
+      Effect.catchTags({
+        ProviderSetupError: Effect.fnUntraced(function* (error) {
+          if (!isLastingProfileFailure(error)) return yield* error;
+          refreshProfileFailure = (yield* antigravityHelperReplaced)
+            ? new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: `${error.detail} ${ANTIGRAVITY_APP_REPLACED_MESSAGE}`,
+                cause: error.cause,
+              })
+            : error;
+          return yield* refreshProfileFailure;
+        }),
       }),
       Effect.tapError((cause) =>
         isAntigravitySignInRequiredError(cause)

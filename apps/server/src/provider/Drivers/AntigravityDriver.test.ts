@@ -812,6 +812,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(replaced.detail).toContain("Restart T3 Code");
 
         h.controls.failBrowserHelper = false;
+        yield* h.refresh();
         expect((yield* h.instance.snapshot.refresh).status).toBe("ready");
       }),
   );
