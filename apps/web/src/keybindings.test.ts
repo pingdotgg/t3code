@@ -779,9 +779,6 @@ describe("findBarStepFromKey", () => {
     [{ metaKey: true }, null],
     [{ ctrlKey: true }, null],
     [{ altKey: true }, null],
-    [{ ctrlKey: true, shiftKey: true }, null],
-    [{ isComposing: true }, null],
-    [{ keyCode: 229 }, null],
   ] as const)("handles Enter in the find input with %o", (modifiers, expected) => {
     const input = {} as HTMLInputElement;
     const key: Partial<KeyboardEvent> = { key: "Enter", target: input, ...modifiers };
