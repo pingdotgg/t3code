@@ -25,22 +25,10 @@ export function installRecordingCursor(
   emit: (input: DesktopPreviewRecordingInput) => void = () => {},
 ) {
   // Constructed sheets are exempt from the page's CSP style-src; <style> elements are not.
-  const css =
-    "html, html * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }";
-  const StyleSheet = (window as Window & Partial<typeof globalThis>).CSSStyleSheet;
-  const sheet =
-    typeof StyleSheet === "function" &&
-    typeof StyleSheet.prototype?.replaceSync === "function" &&
-    Array.isArray(document.adoptedStyleSheets)
-      ? new StyleSheet()
-      : null;
-  let style: HTMLStyleElement | null = null;
-  if (sheet) {
-    sheet.replaceSync(css);
-  } else {
-    style = document.createElement("style");
-    style.textContent = css;
-  }
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(
+    "html, html * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }",
+  );
   const cursor = document.createElement("div");
   cursor.setAttribute("aria-hidden", "true");
   cursor.setAttribute("data-t3code-recording-cursor", "");
@@ -96,8 +84,7 @@ export function installRecordingCursor(
   ]);
   agentArrow.style.transform = "translate(-2px,-2px)";
   agentCursor.appendChild(agentArrow);
-  if (sheet) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  else if (style) document.documentElement.append(style);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   document.documentElement.append(cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {
@@ -280,11 +267,7 @@ export function installRecordingCursor(
       window.clearTimeout(agentTimer);
       cursor.remove();
       agentCursor.remove();
-      if (sheet) {
-        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
-      } else {
-        style?.remove();
-      }
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((value) => value !== sheet);
     },
   };
 }

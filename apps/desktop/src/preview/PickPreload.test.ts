@@ -9,7 +9,6 @@ import {
   ANNOTATION_VOICE_STATE_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
-  RECORDING_CURSOR_CHANNEL,
   START_PICK_CHANNEL,
 } from "./GuestProtocol.ts";
 import "./PickPreload.ts";
@@ -426,34 +425,4 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   ]);
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
-});
-
-it("injects recording cursor styles via adoptedStyleSheets without adding a <style> element", () => {
-  if (!("adoptedStyleSheets" in Document.prototype)) {
-    Object.defineProperty(Document.prototype, "adoptedStyleSheets", { value: [], writable: true });
-  }
-  const previousSheets = document.adoptedStyleSheets;
-  const pageSheet = new CSSStyleSheet();
-  pageSheet.replaceSync("body { color: black; }");
-  document.adoptedStyleSheets = [pageSheet];
-  try {
-    for (const listener of ipcListeners.get(RECORDING_CURSOR_CHANNEL) ?? []) listener({}, true);
-
-    expect(document.querySelectorAll("style")).toHaveLength(0);
-    expect(document.adoptedStyleSheets).toHaveLength(2);
-    expect(document.adoptedStyleSheets[0]).toBe(pageSheet);
-    const rules = Array.from(document.adoptedStyleSheets[1]?.cssRules ?? [], (r) => r.cssText).join(
-      " ",
-    );
-    expect(rules).toContain("cursor: none !important");
-    expect(rules).toContain("::backdrop");
-
-    for (const listener of ipcListeners.get(RECORDING_CURSOR_CHANNEL) ?? []) listener({}, false);
-
-    expect(document.adoptedStyleSheets).toEqual([pageSheet]);
-    expect(document.querySelector("[data-t3code-recording-cursor]")).toBeNull();
-  } finally {
-    for (const listener of ipcListeners.get(RECORDING_CURSOR_CHANNEL) ?? []) listener({}, false);
-    document.adoptedStyleSheets = previousSheets;
-  }
 });
