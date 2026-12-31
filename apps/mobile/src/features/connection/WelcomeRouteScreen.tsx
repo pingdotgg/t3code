@@ -171,6 +171,18 @@ export function WelcomeRouteScreen() {
               {pair}
             </Text>
           </Pressable>
+          {isTruSphere ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => navigation.navigate("DemoWorkspace")}
+              className="min-h-[48px] w-full items-center justify-center px-4 active:opacity-70"
+            >
+              <Text
+                className="font-t3-semibold"
+                style={{ fontSize: 15, color: colors.foreground }}
+              >{gt`Try a demo workspace`}</Text>
+            </Pressable>
+          ) : null}
         </WelcomeIntro>
       </ScreenScrollView>
     </View>

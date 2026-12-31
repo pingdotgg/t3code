@@ -84,6 +84,7 @@ import {
 } from "./features/threads/ThreadRouteScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
+import { DemoWorkspaceScreen } from "./features/connection/DemoWorkspaceScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { WrappedRouteScreen } from "./features/wrapped/WrappedRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
@@ -1082,6 +1083,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
         ...immersiveRoute({ spansRail: true }),
         animation: "none",
       },
+    }),
+    DemoWorkspace: createNativeStackScreen({
+      screen: DemoWorkspaceScreen,
+      options: sheetRoute({ header: "solid", detent: "full", spansRail: true }),
     }),
     ConnectOnboarding: createNativeStackScreen({
       screen: ConnectOnboardingRouteScreen,
