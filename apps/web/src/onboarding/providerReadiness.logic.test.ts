@@ -3,10 +3,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  getOnboardingProviderState,
-  resolveOnboardingProviderLoginCommand,
-} from "./providerReadiness.logic";
+import { resolveOnboardingProviderLoginCommand } from "./providerReadiness.logic";
 
 const readyCodex: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -21,46 +18,6 @@ const readyCodex: ServerProvider = {
   slashCommands: [],
   skills: [],
 };
-
-describe("getOnboardingProviderState", () => {
-  it("treats authenticated providers as ready only when their provider status is ready", () => {
-    expect(getOnboardingProviderState({ ...readyCodex, auth: { status: "authenticated" } })).toBe(
-      "ready",
-    );
-    expect(
-      getOnboardingProviderState({
-        ...readyCodex,
-        auth: { status: "authenticated" },
-        status: "error",
-      }),
-    ).toBe("attention");
-    expect(
-      getOnboardingProviderState({
-        ...readyCodex,
-        auth: { status: "authenticated" },
-        status: "warning",
-      }),
-    ).toBe("attention");
-  });
-
-  it("offers sign-in only when the server reports an authentication failure", () => {
-    expect(
-      getOnboardingProviderState({
-        ...readyCodex,
-        status: "error",
-        auth: { status: "unauthenticated" },
-      }),
-    ).toBe("signIn");
-    expect(getOnboardingProviderState({ ...readyCodex, status: "error" })).toBe("attention");
-    expect(getOnboardingProviderState({ ...readyCodex, status: "warning" })).toBe("attention");
-  });
-
-  it("offers installation only when an enabled provider is missing", () => {
-    expect(getOnboardingProviderState({ ...readyCodex, installed: false, status: "error" })).toBe(
-      "install",
-    );
-  });
-});
 
 describe("resolveOnboardingProviderLoginCommand", () => {
   it("quotes a Codex path with spaces for PowerShell", () => {

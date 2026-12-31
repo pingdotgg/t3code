@@ -22,6 +22,7 @@
     "./list-format": "./src/listFormat.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
+    "./welcome-setup": "./src/welcomeSetup.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",

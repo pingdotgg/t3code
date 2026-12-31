@@ -1,15 +1,11 @@
+import { welcomeAgentState } from "@t3tools/client-runtime/welcome-setup";
 import {
   managedCapabilityDenial,
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
-import {
-  resolveProjectProviderInstanceEnabled,
-  type ServerSettings,
-} from "@t3tools/contracts/settings";
-
-import { getOnboardingProviderState } from "./providerReadiness.logic";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 
@@ -19,29 +15,9 @@ type FoundState = keyof typeof FOUND_ORDER;
 
 const isFoundState = (state: string): state is FoundState => state in FOUND_ORDER;
 
-const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 // Dev servers register this free agent (see ProviderInstanceRegistryHydration.ts). It is always
 // ready, so it would tell a new machine it is set up; it waits under More agents instead.
 const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
-
-/**
- * An agent's state for new threads on this computer. The server also lists agents that only some
- * projects turn on, lists an agent it could not load as off, which Turn on cannot fix, and can pass
- * a CLI whose version it knows is broken.
- */
-export function welcomeAgentState(
-  provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
-) {
-  if (!isProviderAvailable(provider)) return "attention";
-  if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
-    return "disabled";
-  }
-  const state = getOnboardingProviderState(provider);
-  if (state === "ready" && provider.compatibilityAdvisory?.status === "broken") return "attention";
-  // An ACP agent that is not prepared reports the same fields as one still being checked.
-  return state === "checking" && provider.driver === ACP_REGISTRY_DRIVER ? "attention" : state;
-}
 
 /** Claude Code, Codex, Antigravity, and OpenCode head the Welcome page in this order, whatever their state. */
 const FIRST_CLASS_AGENT_DRIVERS = ["claudeAgent", "codex", "antigravity", "opencode"] as const;
@@ -118,11 +94,6 @@ export function groupWelcomeAgents(
     found: found.map((entry) => entry.provider),
     available,
   };
-}
-
-/** A CLI the server knows is too old or otherwise broken for T3 Code; Settings updates it. */
-export function isBrokenVersion(provider: ServerProvider) {
-  return provider.installed && provider.compatibilityAdvisory?.status === "broken";
 }
 
 /**

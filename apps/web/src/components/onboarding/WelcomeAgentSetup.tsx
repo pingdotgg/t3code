@@ -11,8 +11,14 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { plaintextStorageQuestion } from "@t3tools/client-runtime/provider-sign-in";
-import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
+import {
+  isProviderSignInActive,
+  plaintextStorageQuestion,
+} from "@t3tools/client-runtime/provider-sign-in";
+import {
+  isProviderInstallActive,
+  vendorInstallerNote,
+} from "@t3tools/client-runtime/provider-install";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import type * as Atom from "effect/reactivity/Atom";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
@@ -27,16 +33,15 @@ import {
   agentSetupSteps,
   enqueueSetup,
   installOutcome,
-  isAuthRunning,
-  isInstallRunning,
   NO_SETUP_MARKS,
   ownInstallState,
+  welcomeAgentState,
   welcomeSetupStep,
   type AgentSetupMarks,
   type AgentSetupStep,
   type WelcomeSetupStep,
-} from "../../onboarding/welcomeSetup.logic";
-import { isFirstClassAgentDriver, welcomeAgentState } from "../../onboarding/welcomePage.logic";
+} from "@t3tools/client-runtime/welcome-setup";
+import { isFirstClassAgentDriver } from "../../onboarding/welcomePage.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -282,7 +287,9 @@ export function useWelcomeSetup({
     const instanceId = provider.instanceId;
     const request = startInstall({ environmentId, input: { instanceId } });
     const runningId = (result: Awaited<typeof request>) =>
-      result._tag === "Success" && isInstallRunning(result.value) ? result.value.operationId : null;
+      result._tag === "Success" && isProviderInstallActive(result.value)
+        ? result.value.operationId
+        : null;
     heldInstallsRef.current.set(instanceId, request.then(runningId));
     setInstalls((current) => withEntry(current, instanceId, undefined));
     setInstallErrors((current) => withEntry(current, instanceId, undefined));
@@ -299,7 +306,7 @@ export function useWelcomeSetup({
     setInstalls((current) => withEntry(current, instanceId, result.value));
     let seen = false;
     // Start can answer with a finished state, when there was nothing to run.
-    const outcome = !isInstallRunning(result.value)
+    const outcome = !isProviderInstallActive(result.value)
       ? installOutcome(result.value, null)
       : await waitForQuerySettled({
           registry: appAtomRegistry,
@@ -388,7 +395,9 @@ export function useWelcomeSetup({
       },
     });
     const runningId = (result: Awaited<typeof request>) =>
-      result._tag === "Success" && isAuthRunning(result.value) ? result.value.flowId : null;
+      result._tag === "Success" && isProviderSignInActive(result.value)
+        ? result.value.flowId
+        : null;
     heldFlowsRef.current.set(instanceId, request.then(runningId));
     const result = await request;
     setStartingSignIn((current) => withId(current, instanceId, false));
@@ -423,7 +432,7 @@ export function useWelcomeSetup({
     attemptsRef.current.set(instanceId, attemptOf(instanceId) + 1);
     heldFlowsRef.current.delete(instanceId);
     const state = readAuth(instanceId);
-    if (state === null || !isAuthRunning(state) || !state.flowId) return null;
+    if (state === null || !isProviderSignInActive(state) || !state.flowId) return null;
     const result = await cancelAuth({ environmentId, input: { instanceId, flowId: state.flowId } });
     return result._tag === "Success" || isAtomCommandInterrupted(result)
       ? null
@@ -572,13 +581,13 @@ export function SetupAgentRow({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
   useEffect(() => {
-    if (open && phase === "signIn" && authQuery.isSuccess && !isAuthRunning(auth)) {
+    if (open && phase === "signIn" && authQuery.isSuccess && !isProviderSignInActive(auth)) {
       setup.beginSignIn(provider);
     }
   }, [open, phase, authQuery.isSuccess, auth, setup, provider]);
 
   if (!open) {
-    const installing = isInstallRunning(install);
+    const installing = isProviderInstallActive(install);
     const installedLine =
       phase === "signIn" || phase === "terminalSignIn"
         ? gt`Installed · up next`
@@ -972,7 +981,7 @@ function StepBody({
           </>
         );
       }
-      const running = isInstallRunning(install);
+      const running = isProviderInstallActive(install);
       const startError = setup.installErrors.get(instanceId) ?? null;
       const failed = startError !== null || install?.phase === "failed";
       const installerNote = vendorInstallerNote(provider, install);

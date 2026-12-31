@@ -21,6 +21,7 @@ import {
   providerSignOutInput,
   providerSignOutNote,
   providerUsesCredentials,
+  signInCallbackIsCode,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
@@ -321,7 +322,7 @@ export function ProviderAccount(props: {
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
-  const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
+  const callbackIsCode = signInCallbackIsCode(interaction);
 
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     if (pending) return false;

@@ -13,6 +13,10 @@ export const isProviderSignInActive = (
 ): boolean =>
   auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
 
+/** Whether the sign-in page gives the user a code to paste, not a URL. */
+export const signInCallbackIsCode = (interaction: ProviderAuthState["interaction"]): boolean =>
+  interaction?.type === "browser" && interaction.callbackKind === "code";
+
 /** Some agents can't say whether they are signed in, so a sign-in that just worked counts too. */
 export const isProviderSignedIn = (
   provider: Pick<ServerProvider, "auth">,

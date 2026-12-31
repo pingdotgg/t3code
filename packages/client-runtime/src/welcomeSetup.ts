@@ -3,26 +3,56 @@ import type {
   ProviderAuthState,
   ProviderInstallState,
 } from "@t3tools/contracts/providerSetup";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
 
-import { readCodexSetupMode } from "@t3tools/client-runtime/provider-instance-settings";
-import { isBrokenVersion, welcomeAgentState } from "./welcomePage.logic";
+import { isProviderInstallActive } from "./providerInstall.ts";
+import { readCodexSetupMode } from "./providerInstanceSettings.ts";
+import { isProviderSignInActive } from "./providerSignIn.ts";
+import { isProviderCheckPending } from "./state/providerInstanceDisplay.ts";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 
-const INSTALL_RUNNING = new Set<ProviderInstallState["phase"]>([
-  "downloading",
-  "extracting",
-  "verifying",
-]);
 const REPORTS_SIGNED_OUT = new Set<string>(["claudeAgent", "codex"]);
-const AUTH_RUNNING = new Set<ProviderAuthState["phase"]>(["starting", "waiting", "verifying"]);
+const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 
-export const isInstallRunning = (state: ProviderInstallState | null | undefined) =>
-  state != null && INSTALL_RUNNING.has(state.phase);
-export const isAuthRunning = (state: ProviderAuthState | null | undefined) =>
-  state != null && AUTH_RUNNING.has(state.phase);
+export function getOnboardingProviderState(provider: ServerProvider | undefined) {
+  if (provider === undefined) return "checking";
+  if (!provider.enabled || provider.status === "disabled") return "disabled";
+  if (isProviderCheckPending(provider)) return "checking";
+  if (!provider.installed) return "install";
+  if (provider.auth.status === "unauthenticated") return "signIn";
+  if (provider.status === "ready") return "ready";
+  return "attention";
+}
+
+/**
+ * An agent's state for new threads on this computer. The server also lists agents that only some
+ * projects turn on, lists an agent it could not load as off, which Turn on cannot fix, and can pass
+ * a CLI whose version it knows is broken.
+ */
+export function welcomeAgentState(
+  provider: ServerProvider,
+  settings: ComputerSettings | null | undefined,
+) {
+  if (!isProviderAvailable(provider)) return "attention";
+  if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
+    return "disabled";
+  }
+  const state = getOnboardingProviderState(provider);
+  if (state === "ready" && provider.compatibilityAdvisory?.status === "broken") return "attention";
+  // An ACP agent that is not prepared reports the same fields as one still being checked.
+  return state === "checking" && provider.driver === ACP_REGISTRY_DRIVER ? "attention" : state;
+}
+
+/** A CLI the server knows is too old or otherwise broken for T3 Code; Settings updates it. */
+export function isBrokenVersion(provider: ServerProvider) {
+  return provider.installed && provider.compatibilityAdvisory?.status === "broken";
+}
 
 /**
  * The next thing Set up does for an agent. Install and sign-in run in the app when the agent
@@ -95,7 +125,7 @@ export function installOutcome(
   current: ProviderInstallState | null,
 ): boolean | undefined {
   const state = ownInstallState(started, current);
-  if (isInstallRunning(state)) return undefined;
+  if (isProviderInstallActive(state)) return undefined;
   return state.phase === "succeeded" || state.phase === "idle";
 }
 
@@ -194,7 +224,7 @@ export function agentSetupSteps(input: {
 }
 
 function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupStep> {
-  if (auth === null || !isAuthRunning(auth)) {
+  if (auth === null || !isProviderSignInActive(auth)) {
     return [
       auth?.phase === "failed"
         ? { kind: "signIn", status: "failed", message: auth.message }

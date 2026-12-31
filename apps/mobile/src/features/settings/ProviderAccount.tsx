@@ -20,6 +20,7 @@ import {
   providerSignOutInput,
   providerSignOutNote,
   providerUsesCredentials,
+  signInCallbackIsCode,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { useMessages, T, useGT, Var } from "gt-react-native";
@@ -164,7 +165,7 @@ export function ProviderAccount({
       }),
     );
   }
-  const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
+  const callbackIsCode = signInCallbackIsCode(interaction);
   const changeValue = (name: string) => (value: string) =>
     setDraft({
       id: draftId,

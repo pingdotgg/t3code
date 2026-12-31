@@ -18,6 +18,7 @@ import {
   providerSignOutInput,
   providerSignOutNote,
   providerUsesCredentials,
+  signInCallbackIsCode,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { isProviderSnapshotHealthy } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -122,9 +123,7 @@ export function ProviderAuthenticationSection({
   const signedIn = isProviderSignedIn(provider, auth);
   const isDiscovering = !query.error && isDiscoveringSignInMethods(provider, auth);
   const needsExternalSetup = signsInOutsideApp(provider, auth);
-  const acceptsCode =
-    provider.driver === "claudeAgent" ||
-    (interaction?.type === "browser" && interaction.callbackKind === "code");
+  const acceptsCode = provider.driver === "claudeAgent" || signInCallbackIsCode(interaction);
   const usesCredentials = providerUsesCredentials(provider);
   const { name } = providerNames(provider);
   const signInPlace = useSignInPlace(environmentId);

@@ -7,13 +7,14 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   agentSetupSteps,
   enqueueSetup,
+  getOnboardingProviderState,
   installOutcome,
   NO_SETUP_MARKS,
   openSetupAgent,
   welcomeSetupStep,
   type AgentSetupMarks,
   type WelcomeSetupStep,
-} from "./welcomeSetup.logic";
+} from "./welcomeSetup.ts";
 
 const CAN_SET_UP = { canInstall: true, canAuthenticate: true } as const;
 
@@ -74,6 +75,38 @@ function settingsWith(
     projectSettingsOverrides: {},
   };
 }
+
+describe("getOnboardingProviderState", () => {
+  it("treats authenticated providers as ready only when their provider status is ready", () => {
+    expect(getOnboardingProviderState(codex({ auth: { status: "authenticated" } }))).toBe("ready");
+    expect(
+      getOnboardingProviderState(codex({ auth: { status: "authenticated" }, status: "error" })),
+    ).toBe("attention");
+    expect(
+      getOnboardingProviderState(codex({ auth: { status: "authenticated" }, status: "warning" })),
+    ).toBe("attention");
+  });
+
+  it("offers sign-in only when the server reports an authentication failure", () => {
+    expect(
+      getOnboardingProviderState(codex({ status: "error", auth: { status: "unauthenticated" } })),
+    ).toBe("signIn");
+    expect(
+      getOnboardingProviderState(codex({ auth: { status: "unknown" }, status: "error" })),
+    ).toBe("attention");
+    expect(
+      getOnboardingProviderState(codex({ auth: { status: "unknown" }, status: "warning" })),
+    ).toBe("attention");
+  });
+
+  it("offers installation only when an enabled provider is missing", () => {
+    expect(
+      getOnboardingProviderState(
+        codex({ auth: { status: "unknown" }, installed: false, status: "error" }),
+      ),
+    ).toBe("install");
+  });
+});
 
 describe("welcomeSetupStep", () => {
   const step = (overrides: Partial<ServerProvider>, settings?: unknown, locked = false) =>
