@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -764,6 +765,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     "changed",
     "cancelled",
     "locked",
+    "briefly locked",
     "before move",
     "before publish",
     "wrong range",
@@ -779,7 +781,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const path = yield* Path.Path;
         const baseDir = yield* fs.makeTempDirectoryScoped();
         const executablePath = path.join(yield* fs.realPath(baseDir), "agy.exe");
-        const restoring = yield* Deferred.make<void>();
+        const handleBusy = yield* Deferred.make<void>();
+        let moves = 0;
         let restores = 0;
         const { installation, validations } = yield* makeHarness({
           baseDir,
@@ -795,7 +798,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
               ) {
                 return Effect.suspend(() => {
                   if (++restores > 1 && scenario === "restore busy") return fs.link(from, to);
-                  return Deferred.succeed(restoring, undefined).pipe(
+                  return Deferred.succeed(handleBusy, undefined).pipe(
                     Effect.andThen(
                       Effect.fail(
                         PlatformError.systemError({
@@ -835,16 +838,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
                   .writeFileString(executablePath, "external update")
                   .pipe(Effect.andThen(fs.rename(from, to)));
               }
-              return scenario === "locked"
-                ? Effect.fail(
-                    PlatformError.systemError({
-                      _tag: "Busy",
-                      module: "FileSystem",
-                      method: "rename",
-                      pathOrDescriptor: to,
-                    }),
-                  )
-                : fs.rename(from, to);
+              if (scenario !== "locked" && scenario !== "briefly locked")
+                return fs.rename(from, to);
+              return Effect.suspend(() => {
+                if (++moves > 1 && scenario === "briefly locked") return fs.rename(from, to);
+                return Deferred.succeed(handleBusy, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Busy",
+                        module: "FileSystem",
+                        method: "rename",
+                        pathOrDescriptor: to,
+                      }),
+                    ),
+                  ),
+                );
+              });
             },
           }),
           ...(scenario === "wrong range"
@@ -881,11 +891,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             canInstall: () => Effect.succeed(scenario !== "cancelled" || validations.length === 0),
           })
           .pipe(Effect.exit, Effect.forkScoped);
-        if (scenario.startsWith("restore")) {
-          yield* Deferred.await(restoring);
+        if (scenario.startsWith("restore") || scenario.endsWith("locked")) {
+          yield* Deferred.await(handleBusy);
           yield* TestClock.adjust("11 seconds");
         }
         const result = yield* Fiber.join(attempt);
+        const updated = scenario === "success" || scenario === "briefly locked";
+        if (scenario === "briefly locked") expect(moves).toBe(2);
         if (scenario === "restore failed") {
           expect(Exit.isFailure(result)).toBe(true);
           const backup = (yield* fs.readDirectory(baseDir)).find((name) =>
@@ -909,11 +921,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             scenario === "checksum" || scenario === "wrong range" ? 0 : 1,
           );
         } else {
-          expect(result).toEqual(Exit.succeed(scenario === "success"));
+          expect(result).toEqual(Exit.succeed(updated));
           expect(validations).toHaveLength(1);
         }
         expect(yield* fs.readFileString(executablePath)).toBe(
-          scenario === "success"
+          updated
             ? serverContents
             : scenario === "changed" || scenario === "before move" || scenario === "before publish"
               ? "external update"
@@ -939,6 +951,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       for (let i = 0; i < 5; i++)
         archive.fill(i, i * size, Math.min((i + 1) * size, archive.length));
       const lastPart = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<number>();
+      let retryDelay = 0;
       const ranges: Array<string | undefined> = [];
       const { installation, baseDir, path, fs } = yield* makeHarness({
         archive,
@@ -960,12 +974,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           );
           const body = archive.subarray(start, start === size ? start + 10 : end + 1);
           const stream = Stream.fromEffect(
-            (start === 0
-              ? Deferred.await(lastPart)
-              : start === 3 * size
-                ? Deferred.succeed(lastPart, undefined).pipe(Effect.asVoid)
-                : Effect.void
-            ).pipe(Effect.as(body)),
+            Effect.gen(function* () {
+              if (start === 0) yield* Deferred.await(lastPart);
+              if (start === 3 * size) yield* Deferred.succeed(lastPart, undefined);
+              if (start === size)
+                yield* Deferred.succeed(interrupted, yield* Clock.currentTimeMillis);
+              if (start === size + 10) {
+                retryDelay =
+                  (yield* Clock.currentTimeMillis) - (yield* Deferred.await(interrupted));
+              }
+              return body;
+            }),
           );
           return Object.defineProperty(response, "stream", { value: stream });
         },
@@ -976,15 +995,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         realExecutablePath: executablePath,
         info: yield* fs.stat(executablePath),
       });
-      expect(
-        yield* installation.recoverDownload({
+      const recovery = yield* installation
+        .recoverDownload({
           executablePath,
           version: previousVersion,
           fingerprint,
           onProgress: () => Effect.void,
           canInstall: () => Effect.succeed(true),
-        }),
-      ).toBe(true);
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(interrupted);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(recovery)).toBe(true);
+      expect(retryDelay).toBeGreaterThanOrEqual(1000);
       expect(ranges).toHaveLength(6);
       expect(ranges).toContain(`bytes=${size + 10}-${2 * size - 1}`);
       expect(Buffer.from(yield* fs.readFile(executablePath)).equals(archive)).toBe(true);

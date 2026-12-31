@@ -1318,7 +1318,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 });
               return bytes;
             }).pipe(
-              Effect.retry({ times: DOWNLOAD_STALLED_RETRIES, while: isInterruptedTransfer }),
+              Effect.retry({
+                times: DOWNLOAD_STALLED_RETRIES,
+                schedule: Schedule.exponential("1 second"),
+                while: isInterruptedTransfer,
+              }),
               Effect.mapError(
                 wrapFailure("download", "Could not complete the Antigravity download range."),
               ),
@@ -2241,8 +2245,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         const backup = `${executablePath}.${yield* random.uuidV4()}.rollback`;
         // Reserve the backup name and check hard-link support before moving the CLI.
         yield* fs.link(staged, backup);
-        const cleanup = fs.remove(backup).pipe(Effect.ignore);
-        yield* fs.rename(executablePath, backup).pipe(Effect.onError(() => cleanup));
+        const cleanup = fs.remove(backup).pipe(retryWhileWindowsHoldsHandles, Effect.ignore);
+        yield* fs.rename(executablePath, backup).pipe(
+          retryWhileWindowsHoldsHandles,
+          Effect.onError(() => cleanup),
+        );
         localProbeCache.clear();
         const publish = Effect.gen(function* () {
           const info = yield* fs.lstat(backup);
