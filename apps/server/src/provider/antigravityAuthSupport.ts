@@ -203,6 +203,8 @@ export interface AntigravityInstanceDirectories {
    * user's home, except from a few folders such as the profile, which it keeps read-only.
    */
   readonly shells: string;
+  /** Session variables, with credentials, of running shared processes. That sandbox cannot read it. */
+  readonly shellSessions: string;
 }
 
 /** Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems. */
@@ -217,6 +219,7 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
     profile,
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
     shells: path.join(profile, "shells"),
+    shellSessions: path.join(stateDir, "antigravity-shells"),
   } satisfies AntigravityInstanceDirectories;
 });
 
