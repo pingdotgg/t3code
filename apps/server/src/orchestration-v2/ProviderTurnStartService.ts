@@ -1472,12 +1472,18 @@ export const layer: Layer.Layer<
       const keptAcceptedAfterFirstHandoff =
         firstHandoff !== undefined ? keptAcceptedRunsAfter(firstHandoff.coveredRunOrdinals.to) : [];
       const rewoundHandoff = keptAcceptedAfterFirstHandoff.length === 0 ? firstHandoff : undefined;
+      // Turn start did not load wake-ups that ran since a summary still marked for a replaced session.
+      const keptWakeUps = yield* projectionStore.getProviderWakeUpIds(
+        input.threadId,
+        keptAcceptedAfterFirstHandoff.map((source) => source.userMessageId),
+      );
       // Slash commands and provider wake-ups defer inline delivery, so keep the rewound handoff pending until a prompt consumes it.
       const deferredRewoundHandoff =
         firstHandoff !== undefined &&
         missedByNativeSession(firstHandoff) &&
-        keptAcceptedAfterFirstHandoff.every((source) =>
-          deferringMessageIds.has(source.userMessageId),
+        keptAcceptedAfterFirstHandoff.every(
+          ({ userMessageId }) =>
+            deferringMessageIds.has(userMessageId) || keptWakeUps.has(userMessageId),
         )
           ? firstHandoff
           : undefined;
