@@ -1,4 +1,5 @@
 import { recordServerClock } from "@t3tools/client-runtime/clock";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -1921,7 +1922,8 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
-it.each(["inline", "fullscreen", "keyboard"] as const)("cites HTML in %s", async (mode) => {
+const htmlCiteModes = ["inline", "fullscreen", "keyboard", "overlimit"] as const;
+it.each(htmlCiteModes)("cites HTML in %s", async (mode) => {
   await page.viewport(1400, 900);
   if (mode !== "inline") await import("~/index.css");
   const thread = threadWithHistory("cite-preview", 1);
@@ -2048,6 +2050,27 @@ it.each(["inline", "fullscreen", "keyboard"] as const)("cites HTML in %s", async
       expect(bounds.right).toBeGreaterThan(quote.left);
       expect(bounds.left).toBeLessThan(quote.left + 300);
     });
+    if (mode === "overlimit") {
+      const draft = "x".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH + 1);
+      await comment.fill(draft);
+      await expect.element(comment).toHaveAttribute("aria-invalid", "true");
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await expect
+        .element(page.getByRole("dialog", { name: "Expanded Chart preview" }))
+        .not.toBeInTheDocument();
+      await expect.element(comment).toBeVisible();
+      await expect.element(comment).toHaveValue(draft);
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await page.getByRole("button", { name: "Keep editing", exact: true }).click();
+      await expect.element(comment).toHaveValue(draft);
+      await comment.fill("Recovered comment");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect.element(comment).not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId("composer-editor"))
+        .toHaveTextContent("Recovered comment");
+      return;
+    }
     await comment.fill("Keep this visible");
     const scroller = chart.element().closest<HTMLElement>("[data-assistant-citation-viewport]")!;
     scroller.scrollTop = 500;

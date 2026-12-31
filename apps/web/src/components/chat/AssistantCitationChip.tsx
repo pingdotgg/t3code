@@ -441,7 +441,9 @@ export function AssistantCitationChip({
             <PopoverPopup
               // The editor stays mounted while its voice setup dialog replaces the popover.
               keepMounted
-              container={sourceAnchor?.popupContainer}
+              container={
+                sourceAnchor?.popupContainer?.isConnected ? sourceAnchor.popupContainer : undefined
+              }
               {...composerFloatingLayerProps}
               side={activeSourceAnchor && !activeSourceAnchor.clickedAt ? "bottom" : "top"}
               align="end"
@@ -534,6 +536,7 @@ export function AssistantCitationChip({
               <AssistantCitationCommentEditor
                 key={serializeAssistantCitation(citation)}
                 citation={citation}
+                readDraft={() => draftCommentRef.current}
                 inputRef={commentInputRef}
                 editorRef={editorRef}
                 speechTarget={commentEditor.speechTarget}
