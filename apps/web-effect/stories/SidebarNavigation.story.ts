@@ -168,16 +168,18 @@ it.effect(
         HtmlLocator.role("option"),
         Locator.attr("aria-selected", "true"),
       );
-      const first = Locator.textOf(play.root.get(selected));
+      // By id: a row's text changes when its project's favicon replaces the monogram.
+      const selectedId = () => play.root.get(selected).attrs?.id;
+      const first = selectedId();
       yield* play.keydown(search, "End", { shift: true });
       yield* play.expectIgnored();
-      assert.strictEqual(Locator.textOf(play.root.get(selected)), first);
+      assert.strictEqual(selectedId(), first);
       yield* play.keydown(search, "End");
-      const last = Locator.textOf(play.root.get(selected));
+      const last = selectedId();
       assert.notStrictEqual(last, first);
       yield* play.keydown(search, "Home", { shift: true });
       yield* play.expectIgnored();
-      assert.strictEqual(Locator.textOf(play.root.get(selected)), last);
+      assert.strictEqual(selectedId(), last);
       // Modified arrows, Home and End move the caret or the text selection instead.
       for (const [key, modifier] of [
         ["ArrowUp", { shift: true }],
@@ -187,7 +189,7 @@ it.effect(
       ] as const) {
         yield* play.keydown(search, key, modifier);
         yield* play.expectIgnored();
-        assert.strictEqual(Locator.textOf(play.root.get(selected)), last);
+        assert.strictEqual(selectedId(), last);
       }
 
       yield* play.click(option("Settle thread"));
