@@ -2789,6 +2789,37 @@ it.effect("a follow-up queued there is pending here until its run starts there",
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("the parent hears a message queued behind its task that still runs there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation({ startRemote: true });
+      const delegated = yield* delegateToBox(a);
+      const sent = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "Also check the lint.",
+        mode: "queue",
+      });
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+
+      yield* Ref.set(thread.reply, "Build is fine.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ result: "Build is fine." });
+
+      const { taskId } = sent.structuredContent as { taskId?: NodeId };
+      expect(taskId, "the queued message has no task here").toBeDefined();
+      yield* Ref.set(thread.laterReply, "Lint found 3 problems.");
+      yield* Deferred.succeed(thread.queuedStarted, "promoted");
+      yield* Deferred.succeed(thread.laterFinished, undefined);
+      expect(yield* taskResult(a, taskId!)).toMatchObject({
+        status: "completed",
+        result: "Lint found 3 problems.",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a follow-up queued there runs here once its run starts there", () =>
   Effect.scoped(
     Effect.gen(function* () {
