@@ -53,7 +53,9 @@ describe("add project shared logic", () => {
 
   it("clones the repository when given a clone command", () => {
     const url = "https://github.com/octocat/Hello-World.git";
+    const azureSsh = "contoso@vs-ssh.visualstudio.com:v3/contoso/project/repo";
     expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
+    expect(normalizePastedCloneUrl(`git clone ${azureSsh}`)).toBe(azureSsh);
     expect(normalizePastedCloneUrl(`gh repo clone ${url}`)).toBe(url);
     expect(normalizePastedCloneUrl("gh repo clone octocat/Hello-World")).toBe(url);
     expect(normalizePastedCloneUrl("gh repo clone octocat_acme/notes")).toBe(
@@ -64,6 +66,7 @@ describe("add project shared logic", () => {
       `gh repo clone ${url} folder`,
       "git clone demo.git",
       "gh repo clone _org/repo",
+      "git clone --upload-pack=user@host:path",
     ]) {
       expect(normalizePastedCloneUrl(unchanged)).toBe(unchanged);
     }
