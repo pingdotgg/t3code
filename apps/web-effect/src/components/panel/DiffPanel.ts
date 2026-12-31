@@ -691,7 +691,8 @@ const shownDiff = (
     const edit = toolCallOf(props, model.scope);
     if (edit === null) return null;
     const { files, truncated } = toolCallDiff(edit, props.cwd);
-    return { ...NO_GIT, files, truncated };
+    // apps/web shows a patch that parses into no files as its text, such as a failed edit's message.
+    return { ...NO_GIT, files, truncated, raw: files.length === 0 ? edit.diffStr : "" };
   }
   const git = gitSourceOf(model.scope) !== null;
   const result = mainRead(model, queries);
@@ -3443,23 +3444,22 @@ export const DiffPanelNoDeps = Html.component({
             )
           : all.length === 0 && diff !== null && diff.raw.trim().length > 0
             ? // apps/web's raw patch: a diff that parses into no files is shown as its text.
-              h.div
-                .class("min-h-0 flex-1 overflow-auto p-2")
-                .children(
-                  h.div
-                    .class("space-y-2")
-                    .children(
-                      h.p
+              h.div.class("min-h-0 flex-1 overflow-auto p-2").children(
+                h.div.class("space-y-2").children(
+                  // A failed edit records the provider's message when it has no patch.
+                  toolCall?.status === "failed"
+                    ? null
+                    : h.p
                         .class("text-2xs text-muted-foreground/75")
                         .children(m(msg("Unsupported diff format. Showing raw patch."))),
-                      h.pre
-                        .class(
-                          "max-h-[72vh] overflow-auto rounded-md border border-border/70 bg-background/70 p-3 font-mono text-2xs leading-relaxed text-muted-foreground/90",
-                          wrap ? "whitespace-pre-wrap wrap-break-word" : undefined,
-                        )
-                        .children(diff.raw),
-                    ),
-                )
+                  h.pre
+                    .class(
+                      "max-h-[72vh] overflow-auto rounded-md border border-border/70 bg-background/70 p-3 font-mono text-2xs leading-relaxed text-muted-foreground/90",
+                      wrap ? "whitespace-pre-wrap wrap-break-word" : undefined,
+                    )
+                    .children(diff.raw),
+                ),
+              )
             : all.length === 0
               ? loading
                 ? DiffPanelLoadingState(h, loadingLabel)

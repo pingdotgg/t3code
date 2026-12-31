@@ -61,6 +61,10 @@ const buildToolCallDiff = (edit: ToolCallEdit, workspaceRoot: string | undefined
       truncated,
     };
   }
+  // As apps/web, text with no hunk, such as a declined edit's message, is no patch: it shows as text.
+  if (!patch.startsWith("diff --git ") && !patch.startsWith("--- ") && !/^@@ /m.test(patch)) {
+    return { files: [], content: null, truncated };
+  }
   const header = `diff --git ${gitSide("a", edit.fileName)} ${gitSide("b", edit.fileName)}\n`;
   const whole = patch.startsWith("diff --git ")
     ? patch
