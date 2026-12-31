@@ -509,7 +509,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             workflowRuns: { awaitingApproval: false, supplemental: [] },
           }),
         // Run 201 is represented by its running job; run 202 is queued before any job exists; run
-        // 203 has a job held by its environment; a job in the rollup may supersede finished run 204.
+        // 203 has a job held by its environment.
         listSupplementalWorkflowRuns: () =>
           Effect.succeed([
             {
@@ -536,14 +536,6 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
               url: "https://github.com/acme/web/actions/runs/203/job/9",
               status: "action-required",
             },
-            {
-              pullRequestNumbers: [],
-              id: 204,
-              updatedAt: "2026-07-01T00:00:00Z",
-              name: "Manual",
-              url: "https://github.com/acme/web/actions/runs/204",
-              status: "failure",
-            },
           ]),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
         getViewerAccess: () =>
@@ -560,14 +552,19 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
   ),
 );
 
-it.effect("shows a finished dispatch when the rollup has no Actions jobs", () =>
+const finishedChecks = sameRepositoryChecks.map((check) => ({
+  ...check,
+  status: "success" as const,
+}));
+
+it.effect("shows a finished dispatch the rollup lacks beside the jobs of other runs", () =>
   Effect.gen(function* () {
     const provider = yield* make;
     const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
     const { checks } = yield* provider.getChangeRequestChecks!(input);
 
     expect(checks).toEqual([
-      sameRepositoryChecks[0],
+      ...finishedChecks,
       {
         name: "CI",
         status: "failure",
@@ -583,11 +580,19 @@ it.effect("shows a finished dispatch when the rollup has no Actions jobs", () =>
         getPullRequestChecks: () =>
           Effect.succeed({
             ...openDetail,
-            checks: sameRepositoryChecks.slice(0, 1),
+            checks: finishedChecks,
             workflowRuns: { awaitingApproval: false, supplemental: [] },
           }),
         listSupplementalWorkflowRuns: () =>
           Effect.succeed([
+            {
+              pullRequestNumbers: [],
+              id: 201,
+              updatedAt: "2026-07-01T00:00:00Z",
+              name: "Lint",
+              url: "https://github.com/acme/web/actions/runs/201",
+              status: "success",
+            },
             {
               pullRequestNumbers: [],
               id: 202,

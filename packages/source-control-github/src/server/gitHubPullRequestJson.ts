@@ -1494,14 +1494,14 @@ export const workflowRunIdOf = (url: string | null) =>
 interface HeadWorkflowRun {
   readonly read: Omit<SupplementalWorkflowRunRead, "status">;
   readonly workflowId: string;
-  readonly event: string | undefined;
   readonly status: string;
   readonly conclusion: string | null | undefined;
 }
 
 /**
- * Unfinished runs, and the outcome of dispatched ones: GitHub can leave those out of the rollup for
- * good. As in the rollup, a workflow's last finished run counts, and none while another is running.
+ * Unfinished runs, and the outcome of finished ones. Callers pass only dispatched finished runs:
+ * GitHub can leave those out of the rollup for good. As in the rollup, a workflow's last finished
+ * run counts, and none while another is running.
  */
 function toSupplementalRuns(
   runs: ReadonlyArray<HeadWorkflowRun>,
@@ -1510,7 +1510,7 @@ function toSupplementalRuns(
   const running = new Set(unfinished.map((run) => run.workflowId));
   const finished = new Map<string, HeadWorkflowRun>();
   for (const run of runs) {
-    if (run.event !== "workflow_dispatch" || run.status !== "completed") continue;
+    if (run.status !== "completed") continue;
     if (running.has(run.workflowId)) continue;
     const kept = finished.get(run.workflowId);
     if (
@@ -1545,7 +1545,10 @@ export function decodeSupplementalWorkflowRunsJson(
         // A run past this page could still be going, so a partial listing settles nothing.
         .filter(
           (run) =>
-            run.status !== "completed" || (run.head_sha === headSha && total_count === runs.length),
+            run.status !== "completed" ||
+            (run.event === "workflow_dispatch" &&
+              run.head_sha === headSha &&
+              total_count === runs.length),
         )
         .map((run) => ({
           read: {
@@ -1557,7 +1560,6 @@ export function decodeSupplementalWorkflowRunsJson(
             ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
           },
           workflowId: String(run.workflow_id ?? `run ${run.id}`),
-          event: run.event,
           status: run.status ?? "",
           conclusion: run.conclusion,
         })),
@@ -1597,7 +1599,6 @@ export function toHeadWorkflowRuns(
         ...(status === "WAITING" ? { waitingNodeId: run.id } : {}),
       },
       workflowId: run.workflow.id,
-      event: run.event,
       status: status.toLowerCase(),
       conclusion,
     });
