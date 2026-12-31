@@ -37,7 +37,7 @@ Where AgentVela has its own implementation, AgentVela wins.
 
 ## Migrations
 
-AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`154` after `153_WorkflowStepMessage`), add the migration test, and get each migration-bearing fix approved before porting it.
+AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`158` after `157_LiveWindowReadIndexes`), add the migration test, and get each migration-bearing fix approved before porting it.
 
 ## Current state
 
@@ -51,7 +51,9 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 1b    | The server half of the other 184 audited fixes of the same kinds                                            | Ported, 131 commits |
 | 1c    | The client half, with `49ade3db01`, `b7bffc0949` and the client half of `dad1199131`                        | Ported, 50 commits  |
 | 2     | Effect 4.2.2, the process-launcher fixes that waited for it, and Claude agents started through the launcher | Ported, 10 commits  |
-| 3–5   | Other fixes and performance: server and providers, then web and desktop, then mobile                        | Open                |
+| 3a    | The first sixth of the other server and provider fixes, through `2f81838734` (`#60841`)                     | Ported, 147 commits |
+| 3b–3f | The rest of the server and provider fixes, in upstream order                                                | Open                |
+| 4–5   | Other fixes and performance: web and desktop, then mobile                                                   | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
@@ -65,6 +67,16 @@ Batch 2 takes `effect` and `@effect/platform-node-shared` to 4.2.2 and the other
 - With the launcher in place, the parts of `#62698` and `#63386` that batch 1b had to leave out are in as well.
 
 The full test suites run once, after the last batch. Until then each batch runs type checks everywhere and the tests its changes touch.
+
+Batch 3 walks 926 candidate commits in upstream order, about 155 per part. Things to know about 3a:
+
+- Migrations `154` to `157` only add indexes. On a 3 GB copy of a real database they take 0.6 seconds together, with the file already in the page cache.
+- Four commits from before this window came along because fixes build on them: `ba657bf140` (`#49379`), `3aedfe59ee` (`#47519`), `cdfb3c434c` (`#47351`) and `#48775`. `#47519` adds an optional `expectedEndedWatch` to the watch command; older clients can leave it out.
+- After a planned restart, the first message of a new thread is now sent again by itself if the provider had not started it (`#60406`). After a crash it still waits for the user (`ProviderRuntimeRecoveryService.ts`).
+- 59 fixes to the text extraction of attached documents wait for a decision. Upstream later replaced that code: `1a1b2b2166` (`#62893`) reads Office files with `@betteroffice/*`, and `458c6bdc14` (`#62915`) leaves the other formats to the agent. Taking those two makes the 59 fixes moot but adds server dependencies.
+- `7be237cedb` (`#65161`) stops emulating a terminal screen for command output in chat. If it is taken, eight remaining terminal-output fixes are moot, five of them among the 59.
+- `b213ec524a` (`#60257`) is held: it builds on `#48089` and `#48987`, which were never ported.
+- These do not apply because the feature they fix is not here: `cd7033c272` (Google favicons), `b98950ca60` (ElevenLabs), `7a51f7c57b` (machine load warnings), `bef3f4794b` (MP3 to Codex), `f76d90bba9` (held terminal line), `cafb2a9919` (MCP gateway sign-in), `91aefe9295` (missing-workspace recovery), `b082c8812c` and `5a4a5920ec` (moving threads between computers), `5f87471233` (durable settle scripts).
 
 The port turned up gaps that later batches close:
 
