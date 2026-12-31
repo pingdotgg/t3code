@@ -1,7 +1,7 @@
 import { ServerProviderModel, type ServerProviderAuth } from "@t3tools/contracts/server";
 import { MuseSettings } from "../settings.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -163,7 +163,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       auth: { status: "unknown" },
       message: missing
         ? "Muse Code CLI (`muse`) was not found. Install Muse Code on this T3 server host."
-        : "Failed to execute Muse Code CLI. Check its binary path on this T3 server host.",
+        : "Could not start Muse Code CLI. Check Settings → Providers → Muse Code → Command.",
     });
   }
   if (Option.isNone(versionResult.success)) {

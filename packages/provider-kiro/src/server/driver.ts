@@ -102,11 +102,12 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    // Kiro prefers a key over its own login, so changing the account would do nothing.
+    const canAuthenticate = !processEnv.KIRO_API_KEY?.trim();
     const stampIdentity: typeof withIdentity = (draft) => ({
       ...withIdentity(draft),
       setup: {
-        // Kiro prefers a key over its own login, so changing the account would do nothing.
-        canAuthenticate: !processEnv.KIRO_API_KEY?.trim(),
+        canAuthenticate,
         canInstall: ["", "kiro-cli"].includes(config.binaryPath.trim()),
       },
     });
@@ -160,13 +161,15 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
         }),
     });
 
-    const auth = yield* makeKiroAuth({
-      instanceId,
-      binaryPath: effectiveConfig.binaryPath,
-      cwd: host.paths.cwd,
-      environment: processEnv,
-      onChanged: snapshot.refresh.pipe(Effect.ignore),
-    });
+    const auth = canAuthenticate
+      ? yield* makeKiroAuth({
+          instanceId,
+          binaryPath: effectiveConfig.binaryPath,
+          cwd: host.paths.cwd,
+          environment: processEnv,
+          onChanged: snapshot.refresh.pipe(Effect.ignore),
+        })
+      : undefined;
 
     return {
       instanceId,
@@ -178,7 +181,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       snapshot,
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
-      auth,
+      ...(auth && { auth }),
     } satisfies ProviderInstance;
   }),
 };

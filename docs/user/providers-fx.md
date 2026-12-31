@@ -4,14 +4,14 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
 
 ## Set up and update
 
-1. Enable **fx** in **Settings → Providers** and click **Install** (or install fx yourself with `curl -fsSL https://fx.sh/setup.sh | bash` and set **Binary path** if `fx` isn't on `PATH`).
+1. Enable **fx** in **Settings → Providers** and click **Install** (or install fx yourself with `curl -fsSL https://fx.sh/setup.sh | bash` and set **Command** if `fx` isn't on `PATH`).
 2. Pick a backend under **Account** (Vercel AI Gateway, Google, Codex subscription, or Grok subscription) and click **Sign in**. API keys use `fx login vercel --api-key` or `fx login google --api-key` on the server.
 
 **Sign out** signs out of each account fx is signed in to; saved API keys stay.
 
 Instances share a login when they use the same fx profile (`FX_HOME`, which defaults to `$HOME/.fx`). On macOS, Vercel and Google sign-ins stay shared through the Keychain.
 
-- **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
+- **Updates**: Click **Update** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
 
 ## Backends, models, skills, and MCP
 

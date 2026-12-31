@@ -224,6 +224,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
   cwd?: string,
+  onExtensionFreeModels: (slugs: ReadonlySet<string>) => Effect.Effect<void> = () => Effect.void,
 ) {
   const timeoutMs = resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment);
   // This optional probe must finish before the normal discovery deadline so
@@ -234,6 +235,8 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     launchArgs,
     cwd,
   ).pipe(
+    // Before the fallback below: a probe that crashed says nothing about which models load.
+    Effect.tap(onExtensionFreeModels),
     // Pi exits before answering when launch args name a provider only an extension registers.
     Effect.catchIf(
       (error) =>
@@ -379,7 +382,7 @@ const describeUnavailablePiModel = Effect.fn("PiProviderStatus.describeUnavailab
       (check) => check.reason === "credentials_not_configured",
     );
     return missingCredentials
-      ? `${label} has no credentials configured for ${model.provider}. Choose another model, or sign in to ${model.provider} under Settings → Providers, or configure its API key.`
+      ? `${label} has no credentials configured for ${model.provider}. Choose another model, sign in under Settings → Providers or with /login in \`pi\`, or configure its API key.`
       : unavailable;
   },
 );
@@ -424,6 +427,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  onExtensionFreeModels?: (slugs: ReadonlySet<string>) => Effect.Effect<void>,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = piModelsFromSettings(piSettings.customModels);
@@ -569,6 +573,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     probeEnvironment,
     resolvedLaunchArgs.args,
     cwd,
+    onExtensionFreeModels,
   ).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
@@ -622,7 +627,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     discovery.defaultModelCapabilities,
   );
   const message = !discovery.authenticated
-    ? "Pi has no usable models. Sign in to an account under Settings → Providers, or configure an API key in ~/.pi/agent."
+    ? "Pi has no usable models. Sign in under Settings → Providers or with /login in `pi`, or configure an API key in ~/.pi/agent."
     : discovery.unavailableActiveModel === undefined
       ? undefined
       : yield* describeUnavailablePiModel(

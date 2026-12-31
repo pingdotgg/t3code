@@ -1,14 +1,17 @@
-import type { ProviderOptionChoice, ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   isClaudeUltrathinkPrompt,
+  serviceTierSpeed,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+export { selectableProviderOptionChoices, serviceTierSpeed } from "@t3tools/shared/model";
 
 /** The model's reasoning control: a known effort id, or a select its agent marked as reasoning. */
 export function isReasoningControl(descriptor: ProviderOptionDescriptor): boolean {
@@ -56,15 +59,6 @@ export function getDescriptorStringValue(
   return typeof value === "string" ? value : null;
 }
 
-// Prompt-injected levels such as Ultrathink still work when typed, but pickers do not offer them.
-export function selectableProviderOptionChoices(
-  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
-) {
-  return descriptor.options.filter(
-    (option) => !descriptor.promptInjectedValues?.includes(option.id),
-  );
-}
-
 export function getPromptControlledTraits(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   prompt: string,
@@ -101,16 +95,6 @@ export function getTraitSelectChange(
       replaceDescriptorCurrentValue(selected.descriptors, descriptor.id, value),
     ),
   };
-}
-
-/** Custom model presets store translated labels. Providers can also give a named tier their own id. */
-export function serviceTierSpeed(
-  option: ProviderOptionChoice | undefined,
-): "fast" | "ultrafast" | null {
-  if (!option || option.id === "default") return null;
-  if (option.id === "ultrafast") return "ultrafast";
-  if (option.id === "fast" || option.id === "priority") return "fast";
-  return option.label === "Fast" ? "fast" : option.label === "Ultrafast" ? "ultrafast" : null;
 }
 
 export function buildTraitsTriggerDisplay(
