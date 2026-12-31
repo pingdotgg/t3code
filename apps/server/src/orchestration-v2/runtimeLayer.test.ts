@@ -6188,9 +6188,11 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         );
       yield* Effect.addFinalizer(() => Effect.sync(() => moveTasks.mockRestore()));
       assert.match((yield* Effect.flip(recover)).message, /Retry the move/);
-      const side = yield* shellOf(threadId);
+      const recoveryFolder = (yield* shellOf(threadId))?.worktreePath;
       const moved = yield* recover;
+      const side = yield* shellOf(threadId);
       assert.equal(moveTasks.mock.calls.length, 2);
+      assert.equal(moved.cwd, recoveryFolder);
       assert.equal(side?.projectId, SCRATCH_PROJECT_ID);
       assert.equal(side?.worktreePath, moved.cwd);
       assert.equal(side?.lineage.parentThreadId, parentId);
