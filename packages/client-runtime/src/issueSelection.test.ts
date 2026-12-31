@@ -107,6 +107,23 @@ describe("issue picker picks", () => {
     ]);
   });
 
+  it("tells a label added on the tracker since the read apart from one the picker removed", () => {
+    const write = (held: ReadonlyArray<string>, picked: ReadonlyArray<string>) => {
+      let draft = emptySelection<ReturnType<typeof label>>();
+      for (const name of picked)
+        draft = toggleSelection(draft, name, label(name), held.includes(name));
+      return issueWriteAfterPicks(
+        issueLabelsAfterPicks({ labels: held.map(label) }, draft),
+        held,
+        null,
+      );
+    };
+    // The tracker holds "bug" and "needs-triage" in both; only the second picker saw and unchecked it.
+    const unseen = write(["bug"], ["area:web"]);
+    const removed = write(["bug", "needs-triage"], ["area:web", "needs-triage"]);
+    expect(unseen).not.toEqual(removed);
+  });
+
   it("finds loaded assignees by names typed without their accents", () => {
     const view = issueAssigneeSearchView({
       detail: null,
