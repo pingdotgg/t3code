@@ -961,68 +961,78 @@ export const layer = Layer.effect(
       const targetGeneration = yield* Ref.get(cacheGenerationRef);
       while (true) {
         const currentGeneration = yield* Ref.get(cacheGenerationRef);
-        const claimed = yield* Ref.modify(
-          refreshAllInFlightRef,
-          (
-            inFlight,
-          ): readonly [
-            {
-              readonly kind: "owner" | "join" | "wait-stale";
-              readonly completion: RefreshAllCompletion;
-            },
-            Option.Option<{
-              readonly completion: RefreshAllCompletion;
-              readonly generation: number;
-            }>,
-          ] => {
-            if (Option.isSome(inFlight)) {
+        // Claim and fork together: an interrupt between them would leave a completion nobody settles.
+        const claimed = yield* Effect.uninterruptibleMask((restore) =>
+          Ref.modify(
+            refreshAllInFlightRef,
+            (
+              inFlight,
+            ): readonly [
+              {
+                readonly kind: "owner" | "join" | "wait-stale";
+                readonly completion: RefreshAllCompletion;
+              },
+              Option.Option<{
+                readonly completion: RefreshAllCompletion;
+                readonly generation: number;
+              }>,
+            ] => {
+              if (Option.isSome(inFlight)) {
+                return [
+                  {
+                    kind: inFlight.value.generation >= targetGeneration ? "join" : "wait-stale",
+                    completion: inFlight.value.completion,
+                  },
+                  inFlight,
+                ];
+              }
+              const completion = Deferred.makeUnsafe<ReadonlyArray<ServerProvider>>();
               return [
-                {
-                  kind: inFlight.value.generation >= targetGeneration ? "join" : "wait-stale",
-                  completion: inFlight.value.completion,
-                },
-                inFlight,
+                { kind: "owner", completion },
+                Option.some({ completion, generation: currentGeneration }),
               ];
-            }
-            const completion = Deferred.makeUnsafe<ReadonlyArray<ServerProvider>>();
-            return [
-              { kind: "owner", completion },
-              Option.some({ completion, generation: currentGeneration }),
-            ];
-          },
+            },
+          ).pipe(
+            Effect.tap((claimed) =>
+              claimed.kind === "owner"
+                ? // Detach shared passes so the first caller's interruption cannot cancel other callers' work.
+                  // Syncing first keeps a refresh right after a rebuild from probing the replaced instance.
+                  restore(
+                    manifestService.current.pipe(
+                      Effect.flatMap(({ updatedAt }) =>
+                        syncLiveSourcesAndContinue.pipe(
+                          Effect.andThen(Ref.get(liveSubsRef)),
+                          Effect.flatMap((instances) =>
+                            Effect.forEach(
+                              instances.values(),
+                              (instance) => refreshOneSource(instance),
+                              { concurrency: "unbounded", discard: true },
+                            ),
+                          ),
+                          Effect.andThen(Ref.get(providersRef)),
+                          Effect.tap(() => Ref.set(probedManifestUpdatedAt, updatedAt)),
+                        ),
+                      ),
+                    ),
+                  ).pipe(
+                    Effect.onExit((exit) =>
+                      Ref.update(refreshAllInFlightRef, (current) =>
+                        Option.isSome(current) && current.value.completion === claimed.completion
+                          ? Option.none()
+                          : current,
+                      ).pipe(Effect.andThen(Deferred.done(claimed.completion, exit))),
+                    ),
+                    Effect.forkDetach,
+                  )
+                : Effect.void,
+            ),
+          ),
         );
         if (claimed.kind === "wait-stale") {
           // A pass started before `invalidateModelCaches` may have already read stale caches.
           // Wait for it to finish, then start or join a fresh pass for `targetGeneration`.
           yield* Deferred.await(claimed.completion).pipe(Effect.catchDefect(() => Effect.void));
           continue;
-        }
-        if (claimed.kind === "owner") {
-          // Detach shared passes so the first caller's interruption cannot cancel other callers' work.
-          // Syncing first keeps a refresh right after a rebuild from probing the replaced instance.
-          yield* manifestService.current.pipe(
-            Effect.flatMap(({ updatedAt }) =>
-              syncLiveSourcesAndContinue.pipe(
-                Effect.andThen(Ref.get(liveSubsRef)),
-                Effect.flatMap((instances) =>
-                  Effect.forEach(instances.values(), (instance) => refreshOneSource(instance), {
-                    concurrency: "unbounded",
-                    discard: true,
-                  }),
-                ),
-                Effect.andThen(Ref.get(providersRef)),
-                Effect.tap(() => Ref.set(probedManifestUpdatedAt, updatedAt)),
-              ),
-            ),
-            Effect.onExit((exit) =>
-              Ref.update(refreshAllInFlightRef, (current) =>
-                Option.isSome(current) && current.value.completion === claimed.completion
-                  ? Option.none()
-                  : current,
-              ).pipe(Effect.andThen(Deferred.done(claimed.completion, exit))),
-            ),
-            Effect.forkDetach,
-          );
         }
         return yield* Deferred.await(claimed.completion);
       }
