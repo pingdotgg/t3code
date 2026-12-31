@@ -385,13 +385,18 @@ export function IssuesScreen() {
   );
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
 
+  const loadingMore = [...pagesState.loading.keys()].some((id) => connectedIds.has(id));
+
   const loadMore = (retry: boolean) => {
-    if (pagesState.loading.size > 0 || continuable.length === 0) return;
+    if (loadingMore || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
     if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
     const requestListKey = listKey;
     const asked = new Map(continuable);
-    setPagesState((current) => ({ ...current, loading: asked }));
+    setPagesState((current) => ({
+      ...current,
+      loading: new Map([...current.loading, ...asked]),
+    }));
     void Promise.all(
       continuable.map(async ([environmentId, page]) => {
         const result = await runAtomCommand(
@@ -666,7 +671,7 @@ export function IssuesScreen() {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
               key: `more:${model.entries.length}:${model.moreFailure === null ? "" : "error"}`,
-              data: { loading: pagesState.loading.size > 0, failure: model.moreFailure },
+              data: { loading: loadingMore, failure: model.moreFailure },
             },
           ]
         : []),
