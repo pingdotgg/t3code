@@ -32,6 +32,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 import { forkParked } from "../serverActivation.ts";
 
@@ -299,6 +300,9 @@ export interface EffectOutboxV2Shape {
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
   ) => Effect.Effect<void, EffectOutboxError>;
+  readonly prepareEnqueue?: (
+    effects: ReadonlyArray<PendingOrchestrationEffectV2>,
+  ) => Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>, EffectOutboxError>;
   readonly get: (
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
@@ -371,6 +375,10 @@ export interface EffectOutboxV2Shape {
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly pruneSettled: Effect.Effect<number, EffectOutboxError>;
 }
+
+const nativeEnqueues = new WeakSet<EffectOutboxV2Shape["enqueue"]>();
+export const usesNativeEnqueue = (enqueue: EffectOutboxV2Shape["enqueue"]) =>
+  nativeEnqueues.has(enqueue);
 
 export class EffectOutboxV2 extends Context.Service<EffectOutboxV2, EffectOutboxV2Shape>()(
   "t3/orchestration-v2/EffectOutbox/EffectOutboxV2",
@@ -605,61 +613,74 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         WHERE status = 'pending' AND updated_at > ${nowIso}
       `;
 
+    const prepareEnqueue = Effect.fnUntraced(
+      function* (effects: ReadonlyArray<PendingOrchestrationEffectV2>) {
+        if (effects.length === 0) return [] as ReadonlyArray<Statement.Statement<unknown>>;
+        const now = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(now);
+        const statements: Array<Statement.Statement<unknown>> = effects.map(
+          (effect) => sql`
+            INSERT INTO orchestration_v2_effect_outbox (
+              effect_id,
+              command_id,
+              thread_id,
+              effect_type,
+              payload_json,
+              status,
+              attempt_count,
+              available_at,
+              created_at,
+              updated_at
+            )
+            VALUES (
+              ${effect.id},
+              ${effect.commandId},
+              ${effect.threadId},
+              ${effect.request.type},
+              ${encodeRequest(effect.request)},
+              'pending',
+              0,
+              ${DateTime.formatIso(effect.availableAt ?? now)},
+              ${nowIso},
+              ${nowIso}
+            )
+            ON CONFLICT(effect_id) DO NOTHING
+          `,
+        );
+        // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.
+        for (const purge of effects) {
+          if (purge.request.type !== "thread-content.purge") continue;
+          statements.push(sql`
+            UPDATE orchestration_v2_effect_outbox
+            SET deleted_thread_cleanup = 1
+            WHERE thread_id = ${purge.threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type IN (
+                'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
+                'attachment.cleanup', 'thread-content.purge'
+              )
+          `);
+        }
+        return statements;
+      },
+      Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
+    );
+
+    const enqueue: EffectOutboxV2Shape["enqueue"] = Effect.fn("EffectOutbox.enqueue")(
+      function* (effects) {
+        const statements = yield* prepareEnqueue(effects);
+        if (statements.length === 0) return;
+        if (statements.length === 1) yield* statements[0]!;
+        else yield* sql.batch(statements);
+        // EventSink owns the corresponding post-commit notification.
+      },
+      Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
+    );
+    nativeEnqueues.add(enqueue);
+
     const service: EffectOutboxV2Shape = {
-      enqueue: Effect.fn("EffectOutbox.enqueue")(
-        function* (effects) {
-          const now = yield* DateTime.now;
-          const nowIso = DateTime.formatIso(now);
-          yield* Effect.forEach(
-            effects,
-            (effect) => sql`
-              INSERT INTO orchestration_v2_effect_outbox (
-                effect_id,
-                command_id,
-                thread_id,
-                effect_type,
-                payload_json,
-                status,
-                attempt_count,
-                available_at,
-                created_at,
-                updated_at
-              )
-              VALUES (
-                ${effect.id},
-                ${effect.commandId},
-                ${effect.threadId},
-                ${effect.request.type},
-                ${encodeRequest(effect.request)},
-                'pending',
-                0,
-                ${DateTime.formatIso(effect.availableAt ?? now)},
-                ${nowIso},
-                ${nowIso}
-              )
-              ON CONFLICT(effect_id) DO NOTHING
-            `,
-            { concurrency: 1, discard: true },
-          );
-          // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.
-          yield* Effect.forEach(
-            effects.filter((effect) => effect.request.type === "thread-content.purge"),
-            (purge) => sql`
-              UPDATE orchestration_v2_effect_outbox
-              SET deleted_thread_cleanup = 1
-              WHERE thread_id = ${purge.threadId}
-                AND status IN ('pending', 'running')
-                AND effect_type IN (
-                  'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
-                  'attachment.cleanup', 'thread-content.purge'
-                )
-            `,
-            { concurrency: 1, discard: true },
-          );
-          // EventSink owns the corresponding post-commit notification.
-        },
-        Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
-      ),
+      enqueue,
+      prepareEnqueue,
       get: (effectId) =>
         sql<EffectRow>`
           SELECT *

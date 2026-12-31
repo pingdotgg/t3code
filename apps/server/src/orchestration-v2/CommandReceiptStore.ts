@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Statement from "effect/sql/Statement";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 
 export class CommandReceiptStoreWriteError extends Schema.TaggedError<CommandReceiptStoreWriteError>()(
@@ -71,6 +72,14 @@ export interface CommandReceiptStoreV2Shape {
   readonly upsert: (
     receipt: AnyCommandReceiptV2,
   ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
+  readonly prepareUpsert?: (
+    receipt: AnyCommandReceiptV2,
+  ) => Effect.Effect<Statement.Statement<unknown>, CommandReceiptStoreV2Error>;
+  /** See `OrchestrationCommandReceiptRepository.prepareCommit`. */
+  readonly prepareCommit?: (receipt: AnyCommandReceiptV2) => {
+    readonly reserve: Statement.Statement<unknown>;
+    readonly settle: Statement.Statement<unknown>;
+  };
   /** None for project command ids. */
   readonly getByCommandId: (
     commandId: CommandId,
@@ -85,6 +94,14 @@ export class CommandReceiptStoreV2 extends Context.Service<
   CommandReceiptStoreV2,
   CommandReceiptStoreV2Shape
 >()("t3/orchestration-v2/CommandReceiptStore/CommandReceiptStoreV2") {}
+
+const nativeUpserts = new WeakSet<CommandReceiptStoreV2Shape["upsert"]>();
+export const usesNativeUpsert = (upsert: CommandReceiptStoreV2Shape["upsert"]) =>
+  nativeUpserts.has(upsert);
+
+const nativeInserts = new WeakSet<CommandReceiptStoreV2Shape["insertIfAbsent"]>();
+export const usesNativeInsert = (insertIfAbsent: CommandReceiptStoreV2Shape["insertIfAbsent"]) =>
+  nativeInserts.has(insertIfAbsent);
 
 const decodeReceipt = Schema.decodeUnknownEffect(
   CommandReceiptV2.mapFields((fields) => ({
@@ -136,27 +153,54 @@ const layerBase: Layer.Layer<
   Effect.gen(function* () {
     const receipts = yield* OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository;
 
+    const upsert: CommandReceiptStoreV2Shape["upsert"] = (receipt) =>
+      receipts.upsert(toApplicationReceipt(receipt)).pipe(
+        Effect.mapError(
+          (cause) =>
+            new CommandReceiptStoreWriteError({
+              commandId: receipt.commandId,
+              cause,
+            }),
+        ),
+      );
+    const prepareUpsert =
+      receipts.prepareUpsert && OrchestrationCommandReceipts.usesNativeUpsert(receipts.upsert)
+        ? (receipt: AnyCommandReceiptV2) =>
+            receipts.prepareUpsert!(toApplicationReceipt(receipt)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new CommandReceiptStoreWriteError({
+                    commandId: receipt.commandId,
+                    cause,
+                  }),
+              ),
+            )
+        : undefined;
+    if (prepareUpsert !== undefined) nativeUpserts.add(upsert);
+
+    const insertIfAbsent: CommandReceiptStoreV2Shape["insertIfAbsent"] = (receipt) =>
+      receipts.insertIfAbsent(toApplicationReceipt(receipt)).pipe(
+        Effect.mapError(
+          (cause) =>
+            new CommandReceiptStoreWriteError({
+              commandId: receipt.commandId,
+              cause,
+            }),
+        ),
+      );
+    const prepareCommit =
+      receipts.prepareCommit &&
+      prepareUpsert &&
+      OrchestrationCommandReceipts.usesNativeInsert(receipts.insertIfAbsent)
+        ? (receipt: AnyCommandReceiptV2) => receipts.prepareCommit!(toApplicationReceipt(receipt))
+        : undefined;
+    if (prepareCommit !== undefined) nativeInserts.add(insertIfAbsent);
+
     return CommandReceiptStoreV2.of({
-      insertIfAbsent: (receipt) =>
-        receipts.insertIfAbsent(toApplicationReceipt(receipt)).pipe(
-          Effect.mapError(
-            (cause) =>
-              new CommandReceiptStoreWriteError({
-                commandId: receipt.commandId,
-                cause,
-              }),
-          ),
-        ),
-      upsert: (receipt) =>
-        receipts.upsert(toApplicationReceipt(receipt)).pipe(
-          Effect.mapError(
-            (cause) =>
-              new CommandReceiptStoreWriteError({
-                commandId: receipt.commandId,
-                cause,
-              }),
-          ),
-        ),
+      insertIfAbsent,
+      upsert,
+      ...(prepareUpsert ? { prepareUpsert } : {}),
+      ...(prepareCommit ? { prepareCommit } : {}),
       getByCommandId: (commandId) =>
         receipts.getByCommandId({ commandId }).pipe(
           Effect.flatMap(

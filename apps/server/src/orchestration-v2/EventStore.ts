@@ -52,6 +52,9 @@ export interface EventStoreV2Shape {
   readonly prepareProgressInsert?: NonNullable<
     OrchestrationEventStore.OrchestrationEventStore["Service"]["prepareProgressInsert"]
   >;
+  readonly prepareAppend?: NonNullable<
+    OrchestrationEventStore.OrchestrationEventStore["Service"]["prepareAppend"]
+  >;
   readonly append: (input: {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -79,6 +82,9 @@ export interface EventStoreV2Shape {
 export class EventStoreV2 extends Context.Service<EventStoreV2, EventStoreV2Shape>()(
   "t3/orchestration-v2/EventStore/EventStoreV2",
 ) {}
+
+const nativeAppends = new WeakSet<EventStoreV2Shape["append"]>();
+export const usesNativeAppend = (append: EventStoreV2Shape["append"]) => nativeAppends.has(append);
 
 const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.OrchestrationEventStore> =
   Layer.effect(
@@ -110,21 +116,31 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
             ),
           );
 
+      const append: EventStoreV2Shape["append"] = Effect.fn("EventStoreV2.append")(
+        function (input) {
+          return applicationEvents
+            .appendAgentEvents(input)
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EventStoreAppendEventsError({ eventCount: input.events.length, cause }),
+              ),
+            );
+        },
+      );
+      const isNativeAppend = OrchestrationEventStore.usesNativeAppend(
+        applicationEvents.appendAgentEvents,
+      );
+      const prepareAppend = isNativeAppend ? applicationEvents.prepareAppend : undefined;
+      const prepareProgressInsert = isNativeAppend
+        ? applicationEvents.prepareProgressInsert
+        : undefined;
+      if (prepareAppend) nativeAppends.add(append);
+
       return EventStoreV2.of({
-        ...(applicationEvents.prepareProgressInsert && {
-          prepareProgressInsert: applicationEvents.prepareProgressInsert,
-        }),
-        append: Effect.fn("EventStoreV2.append")(function (input) {
-          return applicationEvents.appendAgentEvents(input).pipe(
-            Effect.mapError(
-              (cause) =>
-                new EventStoreAppendEventsError({
-                  eventCount: input.events.length,
-                  cause,
-                }),
-            ),
-          );
-        }),
+        ...(prepareAppend && { prepareAppend }),
+        ...(prepareProgressInsert && { prepareProgressInsert }),
+        append,
         appendProjectEvent: Effect.fn("EventStoreV2.appendProjectEvent")(function (event) {
           return applicationEvents
             .appendProjectEvent(event)
