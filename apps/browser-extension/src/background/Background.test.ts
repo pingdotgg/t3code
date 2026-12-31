@@ -432,6 +432,7 @@ const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeo
         Layer.mergeAll(
           Layer.succeed(WebExtension.WebExtension)(browser.api),
           Layer.succeed(WebExtension.PageMessages)(browser.api.runtime.onMessage),
+          Layer.succeed(WebExtension.TabUpdates)(browser.api.tabs.onUpdated),
           storage.layer,
           Layer.succeed(Tracer.Tracer)(spans.tracer),
           Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, slow)),

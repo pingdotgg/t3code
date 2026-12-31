@@ -69,9 +69,9 @@ const wake = () => undefined;
 api.runtime.onStartup.addListener(wake);
 api.runtime.onInstalled.addListener(wake);
 api.alarms?.onAlarm.addListener(wake);
-// A tab that finished loading may be a pairing page; started for it, the worker's startup scan
-// finds the page. Safari stops an idle worker and wakes it only for listeners added here.
-api.tabs.onUpdated.addListener(wake);
+// A tab that finished loading may be a T3 Code page that pairs. Safari stops an idle worker and
+// wakes it only for listeners added here, and the update that woke it comes once.
+const tabUpdates = buffered(api.tabs.onUpdated);
 // Safari unloads an idle non-persistent background page, and its socket to each environment
 // with it; an extension API call on a timer from here is what keeps the page loaded. Calls made
 // while answering the socket do not count.
@@ -87,6 +87,7 @@ const Main = RpcServer.layer(PopupRpcs).pipe(
     Layer.mergeAll(
       Layer.succeed(WebExtension.WebExtension)(api),
       Layer.succeed(WebExtension.PageMessages)(pageMessages),
+      Layer.succeed(WebExtension.TabUpdates)(tabUpdates),
       Storage.layer(api.storage.local),
       // Without it, agent tabs are forgotten each time the worker stops, which only costs
       // the agent its tabs.

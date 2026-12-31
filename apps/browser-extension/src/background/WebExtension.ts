@@ -147,6 +147,11 @@ export interface MessageSender {
   readonly tab?: { readonly id?: number };
 }
 
+/** The tab update that woke the worker, then every later one. */
+export class TabUpdates extends Context.Service<TabUpdates, WebExtensionApi["tabs"]["onUpdated"]>()(
+  "@t3tools/browser-extension/background/WebExtension/TabUpdates",
+) {}
+
 export type PageMessageEvent = BrowserEvent<[message: unknown, sender: MessageSender]>;
 
 /** What the scripts this extension puts in pages send it. */
