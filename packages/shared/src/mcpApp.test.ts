@@ -5,6 +5,7 @@ import {
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
+  MCP_APP_DOCUMENT_MESSAGE,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -54,10 +55,12 @@ describe("injectMcpAppDocumentBootstrap", () => {
       injectMcpAppCookieBootstrap(saved),
       "document-proof",
     );
+    const documentBootstrapMarker = `t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)}`;
     expect(html).toContain(doctype);
     expect(html).toContain(csp);
+    expect(html).toContain(documentBootstrapMarker);
     expect(html.match(/<!doctype/gi)).toHaveLength(1);
-    expect(html.indexOf(csp)).toBeLessThan(html.indexOf("<script>"));
+    expect(html.indexOf(csp)).toBeLessThan(html.indexOf(documentBootstrapMarker));
   });
 
   it("stops processing port messages once the document's listeners are cleared", () => {
