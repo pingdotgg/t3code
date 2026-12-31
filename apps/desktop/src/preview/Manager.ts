@@ -1732,8 +1732,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         return;
       }
-      if (isPreviewRefreshShortcut(input, hostPlatform)) {
+      if (
+        !input.isComposing &&
+        holdsKeyboardFocus(wc) &&
+        isPreviewRefreshShortcut(input, hostPlatform)
+      ) {
         event.preventDefault();
+        if (input.isAutoRepeat) return;
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(

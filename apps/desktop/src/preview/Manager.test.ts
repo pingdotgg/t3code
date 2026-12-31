@@ -657,6 +657,49 @@ describe("PreviewManager", () => {
   );
 
   effectIt.effect.each([
+    ["darwin", true, false],
+    ["linux", false, true],
+  ] as const)(
+    "does not refresh an unfocused preview or repeat a refresh shortcut: %s",
+    ([platform, meta, control]) =>
+      withManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const preview = makeFaviconWebContents();
+            fromId.mockReturnValue(preview.webContents);
+            yield* manager.createTab("tab_refresh_focus");
+            yield* manager.registerWebview("tab_refresh_focus", 42);
+            const beforeInput = preview.listeners.get("before-input-event")!;
+            const preventDefault = vi.fn();
+            const input = {
+              type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              meta,
+              control,
+              shift: false,
+              alt: false,
+            };
+
+            Object.assign(preview.webContents, { focusedFrame: null });
+            beforeInput({ preventDefault } as never, input as never);
+            expect(preventDefault).not.toHaveBeenCalled();
+            expect(preview.reload).not.toHaveBeenCalled();
+
+            Object.assign(preview.webContents, { focusedFrame: {} });
+            beforeInput({ preventDefault } as never, input as never);
+            expect(preventDefault).toHaveBeenCalledOnce();
+            expect(preview.reload).toHaveBeenCalledOnce();
+
+            beforeInput({ preventDefault } as never, { ...input, isAutoRepeat: true } as never);
+            expect(preventDefault).toHaveBeenCalledTimes(2);
+            expect(preview.reload).toHaveBeenCalledOnce();
+          }),
+        platform,
+      ),
+  );
+
+  effectIt.effect.each([
     "navigate",
     "reload",
     "goBack",
