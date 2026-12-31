@@ -45,7 +45,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 import { observePixelRatio, readPixelRatio } from "~/lib/pixelRatio";
@@ -586,7 +586,7 @@ export function ServerBrowserSurface(
     const size = { maxWidth: cap.width, maxHeight: cap.height, paused: view.document.hidden };
     const client = createPreviewStreamClient(
       tabId === undefined
-        ? { access, desktop: true, ...size }
+        ? { access, desktop: true, optionKey: isMacPlatform(view.navigator.platform), ...size }
         : { access, threadId, tabId, ...size },
       {
         onFrame: (jpeg) => {

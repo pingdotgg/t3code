@@ -225,6 +225,105 @@ function desktopStreamTextPieces(text: string): ReadonlyArray<string> {
   return pieces;
 }
 
+type PreviewStreamKeyInput = Extract<PreviewStreamInput, { readonly type: "key" }>;
+
+const ALT = 1;
+const CTRL_OR_META = 2 | 4;
+const OPTION_KEY: PreviewStreamKeyInput = {
+  type: "key",
+  action: "down",
+  key: "Alt",
+  code: "AltLeft",
+  keyCode: 18,
+  modifiers: ALT,
+};
+// Held with Option these say nothing yet of what it is for.
+const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Shift", "Control", "Meta", "CapsLock"]);
+
+/**
+ * An Apple keyboard's Option key composes characters and is a shortcut's Alt, and only the key
+ * pressed with it says which: a host holding Alt takes a German layout's `@` (Option+L) as a
+ * shortcut. Alt goes down there for anything but an ASCII character or a dead key. Other composed
+ * characters stay shortcuts by their key, so a US layout's Option+F is still Alt+F.
+ */
+function createDesktopOptionKeys(): {
+  readonly map: (input: PreviewStreamInput) => ReadonlyArray<PreviewStreamInput>;
+  /** The host let go of every key. */
+  readonly reset: () => void;
+} {
+  // Option as the viewer pressed it, for as long as it is down there.
+  let option: PreviewStreamKeyInput | null = null;
+  // Whether the host holds Alt for it.
+  let held = false;
+  // Whether nothing has used it: Option let go of then is a tap of Alt.
+  let unused = false;
+  const reset = () => {
+    option = null;
+    held = unused = false;
+  };
+  const up = (down: PreviewStreamKeyInput): PreviewStreamKeyInput => ({
+    ...down,
+    action: "up",
+    modifiers: down.modifiers & ~ALT,
+  });
+  const press = (): ReadonlyArray<PreviewStreamInput> => {
+    if (!option || held) return [];
+    held = true;
+    return [option];
+  };
+  const release = (): ReadonlyArray<PreviewStreamInput> => {
+    if (!option || !held) return [];
+    held = false;
+    return [up(option)];
+  };
+  const withoutAlt = <Input extends { readonly modifiers: number }>(input: Input): Input =>
+    held ? input : { ...input, modifiers: input.modifiers & ~ALT };
+
+  return {
+    reset,
+    map: (input) => {
+      if (input.type === "releaseControl") reset();
+      if (input.type === "mouse" || input.type === "wheel") {
+        if (!option || (input.modifiers & ALT) === 0) return [input];
+        if (input.type === "mouse" && input.action !== "down") return [input];
+        unused = false;
+        return [...press(), input];
+      }
+      if (input.type !== "key") return [input];
+      if (input.key === "Alt") {
+        if (input.action === "down") {
+          // Its own repeat, or the other Option key.
+          if (option) return [];
+          option = input;
+          unused = true;
+          return [];
+        }
+        // The other Option key is still down.
+        if (!option || (input.modifiers & ALT) !== 0) return [];
+        const out = held ? [up(option)] : unused ? [option, up(option)] : [];
+        reset();
+        return out;
+      }
+      if ((input.modifiers & ALT) === 0) {
+        // Option came up where this viewer could not see it.
+        const out = release();
+        reset();
+        return [...out, input];
+      }
+      if (input.action === "up" || MODIFIER_KEYS.has(input.key)) return [withoutAlt(input)];
+      // Option went down where this viewer could not see it.
+      option ??= OPTION_KEY;
+      unused = false;
+      const composes =
+        (input.modifiers & CTRL_OR_META) === 0 &&
+        (input.key === "Dead" || /^[\x21-\x7e]$/.test(input.key));
+      if (!composes) return [...press(), input];
+      const out = release();
+      return [...out, withoutAlt(input)];
+    },
+  };
+}
+
 export const previewStreamModifiers = (event: {
   readonly altKey: boolean;
   readonly ctrlKey: boolean;
@@ -278,6 +377,8 @@ export interface PreviewStreamTabTarget extends PreviewStreamTargetOptions {
  */
 export interface PreviewStreamDesktopTarget extends PreviewStreamTargetOptions {
   readonly desktop: true;
+  /** The viewer's keyboard is an Apple one: see `createDesktopOptionKeys`. */
+  readonly optionKey?: boolean;
 }
 
 export type PreviewStreamTarget = PreviewStreamTabTarget | PreviewStreamDesktopTarget;
@@ -351,6 +452,7 @@ export function createPreviewStreamClient(
   let frameCapSupported = false;
   // A desktop's cap that changed before its host could take one, sent once it can.
   let frameCapPending = false;
+  const optionKeys = target.desktop && target.optionKey ? createDesktopOptionKeys() : null;
   const streamUrl = () => {
     const query = new URLSearchParams({
       ...(target.desktop ? {} : { threadId: target.threadId, tabId: target.tabId }),
@@ -622,7 +724,9 @@ export function createPreviewStreamClient(
           socket.send(JSON.stringify({ type: "text", text }));
         }
       } else {
-        socket.send(JSON.stringify(input));
+        for (const mapped of optionKeys?.map(input) ?? [input]) {
+          socket.send(JSON.stringify(mapped));
+        }
       }
       return true;
     },
@@ -632,6 +736,8 @@ export function createPreviewStreamClient(
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       }
+      // A paused host lets go of every key.
+      if (nextPaused) optionKeys?.reset();
       const frame = pausedFrame;
       pausedFrame = null;
       if (!nextPaused && frame) events.onFrame(frame);

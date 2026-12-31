@@ -395,6 +395,117 @@ describe("desktop stream", () => {
     client.stop();
   });
 
+  it("types what an Apple viewer's Option key composes and holds Alt only for its shortcuts", () => {
+    const events = {
+      onFrame: vi.fn(),
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    };
+    const start = (optionKey: boolean) => {
+      const client = createPreviewStreamClient({ ...desktop, optionKey }, events);
+      const socket = FakeSocket.current;
+      socket.control({ canOperate: true, controller: "you", generation: 1, dialog: null });
+      const key = (action: "down" | "up", key: string, code: string, modifiers: number) =>
+        client.send({ type: "key", action, key, code, modifiers });
+      // What the host was told since the last look, as "action key modifiers".
+      const heard = () =>
+        socket.sent.splice(0).map((sent) => {
+          const message = JSON.parse(sent);
+          return [message.action, message.key ?? message.type, message.modifiers]
+            .filter((part) => part !== undefined)
+            .join(" ");
+        });
+      return { client, key, heard };
+    };
+    const { client, key, heard } = start(true);
+
+    // A German layout's @ is Option+L. The host never holds Alt for it.
+    key("down", "Alt", "AltLeft", 1);
+    key("down", "@", "KeyL", 1);
+    key("up", "@", "KeyL", 1);
+    key("up", "Alt", "AltLeft", 0);
+    expect(heard()).toEqual(["down @ 0", "up @ 0"]);
+
+    // Its backslash is Option+Shift+7, and Shift alone does not say what Option is for.
+    key("down", "Alt", "AltLeft", 1);
+    key("down", "Shift", "ShiftLeft", 9);
+    key("down", "\\", "Digit7", 9);
+    key("up", "\\", "Digit7", 9);
+    key("up", "Shift", "ShiftLeft", 1);
+    key("up", "Alt", "AltLeft", 0);
+    expect(heard()).toEqual(["down Shift 8", "down \\ 8", "up \\ 8", "up Shift 0"]);
+
+    // A US layout's Option+F is a character no one types, so it stays Alt+F, and so does a
+    // named key. A bracket typed in the same hold has Alt let go of first, and for good.
+    key("down", "Alt", "AltRight", 1);
+    key("down", "ƒ", "KeyF", 1);
+    key("up", "ƒ", "KeyF", 1);
+    key("down", "Tab", "Tab", 1);
+    key("down", "Tab", "Tab", 1);
+    key("up", "Tab", "Tab", 1);
+    expect(heard()).toEqual([
+      "down Alt 1",
+      "down ƒ 1",
+      "up ƒ 1",
+      "down Tab 1",
+      "down Tab 1",
+      "up Tab 1",
+    ]);
+    key("down", "[", "Digit5", 1);
+    key("up", "[", "Digit5", 1);
+    key("up", "Alt", "AltRight", 0);
+    expect(heard()).toEqual(["up Alt 0", "down [ 0", "up [ 0"]);
+
+    // A dead key composes too. With Command it is a shortcut whatever the character.
+    key("down", "Alt", "AltLeft", 1);
+    key("down", "Dead", "KeyE", 1);
+    key("down", "Meta", "MetaLeft", 5);
+    key("down", "@", "KeyL", 5);
+    expect(heard()).toEqual(["down Dead 0", "down Meta 4", "down Alt 1", "down @ 5"]);
+    key("up", "Alt", "AltLeft", 4);
+    expect(heard()).toEqual(["up Alt 0"]);
+
+    // Option alone is a tap of Alt, and Option with a click holds it.
+    key("down", "Alt", "AltLeft", 1);
+    key("up", "Alt", "AltLeft", 0);
+    key("down", "Alt", "AltLeft", 1);
+    const at = { x: 1, y: 1, button: "left", buttons: 1, clickCount: 1, modifiers: 1 } as const;
+    client.send({ type: "mouse", action: "move", ...at });
+    client.send({ type: "mouse", action: "down", ...at });
+    expect(heard()).toEqual([
+      "down Alt 1",
+      "up Alt 0",
+      "move mouse 1",
+      "down Alt 1",
+      "down mouse 1",
+    ]);
+
+    // A paused host lets go of Alt, so the next shortcut presses it again. A key without
+    // Option says its release went to another window.
+    client.setPaused(true);
+    client.setPaused(false);
+    key("down", "ArrowLeft", "ArrowLeft", 1);
+    key("down", "a", "KeyA", 0);
+    key("up", "Alt", "AltLeft", 0);
+    expect(heard()).toEqual([
+      "pause",
+      "resume",
+      "down Alt 1",
+      "down ArrowLeft 1",
+      "up Alt 0",
+      "down a 0",
+    ]);
+    client.stop();
+
+    // Any other keyboard's Alt is only ever Alt.
+    const other = start(false);
+    other.key("down", "Alt", "AltLeft", 1);
+    other.key("down", "@", "KeyL", 1);
+    expect(other.heard()).toEqual(["down Alt 1", "down @ 1"]);
+    other.client.stop();
+  });
+
   it("holds a frame cap set while connecting instead of asking for a reconnect", () => {
     const client = createPreviewStreamClient(desktop, {
       onFrame: vi.fn(),

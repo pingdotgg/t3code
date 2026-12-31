@@ -9,6 +9,7 @@ import {
   type PreviewStreamPointer,
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
 
 import type { PreviewStreamConfiguration, PreviewStreamMessage } from "./preview-stream-document";
 
@@ -198,7 +199,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     const next = createPreviewStreamClient(
       {
         ...(configuration.desktop
-          ? { desktop: true }
+          ? { desktop: true, optionKey: isMacPlatform(navigator.platform) }
           : { threadId: configuration.threadId, tabId: configuration.tabId, interactive }),
         access: configuration.access,
         maxWidth: cap.width,
