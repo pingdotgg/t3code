@@ -5006,6 +5006,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               if (part.type !== "tool") continue;
               turn.closingText = undefined;
+              if (part.name === "question") continue;
               // Background shell launches record as completed in history while the shell still runs.
               if (
                 [...shells.values()].some(
