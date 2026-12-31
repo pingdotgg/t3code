@@ -17,6 +17,7 @@ import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   createDraftSaveReporter,
   mergeSavedDraftAttachments,
+  mergeSavedDraftMessage,
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
@@ -24,7 +25,6 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { msg } from "gt-i18n";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -211,7 +211,11 @@ function load() {
               : (existing?.files ?? draft.files);
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           const content = existing
-            ? putAhead(existing, draft.text, records)
+            ? mergeSavedDraftMessage(
+                existing,
+                { text: draft.text, records },
+                newChat || newChatPicks ? "new-chat" : "thread",
+              )
             : { text: draft.text, records };
           const remaining = [...(content.remaining ?? []), ...(draft.remaining ?? [])];
           saved[key] = {
@@ -262,7 +266,11 @@ function save() {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {
-        current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
+        current[key] = mergeSavedDraftMessage(
+          current[key] ?? EMPTY_DRAFT,
+          { text, records },
+          "thread",
+        );
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, value]) => {
@@ -492,55 +500,19 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   scheduleSave();
 });
 
-function putAhead(
-  draft: ComposerDraft,
-  text: string,
-  records: ReadonlyArray<ComposerContextRecord>,
-  restoring = false,
-): ComposerDraft {
-  // Either order can occur when a thread reopens during dispatch. Keep the
-  // newer text in the editor and the other message with its own mention records.
-  if (
-    draft.text !== text &&
-    !isEmptyComposerDraft(draft) &&
-    text.trim() &&
-    (parseSideChatCommand(draft.text) || parseSideChatCommand(text))
-  ) {
-    // A failed send gets its attachments back in the live composer.
-    const other = restoring ? draft : { text, records };
-    return {
-      ...draft,
-      ...(restoring ? { text, records } : {}),
-      remaining: [
-        { text: other.text, records: other.records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS) },
-        ...(draft.remaining ?? []),
-      ],
-    };
-  }
-  return {
-    ...draft,
-    text:
-      text === "" || draft.text === text
-        ? draft.text
-        : draft.text === ""
-          ? text
-          : `${text}\n\n${draft.text}`,
-    records: [
-      ...records,
-      ...draft.records.filter(
-        (record) => !records.some((restored) => restored.contextId === record.contextId),
-      ),
-    ],
-  };
-}
-
 /** Puts a failed send's text and records back ahead of any text and records added since. */
 export function restoreComposerDraft(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
-  update(key, (draft) => putAhead(draft, text, records, true));
+  update(key, (draft) =>
+    mergeSavedDraftMessage(
+      draft,
+      { text, records },
+      draft.newChat || draft.newChatPicks ? "new-chat" : "failed-send",
+    ),
+  );
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

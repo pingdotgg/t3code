@@ -68,7 +68,7 @@ vi.mock("../platform/native.ts", () => ({
         version: 1,
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
-          "recovered:chat": savedNewChat("Typed since", "new"),
+          "recovered:chat": savedNewChat("/side Typed since", "new"),
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
@@ -229,7 +229,8 @@ it("warns once while drafts cannot be saved, and saves them when the app leaves"
 it("merges a draft it can read again into the new chat typed since, files included", async () => {
   await waitForComposerDraftsLoaded();
   expect(readComposerDraft("recovered:chat")).toMatchObject({
-    text: "Recovered\n\nTyped since",
+    // New chats have no side command. Both prompts must be visible before the outbox takes them.
+    text: "Recovered\n\n/side Typed since",
     newChatPicks: {
       modelSelection: { model: "new" },
       attachments: [{ id: "new" }, { id: "old" }],
