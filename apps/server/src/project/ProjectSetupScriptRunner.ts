@@ -18,9 +18,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -290,6 +292,7 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const terminalManager = yield* TerminalManager.TerminalManager;
+  const fs = yield* FileSystem.FileSystem;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const platform = yield* HostProcess.Platform;
@@ -597,17 +600,35 @@ export const make = Effect.gen(function* () {
       completionToken === null
         ? script.command
         : wrapCommandForCompletion(script.command, shell, completionSentinel(completionToken));
-    // PowerShell runs a launch command itself once its profile is done. Typed on Linux or macOS, the
+    // PowerShell runs a script file itself once its profile is done. Typed on Linux or macOS, the
     // script can reach a program the profile started, and Enter before the prompt does not run it.
     // A settle script needs its permission checked when the shell is ready, so it is still typed.
-    let launched: "started" | "refused" | undefined;
+    const launchScope = yield* Scope.fork(serviceScope);
+    let launched: Exit.Exit<ReadonlyArray<string> | undefined, unknown> | undefined;
+    const writeLaunchFile = Effect.gen(function* () {
+      if (!(yield* input.canWriteCommand ?? Effect.succeed(true))) return undefined;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-setup-" });
+      const file = `${directory}/script.ps1`;
+      // PowerShell reads the whole file first, so its first line can delete it. If that never runs,
+      // the end of the terminal does.
+      const text = `[IO.Directory]::Delete($PSScriptRoot, $true)\n${wrapFor("powershell")}\n`;
+      yield* fs.writeFileString(file, text.replace(/\r\n?/g, "\n"), { mode: 0o600 });
+      const unsubscribe = yield* terminalManager.subscribe((event) =>
+        event.threadId === input.threadId &&
+        event.terminalId === terminalId &&
+        (event.type === "exited" || event.type === "closed")
+          ? Scope.close(launchScope, Exit.void)
+          : Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      return ["-NoExit", "-File", file];
+    }).pipe(Scope.provide(launchScope));
     const shellArgs = Effect.fn("ProjectSetupScriptRunner.shellArgs")(function* (shell: string) {
-      launched = undefined;
-      if (resolveCompletionShell(shell) !== "powershell") return undefined;
-      launched = (yield* input.canWriteCommand ?? Effect.succeed(true)) ? "started" : "refused";
-      if (launched === "refused") return undefined;
-      const command = Buffer.from(wrapFor("powershell").replaceAll("\r", "\n"), "utf16le");
-      return ["-NoExit", "-EncodedCommand", command.toString("base64")];
+      launched =
+        resolveCompletionShell(shell) === "powershell"
+          ? yield* Effect.exit(writeLaunchFile)
+          : undefined;
+      return launched && Exit.isSuccess(launched) ? launched.value : undefined;
     });
     const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
       const opened = yield* terminalManager
@@ -662,9 +683,10 @@ export const make = Effect.gen(function* () {
         Effect.sync(() => {
           observed?.unsubscribe();
           readiness.unsubscribe();
-        }),
+        }).pipe(Effect.andThen(Scope.close(launchScope, Exit.void))),
       ),
     );
+    if (!launched) yield* Scope.close(launchScope, Exit.void);
 
     // Return once the terminal exists so callers can show it while a startup prompt waits.
     // PowerShell and cmd have no line-editor signal.
@@ -680,8 +702,8 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
-          if (launched === "started") return true;
-          if (launched === "refused") {
+          if (launched) {
+            if (yield* launched) return true;
             yield* observed?.abandon(true) ?? Effect.void;
             return false;
           }

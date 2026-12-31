@@ -393,7 +393,10 @@ describe("ProjectSetupScriptRunner", () => {
       const { launches, writes, result, completion, emitOutput } = yield* setup({
         shell: "/usr/bin/pwsh",
       });
-      const command = Buffer.from(launches[0]!.at(-1)!, "base64").toString("utf16le");
+      const fs = yield* FileSystem.FileSystem;
+      const file = launches[0]!.at(-1)!;
+      const command = yield* fs.readFileString(file);
+      expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600);
       expect(command).toContain("$global:LASTEXITCODE");
       expect(result.status === "started" && (yield* result.commandWritten!)).toBe(true);
       // A program that the profile started asks for input.
@@ -403,7 +406,12 @@ describe("ProjectSetupScriptRunner", () => {
       const sentinel = command.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       yield* emitOutput(`\r\n${sentinel}0\r\nPS /work> `);
       expect(yield* completion).toMatchObject({ exitCode: 0 });
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+      // This fake shell never read the file, so closing its terminal has to remove it.
+      expect(yield* fs.exists(file)).toBe(false);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect("replaces a surviving setup shell and types only once the line editor starts", () =>
