@@ -7,7 +7,7 @@ import {
   type ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts/server";
 import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
-import { parseSemver, satisfiesSemverRange } from "@t3tools/shared/semver";
+import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 
@@ -80,17 +80,11 @@ export function resolveProviderCompatibility(
   );
   if (!policy) return undefined;
   const unprefixed = version?.replace(/^v/, "");
-  // Patterns normalize known provider build and revision tags; semver prereleases stay unknown.
+  // Without a pattern, build hashes, revisions and prereleases stay unknown.
   const pattern = policy.versionPattern ? compilePattern(policy.versionPattern) : undefined;
   const stable = (pattern && unprefixed?.match(pattern)?.[1]) || unprefixed;
-  const parsed = unprefixed ? parseSemver(unprefixed.replace(/^[^0-9]*/, "")) : null;
-  const knownBuildTag =
-    (driver === "cursor" && /^\d{4}\.\d{2}\.\d{2}-[a-f0-9]+$/.test(unprefixed ?? "")) ||
-    (driver === "muse" && /^\d+\.\d+\.\d+-R\d+(?:\.\d+)?$/.test(unprefixed ?? ""));
   const status =
-    stable &&
-    /^\d+\.\d+\.\d+$/.test(stable) &&
-    (parsed === null || parsed.prerelease.length === 0 || knownBuildTag)
+    stable && /^\d+\.\d+\.\d+$/.test(stable)
       ? (policy.ranges.find((entry) => satisfiesSemverRange(stable, entry.range))?.status ??
         "unknown")
       : "unknown";
