@@ -9,6 +9,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import type { ProjectListEntriesResult } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
@@ -77,7 +78,10 @@ const appendSeparator = (input: string) =>
       : `${input}${platform === "win32" ? "\\" : "/"}`,
   );
 
-/** A folder with fewer than 100 files, most of them tracked, some against the ignore rules. */
+/**
+ * A folder with fewer than 100 files, some tracked against the ignore rules. Ignored files are
+ * over half of what check-ignore gets, so both halves of a split check hold some.
+ */
 const makeMixedFolder = Effect.fn(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -95,7 +99,8 @@ const makeMixedFolder = Effect.fn(function* () {
   // Git still applies the rules of a .gitignore that sparse checkout left out.
   yield* git(cwd, ["update-index", "--skip-worktree", "src/.gitignore"]);
   yield* fileSystem.remove(path.join(cwd, "src/.gitignore"));
-  for (const untracked of ["debug.log", "new.ts", "state.dat", "out/built.js"]) {
+  for (let index = 0; index < 48; index++) yield* writeTextFile(cwd, `src/debug-${index}.log`);
+  for (const untracked of ["new.ts", "state.dat", "out/built.js"]) {
     yield* writeTextFile(cwd, `src/${untracked}`);
   }
   return cwd;
@@ -182,56 +187,53 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
-    it.effect("labels a mixed folder the same when the tracked file lookup fails", () =>
+    it.effect("labels a mixed folder when a Git lookup or half of the ignore check fails", () =>
       Effect.gen(function* () {
         const { run } = yield* VcsProcess.VcsProcess;
         const cwd = yield* makeMixedFolder();
+        const failed = (stdout: string) =>
+          Effect.succeed({
+            exitCode: ChildProcessSpawner.ExitCode(128),
+            stdout,
+            stderr: "",
+            stdoutTruncated: false,
+            stderrTruncated: false,
+          });
+        const ignoredPaths = (result: ProjectListEntriesResult) =>
+          result.entries.flatMap((entry) => (entry.ignored ? [entry.path] : [])).toSorted();
+
         const listed = yield* listSrcThrough(cwd, run);
-        const listedAfterFailure = yield* listSrcThrough(cwd, (input) =>
-          input.args.includes("ls-files")
-            ? Effect.succeed({
-                exitCode: ChildProcessSpawner.ExitCode(128),
-                stdout: "src/debug.log\0src/out/built.js\0",
-                stderr: "",
-                stdoutTruncated: false,
-                stderrTruncated: false,
-              })
-            : run(input),
+        expect(listed.entries).toHaveLength(86);
+        expect(ignoredPaths(listed)).toEqual(
+          [
+            ...Array.from({ length: 48 }, (_, index) => `src/debug-${index}.log`),
+            "src/out",
+            "src/state.dat",
+          ].toSorted(),
         );
 
-        expect(listed.entries).toHaveLength(39);
-        expect(
-          listed.entries
-            .filter((entry) => entry.ignored)
-            .toSorted((a, b) => a.path.localeCompare(b.path)),
-        ).toEqual([
-          { path: "src/debug.log", kind: "file", ignored: true },
-          { path: "src/out", kind: "directory", ignored: true },
-          { path: "src/state.dat", kind: "file", ignored: true },
-        ]);
-        expect(listedAfterFailure).toEqual(listed);
-      }),
-    );
-
-    it.effect("scans the Git index only for children it may not track", () =>
-      Effect.gen(function* () {
-        const { run } = yield* VcsProcess.VcsProcess;
-        const cwd = yield* makeMixedFolder();
-        const scanned: Array<string> = [];
-        yield* listSrcThrough(cwd, (input) => {
-          if (input.args.includes("check-ignore")) {
-            scanned.push(...(input.stdin ?? "").split("\0").filter(Boolean));
-          }
-          return run(input);
+        let failedLookups = 0;
+        const listedWithoutLookup = yield* listSrcThrough(cwd, (input) => {
+          if (!input.args.includes("ls-files")) return run(input);
+          failedLookups++;
+          return failed("src/debug-0.log\0src/out/built.js\0");
         });
+        expect(failedLookups).toBe(1);
+        expect(listedWithoutLookup).toEqual(listed);
 
-        expect(scanned.toSorted(), "children scanned against the Git index").toEqual([
-          "./src/debug.log",
-          "./src/deep",
-          "./src/new.ts",
-          "./src/out",
-          "./src/state.dat",
-        ]);
+        const checks: Array<ReadonlyArray<string>> = [];
+        const listedWithFailedHalf = yield* listSrcThrough(cwd, (input) => {
+          if (!input.args.includes("check-ignore")) return run(input);
+          checks.push((input.stdin ?? "").split("\0"));
+          return checks.length === 2 ? failed("") : run(input);
+        });
+        expect(checks).toHaveLength(2);
+        expect(listedWithFailedHalf.entries.map((entry) => entry.path)).toEqual(
+          listed.entries.map((entry) => entry.path),
+        );
+        expect(ignoredPaths(listedWithFailedHalf)).toEqual(
+          ignoredPaths(listed).filter((entryPath) => checks[0]?.includes(`./${entryPath}`)),
+        );
       }),
     );
 
