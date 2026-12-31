@@ -29,12 +29,13 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   "WorktreeRecreateError",
   {
     worktreePath: Schema.String,
-    branch: Schema.String,
+    branch: Schema.NullOr(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
+    const branch = this.branch === null ? "" : ` for branch '${this.branch}'`;
+    return `Could not recreate the worktree${branch} at ${this.worktreePath}.`;
   }
 }
 
@@ -147,7 +148,7 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
  */
 export const addSavedCheckout = Effect.fn("restoreMissingWorktree.addSavedCheckout")(function* (
   gitWorkflow: GitWorkflowService.GitWorkflowService["Service"],
-  input: { readonly cwd: string; readonly worktreePath: string; readonly branch: string },
+  input: { readonly cwd: string; readonly worktreePath: string; readonly branch: string | null },
   createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
 ) {
   const { cwd, worktreePath } = input;
@@ -298,15 +299,27 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   });
 
   const addCheckout = Effect.fn("restoreMissingWorktree.addCheckout")(function* (
-    input: { readonly cwd: string; readonly worktreePath: string; readonly branch: string },
+    input: { readonly cwd: string; readonly worktreePath: string; readonly branch: string | null },
     createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
   ) {
     const { cwd, worktreePath, branch } = input;
-    yield* gitWorkflow.pruneWorktrees({ cwd, path: worktreePath, branch });
+    yield* gitWorkflow.pruneWorktrees({
+      cwd,
+      path: worktreePath,
+      ...(branch === null ? {} : { branch }),
+    });
     const saved = yield* addSavedCheckout(gitWorkflow, input, createWorktreeOptions);
     if (saved !== null) {
       yield* gitWorkflow.forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
       return;
+    }
+    // The caller saw a saved head, so only one removed since then ends here.
+    if (branch === null) {
+      return yield* new WorktreeRecreateError({
+        worktreePath,
+        branch,
+        cause: "Git no longer holds the commit this worktree had checked out.",
+      });
     }
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
@@ -371,10 +384,11 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
-    if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
+    if (branch === null) yield* recreateScratchFolder(thread, worktreePath);
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
+      if (branch === null) return;
       // An empty plain project folder lost only its repositories, so it counts only when gone.
       const folderRemoved = taskFolder.projectIsWorktree
         ? isRemovedWorktree(fileSystem, path, worktreePath)
@@ -472,6 +486,16 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
       );
     } else {
+      // Without a branch only the commit Git still holds for this folder can come back. With none,
+      // turn start reports the missing folder.
+      if (branch === null) {
+        const saved = yield* gitWorkflow
+          .saveDeletedWorktreeHead({ cwd: project.workspaceRoot, path: worktreePath })
+          .pipe(
+            Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
+          );
+        if (saved === null) return;
+      }
       yield* Effect.logWarning("recreating missing worktree", {
         threadId: thread.id,
         worktreePath,

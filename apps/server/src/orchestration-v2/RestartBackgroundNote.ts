@@ -4,6 +4,7 @@ import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -702,7 +703,8 @@ export function delegatedDeliveryStartRetry(
   if (
     failureClass === "usage_limit" ||
     failureClass === "permission_error" ||
-    failureClass === "validation_error"
+    failureClass === "validation_error" ||
+    failure?.code === WORKSPACE_MISSING_ERROR_CODE
   ) {
     return;
   }

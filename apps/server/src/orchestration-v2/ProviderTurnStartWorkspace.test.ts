@@ -578,6 +578,38 @@ it.effect("brings removed checkouts back on what they held, not on the thread's 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "brings a branchless worktree deleted by hand back only on a commit Git still holds",
+  () =>
+    Effect.gen(function* () {
+      const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+      const moved = { ...thread, branch: null };
+      yield* git(workspaceRoot, ["worktree", "add", "--detach", worktreePath]);
+      yield* git(worktreePath, ["commit", "--allow-empty", "-m", "on no branch"]);
+      const tip = yield* git(worktreePath, ["rev-parse", "HEAD"]);
+      const deleteFolder = fs.remove(worktreePath, { recursive: true });
+
+      yield* deleteFolder;
+      yield* restore.restore(moved);
+      assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
+      assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
+      assert.equal(yield* git(workspaceRoot, ["for-each-ref", "refs/t3/"]), "");
+
+      // Files put there since are the user's.
+      yield* deleteFolder;
+      yield* fs.makeDirectory(worktreePath);
+      const notes = path.join(worktreePath, "notes.md");
+      yield* fs.writeFileString(notes, "keep me");
+      yield* restore.restore(moved);
+      assert.deepEqual(yield* fs.readDirectory(worktreePath), ["notes.md"]);
+
+      yield* deleteFolder;
+      yield* git(workspaceRoot, ["worktree", "prune"]);
+      yield* restore.restore(moved);
+      assert.isFalse(yield* fs.exists(worktreePath));
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([
   "restart",
   "restart without submodule marker",

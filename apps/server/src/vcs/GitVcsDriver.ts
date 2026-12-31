@@ -667,6 +667,14 @@ export class GitVcsDriver extends Context.Service<
       readonly cwd: string;
       readonly path: string;
     }) => Effect.Effect<SavedWorktreeHead | null, GitCommandError>;
+    /**
+     * The saved head of a worktree whose folder is gone. One deleted by hand has no record yet, so
+     * what Git's registration still holds is recorded first. Null when Git knows neither.
+     */
+    readonly saveDeletedWorktreeHead: (input: {
+      readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<SavedWorktreeHead | null, GitCommandError>;
     readonly forgetWorktreeHead: (input: {
       readonly cwd: string;
       readonly saved: SavedWorktreeHead;

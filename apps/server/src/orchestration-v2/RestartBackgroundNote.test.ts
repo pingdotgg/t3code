@@ -7,10 +7,11 @@ import {
   RunId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type {
@@ -485,6 +486,22 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
       messages,
       providerTurns: [{ runAttemptId: attempt1.activeAttemptId }],
       turnItems: [],
+    }),
+  );
+
+  // A missing workspace folder fails every start until someone restores it.
+  const missingFolder = errorItem(attempt1.id, "provider_error");
+  assert.isUndefined(
+    delegatedDeliveryStartRetry(attempt1, parent.id, [taskA], {
+      runs: [parent, attempt1],
+      messages,
+      providerTurns: [],
+      turnItems: [
+        {
+          ...missingFolder,
+          failure: { class: "provider_error", message: "gone", code: WORKSPACE_MISSING_ERROR_CODE },
+        } as unknown as OrchestrationV2TurnItem,
+      ],
     }),
   );
 

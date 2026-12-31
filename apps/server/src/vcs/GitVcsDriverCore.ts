@@ -12374,6 +12374,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ]);
   });
 
+  const saveDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["saveDeletedWorktreeHead"] =
+    Effect.fn("GitVcsDriver.saveDeletedWorktreeHead")(function* (input) {
+      const operation = "GitVcsDriver.saveDeletedWorktreeHead";
+      const { stdout } = yield* executeWorktreeList(operation, input.cwd, []);
+      const key = yield* workspaceKey(input.path);
+      for (const record of stdout.split("\0\0")) {
+        const fields = record.split("\0");
+        const value = (name: string) =>
+          fields.find((field) => field.startsWith(`${name} `))?.slice(name.length + 1);
+        const worktree = value("worktree");
+        const head = value("HEAD");
+        // An unborn branch lists an all-zero commit.
+        if (worktree === undefined || head === undefined || /^0+$/.test(head)) continue;
+        if ((yield* workspaceKey(worktree)) !== key) continue;
+        const stale = yield* findSavedWorktreeHead(input);
+        if (stale !== null) yield* forgetWorktreeHead({ cwd: input.cwd, saved: stale });
+        yield* runGit(operation, input.cwd, [
+          "-c",
+          "core.hooksPath=/dev/null",
+          "update-ref",
+          `${yield* savedHeadPrefix(input.path)}${value("branch")?.slice("refs/".length) ?? "detached"}`,
+          head,
+        ]);
+        break;
+      }
+      return yield* findSavedWorktreeHead(input);
+    });
+
   // Runs in the worktree itself: Git can refuse the bare repository behind it, and another
   // repository's worktree at this path must not touch the record of the one it replaced.
   const dropSavedHead = Effect.fnUntraced(function* (worktreePath: string) {
@@ -13325,6 +13353,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     removeKeepingHead,
     findSavedWorktreeHead,
+    saveDeletedWorktreeHead,
     forgetWorktreeHead,
     deleteLocalBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, deleteLocalBranch(input));
