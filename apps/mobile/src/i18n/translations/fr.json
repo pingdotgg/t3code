@@ -101,6 +101,8 @@
   "ccebb91c05069165": "Impossible d’importer le contenu partagé.",
   "d4e09351930b6f94": ["'", ["name"], "' est vide ou illisible."],
   "6a83bbe00d8ace94": ["« ", ["name"], " » a été ignoré car ce serveur ne prend pas en charge les fichiers."],
+  "eab743bce3abce63": "Brouillon non enregistré",
+  "51fb5f1190876502": "Le stockage est peut-être plein. Copiez votre texte avant de fermer T3 Code.",
   "24d9cbd49d4a3685": "La connexion a été interrompue avant la fin.",
   "78d84dfb70888176": "La requête à l’environnement a échoué.",
   "f5367df81d216e89": "La requête a échoué. Réessayez.",

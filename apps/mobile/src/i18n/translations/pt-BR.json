@@ -101,6 +101,8 @@
   "ccebb91c05069165": "Não foi possível importar o conteúdo compartilhado.",
   "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
   "6a83bbe00d8ace94": ["'", ["name"], "' foi ignorado porque este servidor não suporta arquivos."],
+  "eab743bce3abce63": "Rascunho não salvo",
+  "51fb5f1190876502": "O armazenamento pode estar cheio. Copie seu texto antes de fechar o T3 Code.",
   "24d9cbd49d4a3685": "A conexão caiu antes de isto terminar.",
   "78d84dfb70888176": "A solicitação ao ambiente falhou.",
   "f5367df81d216e89": "A solicitação falhou. Tente novamente.",
