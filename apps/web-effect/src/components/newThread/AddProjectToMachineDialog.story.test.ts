@@ -90,6 +90,37 @@ describe("AddProjectToMachineDialog", () => {
     }),
   );
 
+  it.effect(
+    "keeps the submitted machine once the clone gives it the project, as apps/web (#69108)",
+    () =>
+      Effect.gen(function* () {
+        const laptop = EnvironmentId.make("laptop");
+        const s = yield* Story.make(AddProjectToMachineDialog, {
+          ...props,
+          targets: [
+            { environmentId: laptop, label: "Laptop", machine: "laptop" as const },
+            ...props.targets,
+          ],
+        });
+        s.shared(I18n, { locale: "en" })
+          .loaded("sourceConfig", serverConfig())
+          .loaded("targetConfig", serverConfig())
+          .send(AddProjectToMachineMessage.Submitted())
+          .expectExact(StartCloneToMachine);
+        // Build box has the project now, so the live list no longer offers it.
+        s.props((current) => ({ ...current, targets: current.targets.slice(0, 1) }))
+          .resolve(
+            StartCloneToMachine,
+            AddProjectToMachineMessage.SucceededStartClone({ projectId: ProjectId.make("cloned") }),
+          )
+          .emitted(
+            AddProjectToMachineEvents.StartedClone({
+              project: { environmentId: buildBox, projectId: ProjectId.make("cloned") },
+            }),
+          );
+      }),
+  );
+
   it.effect("clones over HTTPS when picked, and keeps a failed start open with its reason", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(AddProjectToMachineDialog, props);

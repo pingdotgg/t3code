@@ -173,6 +173,8 @@ const AddProjectToMachineModel = Schema.Struct({
   /** The search sent to the server, 120 ms after typing stops (apps/web's debounce). */
   sentFileQuery: Schema.String,
   error: Schema.NullOr(Schema.String),
+  /** The machines offered when the clone was submitted: one leaves the live list once it has the project. */
+  submittedTargets: Schema.NullOr(Schema.Array(AddProjectTarget)),
 });
 type AddProjectToMachineModel = typeof AddProjectToMachineModel.Type;
 
@@ -458,10 +460,13 @@ const sourceUrlOf = (project: ProjectItem) =>
       "",
   );
 
-const targetOf = (model: AddProjectToMachineModel, props: AddProjectToMachineProps) =>
-  props.targets.find((target) => target.environmentId === model.targetId) ??
-  props.targets[0] ??
-  null;
+const targetsOf = (model: AddProjectToMachineModel, props: AddProjectToMachineProps) =>
+  model.submittedTargets ?? props.targets;
+
+const targetOf = (model: AddProjectToMachineModel, props: AddProjectToMachineProps) => {
+  const targets = targetsOf(model, props);
+  return targets.find((target) => target.environmentId === model.targetId) ?? targets[0] ?? null;
+};
 
 const capabilitiesOf = (config: AsyncResult.AsyncResult<ServerConfig, unknown>) =>
   Option.getOrUndefined(AsyncResult.value(config))?.environment.capabilities;
@@ -537,10 +542,13 @@ export const AddProjectToMachineDialog = Html.component({
     fileQuery: "",
     sentFileQuery: "",
     error: null,
+    submittedTargets: null,
   }),
   update: {
     PickedTarget: ($, { value }) => {
-      const target = $.props.targets.find((candidate) => candidate.environmentId === value);
+      const target = targetsOf($.model, $.props).find(
+        (candidate) => candidate.environmentId === value,
+      );
       return target === undefined
         ? $.evolve({ targetSelectOpen: false })
         : $.evolve({ targetId: target.environmentId, targetSelectOpen: false, error: null });
@@ -587,7 +595,14 @@ export const AddProjectToMachineDialog = Html.component({
         return $.evolve({ error: msg("Choose a folder on the other machine.") });
       }
       const project = $.props.project;
-      return $.evolve({ error: null }).run(
+      const files = selectedFilesOf($.model, $.queries);
+      // The defaults follow live machine and file lists, so a retry could pick others.
+      return $.evolve({
+        error: null,
+        submittedTargets: targetsOf($.model, $.props),
+        targetId: target.environmentId,
+        selected: files,
+      }).run(
         StartCloneToMachine.make({
           source: { environmentId: project.environmentId, projectId: project.id },
           sourceCwd: project.workspaceRoot,
@@ -596,7 +611,7 @@ export const AddProjectToMachineDialog = Html.component({
           remoteUrl: remoteUrlOf($.model, sourceUrlOf(project)),
           destinationPath,
           targetLabel: target.label,
-          files: selectedFilesOf($.model, $.queries).map((file) => file.path),
+          files: files.map((file) => file.path),
           subdirectory: projectSubdirectory(
             project.repositoryIdentity?.rootPath,
             project.workspaceRoot,
@@ -629,7 +644,10 @@ export const AddProjectToMachineDialog = Html.component({
           );
     },
     FailedStartClone: ($, { message }) =>
-      $.evolve({ error: message.length > 0 ? message : msg("Could not start the clone.") }),
+      $.evolve({
+        error: message.length > 0 ? message : msg("Could not start the clone."),
+        submittedTargets: null,
+      }),
     RequestedClose: ($) => $.emit(AddProjectToMachineEvents.Closed()),
   },
   subscriptions: ({ model }) => {
@@ -649,7 +667,7 @@ export const AddProjectToMachineDialog = Html.component({
     const m = messagesFor(h.reads.i18n.locale);
     const project = h.props.project;
     const target = targetOf(model, h.props);
-    const targets = h.props.targets;
+    const targets = targetsOf(model, h.props);
     const sourceUrl = sourceUrlOf(project);
     const sshUrl = cloneUrlForProtocol(sourceUrl, "ssh");
     const httpsUrl = cloneUrlForProtocol(sourceUrl, "https");
@@ -667,6 +685,8 @@ export const AddProjectToMachineDialog = Html.component({
     const atSelectionLimit = selected.length >= COPIED_FILES_MAX_COUNT;
     const selectedBytes = selected.reduce((total, file) => total + file.byteLength, 0);
     const submitting = h.isRunning(StartCloneToMachine);
+    // apps/web: what was submitted stays fixed while the clone starts.
+    const locked = model.submittedTargets !== null;
     // Submitting before the file list loads would silently skip the default .env copies.
     const unavailable =
       target === null || (canListFiles && AsyncResult.isInitial(h.queries.allFiles));
@@ -693,6 +713,7 @@ export const AddProjectToMachineDialog = Html.component({
               open: model.targetSelectOpen,
               items: targets.map((t) => ({ value: t.environmentId, label: t.label })),
               value: target.environmentId,
+              disabled: locked,
             },
             onEmit: Select.events(h, {
               onOpen: () => AddProjectToMachineMessage.RequestedTargetSelect({ open: true }),
@@ -730,6 +751,7 @@ export const AddProjectToMachineDialog = Html.component({
         props: {
           value: protocol === null ? [] : [protocol],
           items: [{ value: "ssh" }, { value: "https" }],
+          disabled: locked,
         },
         onEmit: ({ value }) => {
           const next = value[value.length - 1];
@@ -758,7 +780,7 @@ export const AddProjectToMachineDialog = Html.component({
           Checkbox(h, {
             key: `file:${file.path}`,
             checked,
-            disabled: tooLarge || (atSelectionLimit && !checked),
+            disabled: locked || tooLarge || (atSelectionLimit && !checked),
             label: file.path,
             onCheckedChange: (next) =>
               AddProjectToMachineMessage.ToggledFile({ file, checked: next }),
@@ -790,6 +812,7 @@ export const AddProjectToMachineDialog = Html.component({
             Button(h, {
               variant: "ghost",
               size: "xs",
+              disabled: locked,
               onPress: AddProjectToMachineMessage.PressedToggleShownFiles(),
             }).children(
               allCopyableSelected
@@ -967,6 +990,7 @@ export const AddProjectToMachineDialog = Html.component({
                       onUpdate: (value) => AddProjectToMachineMessage.UpdatedPath({ value }),
                     })
                       .attr("id", "add-project-to-machine-path")
+                      .attr("readonly", locked ? "" : undefined)
                       .attr("dir", "ltr")
                       .attr("spellcheck", "false")
                       .attr("autocomplete", "off"),
