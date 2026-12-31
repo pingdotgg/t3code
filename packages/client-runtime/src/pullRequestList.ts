@@ -401,9 +401,9 @@ export function pullRequestViewFilterKey(
     filters.checks,
     author === undefined ? undefined : /^@?me$/i.test(author) ? "me" : normalize(author),
     filters.labels
-      ?.map((group) => group.map(normalize).sort())
+      ?.map((group) => [...group].sort())
       .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-    filters.excludedLabels?.map(normalize).sort(),
+    filters.excludedLabels ? [...filters.excludedLabels].sort() : undefined,
   ]);
 }
 

@@ -97,14 +97,23 @@ describe("pullRequestViewMatches", () => {
 
   it("ignores case-only query and filter edits", () => {
     expect(pullRequestViewMatches(scope("Fix Bug"), scope("fix bug"))).toBe(true);
-    expect(pullRequestViewMatches(scope("label:Bug"), scope("label:bug"))).toBe(true);
     expect(pullRequestViewMatches(scope("author:@me"), scope("author:me"))).toBe(true);
     expect(
-      pullRequestViewMatches(
-        scope("", { labels: [["Bug"]], author: "Alice" }),
-        scope("", { labels: [["bug"]], author: "alice" }),
-      ),
+      pullRequestViewMatches(scope("", { author: "Alice" }), scope("", { author: "alice" })),
     ).toBe(true);
+  });
+
+  it("keeps label case changes modified", () => {
+    expect(pullRequestViewMatches(scope("label:Bug"), scope("label:bug"))).toBe(false);
+    expect(
+      pullRequestViewMatches(scope("", { labels: [["Bug"]] }), scope("", { labels: [["bug"]] })),
+    ).toBe(false);
+    expect(
+      pullRequestViewMatches(
+        scope("", { excludedLabels: ["Bug"] }),
+        scope("", { excludedLabels: ["bug"] }),
+      ),
+    ).toBe(false);
   });
 
   it("keeps accent changes in the query modified", () => {

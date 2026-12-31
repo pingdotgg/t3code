@@ -26,7 +26,6 @@ describe("saved PR views", () => {
   it("matches case-only query and filter edits", () => {
     for (const [savedQuery, currentQuery] of [
       ["Fix Bug", "fix bug"],
-      ["label:Bug", "label:bug"],
       ["author:@me", "author:me"],
     ]) {
       const saved = {
@@ -46,12 +45,22 @@ describe("saved PR views", () => {
           preferences: pullRequestListPreferences({
             ...preferences,
             author: "Alice",
-            labels: ["Bug"],
           }),
         },
-        { ...preferences, author: "alice", labels: ["bug"] },
+        { ...preferences, author: "alice" },
       ),
     ).toBe(true);
+  });
+
+  it("keeps label case changes modified", () => {
+    const saved = {
+      id: "view",
+      name: "Docs",
+      preferences: pullRequestListPreferences({ ...preferences, labels: ["Bug"] }),
+    };
+    expect(PULL_REQUEST_SAVED_VIEWS.matches(saved, { ...preferences, labels: ["bug"] })).toBe(
+      false,
+    );
   });
 
   it("keeps accent changes in the query modified", () => {
