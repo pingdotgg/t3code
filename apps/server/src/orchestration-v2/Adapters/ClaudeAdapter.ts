@@ -11494,7 +11494,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   canDisable: true,
                   ...(signIn
                     ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
-                    : {}),
+                    : McpProviderSessions.mcpStartupReason(status.error)),
                 },
                 { settings: yield* currentSettings, everyProject },
               );

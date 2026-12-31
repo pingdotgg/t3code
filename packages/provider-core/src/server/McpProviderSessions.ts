@@ -9,6 +9,7 @@ import { applyThreadToolOverrides, isAgentMcpServerOff } from "@t3tools/shared/a
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { stableStringify } from "@t3tools/shared/relaySigning";
+import { truncate } from "@t3tools/shared/String";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -79,8 +80,16 @@ export const hashToolInput = (input: unknown): string => {
 };
 
 type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
-type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn">;
+type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn" | "reason">;
 type StartupFailureScope = Omit<StartupFailure, keyof StartupStatus>;
+
+/** An agent's startup error as a report's `reason`, short enough to send with every provider update. */
+export const mcpStartupReason = (
+  error: string | null | undefined,
+): Pick<McpStartupFailure, "reason"> => {
+  const reason = truncate(error ?? "", 1_000);
+  return reason === "" ? {} : { reason };
+};
 
 /** Whether a new process for this thread would still load the server `definedBy` names. */
 const stillLoads = (
@@ -132,6 +141,7 @@ interface WaitingThreads {
 const sameStatus = (left: StartupStatus | undefined, right: StartupStatus) =>
   left !== undefined &&
   left.canDisable === right.canDisable &&
+  left.reason === right.reason &&
   left.signIn?.threadId === right.signIn?.threadId &&
   left.signIn?.providerThreadId === right.signIn?.providerThreadId;
 

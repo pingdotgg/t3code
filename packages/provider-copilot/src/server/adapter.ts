@@ -1687,7 +1687,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const reportMcpServer = Effect.fnUntraced(function* (
         state: ThreadState,
         server: string,
-        status: CopilotEventOf<"session.mcp_server_status_changed">["data"]["status"],
+        { status, error }: CopilotEventOf<"session.mcp_server_status_changed">["data"],
       ) {
         if (status === "pending") return;
         const threadId = state.appThreadId;
@@ -1706,7 +1706,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 canDisable: true,
                 ...(signIn
                   ? { signIn: { threadId, providerThreadId: state.providerThread.id } }
-                  : {}),
+                  : McpProviderSessions.mcpStartupReason(error)),
               }
             : null,
           failed
@@ -1784,7 +1784,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         if (event.type === "session.background_tasks_changed") return yield* readTasks(state);
         if (event.type === "session.mcp_server_status_changed") {
-          return yield* reportMcpServer(state, event.data.serverName, event.data.status);
+          return yield* reportMcpServer(state, event.data.serverName, event.data);
         }
         if (event.type === "session.usage_info") {
           state.context = {

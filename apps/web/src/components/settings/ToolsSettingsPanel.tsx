@@ -16,6 +16,7 @@ import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
@@ -185,7 +186,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map((failure) => {
-            const { name, provider, signIn, definedBy, projectId } = failure;
+            const { name, provider, signIn, reason, definedBy, projectId } = failure;
             const checkout = projectId ? checkouts.get(projectId) : undefined;
             const source = mcpFailureSource(settings, failure);
             const locked = isManagedSettingPath(policy, mcpFailureSettingPath(failure))
@@ -224,7 +225,14 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                       >{gt`Open thread`}</InlineButton>
                     </span>
                   ) : (
-                    gt`Failed to start in ${{ provider }}`
+                    <>
+                      {gt`Failed to start in ${{ provider }}`}
+                      {reason ? (
+                        <span dir={textDirection(reason)} className="block wrap-anywhere">
+                          {reason}
+                        </span>
+                      ) : null}
+                    </>
                   )
                 }
                 control={

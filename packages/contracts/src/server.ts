@@ -298,6 +298,8 @@ export const McpStartupFailure = Schema.Struct({
   signIn: Schema.optionalKey(
     Schema.Struct({ threadId: ThreadId, providerThreadId: ProviderThreadId }),
   ),
+  // The agent's own words, in whatever language it reports them.
+  reason: Schema.optionalKey(Schema.String),
 });
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 

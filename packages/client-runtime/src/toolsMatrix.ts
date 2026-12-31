@@ -902,7 +902,7 @@ export function toolActionLabel(
   }
 }
 
-/** What a row adds to its state: the projects it failed in, or what limits it. */
+/** What a row adds to its state: the projects it failed in and why, or what limits it. */
 export function toolCellNote({
   gateway,
   config,
@@ -912,7 +912,10 @@ export function toolCellNote({
   project,
 }: ToolCell): string | Msg | null {
   if (state.kind === "sign-in" || failures.length > 0) {
-    return failedIn.length > 0 ? failedIn.join(", ") : null;
+    const reasons =
+      state.kind === "failed" ? new Set(failures.flatMap(({ reason }) => reason ?? [])) : [];
+    const lines = [...(failedIn.length > 0 ? [failedIn.join(", ")] : []), ...reasons];
+    return lines.length > 0 ? lines.join("\n") : null;
   }
   if (config === undefined || !config.enabled || gateway === undefined) return null;
   const note = mcpServerNote(gateway, config);
