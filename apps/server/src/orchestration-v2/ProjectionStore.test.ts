@@ -1990,12 +1990,20 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
     const at = (minutes: number) => DateTime.add(first.requestedAt, { minutes: minutes + 60 });
     const id = (ordinal: number) => RunId.make(`run:delegated-child-runs:${ordinal}`);
     const unstartedCancel = { status: "cancelled", startedAt: null } as const;
+    const other = ProviderInstanceId.make("other");
+    const queued = { status: "queued", startedAt: null, completedAt: null } as const;
     for (const [ordinal, patch] of [
       [3, { status: "running", completedAt: null }],
       // Unstarted cancelled runs are outside the window's index: one ends after the floor.
       [4, { ...unstartedCancel, completedAt: at(20) }],
       [5, { ...unstartedCancel, completedAt: at(1) }],
-      ...[2, 6, 7, 8, 9, 10, 11, 12].map((ordinal) => [ordinal, {}] as const),
+      // Only the last execution can block this provider's queue, even outside the window.
+      [6, { providerInstanceId: other }],
+      [7, { providerInstanceId: other, status: "failed" }],
+      [8, { providerInstanceId: other, ...unstartedCancel }],
+      [13, { providerInstanceId: other, ...queued }],
+      [14, { providerInstanceId: ProviderInstanceId.make("unused"), ...queued }],
+      ...[2, 9, 10, 11, 12].map((ordinal) => [ordinal, {}] as const),
     ] as const) {
       yield* store.apply({
         id: EventId.make(`event:delegated-child-runs:${ordinal}`),
@@ -2016,11 +2024,23 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
       });
     }
     const taskIds = [NodeId.make("node:delegated-child-runs:task:2")];
-    const bounded = yield* store.getDelegatedChildControls(threadId, { taskIds, windowSize: 3 });
+    const { statements, tracer } = traceSqlStatements();
+    const bounded = yield* store
+      .getDelegatedChildControls(threadId, { taskIds, windowSize: 3 })
+      .pipe(Effect.withTracer(tracer));
+    const latest = statements.find((statement) =>
+      statement.includes("provider_instance_id = instance.value"),
+    );
+    const plan = (yield* queryPlan(latest)).join("\n");
+    assert.include(
+      plan,
+      "orchestration_v2_projection_runs_thread_instance_idx (thread_id=? AND provider_instance_id=?)",
+    );
+    assert.notInclude(plan, "TEMP B-TREE");
     assert.equal(bounded.runsFloor?.id, id(11));
     assert.deepEqual(
       bounded.runs.map((run) => run.id),
-      [2, 3, 4, 11, 12].map(id),
+      [2, 3, 4, 7, 11, 12, 13, 14].map(id),
     );
     const whole = yield* store.getDelegatedChildControls(threadId, { taskIds, windowSize: 100 });
     assert.isUndefined(whole.runsFloor);
@@ -2853,7 +2873,6 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     forTask.turnItems.map((item) => item.title),
     ["delivered"],
   );
-  assert.strictEqual(yield* store.getSubagentCount(threadId), subagents.length);
   assert.deepEqual(
     [...(yield* store.listAppOwnedChildThreadIds(threadId))],
     [childThreadIds.delivered, childThreadIds["no-delivery"]],
@@ -9610,6 +9629,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            lineage: sqlShell.lineage,
             providerInstanceId: sqlShell.providerInstanceId,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
@@ -9771,6 +9791,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ?.usageLimitResetAt,
         limitResetAt,
       );
+      const candidateTrace = traceSqlStatements();
+      yield* store
+        .getLimitRecoveryCandidates(activeLimits)
+        .pipe(Effect.withTracer(candidateTrace.tracer));
+      assert.isTrue(
+        candidateTrace.statements.some((query) =>
+          /json_remove\(t\.payload_json,[^)]*'\$\.issues'/.test(query),
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = '{broken' WHERE thread_id = ${threadId}`;
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).some((row) => row.id === threadId),
+      );
       const departed = {
         state: "departed",
         handoffId: "move",
@@ -9857,6 +9891,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         now: reset,
       })).find((row) => row.id === threadId)!;
       assert.deepEqual(due.limitRecovery, recovery);
+      // The workflow owns the retry, so only a snooze or an existing arm selects its step.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'))
+        WHERE thread_id = ${threadId}`;
+      const selected = (options: { now: DateTime.Utc; autoResume: boolean; snooze: boolean }) =>
+        store
+          .getLimitRecoveryCandidates(options)
+          .pipe(Effect.map((rows) => rows.some((row) => row.id === threadId)));
+      // An arm from an older server is selected before its reset, to keep or retire it.
+      assert.isTrue(yield* selected(recoveryOptions));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.explicitResume', json('true'))
+        WHERE thread_id = ${threadId}`;
+      assert.isFalse(yield* selected(recoveryOptions));
+      assert.isTrue(yield* selected({ ...recoveryOptions, now: reset }));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.limitRecovery')
+        WHERE thread_id = ${threadId}`;
+      assert.isFalse(yield* selected({ now, autoResume: true, snooze: false }));
+      assert.isTrue(yield* selected({ now, autoResume: false, snooze: true }));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(json_remove(payload_json, '$.lineage.workflowStep'),
+          '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
       yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
         (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
         VALUES ('limit-shell:pending-request', ${threadId}, ${original.rootNodeId}, 'approval', 'pending', ${DateTime.formatIso(now)}, '{}')`;
