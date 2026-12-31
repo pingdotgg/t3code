@@ -5,6 +5,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
+  trimTrailingPathSeparators,
 } from "@t3tools/shared/path";
 
 export { normalizeProjectPathForComparison };
@@ -95,6 +96,19 @@ export function isFilesystemBrowseQuery(value: string, platform = ""): boolean {
 
 export function isUnsupportedWindowsProjectPath(value: string, platform: string): boolean {
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
+}
+
+/** Unlike a project root, the folder a native picker opens in keeps whitespace at the end of its name. */
+export function resolveFolderPickerInitialPath(input: {
+  readonly browseDirectoryPath: string;
+  readonly browseParentPath: string | undefined;
+  readonly currentProjectCwd: string | null;
+  readonly platform: string;
+}): string {
+  return trimTrailingPathSeparators(
+    input.browseParentPath ??
+      resolveProjectPath(input.browseDirectoryPath, input.currentProjectCwd, input.platform),
+  );
 }
 
 export function resolveProjectPathForDispatch(

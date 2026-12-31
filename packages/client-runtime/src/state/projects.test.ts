@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
+  resolveFolderPickerInitialPath,
   resolveProjectPathForDispatch,
 } from "./projects.ts";
 
@@ -53,5 +54,21 @@ describe("hasUnrepresentableProjectPathWhitespace", () => {
   it("allows a normal folder with a trailing slash and whitespace in a parent folder", () => {
     expect(hasUnrepresentableProjectPathWhitespace("/workspace/demo /child/", "Linux")).toBe(false);
     expect(hasUnrepresentableProjectPathWhitespace("C:\\demo\u3000\\child\\", "Win32")).toBe(false);
+  });
+});
+
+describe("resolveFolderPickerInitialPath", () => {
+  it.each([
+    ["/workspace/demo /", "/workspace/demo "],
+    ["./demo /", undefined],
+  ])("keeps the space that ends the folder name in %j", (browseDirectoryPath, parentPath) => {
+    expect(
+      resolveFolderPickerInitialPath({
+        browseDirectoryPath,
+        browseParentPath: parentPath,
+        currentProjectCwd: "/workspace",
+        platform: "Linux",
+      }),
+    ).toBe("/workspace/demo ");
   });
 });
