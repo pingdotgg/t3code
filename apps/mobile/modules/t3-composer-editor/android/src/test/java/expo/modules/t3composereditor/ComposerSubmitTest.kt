@@ -63,9 +63,18 @@ class ComposerSubmitTest {
     editor.setText("")
     keyboard.setComposingText("Run the tests", 1)
     keyboard.commitText("Run the tests", 1)
+    keyboard.replaceText(0, 13, "Run the tests", 1, null)
     assertEquals("", editor.text.toString())
 
-    editor.onCreateInputConnection(EditorInfo())!!.commitText("Next", 1)
+    val current = editor.onCreateInputConnection(EditorInfo())!!
+    current.commitText("Next", 1)
+    keyboard.deleteSurroundingText(1, 0)
+    keyboard.deleteSurroundingTextInCodePoints(1, 0)
+    assertEquals("Next", editor.text.toString())
+
+    current.replaceText(0, 4, "Next!", 1, null)
+    assertEquals("Next!", editor.text.toString())
+    current.deleteSurroundingText(1, 0)
     assertEquals("Next", editor.text.toString())
   }
 

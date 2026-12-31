@@ -869,18 +869,34 @@ internal class SelectionAwareEditText(
       ): Boolean = generation == resetGeneration &&
         super.setComposingText(text, newCursorPosition, textAttribute)
 
+      @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+      override fun replaceText(
+        start: Int,
+        end: Int,
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?
+      ): Boolean = generation == resetGeneration &&
+        super.replaceText(start, end, text, newCursorPosition, textAttribute)
+
       override fun deleteSurroundingText(
         beforeLength: Int,
         afterLength: Int
-      ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
-        (beforeLength > 1 && afterLength == 0 && deleteChipsBeforeCaret(beforeLength)) ||
-        super.deleteSurroundingText(beforeLength, afterLength)
+      ): Boolean {
+        if (generation != resetGeneration) return false
+        return deleteAdjacentChip(beforeLength, afterLength) ||
+          (beforeLength > 1 && afterLength == 0 && deleteChipsBeforeCaret(beforeLength)) ||
+          super.deleteSurroundingText(beforeLength, afterLength)
+      }
 
       override fun deleteSurroundingTextInCodePoints(
         beforeLength: Int,
         afterLength: Int
-      ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
-        super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+      ): Boolean {
+        if (generation != resetGeneration) return false
+        return deleteAdjacentChip(beforeLength, afterLength) ||
+          super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+      }
 
       override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
         commitUnlessPasted(text) { super.commitText(text, newCursorPosition) }
