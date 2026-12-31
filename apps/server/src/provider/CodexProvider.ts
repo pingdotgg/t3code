@@ -1500,7 +1500,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   });
   return (previous && snapshot.models === undefined) ||
     (snapshot.models !== undefined && snapshot.discoveryError !== undefined)
-    ? { ...provider, modelsRetained: !!sameCatalog }
+    ? // Models that did arrive stay offered when only the skills read failed.
+      { ...provider, modelsRetained: snapshot.models !== undefined || !!sameCatalog }
     : provider;
 });
 

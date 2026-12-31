@@ -360,17 +360,22 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const differs = (a: string | undefined, b: string | undefined) =>
       a !== undefined && b !== undefined && a !== b;
     const { auth: latestAuth } = latest.snapshot;
+    const switched =
+      differs(probedSnapshot.auth.email?.toLowerCase(), latestAuth.email?.toLowerCase()) ||
+      differs(probedSnapshot.auth.workspaceId, latestAuth.workspaceId);
     // A usage read switched accounts during this check, so its result can be the old account's.
     const outdated =
       latest.enrichmentGeneration !== enrichmentGeneration &&
-      (probedSnapshot.modelsRetained ||
-        differs(probedSnapshot.auth.email?.toLowerCase(), latestAuth.email?.toLowerCase()) ||
-        differs(probedSnapshot.auth.workspaceId, latestAuth.workspaceId));
+      (probedSnapshot.modelsRetained || switched);
     // One failed check over a ready provider is often transient; recheck before showing it.
     if (
       outdated ||
       (deferFailure &&
         probedSnapshot.modelsRetained !== false &&
+        !(
+          probedSnapshot.modelsRetained &&
+          (switched || differs(probedSnapshot.auth.type, latestAuth.type))
+        ) &&
         (probedSnapshot.status === "error" ||
           (check === "catalog" && probedSnapshot.modelsRetained)) &&
         probedSnapshot.auth.status !== "unauthenticated" &&
@@ -431,11 +436,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const next = input.enrichSnapshot
             ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
             : usageSnapshot;
+          const retainedAuth = state.retainedAuth ?? previous;
+          const sameLogin = auth.type === retainedAuth.type && auth.email === retainedAuth.email;
           return [
             { snapshot: next, generation: nextGeneration },
             {
               snapshot: next,
-              retainedAuth: next.modelsRetained ? (state.retainedAuth ?? previous) : undefined,
+              retainedAuth: !next.modelsRetained
+                ? undefined
+                : auth.status !== "authenticated"
+                  ? retainedAuth
+                  : sameLogin
+                    ? { ...retainedAuth, ...auth }
+                    : auth,
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
               checked: true,

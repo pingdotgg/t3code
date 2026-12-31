@@ -466,7 +466,7 @@ export const mergeProviderSnapshot = (
         nextProvider.status === "warning" ||
         (nextProvider.status === "error" &&
           (nextProvider.auth.status !== "unknown" || nextProvider.auth.endpoint !== undefined))) &&
-      !nextProvider.modelsRetained &&
+      (!nextProvider.modelsRetained || previousProvider.auth.status === "authenticated") &&
       !sameCodexCatalog(previousProvider.auth, nextProvider.auth))
   ) {
     return nextProvider;
