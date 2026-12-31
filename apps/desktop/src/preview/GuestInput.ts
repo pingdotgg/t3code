@@ -451,6 +451,7 @@ const sendKeyCommand = async (
   debuggee: Electron.Debugger,
   params: Record<string, unknown>,
   beforeDispatch: (() => void) | undefined,
+  duringInputDispatch: ((dispatch: () => void) => void) | undefined,
 ) => {
   const commands = editingCommands(params) ?? [];
   const previous = keyCommands.get(webContents) ?? Promise.resolve();
@@ -477,7 +478,11 @@ const sendKeyCommand = async (
         watch?.view.removeEventListener("keydown", watch.listener, true); return watch; })()`;
       try {
         beforeDispatch?.();
-        for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
+        for (const event of toKeyboardInputEvents(params)) {
+          const dispatch = () => webContents.sendInputEvent(event);
+          if (duringInputDispatch) duringInputDispatch(dispatch);
+          else dispatch();
+        }
       } catch (error) {
         if (commands.length > 0) {
           await callOnDocument(debuggee, `function () { ${release}; return 0; }`, document).catch(
@@ -519,6 +524,7 @@ export const sendPageCommand = async (
   routeMouse?: PointerRoute,
   beforeDispatch?: () => void,
   routeKeys?: KeyRoute,
+  duringInputDispatch?: (dispatch: () => void) => void,
 ): Promise<unknown> => {
   if (method === "Input.dispatchMouseEvent") {
     return sendPointerCommand(
@@ -572,7 +578,7 @@ export const sendPageCommand = async (
       await webContents.insertText(typeof params["text"] === "string" ? params["text"] : "");
       return {};
     case "Input.dispatchKeyEvent":
-      return sendKeyCommand(webContents, debuggee, params, beforeDispatch);
+      return sendKeyCommand(webContents, debuggee, params, beforeDispatch, duringInputDispatch);
     default:
       throw new Error(`${method} needs the preview to have focus.`);
   }

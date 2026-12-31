@@ -179,6 +179,8 @@ interface AttachedTab {
   relayedPresses: number;
   /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
   pressedLocally: boolean;
+  /** True only while Electron is synchronously dispatching a relayed input into the guest. */
+  relayingInput: boolean;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
@@ -713,6 +715,14 @@ export const make = Effect.gen(function* () {
         pressSent = true;
         tab.relayedPresses += 1;
       };
+      const duringInputDispatch = (dispatch: () => void) => {
+        tab.relayingInput = true;
+        try {
+          dispatch();
+        } finally {
+          tab.relayingInput = false;
+        }
+      };
       // Pointer input can wait its turn, and a person's press until then is still theirs.
       if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
         checkInput();
@@ -749,6 +759,7 @@ export const make = Effect.gen(function* () {
             routeMouse,
             beforeDispatch,
             routeKeys,
+            duringInputDispatch,
           ).finally(() => {
             if (pressSent) tab.relayedPresses -= 1;
           }));
@@ -967,9 +978,11 @@ export const make = Effect.gen(function* () {
       agentOwnsPage: false,
       relayedPresses: 0,
       pressedLocally: false,
+      relayingInput: false,
       onLocalInput: (_event, input) => {
         if (!LOCAL_PRESS.has(input.type)) return;
-        tab.pressedLocally = tab.relayedPresses === 0;
+        tab.pressedLocally =
+          input.type === "keyDown" ? !tab.relayingInput : tab.relayedPresses === 0;
         if (tab.pressedLocally) tab.agentOwnsPage = false;
       },
       focusEmulated: false,
@@ -1056,8 +1069,13 @@ export const make = Effect.gen(function* () {
     };
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
-    debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
-    debuggee.webContents.on("before-input-event", tab.onLocalInput);
+    if (debuggee.webContents.prependListener) {
+      debuggee.webContents.prependListener("before-mouse-event", tab.onLocalInput);
+      debuggee.webContents.prependListener("before-input-event", tab.onLocalInput);
+    } else {
+      debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
+      debuggee.webContents.on("before-input-event", tab.onLocalInput);
+    }
     // The two above miss touch, and this one misses cross-site frames.
     debuggee.webContents.on("input-event", tab.onLocalInput);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
@@ -1188,7 +1206,7 @@ export const make = Effect.gen(function* () {
 
   const pressedLocally = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab === undefined || (tab.relayedPresses === 0 && tab.pressedLocally);
+    return tab === undefined || tab.pressedLocally;
   };
 
   let latestSubscription = 0;

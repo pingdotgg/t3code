@@ -468,6 +468,13 @@ const makeFaviconWebContents = (options?: {
     on: vi.fn((event: string, listener: (...args: never[]) => void) => {
       listeners.set(event, listener);
     }),
+    prependListener: vi.fn((event: string, listener: (...args: never[]) => void) => {
+      const previous = listeners.get(event);
+      listeners.set(event, (...args: never[]) => {
+        listener(...args);
+        previous?.(...args);
+      });
+    }),
     off,
     ipc: { on: vi.fn(), off: vi.fn() },
     send: webviewSend,
@@ -691,23 +698,10 @@ describe("PreviewManager", () => {
             expect(preventDefault).toHaveBeenCalledOnce();
             expect(preview.reload).toHaveBeenCalledOnce();
 
-            // Some macOS versions report held repeats as ordinary keydowns.
-            beforeInput({ preventDefault } as never, { ...input, isAutoRepeat: false } as never);
+            beforeInput({ preventDefault } as never, { ...input, isAutoRepeat: true } as never);
             expect(preventDefault).toHaveBeenCalledTimes(2);
             expect(preview.reload).toHaveBeenCalledOnce();
 
-            beforeInput(
-              { preventDefault } as never,
-              {
-                ...input,
-                type: "keyUp",
-                key: meta ? "Meta" : "Control",
-                code: meta ? "MetaLeft" : "ControlLeft",
-                meta: false,
-                control: false,
-                isAutoRepeat: false,
-              } as never,
-            );
             beforeInput({ preventDefault } as never, input as never);
             expect(preventDefault).toHaveBeenCalledTimes(3);
             expect(preview.reload).toHaveBeenCalledTimes(2);

@@ -1254,7 +1254,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       readonly eventKey: string;
       readonly requestId: number;
     } | null = null;
-    let refreshShortcutHeld = false;
     const cancelFaviconCapture = () => {
       documentId += 1;
       activeCapture?.controller.abort();
@@ -1681,11 +1680,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
-      if (
-        input.type === "keyUp" &&
-        (input.code === "KeyR" || input.key === (hostPlatform === "darwin" ? "Meta" : "Control"))
-      )
-        refreshShortcutHeld = false;
       const host = wc.hostWebContents;
       const forwarded =
         input.type === "keyDown" &&
@@ -1745,8 +1739,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         isPreviewRefreshShortcut(input, hostPlatform)
       ) {
         event.preventDefault();
-        if (input.isAutoRepeat || refreshShortcutHeld) return;
-        refreshShortcutHeld = true;
+        if (input.isAutoRepeat) return;
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(
