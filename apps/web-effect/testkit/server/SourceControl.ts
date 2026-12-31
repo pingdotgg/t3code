@@ -15,6 +15,8 @@ export interface SourceControlOptions {
   readonly vcs?: VcsStatusStreamEvent;
   /** Forges the server reports after the signed-in GitHub CLI; none unless set. */
   readonly providers?: ReadonlyArray<SourceControlProviderDiscoveryItem>;
+  /** The GitHub CLI's logins beyond octocat's; none listed unless set. */
+  readonly githubAccounts?: NonNullable<SourceControlProviderDiscoveryItem["auth"]["accounts"]>;
 }
 
 /** The checkout's live status and refs, and its worktrees removed. */
@@ -61,6 +63,7 @@ export const install = (ctx: ServerContext, options: SourceControlOptions = {}) 
           account: Option.some("octocat"),
           host: Option.some("github.com"),
           detail: Option.none(),
+          ...(options.githubAccounts === undefined ? {} : { accounts: options.githubAccounts }),
         },
       },
       ...(options.providers ?? []),

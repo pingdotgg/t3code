@@ -2072,8 +2072,6 @@ const pressedRecentSearchKey = (key: string, queries: ReadonlyArray<string>) =>
         const query = at < 0 ? undefined : queries[at];
         return query === undefined ? $.model : $.combine(pickedRecentSearch(query));
       }
-      case "Escape":
-        return $.evolve({ recentHighlight: null }).run(HtmlCommand.blur(SearchInputRef, silent));
       default:
         return $.model;
     }
@@ -2113,8 +2111,14 @@ export const hoveredSearchResult = (ref: ScopedThreadRef) =>
       : $.combine(highlightSearchResult(ref, false)),
   );
 
-export const pressedSearchKey = (key: string) =>
+export const pressedSearchKey = (key: string, held: boolean) =>
   SidebarDef.update(($) => {
+    if (key === "Escape") {
+      if (held) return $.model;
+      return $.model.search.length > 0
+        ? $.combine(clearSearch)
+        : $.evolve({ recentHighlight: null }).run(HtmlCommand.blur(SearchInputRef, silent));
+    }
     const queries = searchQueriesOf($.reads.searchHistory);
     if (showsRecentSearches($.model, queries))
       return $.combine(pressedRecentSearchKey(key, queries));
@@ -2132,8 +2136,6 @@ export const pressedSearchKey = (key: string) =>
         const remembered = $.combine(rememberSearch);
         return target ? remembered.emit(selectedThreadEvent(ctxFor($), target)) : remembered;
       }
-      case "Escape":
-        return $.combine(clearSearch);
       default:
         return $.model;
     }

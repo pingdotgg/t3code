@@ -182,3 +182,22 @@ it.effect(
       yield* play.expect(Locator.text("Clone", { exact: true })).toExist();
     }).pipe(Effect.provide(makePlayApp({ url: "/" }))),
 );
+
+it.effect(
+  "a held Escape clears the search once and keeps it focused; another press leaves it, as apps/web (#69234)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(search);
+      yield* play.type(search, "build box");
+      yield* play.expect(option(/^Tune the cache/)).toExist();
+      yield* play.keydown(search, "Escape");
+      yield* play.expect(search).toHaveValue("");
+      // The cleared query now lists as a recent search; the held key's repeats leave it alone.
+      yield* play.keydown(search, "Escape", { repeat: true });
+      yield* play.keydown(search, "Escape", { repeat: true });
+      yield* play.expect(search).toBeFocused();
+      yield* play.keydown(search, "Escape");
+      yield* play.expect(search).toBeFocused(false);
+    }).pipe(Effect.provide(searchApp)),
+);

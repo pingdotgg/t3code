@@ -3501,8 +3501,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                         h.nav
                           .attr("aria-label", m(msg("Providers")))
                           .attr("data-provider-list", "")
+                          // As apps/web, the narrow row shows its sideways scrollbar at rest, so providers past the edge are findable.
                           .class(
-                            "flex gap-0.5 overflow-x-auto overscroll-auto p-1.5 [scrollbar-width:none] @min-[48rem]/providers:h-full @min-[48rem]/providers:flex-col @min-[48rem]/providers:overflow-x-visible @min-[48rem]/providers:overflow-y-auto [&::-webkit-scrollbar]:hidden",
+                            "flex gap-0.5 overflow-x-auto overscroll-auto p-1.5 [scrollbar-width:thin] [scrollbar-color:var(--app-scrollbar-thumb)_transparent] [--app-scrollbar-thumb:color-mix(in_srgb,var(--muted-foreground)_60%,transparent)] [--app-scrollbar-thumb-hover:color-mix(in_srgb,var(--muted-foreground)_80%,transparent)] [&::-webkit-scrollbar]:h-1.5 @min-[48rem]/providers:h-full @min-[48rem]/providers:flex-col @min-[48rem]/providers:overflow-x-visible @min-[48rem]/providers:overflow-y-auto @min-[48rem]/providers:[scrollbar-width:none] @min-[48rem]/providers:[&::-webkit-scrollbar]:hidden",
                           )
                           .children(
                             rows.map((row) =>

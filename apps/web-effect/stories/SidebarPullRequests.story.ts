@@ -96,3 +96,63 @@ it.effect(
       assert.strictEqual(asked(144), 2);
     }).pipe(Effect.provide(pullRequestsApp)),
 );
+
+const linked = (number: number, state: "open" | "merged") => ({
+  host: "github.com",
+  repository: "pingdotgg/t3code",
+  number,
+  url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+  source: "agent" as const,
+  linkedAt: "2026-01-01T00:10:00.000Z",
+  snapshot: {
+    state,
+    title: `Change ${number}`,
+    headBranch: `fix/${number}`,
+    baseBranch: "main",
+    isDraft: false,
+    updatedAt: "2026-01-01T00:10:00.000Z",
+    syncedAt: "2026-01-01T00:10:00.000Z",
+  },
+  stack: null,
+});
+
+it.effect(
+  "a row whose linked pull requests differ in status shows a neutral count, and one whose links agree shows their status (#69387)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(HtmlLocator.role("button", { name: "Pull requests: 2" })).toExist();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: /and 1 more linked; overall merged$/ }))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/threads/thread-1",
+            primary: {
+              shell: {
+                threads: [
+                  thread({
+                    id: "thread-1",
+                    projectId: "proj-1",
+                    title: "Try Effect UI",
+                    updatedAt: at("2026-01-01T03:00:00.000Z"),
+                    pullRequests: [linked(1, "merged"), linked(2, "open")],
+                  }),
+                  thread({
+                    id: "thread-2",
+                    projectId: "proj-1",
+                    title: "Port the sidebar",
+                    updatedAt: at("2026-01-01T02:00:00.000Z"),
+                    pullRequests: [linked(11, "merged"), linked(12, "merged")],
+                  }),
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

@@ -534,3 +534,36 @@ it.effect(
       );
     }).pipe(Effect.provide(tasksApp({ scheduledTasks: { tasks: [checkIn] } }))),
 );
+
+const daily = {
+  ...checkIn,
+  schedule: { type: "fixed_time", timeOfDay: "09:00" },
+} satisfies ScheduledTask;
+
+it.effect(
+  "a look at Once no longer undoes a schedule type another client saved, as apps/web (#69495)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.click(HtmlLocator.role("button", { name: "Actions for Check in" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Once" }));
+      yield* play.click(HtmlLocator.role("button", { name: "At a time" }));
+
+      const schedule = { type: "interval", everyMs: 7_200_000 } as const;
+      server.scheduledTasks.saveElsewhere({ ...daily, schedule });
+      yield* play.type(HtmlLocator.label("Name"), "New title");
+      yield* play.click(Locator.text("Save task", { exact: false }));
+      yield* play.expect(Locator.text("Save task", { exact: false })).toBeAbsent();
+
+      const [saved] = server.scheduledTasks.current();
+      assert.deepStrictEqual(
+        { title: saved?.title, schedule: saved?.schedule },
+        {
+          title: "New title",
+          schedule,
+        },
+      );
+    }).pipe(Effect.provide(tasksApp({ scheduledTasks: { tasks: [daily] } }))),
+);

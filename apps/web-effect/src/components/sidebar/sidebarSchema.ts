@@ -486,7 +486,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedPullRequestBadge: { thread: ScopedThreadRef, url: Schema.String },
   UpdatedSearch: { value: Schema.String },
   PressedClearSearch: {},
-  PressedSearchKey: { key: Schema.String },
+  /** `held`: a repeat or a modified Escape, which the field swallows without acting. */
+  PressedSearchKey: { key: Schema.String, held: Schema.Boolean },
   /** A machine answered the message search. */
   AnsweredMessageSearch: {},
   /** The pointer moved over a search result, which takes the highlight. */

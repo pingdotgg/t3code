@@ -257,6 +257,39 @@ const edit = (id: string, ordinal: number, lines: ReadonlyArray<string>) =>
     diffStr: `@@ -1,1 +1,${1 + lines.length} @@\n export const one = 1;\n${lines.map((line) => `+${line}\n`).join("")}`,
   });
 
+it.effect("a declined edit's message is not called an unsupported diff, as apps/web (#69437)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: /^Worked for/ }));
+    yield* play.click(HtmlLocator.role("button", { name: /math\.ts/ }));
+    yield* play.click(HtmlLocator.role("button", { name: "Open diff" }));
+    yield* play.expect(Locator.text("The user declined this request.")).toExist();
+    yield* play.expect(Locator.text("Unsupported diff format", { exact: false })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      diffApp({}, "/local/thread-1", {
+        "thread-1": {
+          projection: {
+            runs: [Timeline.run("thread-1", "run-1", 1, "completed", "msg-1")],
+            visibleTurnItems: [
+              Timeline.item("thread-1", 1, {
+                id: "declined-edit",
+                type: "file_change",
+                status: "failed",
+                fileName: "/workspace/codething-mvp/src/math.ts",
+                operation: "edit",
+                oldStr: "hello world",
+                newStr: "hello there",
+                diffStr: "The user declined this request.",
+              }),
+            ],
+          },
+        },
+      }),
+    ),
+  ),
+);
+
 it.effect("an edit's Open diff shows only that edit, named relative to the workspace", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

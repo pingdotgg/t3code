@@ -422,3 +422,46 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "hiding a provider's accounts also hides the account it is authenticated as, as apps/web (#69267)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const shown = Locator.text("octocat", { exact: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Toggle GitHub details" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Reveal GitHub accounts" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Hide GitHub accounts" })).toExist();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Toggle source control account visibility" }))
+        .toHaveText("octocat");
+
+      yield* play.click(HtmlLocator.role("button", { name: "Hide GitHub accounts" }));
+      yield* play.expect(shown).toBeAbsent();
+
+      // The account named above, revealed alone, is hidden by the accounts button too.
+      yield* play.click(
+        HtmlLocator.role("button", { name: "Toggle source control account visibility" }),
+      );
+      yield* play.expect(shown).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Hide GitHub accounts" }));
+      yield* play.expect(shown).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/source-control",
+            primary: {
+              sourceControl: {
+                githubAccounts: [
+                  { host: "github.com", account: "octocat", active: true, authenticated: true },
+                  { host: "github.com", account: "octo-work", active: false, authenticated: true },
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
