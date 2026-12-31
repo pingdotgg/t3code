@@ -2839,23 +2839,73 @@ export const layer: Layer.Layer<
           // History delivery (inline or injected) is text only, so missed images ride on prompts
           // until a later run's is accepted. Slash commands and wake-ups carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
-          const runsById = new Map(projection.runs.map((source) => [source.id, source]));
-          let lastPromptOrdinal = 0;
-          for (const attempt of acceptedAttempts) {
-            if (missedRunIds.has(attempt.runId)) continue;
-            const source = runsById.get(attempt.runId);
-            if (source === undefined) continue;
-            if (deferringMessageIds.has(source.userMessageId)) continue;
-            lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
-          }
-          const attachments = missedHistory.flatMap((item) =>
-            "type" in item &&
-            item.type === "user_message" &&
-            item.runId !== null &&
-            (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
-              ? item.attachments
-              : [],
+          const promptsAfter = (
+            ordinal: number,
+            runs: ReadonlyArray<OrchestrationV2Run>,
+            accepted: ReadonlySet<RunId>,
+          ) =>
+            runs.filter(
+              (source) =>
+                source.ordinal > ordinal &&
+                accepted.has(source.id) &&
+                !missedRunIds.has(source.id) &&
+                !deferringMessageIds.has(source.userMessageId),
+            );
+          const ordinals = new Map(missedRuns.map((source) => [source.id, source.ordinal]));
+          const files = missedHistory.flatMap((item) => {
+            if (!("type" in item) || item.type !== "user_message" || item.runId === null) return [];
+            const ordinal = ordinals.get(item.runId);
+            return ordinal === undefined || item.attachments.length === 0
+              ? []
+              : [{ ordinal, attachments: item.attachments }];
+          });
+          if (files.length === 0) return { handoffs, attachments: [] };
+          const firstFile = Math.min(...files.map((file) => file.ordinal));
+          let prompts = promptsAfter(
+            firstFile,
+            projection.runs,
+            new Set(acceptedAttempts.map((source) => source.runId)),
           );
+          const latest = prompts.at(-1);
+          const latestMessage =
+            latest === undefined
+              ? undefined
+              : (yield* projectionStore.getMessagesById(input.threadId, [
+                  latest.userMessageId,
+                ])).get(latest.userMessageId);
+          // The bounded turn start records can omit a prompt that took the files before the wake-up.
+          if (latestMessage !== undefined && defersInlineContext(latestMessage)) {
+            const records = yield* fullTurnRecords;
+            const prompted = new Set(
+              records.providerTurns
+                .filter((turn) => isDeliveredProviderTurn(turn) && turn.contextDeferred !== true)
+                .map((turn) => turn.runAttemptId),
+            );
+            const candidates = promptsAfter(
+              firstFile,
+              records.runs,
+              new Set(
+                records.attempts
+                  .filter(
+                    (source) =>
+                      source.providerThreadId === providerThread.id && prompted.has(source.id),
+                  )
+                  .map((source) => source.runId),
+              ),
+            );
+            const messages = yield* projectionStore.getMessagesById(
+              input.threadId,
+              candidates.map((source) => source.userMessageId),
+            );
+            prompts = candidates.filter((source) => {
+              const sent = messages.get(source.userMessageId);
+              return sent === undefined || !defersInlineContext(sent);
+            });
+          }
+          const lastPromptOrdinal = Math.max(0, ...prompts.map((source) => source.ordinal));
+          const attachments = files
+            .filter((file) => file.ordinal > lastPromptOrdinal)
+            .flatMap((file) => file.attachments);
           return { handoffs, attachments };
         },
       );

@@ -741,6 +741,13 @@ describe("Regressions: Provider turn startup", () => {
     },
   );
 
+  const recording = {
+    type: "file" as const,
+    id: "recording",
+    name: "recording.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 1,
+  };
   const wakeUp = { createdBy: "agent", creationSource: "provider" } as const;
 
   it.effect(
@@ -748,13 +755,6 @@ describe("Regressions: Provider turn startup", () => {
     () => {
       const thread = Thread.ref("wake-up-after-switch");
       const model = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
-      const recording = {
-        type: "file" as const,
-        id: "recording",
-        name: "recording.wav",
-        mimeType: "audio/wav",
-        sizeBytes: 1,
-      };
       const story = Story.make({
         name: "wake-up-after-switch",
         providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
@@ -786,6 +786,33 @@ describe("Regressions: Provider turn startup", () => {
       );
     },
   );
+
+  it.effect("[PR #69905] a wake-up leaves an unsent file to the next prompt, sent once", () => {
+    const thread = Thread.ref("wake-up-unsent-file");
+    const turn = (text: string | RegExp, attachments: ReadonlyArray<string>) => [
+      Story.call(Provider.startTurn, { threadId: thread, text, attachments }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+    ];
+    const wake = [
+      Story.when(Thread.send(thread, "", wakeUp)),
+      ...turn("", []),
+      Story.emit(Provider.turnCompleted(thread)),
+    ];
+    return Story.make({ name: "wake-up-unsent-file" })(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Transcribe this", { attachments: [recording] })),
+      turn("Transcribe this", ["recording.wav"]),
+      Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+      wake,
+      Story.when(Thread.send(thread, "Try again")),
+      turn(/Transcribe this[\s\S]*Try again$/, ["recording.wav"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      wake,
+      Story.when(Thread.send(thread, "Thanks")),
+      turn(/Thanks$/, []),
+    );
+  });
 
   it.effect(
     "[PR #69905] a wake-up cut off in a replacement session leaves history to the prompt",
