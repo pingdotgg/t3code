@@ -25,12 +25,11 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
-import { Avatar } from "./PullRequestUI.tsx";
+import { Avatar, CommentTime } from "./PullRequestUI.tsx";
 
 const normalizedReviewState = (state: string | null) => state?.toUpperCase().replaceAll("-", "_");
 
@@ -248,7 +247,7 @@ function TimelineEvent(props: {
 function EventHeader(props: {
   readonly author: PullRequestComment["author"];
   readonly verb: string;
-  readonly date: string;
+  readonly comment: { readonly createdAt: string };
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -270,7 +269,7 @@ function EventHeader(props: {
           {props.verb}
         </Text>
       </View>
-      <RelativeTimeText timestamp={props.date} fontSize={11} color={theme.tertiary} />
+      <CommentTime comment={props.comment} color={theme.tertiary} />
     </View>
   );
 }
@@ -335,7 +334,7 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
                   )
                 : m(msg({ context: "timeline event, follows the author's name" })`commented`)
         }
-        date={comment.createdAt}
+        comment={comment}
       />
       {comment.path ? (
         <Text fontSize={11} color={theme.secondary} numberOfLines={2}>
@@ -384,7 +383,7 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
         verb={m(
           msg({ context: "timeline event, follows the author's name" })`started a discussion`,
         )}
-        date={first?.createdAt ?? ""}
+        comment={{ createdAt: first?.createdAt ?? "" }}
       />
       <Pressable
         onPress={() =>

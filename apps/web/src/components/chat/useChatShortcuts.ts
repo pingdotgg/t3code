@@ -231,6 +231,12 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      eventPathContainsSelector(event, "[data-drops-second-enter]")
+    )
+      return;
     const doc = eventDocument(event);
     const { keybindings } = input;
     if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {

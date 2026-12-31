@@ -1,10 +1,16 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import { PullRequestOperationError, type PullRequestRef } from "@t3tools/contracts/pullRequest";
+import {
+  PullRequestOperationError,
+  type PullRequestActivity,
+  type PullRequestRef,
+} from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import { SshConnectionProfile } from "../src/connection/catalog.ts";
+import { pullRequestCommentKey } from "../src/state/pullRequests.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { PullRequests } = Story;
@@ -1308,6 +1314,155 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           activity: 3,
           reviewerCandidates: 2,
         }),
+      );
+    });
+
+    it.effect("shows a comment and a reply once, from the click until the host's copy", () => {
+      const listed = (id: string, body: string) => ({
+        id,
+        body,
+        author: { login: "maria", name: null, avatarUrl: null },
+        kind: "issue-comment" as const,
+        createdAt: "2026-10-27T10:00:00Z",
+        url: null,
+        path: null,
+        reviewState: null,
+      });
+      const thread = {
+        id: "whole",
+        path: "src/app.ts",
+        line: 1,
+        side: "right" as const,
+        isResolved: false,
+        isOutdated: false,
+        comments: [listed("c1", "Earlier")],
+        commentCount: 1,
+      };
+      const cut = { ...thread, id: "cut", nextCommentsCursor: "2" };
+      const diffNote = (id: string, body: string) => ({
+        ...listed(id, body),
+        kind: "review-comment" as const,
+      });
+      const talk = [listed("t1", "Shipit"), listed("t2", "Ship it")];
+      const input = { ...ACTION_REFERENCE, body: "Ship it" };
+      const refused = new PullRequestOperationError({ operation: "write", detail: "Refused." });
+      const comment = PullRequests.mutate(ORIGIN_HOST, "comment", input, { fork: "send" });
+      const reply = (threadId: string) => {
+        const target = { ...input, threadId };
+        return PullRequests.mutate(ORIGIN_HOST, "replyToThread", target, { fork: "send" });
+      };
+      const showsReplies = (...replies: ReadonlyArray<Record<string, unknown>>) => {
+        const whole = { comments: [{ id: "c1" }, ...replies], commentCount: 1 + replies.length };
+        const reviewThreads = [whole, { comments: [{ id: "c1" }], commentCount: 1 }];
+        return PullRequests.expectAtom("activity", { reviewThreads });
+      };
+      const send = (failMutation: PullRequestOperationError | null, write = comment) => [
+        PullRequests.configureHost(ORIGIN_HOST, { gate: "mutations", failMutation }),
+        write,
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+      ];
+      const answers = [
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("send"),
+      ];
+      const reads = (...comments: PullRequestActivity["comments"]) => [
+        PullRequests.configureHost(ORIGIN_HOST, { comments }),
+        PullRequests.refreshAtom("activity", { execute: true }),
+      ];
+      const shows = (...comments: ReadonlyArray<Record<string, unknown>>) =>
+        PullRequests.expectAtom("activity", { comments, commentCount: comments.length });
+
+      return Story.make({ name: "pr-optimistic-comment", hosts: [ORIGIN_HOST] })(
+        ...connectOrigin({
+          refreshStream: "silent",
+          gate: "mutations",
+          detail: makeDetail({ viewer: "Maria" }),
+          reviewThreads: [thread, cut],
+        }),
+        PullRequests.openClient(),
+        PullRequests.mount(ORIGIN_HOST, [
+          { kind: "detail", as: "detail", input: ACTION_REFERENCE },
+          { kind: "activity", as: "activity", input: ACTION_REFERENCE },
+        ]),
+        ...send(refused),
+        shows({ body: "Ship it", sending: true }),
+        ...answers,
+        shows(),
+        ...send(null),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          commentsTruncated: true,
+          overviewThreads: [{ ...thread, id: "talk", path: null, line: null, comments: talk }],
+        }),
+        ...reads(...talk),
+        shows({ id: "t1" }, { id: "t2" }, { body: "Ship it", sending: true }),
+        PullRequests.configureHost(ORIGIN_HOST, { commentsTruncated: false, overviewThreads: [] }),
+        ...reads(listed("h1", "Ship  it\n")),
+        shows({ id: "h1" }),
+        ...answers,
+        ...send(null),
+        ...answers,
+        ...reads(listed("h1", "Ship it")),
+        shows({ id: "h1" }, { body: "Ship it", sending: false }),
+        ...send(null),
+        ...reads(listed("h1", "Ship it"), listed("h2", "Ship it")),
+        shows({ id: "h1" }, { id: "h2" }, { body: "Ship it", sending: true }),
+        ...reads(listed("h1", "Ship it"), listed("h2", "Ship it")),
+        shows({ id: "h1" }, { id: "h2" }, { body: "Ship it", sending: true }),
+        ...answers,
+        ...reads(listed("h1", "Ship it"), listed("h2", "Ship it"), listed("h3", "Shipped")),
+        shows({ id: "h1" }, { id: "h2" }, { id: "h3" }),
+        Story.do("the host's copies go by the ids their comments were sent under", () =>
+          Effect.sync(() =>
+            expect(["h1", "h2", "h3"].map(pullRequestCommentKey)).toEqual([
+              "local:2",
+              "local:3",
+              "local:4",
+            ]),
+          ),
+        ),
+        ...send(null),
+        ...reads(listed("h4", "By my agent"), {
+          ...listed("h6", "Ship it"),
+          author: { login: "teammate", name: null, avatarUrl: null },
+        }),
+        ...answers,
+        shows({ id: "h4" }, { id: "h6" }, { body: "Ship it", sending: false }),
+        ...reads(listed("h1", "Ship it"), {
+          ...listed("h5", "Ship it"),
+          author: { login: "maria[bot]", name: null, avatarUrl: null },
+        }),
+        shows({ id: "h1" }, { id: "h5" }),
+        ...send(refused, reply("cut")),
+        showsReplies(),
+        ...answers,
+        ...send(null, reply("whole")),
+        showsReplies({ body: "Ship it", sending: true }),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          reviewThreads: [{ ...thread, commentCount: 2, nextCommentsCursor: "2" }, cut],
+        }),
+        ...reads(),
+        PullRequests.expectAtom("activity", {
+          reviewThreads: [{ comments: [{ id: "c1" }], commentCount: 2 }, { id: "cut" }],
+        }),
+        PullRequests.configureHost(ORIGIN_HOST, { reviewThreads: [thread, cut] }),
+        ...reads(diffNote("c1", "Earlier"), listed("h3", "Ship it")),
+        showsReplies({ body: "Ship it", sending: true }),
+        ...reads(diffNote("c1", "Earlier"), diffNote("r1", "Ship it")),
+        showsReplies(),
+        ...reads(),
+        ...answers,
+        ...reads(),
+        showsReplies({ body: "Ship it", sending: false }),
+        Story.advance("1 minute"),
+        showsReplies(),
+        ...send(null),
+        ...answers,
+        Story.advance("50 seconds"),
+        ...send(null),
+        ...answers,
+        ...reads(listed("h7", "Ship it")),
+        Story.advance("10 seconds"),
+        shows({ id: "h7" }, { body: "Ship it", sending: false }),
       );
     });
 

@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isLocalPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
+import { pullRequestCommentInFlight } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActor,
@@ -18,9 +21,9 @@ import {
 } from "lucide-react";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
-import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import {
@@ -40,7 +43,12 @@ import {
   trimCommentBody,
   visibleBody,
 } from "./pullRequestDetail.logic";
-import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPresentation";
+import {
+  PullRequestActorAvatar,
+  PullRequestActorLabel,
+  PullRequestCommentTime,
+} from "./pullRequestPresentation";
+import { dropSecondClick, dropSecondEnter } from "./dropSecondClick";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
@@ -295,8 +303,14 @@ export function ReviewThreadCard({
   const setEdit = (next: { id: string; text: string } | null) =>
     keepOpenEditors(replyKey, { edit: next });
   const [savingEdit, setSavingEdit] = useState(false);
-  const sendingRef = useRef(false);
+  const sending = useAtomValue(
+    pullRequestCommentInFlight({ environmentId, input: reference }, thread.id),
+  );
+  const [awaitingAnswer, setAwaitingAnswer] = useState(false);
+  const shownAsSending = awaitingAnswer || Boolean(sending?.entry);
   const replyRef = useRef<HTMLTextAreaElement>(null);
+  const replyFormRef = useRef<HTMLDivElement>(null);
+  const openReplyRef = useRef<HTMLButtonElement>(null);
   const [loadedPage, setLoadedPage] = useState<
     (PullRequestThreadCommentsResult & { readonly threadId: string }) | null
   >(null);
@@ -329,10 +343,29 @@ export function ReviewThreadCard({
 
   const send = async (text: string) => {
     const trimmed = trimCommentBody(text);
-    if (trimmed.length === 0 || pending || sendingRef.current) return;
-    sendingRef.current = true;
-    const result = await settlePromise(() => onReply(trimmed));
-    sendingRef.current = false;
+    if (trimmed.length === 0 || pending || sending !== undefined) return;
+    const page = replyFormRef.current?.ownerDocument;
+    const hadFocus = replyFormRef.current?.contains(page?.activeElement ?? null);
+    const answer = flushSync(() => settlePromise(() => onReply(trimmed)));
+    if (hadFocus) (openReplyRef.current ?? replyRef.current)?.focus({ preventScroll: true });
+    setAwaitingAnswer(openReplyRef.current !== null);
+    const result = await answer;
+    // Text typed while the reply was in flight was not sent; keep it open.
+    const finished =
+      result._tag === "Success" &&
+      result.value &&
+      usePullRequestReviewStore.getState().commentBodies[replyKey] === text;
+    const active = page?.activeElement;
+    const stayed =
+      hadFocus &&
+      (active === page?.body || active === openReplyRef.current || active === replyRef.current);
+    flushSync(() => {
+      setAwaitingAnswer(false);
+      if (!finished) return;
+      setReply("");
+      setReplying(false);
+    });
+    if (stayed) (finished ? openReplyRef : replyRef).current?.focus({ preventScroll: true });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     if (!result.value) return;
     // Replies return no comment; retain loaded data and reopen pagination for a later read.
@@ -344,10 +377,6 @@ export function ReviewThreadCard({
           }
         : previous,
     );
-    // Text typed while the reply was in flight was not sent; keep it open.
-    if (usePullRequestReviewStore.getState().commentBodies[replyKey] !== text) return;
-    setReply("");
-    setReplying(false);
   };
   const loadMore = async () => {
     if (nextCommentsCursor === null || loadingMore) return;
@@ -452,12 +481,12 @@ export function ReviewThreadCard({
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <PullRequestActorLabel actor={comment.author} />
                   <span>
-                    <RelativeTime timestamp={comment.createdAt} />
+                    <PullRequestCommentTime comment={comment} />
                   </span>
                   <PullRequestReactionBar
                     className="ml-auto justify-end"
                     reactions={comment.reactions ?? []}
-                    canReact={canReact}
+                    canReact={canReact && !isLocalPullRequestComment(comment)}
                     subjectId={comment.id}
                     environmentId={environmentId}
                     reference={reference}
@@ -521,7 +550,7 @@ export function ReviewThreadCard({
                 disabled={pending}
               >
                 {(speech) => (
-                  <div className="mt-2">
+                  <div ref={replyFormRef} className="mt-2" hidden={shownAsSending}>
                     <TextFieldDictationCover speech={speech}>
                       <PullRequestMarkdownTextarea
                         ref={replyRef}
@@ -550,9 +579,13 @@ export function ReviewThreadCard({
                         disabled={
                           speech.preparing ||
                           pending ||
+                          sending !== undefined ||
                           (!speech.blocksSubmission && reply.trim().length === 0)
                         }
-                        onClick={() => speech.submitAfterDictation((text) => void send(text))}
+                        onClick={(event) => {
+                          dropSecondClick(event.currentTarget.ownerDocument);
+                          speech.submitAfterDictation((text) => void send(text));
+                        }}
                       >
                         <T context="verb, button">Reply</T>
                       </Button>
@@ -560,11 +593,20 @@ export function ReviewThreadCard({
                   </div>
                 )}
               </SpeechTextField>
-            ) : (
-              <Button size="xs" variant="ghost" className="mt-2" onClick={() => setReplying(true)}>
-                <T context="verb, button">Reply</T>
-              </Button>
-            )
+            ) : null
+          ) : null}
+          {canReply && (!replying || shownAsSending) ? (
+            <Button
+              ref={openReplyRef}
+              size="xs"
+              variant="ghost"
+              className="mt-2"
+              aria-disabled={shownAsSending || undefined}
+              {...dropSecondEnter}
+              onClick={() => setReplying(true)}
+            >
+              <T context="verb, button">Reply</T>
+            </Button>
           ) : null}
         </>
       ) : null}

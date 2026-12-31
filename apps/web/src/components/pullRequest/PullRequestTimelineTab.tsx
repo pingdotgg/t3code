@@ -58,7 +58,12 @@ import {
   type PullRequestTimelineEvent,
   type PullRequestTimelineThread,
 } from "./pullRequestDetail.logic";
-import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  canEditPullRequestComment,
+  isLocalPullRequestComment,
+  isSendingPullRequestComment,
+} from "@t3tools/client-runtime/pull-request-editing";
+import { pullRequestCommentKey } from "@t3tools/client-runtime/state/pull-requests";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
@@ -72,6 +77,7 @@ import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton
 import { pullRequestCommentEditKey, pullRequestCommentEdits } from "./pullRequestReviewStore";
 import {
   PullRequestActorAvatar,
+  PullRequestCommentTime,
   PullRequestDiffStat,
   PullRequestMetaLine,
   PullRequestReviewOutcomeIcon,
@@ -211,7 +217,7 @@ function AddToChatButton({
 }) {
   const gt = useGT();
   const onAddToChat = reactions.onAddToChat;
-  return onAddToChat === undefined ? null : (
+  return onAddToChat === undefined || isLocalPullRequestComment(comment) ? null : (
     <SharedTooltipTrigger
       render={
         <Button
@@ -353,7 +359,7 @@ function ConversationCard({
             </h2>
             <PullRequestMetaLine className="mt-1 flex-wrap text-2xs text-muted-foreground">
               <span>
-                <RelativeTime timestamp={event.at} />
+                <PullRequestCommentTime comment={event.comment ?? { createdAt: event.at }} />
               </span>
               {showPath && event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
@@ -461,6 +467,9 @@ function ConversationGroup({
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
+  const sending = events.find(
+    ({ comment }) => comment !== undefined && isSendingPullRequestComment(comment),
+  );
   if (first === undefined) return null;
 
   return (
@@ -497,7 +506,7 @@ function ConversationGroup({
                     other: part`${{ formatted: formatCount(actors.length) }} authors`,
                   },
                 )}`}{" "}
-                · <RelativeTime timestamp={first.at} />
+                · <PullRequestCommentTime comment={sending?.comment ?? { createdAt: first.at }} />
               </span>
             </span>
             <ChevronDownIcon
@@ -1051,11 +1060,15 @@ export function PullRequestTimelineTab({
     void openLink(url, { event }).catch(console.error);
   };
 
+  const disclosureKey = `${environmentId}:${detail.url}`;
   const rowKey = (row: PullRequestTimelineRow) => {
     if (row.kind === "comments") {
       // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
-      const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
-      return `comments:${oldest?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
+      const oldestFirst = order === "newest" ? row.events.toReversed() : row.events;
+      const link = row.events.some(matches) ? (linked?.count ?? "") : "";
+      const keys = oldestFirst.map(({ id }) => `comments:${pullRequestCommentKey(id)}:${link}`);
+      const used = timelineDisclosureByScopeKey.get(disclosureKey);
+      return keys.find((key) => used?.has(key)) ?? keys[0] ?? "";
     }
     const event = row.event;
     // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
@@ -1063,7 +1076,6 @@ export function PullRequestTimelineTab({
       ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
-  const disclosureKey = `${environmentId}:${detail.url}`;
   const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
     const key = rowKey(row);
     return {

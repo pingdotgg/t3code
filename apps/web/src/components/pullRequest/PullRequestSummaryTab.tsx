@@ -44,7 +44,6 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
 import { useOpenLink } from "~/browser/useOpenLink";
-import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatFullTimestamp } from "~/timestampFormat";
 
@@ -64,6 +63,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   PullRequestActorLabel,
   PullRequestCheckStatusIcon,
+  PullRequestCommentTime,
   pullRequestCheckStatusLabel,
   PullRequestLabelChip,
   PullRequestReviewDecisionGlyph,
@@ -97,6 +97,7 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   descriptionDraftInForce,
+  isLocalPullRequestComment,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
@@ -113,6 +114,7 @@ import {
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { pullRequestCommentKey } from "@t3tools/client-runtime/state/pull-requests";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { pullRequestCommentEditKey, pullRequestCommentEdits } from "./pullRequestReviewStore";
@@ -176,7 +178,7 @@ function CommentIdentity({
         }
       >
         <time dateTime={comment.createdAt}>
-          <RelativeTime timestamp={comment.createdAt} />
+          <PullRequestCommentTime comment={comment} />
         </time>
       </SharedTooltipTrigger>
     </h2>
@@ -283,7 +285,7 @@ function CommentBody({
     <div className={cn("flex items-start gap-1", className)}>
       <PullRequestCommentBody
         key={comment.id}
-        expandedKey={`${editing.viewKey}:${comment.id}`}
+        expandedKey={`${editing.viewKey}:${pullRequestCommentKey(comment.id)}`}
         className="min-w-0 flex-1"
         text={comment.body}
         cwd={editing.cwd}
@@ -314,7 +316,9 @@ function chatSubject(
       ? { kind: "thread", thread }
       : null;
   }
-  return visibleBody(comment.body) === null ? null : { kind: "comment", comment };
+  return visibleBody(comment.body) === null || isLocalPullRequestComment(comment)
+    ? null
+    : { kind: "comment", comment };
 }
 
 function AddToChatButton({ onClick }: { onClick: () => void }) {

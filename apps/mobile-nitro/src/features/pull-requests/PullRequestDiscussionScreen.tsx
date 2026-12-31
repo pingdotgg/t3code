@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { pullRequestCommentInFlight } from "@t3tools/client-runtime/state/pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pullRequestConversationThreads,
@@ -17,7 +18,6 @@ import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.t
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -27,7 +27,7 @@ import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { CommentFooter } from "./PullRequestTimeline.tsx";
-import { Avatar, ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
+import { Avatar, CommentTime, ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
 
 type DiscussionRows = {
   block: { readonly node: ReactNode };
@@ -44,9 +44,13 @@ function ReplyComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const m = useMessages();
-  const store = usePullRequestReviewDraft(props.params, props.params.discussionId);
+  const { discussionId } = props.params;
+  const store = usePullRequestReviewDraft(props.params, discussionId);
+  const target = pullRequestTarget(props.params);
+  const posting = useAtomValue(pullRequestCommentInFlight(target, discussionId));
   return (
     <CommentComposer
+      locked={posting !== undefined}
       placeholder={m(msg("Reply…"))}
       bottomInset={props.bottomInset}
       savedDraft={store.draft.comment}
@@ -238,7 +242,7 @@ export function PullRequestDiscussionScreen() {
             >
               {comment.author?.login ?? m(msg("Unknown author"))}
             </Text>
-            <RelativeTimeText timestamp={comment.createdAt} fontSize={11} color={theme.secondary} />
+            <CommentTime comment={comment} color={theme.secondary} />
           </View>
           <ForgeMarkdown text={comment.body} />
           <CommentFooter

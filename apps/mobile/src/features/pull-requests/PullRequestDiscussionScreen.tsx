@@ -5,8 +5,9 @@ import {
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { pullRequestCommentInFlight } from "@t3tools/client-runtime/state/pull-requests";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -27,14 +28,13 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { RelativeTime } from "../../components/RelativeTime";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ENVIRONMENT_REQUEST_INTERRUPTED, useEnvironmentQuery } from "../../state/query";
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
-import { PullRequestAvatar } from "./PullRequestPresentation";
+import { PullRequestAvatar, PullRequestCommentTime } from "./PullRequestPresentation";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
@@ -90,7 +90,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   });
   const [extra, setExtra] = useState<readonly PullRequestThreadComment[]>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const posting = useAtomValue(pullRequestCommentInFlight(target, params.discussionId));
+  const busy = working || posting !== undefined;
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -285,7 +287,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    <RelativeTime timestamp={comment.createdAt} />
+                    <PullRequestCommentTime comment={comment} />
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />

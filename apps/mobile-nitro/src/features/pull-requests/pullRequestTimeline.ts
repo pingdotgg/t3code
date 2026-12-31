@@ -5,6 +5,7 @@ import {
   type PullRequestCommit,
   type PullRequestConversationThread,
 } from "@t3tools/contracts/pullRequest";
+import { pullRequestCommentKey } from "@t3tools/client-runtime/state/pull-requests";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 
 export type ActivityEvent =
@@ -39,7 +40,11 @@ export function pullRequestActivityEvents(
   const events: ActivityEvent[] = [
     ...activity.comments
       .filter((comment) => !discussionIds.has(comment.id))
-      .map((comment) => ({ kind: "comment" as const, key: `comment:${comment.id}`, comment })),
+      .map((comment) => ({
+        kind: "comment" as const,
+        key: `comment:${pullRequestCommentKey(comment.id)}`,
+        comment,
+      })),
     ...threads.map((thread) => ({
       kind: "discussion" as const,
       key: `discussion:${thread.id}`,

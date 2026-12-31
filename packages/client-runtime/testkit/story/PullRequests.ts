@@ -24,6 +24,8 @@ import {
   type PullRequestListStatsInput,
   type PullRequestRef,
   type PullRequestRefreshSignal as PullRequestRefreshSignalType,
+  type PullRequestCommentInput,
+  type PullRequestThreadReplyInput,
   type PullRequestThreadResolutionInput,
   type PullRequestUpdateInput,
 } from "@t3tools/contracts/pullRequest";
@@ -330,7 +332,9 @@ const defaultHostConfig = (traceLabel: string) => {
     labelCandidates: { candidates: [], truncated: false } as PullRequestLabelCandidateList,
     reviewerCandidates: { candidates: [], truncated: false } as PullRequestReviewerCandidateList,
     comments: [] as PullRequestActivity["comments"],
+    commentsTruncated: false,
     reviewThreads: [] as PullRequestActivity["reviewThreads"],
+    overviewThreads: [] as NonNullable<PullRequestActivity["overviewThreads"]>,
     reviewers: undefined as PullRequestActivity["reviewers"],
     unsupportedRouting: false,
     providerUnsupportedRouting: false,
@@ -444,6 +448,8 @@ type MutationInputs = {
   readonly setLabels: SetLabelsInput;
   readonly requestReviewers: RequestReviewersInput;
   readonly setThreadResolution: PullRequestThreadResolutionInput;
+  readonly comment: PullRequestCommentInput;
+  readonly replyToThread: PullRequestThreadReplyInput;
 };
 
 interface MountedAtomEntry {
@@ -797,8 +803,9 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     return enc.activity({
       comments: cfg.comments,
       commentCount: cfg.comments.length,
-      commentsTruncated: false,
+      commentsTruncated: cfg.commentsTruncated,
       reviewThreads: cfg.reviewThreads,
+      overviewThreads: cfg.overviewThreads,
       ...(cfg.reviewers === undefined ? {} : { reviewers: cfg.reviewers }),
       commits: [],
       reactions: [],
@@ -911,6 +918,8 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     WS_METHODS.pullRequestsSetLabels,
     WS_METHODS.pullRequestsRequestReviewers,
     WS_METHODS.pullRequestsSetThreadResolution,
+    WS_METHODS.pullRequestsComment,
+    WS_METHODS.pullRequestsReplyToThread,
   ] as const) {
     host.setRpcHandler(method, ({ socket, request }) =>
       Effect.gen(function* () {

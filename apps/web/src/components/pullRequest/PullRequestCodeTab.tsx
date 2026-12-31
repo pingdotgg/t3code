@@ -89,6 +89,7 @@ import {
 import {
   canEditPullRequestComment,
   canResolvePullRequestThread,
+  isSendingPullRequestComment,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
@@ -1039,7 +1040,7 @@ function PullRequestCodeTab({
                     }:${thread.commentCount ?? ""}:${thread.nextCommentsCursor ?? ""}:${thread.comments
                       .map(
                         (comment) =>
-                          `${comment.id}:${comment.author?.login ?? ""}:${comment.createdAt}:${comment.body}:${(
+                          `${comment.id}:${isSendingPullRequestComment(comment) ? "s" : ""}:${comment.author?.login ?? ""}:${comment.createdAt}:${comment.body}:${(
                             comment.reactions ?? []
                           )
                             .map((r) => `${r.content}:${r.count}:${r.viewerHasReacted ? "v" : ""}`)
@@ -1435,9 +1436,10 @@ function PullRequestCodeTab({
         }
         return result.value;
       }}
-      onReply={(body) =>
-        runThreadCommand(messages(msg("Reply could not be posted")), () =>
-          replyToThread({
+      onReply={async (body) =>
+        settleThreadCommand(
+          messages(msg("Reply could not be posted")),
+          await replyToThread({
             environmentId,
             input: { ...reference, threadId: thread.id, body },
           }),

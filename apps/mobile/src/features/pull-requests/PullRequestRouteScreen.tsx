@@ -64,6 +64,8 @@ import {
   pullRequestArtifactPage,
   type PullRequestArtifactPage,
   type PullRequestArtifactSelection,
+  pullRequestCommentInFlight,
+  pullRequestCommentKey,
 } from "@t3tools/client-runtime/state/pull-requests";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -225,7 +227,7 @@ function usePullRequestActivityRows(
   const targetKey = targetThread
     ? `discussion:${targetThread.id}`
     : targetComment
-      ? `comment:${targetComment.id}`
+      ? `comment:${pullRequestCommentKey(targetComment.id)}`
       : null;
   return {
     rows,
@@ -574,6 +576,14 @@ function PullRequestArtifacts({
 
 const NO_TAB_ROWS: ReadonlyArray<{ readonly key: string; readonly content: ReactNode }> = [];
 
+function useRefreshOnFocus(target: ReturnType<typeof requestTarget>, refresh: () => void) {
+  const registry = use(RegistryContext);
+  const inFlight = pullRequestCommentInFlight(target);
+  useFocusEffect(() => {
+    if (registry.get(inFlight) === undefined) refresh();
+  });
+}
+
 function usePullRequestToolbarHeight(bottomInset: number) {
   const { buttonSize } = useAndroidControlSizing();
   return useState(() => (Platform.OS === "android" ? bottomInset + buttonSize + 40 : 0));
@@ -610,7 +620,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
-  useFocusEffect(refreshDetail);
+  useRefreshOnFocus(target, refreshDetail);
   const pr = usePullRequestLiveChecks(params, result.data);
   const summary = params.initialSummary;
   const identity = pr ?? summary;
@@ -1306,7 +1316,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     ],
   );
   const { refresh: refreshDetail } = detail;
-  useFocusEffect(refreshDetail);
+  useRefreshOnFocus(requestTarget(route.params), refreshDetail);
   const { loadMore } = result;
   const parsed = filter.parsed;
   const [commitViewedPaths, setCommitViewedPaths] = useState<ReadonlySet<string>>(() => new Set());

@@ -1,11 +1,13 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
+import { pullRequestCommentInFlight } from "@t3tools/client-runtime/state/pull-requests";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { SendIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, select } from "gt-react";
-import { useEffect, useState, type RefObject } from "react";
+import { useContext, useEffect, useState, type RefObject } from "react";
 
 import {
   TextFieldDictationCover,
@@ -22,6 +24,7 @@ import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
+import { dropSecondClick } from "./dropSecondClick";
 import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
@@ -36,6 +39,7 @@ export function PullRequestCommentForm({
   textareaRef,
   onCommentAction,
   onCommented,
+  onRefused,
   onClose,
 }: {
   environmentId: EnvironmentId;
@@ -50,6 +54,7 @@ export function PullRequestCommentForm({
     action: "close" | "reopen",
   ) => Promise<{ readonly commentPosted: boolean }>;
   onCommented: () => void;
+  onRefused: () => void;
   onClose: () => void;
 }) {
   const gt = useGT();
@@ -59,8 +64,11 @@ export function PullRequestCommentForm({
   const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
   const clearCommentBody = usePullRequestReviewStore((store) => store.clearCommentBody);
   const setBody = (next: string) => setCommentBody(reviewKey, next);
-  const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
-  const locked = submitting !== null || actionPending;
+  const [submitting, setSubmitting] = useState<"close" | "reopen" | null>(null);
+  const registry = useContext(RegistryContext);
+  const inFlight = pullRequestCommentInFlight({ environmentId, input: reference });
+  const posting = useAtomValue(inFlight) !== undefined;
+  const locked = submitting !== null || posting || actionPending;
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -87,9 +95,9 @@ export function PullRequestCommentForm({
 
   const submit = async (action: "comment" | "close" | "reopen", text: string) => {
     const trimmed = trimCommentBody(text);
-    if (trimmed.length === 0 || submitting !== null || actionPending) return;
-    setSubmitting(action);
+    if (trimmed.length === 0 || locked) return;
     if (action !== "comment") {
+      setSubmitting(action);
       const result = await onCommentAction(trimmed, action);
       if (result.commentPosted) {
         clearCommentBody(reviewKey, text);
@@ -98,15 +106,18 @@ export function PullRequestCommentForm({
       setSubmitting(null);
       return;
     }
-    const result = await postComment({
+    const sent = postComment({
       environmentId,
       input: {
         ...reference,
         body: trimmed,
       },
     });
+    const shown = Boolean(registry.get(inFlight)?.entry);
+    if (shown) onClose();
+    const result = await sent;
     if (result._tag === "Failure") {
-      setSubmitting(null);
+      if (shown) onRefused();
       toastManager.add({
         type: "error",
         title: (await getMessages())(msg("Could not post the comment")),
@@ -114,8 +125,7 @@ export function PullRequestCommentForm({
       return;
     }
     clearCommentBody(reviewKey, text);
-    setSubmitting(null);
-    onClose();
+    if (!shown) onClose();
     onCommented();
   };
   const submitAfterDictation = (action: "comment" | "close" | "reopen") =>
@@ -202,10 +212,13 @@ export function PullRequestCommentForm({
           size="xs"
           variant="outline"
           disabled={submitDisabled}
-          onClick={() => submitAfterDictation("comment")}
+          onClick={(event) => {
+            dropSecondClick(event.currentTarget.ownerDocument);
+            submitAfterDictation("comment");
+          }}
         >
           <SendIcon className="size-3.5" />
-          {submitting === "comment"
+          {posting && submitting === null
             ? gt`Posting...`
             : gt({ context: "verb, submit button" })`Comment`}
         </Button>

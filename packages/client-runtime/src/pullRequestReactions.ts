@@ -1,6 +1,7 @@
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
+import { isLocalPullRequestComment } from "./pullRequestEditing.ts";
 import type {
   PullRequestComment,
   PullRequestDetail,
@@ -12,7 +13,7 @@ export function canReactPullRequestComment(
   detail: Pick<PullRequestDetail, "provider" | "capabilities">,
   comment: Pick<PullRequestComment, "kind">,
 ): boolean {
-  if (detail.capabilities.reactions !== true) return false;
+  if (detail.capabilities.reactions !== true || isLocalPullRequestComment(comment)) return false;
   if (comment.kind !== "review") return true;
   return !["gitcafe", "gitlab", "bitbucket-data-center"].includes(detail.provider);
 }

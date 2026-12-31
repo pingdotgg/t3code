@@ -1,10 +1,17 @@
+import { RegistryContext } from "@effect/atom-react";
+import {
+  pullRequestPendingEditsAtom,
+  sentPullRequestCommentIds,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   update: vi.fn(),
@@ -58,8 +65,10 @@ function setup() {
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
+import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -126,6 +135,7 @@ const tab = (value = detail, revealUrl?: string, activityPending = false) => (
     observedAt={value.observedAt}
     activityPending={activityPending}
     activityError={null}
+    onAddToChat={() => {}}
     onRefresh={() => {}}
   />
 );
@@ -320,6 +330,134 @@ it("resolves a conversation once on a double-click or a held Enter, and keeps a 
   await remount();
   await expect.element(editor).toHaveValue("Second");
   await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+it("sends a double-clicked comment once and keeps its box locked until the host answers", async () => {
+  setup();
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("environment");
+  const edits = pullRequestPendingEditsAtom(environmentId);
+  const pend = (sending: boolean) => {
+    const comment = { threadId: undefined, entry: { sending } as never, known: new Set<string>() };
+    registry.set(edits, [{ reference: detail, comment }]);
+  };
+  let answer = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+  state.update.mockImplementation(() => {
+    pend(true);
+    return answer.promise;
+  });
+  const reviewable: PullRequestDetailView = {
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, verdicts: ["comment"] },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, verdicts: ["comment"] },
+  };
+  const pageClick = vi.fn();
+  const composer = (key: string) => (
+    <RegistryContext.Provider value={registry}>
+      <div className="fixed inset-0">
+        <button type="button" className="size-full" aria-label="Elsewhere" onClick={pageClick} />
+      </div>
+      <div className="fixed right-4 bottom-4">
+        <PullRequestComposer
+          key={key}
+          environmentId={environmentId}
+          reference={detail}
+          detail={reviewable}
+          shownHeadSha={undefined}
+          actionPending={false}
+          onCommentAction={async () => ({ commentPosted: false })}
+          onCommented={() => {}}
+          onReviewSubmitted={() => {}}
+        />
+      </div>
+    </RegistryContext.Provider>
+  );
+  await using screen = await renderUi(composer("first"));
+  const open = () => screen.getByRole("button", { name: "Comment on pull request" }).click();
+  const box = page.getByRole("textbox", { name: "Comment on this pull request" });
+  await open();
+  await box.fill("Ship it");
+  await page.getByRole("button", { name: "Comment", exact: true }).last().dblClick();
+  expect(state.update).toHaveBeenCalledOnce();
+  expect(pageClick).not.toHaveBeenCalled();
+  await expect.element(box).not.toBeInTheDocument();
+
+  await screen.rerender(composer("mounted again"));
+  await open();
+  await expect.element(box).toHaveValue("Ship it");
+  await expect.element(box).toBeDisabled();
+  await act(async () => {
+    pend(false);
+    answer.resolve(AsyncResult.success(undefined));
+  });
+  await expect.element(box).toHaveValue("");
+  await expect.element(box).toBeEnabled();
+
+  usePullRequestReviewStore.getState().setSummary(pullRequestReviewKey(detail), "Started");
+  await box.fill("Refused words");
+  answer = Promise.withResolvers();
+  await page.getByRole("button", { name: "Comment", exact: true }).last().click();
+  await page.getByRole("button", { name: "Review pull request" }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(box).not.toBeInTheDocument();
+  await act(async () => {
+    registry.set(edits, []);
+    answer.resolve(AsyncResult.failure(Cause.fail("locked")));
+  });
+  await expect.element(box).toHaveValue("Refused words");
+});
+
+it("offers a comment to the chat once the host has it, and keeps its Timeline group open", async () => {
+  setup();
+  const mine = {
+    id: "local:1",
+    kind: "issue-comment" as const,
+    author: detail.author,
+    body: "My words",
+    createdAt: "2026-09-02T00:00:00Z",
+    url: null,
+    path: null,
+    reviewState: null,
+  };
+  const approval = {
+    ...mine,
+    id: "approval",
+    kind: "review" as const,
+    body: "",
+    createdAt: "2026-09-01T12:00:00Z",
+    reviewState: "APPROVED",
+  };
+  const tabs = (comments: PullRequestDetailView["comments"]) => {
+    const value = { ...detail, comments, commentCount: comments.length };
+    return (
+      <div style={{ height: 600 }}>
+        {tab(value)}
+        <PullRequestTimelineTab
+          scrollerRef={() => {}}
+          detail={value}
+          environmentId={EnvironmentId.make("sent-comment")}
+          reference={detail}
+          order="newest"
+          onOpenCommit={() => {}}
+          onAddToChat={() => {}}
+          onRefresh={() => {}}
+        />
+      </div>
+    );
+  };
+  await using screen = await renderUi(tabs([{ ...mine, sending: true } as typeof mine]));
+  const chat = screen.getByRole("button", { name: "Add to chat" });
+  await screen.getByText("1 comment", { exact: true }).click();
+  await expect.element(screen.getByText("My words").nth(1)).toBeInTheDocument();
+  expect(chat.elements()).toHaveLength(0);
+  sentPullRequestCommentIds.set("mine", "local:1");
+  const accepted = { ...mine, id: "mine" };
+  const older = { ...mine, id: "older", body: "Older", createdAt: "2026-09-01T18:00:00Z" };
+  await screen.rerender(tabs([approval, older, accepted]));
+  await vi.waitFor(() => expect(chat.elements()).toHaveLength(4));
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {

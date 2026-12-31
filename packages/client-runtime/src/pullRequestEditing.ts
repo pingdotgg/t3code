@@ -1,4 +1,5 @@
 import type {
+  PullRequestActor,
   PullRequestComment,
   PullRequestDetail,
   PullRequestReviewThread,
@@ -100,6 +101,15 @@ export function settleDescriptionSave(
   const saves = draft.saves - 1;
   return { ...draft, saves, body: saved || saves > 0 ? draft.body : null };
 }
+
+export type LocalPullRequestComment = PullRequestComment & {
+  readonly author: PullRequestActor;
+  readonly sending: boolean;
+};
+
+export const isLocalPullRequestComment = (comment: object) => "sending" in comment;
+export const isSendingPullRequestComment = (comment: object) =>
+  "sending" in comment && comment.sending === true;
 
 /** Hosts do not support rewriting review summaries through comment mutations. */
 export function canEditPullRequestComment(

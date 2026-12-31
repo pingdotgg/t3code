@@ -1,13 +1,18 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useAtomRefresh } from "@effect/atom-react";
+import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { pullRequestCommentInFlight } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-native";
-import { useRef, useState } from "react";
+import { use, useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, View } from "react-native";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
@@ -15,9 +20,10 @@ import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { composerPullRequests } from "../../state/pull-requests";
-import { useEnvironmentQuery } from "../../state/query";
+import { ENVIRONMENT_REQUEST_INTERRUPTED, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestSheetContent as SheetContent } from "./PullRequestSheetContent";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
@@ -25,7 +31,7 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
 
-function useActionSubmission(params: PullRequestParams) {
+function useActionSubmission(params: PullRequestParams & { readonly mode: "review" | "comment" }) {
   const resolveMessage = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
@@ -49,11 +55,13 @@ function useActionSubmission(params: PullRequestParams) {
     setBusy(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      setError(
+      const message =
         cause instanceof Error
           ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
-          : gt`The provider could not complete this action. Try again.`,
-      );
+          : gt`The provider could not complete this action. Try again.`;
+      setError(message);
+      if (params.mode === "comment" && !navigation.isFocused())
+        Dialog.alert(gt`Could not post the comment`, message);
     }
   };
   return { busy, error, submit };
@@ -109,6 +117,10 @@ export function PullRequestReviewSheet({
   const offered = VERDICTS.filter((option) => permissions.verdicts.includes(option.value));
   const verdict = offered.find((option) => option.value === requestedVerdict) ?? offered[0];
   const reviewing = params.mode === "review";
+  const registry = use(RegistryContext);
+  const inFlight = pullRequestCommentInFlight(target);
+  const posting = useAtomValue(inFlight) !== undefined;
+  const busy = submission.busy || (!reviewing && posting);
   const canSubmitComments = !store.draft.comments.length || permissions.canInlineComment;
   // Forgejo requires a summary when requesting changes, even with inline comments.
   const summaryRequired =
@@ -131,9 +143,9 @@ export function PullRequestReviewSheet({
       if (!canSubmit)
         throw new Error(gt`Add your feedback and check your permissions before submitting.`);
       const submitted = store.draft;
-      const response =
+      const sent =
         reviewing && verdict
-          ? await review({
+          ? review({
               ...target,
               input: {
                 ...target.input,
@@ -145,7 +157,10 @@ export function PullRequestReviewSheet({
                 ),
               },
             })
-          : await comment({ ...target, input: { ...target.input, body } });
+          : comment({ ...target, input: { ...target.input, body } });
+      if (!reviewing && registry.get(inFlight)?.entry) navigation.goBack();
+      const response = await sent;
+      if (isAtomCommandInterrupted(response)) throw new Error(m(ENVIRONMENT_REQUEST_INTERRUPTED));
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
       store.update((current) =>
         reviewing
@@ -166,7 +181,7 @@ export function PullRequestReviewSheet({
       footer={
         <Button
           label={
-            submission.busy
+            busy
               ? gt`Submitting…`
               : reviewing
                 ? verdict?.value === "approve"
@@ -178,7 +193,7 @@ export function PullRequestReviewSheet({
           }
           fullWidth
           tone="contrast"
-          loading={submission.busy}
+          loading={busy}
           disabled={!canSubmit || result.isPending || result.error !== null}
           onPress={() => void perform()}
         />
@@ -214,7 +229,7 @@ export function PullRequestReviewSheet({
             : gt`Write a comment…`
         }
         placeholderTextColorClassName="accent-foreground-muted"
-        editable={store.ready && !submission.busy}
+        editable={store.ready && !busy}
         value={body}
         maxLength={65536}
         onChangeText={setBody}

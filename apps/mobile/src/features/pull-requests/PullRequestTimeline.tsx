@@ -20,9 +20,10 @@ import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
+import { pullRequestCommentKey } from "@t3tools/client-runtime/state/pull-requests";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { RelativeTime } from "../../components/RelativeTime";
-import { PullRequestAvatar } from "./PullRequestPresentation";
+import { PullRequestAvatar, PullRequestCommentTime } from "./PullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { collapsedTimelineCommentMarkdown } from "./PullRequestTimeline.logic";
@@ -164,7 +165,7 @@ function TimelineComment({
           </Text>
         </View>
         <Text className="text-2xs text-foreground-tertiary">
-          <RelativeTime timestamp={comment.createdAt} />
+          <PullRequestCommentTime comment={comment} />
         </Text>
       </View>
       {comment.path ? (
@@ -218,7 +219,7 @@ export function pullRequestTimelineRows(
     ...activity.comments
       .filter((comment) => !discussionIds.has(comment.id))
       .map((comment) => ({
-        key: `comment:${comment.id}`,
+        key: `comment:${pullRequestCommentKey(comment.id)}`,
         date: comment.createdAt,
         content: (
           <TimelineComment
@@ -226,7 +227,7 @@ export function pullRequestTimelineRows(
               linkTarget?.kind === "timeline" &&
               pullRequestAnchorMatchesUrl(linkTarget.anchor, comment.url)
                 ? `${comment.id}:${params.navigationId ?? params.navigationUrl}`
-                : comment.id
+                : pullRequestCommentKey(comment.id)
             }
             comment={comment}
             params={params}

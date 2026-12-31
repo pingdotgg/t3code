@@ -1,3 +1,4 @@
+import { RelativeTime } from "~/components/RelativeTime";
 import { Spinner } from "~/components/ui/spinner";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -11,6 +12,7 @@ import type {
   PullRequestState,
 } from "@t3tools/contracts/pullRequest";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { isSendingPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -41,6 +43,14 @@ import {
   type PullRequestStatePresentation,
   type PullRequestGlyphIcon,
 } from "./pullRequestIcons";
+
+export function PullRequestCommentTime({ comment }: { comment: { readonly createdAt: string } }) {
+  return isSendingPullRequestComment(comment) ? (
+    <T>Sending…</T>
+  ) : (
+    <RelativeTime timestamp={comment.createdAt} />
+  );
+}
 
 export function PullRequestLabelChip({
   label,

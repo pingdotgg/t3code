@@ -1,8 +1,12 @@
+import { RegistryContext } from "@effect/atom-react";
+import { pullRequestPendingEditsAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
@@ -177,34 +181,51 @@ it("keeps the indentation of a reply that opens with indented code", async () =>
 });
 
 it("keeps a reply typed while the previous one was sending", async () => {
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("environment");
+  const reference = { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 };
+  const edits = pullRequestPendingEditsAtom(environmentId);
+  let entry: never | null = null;
   const sends: Array<(sent: boolean) => void> = [];
-  const onReply = vi.fn(() => new Promise<boolean>((resolve) => sends.push(resolve)));
-  await using screen = await render(
-    <ReviewThreadCard
-      thread={{ ...thread, id: "typing-while-sending" }}
-      workspaceRoot="/workspace"
-      canReply
-      canResolve={false}
-      canReact={false}
-      environmentId={EnvironmentId.make("environment")}
-      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
-      completionScope={null}
-      pending={false}
-      onReply={onReply}
-      onLoadMore={async () => null}
-      canEditComment={() => false}
-      onEditComment={async () => false}
-      onToggleResolved={() => {}}
-      onReacted={() => {}}
-    />,
+  const onReply = vi.fn(() => {
+    const comment = { threadId: "typing-while-sending", entry, known: new Set<string>() };
+    registry.set(edits, [{ reference, comment }]);
+    const answer = Promise.withResolvers<boolean>();
+    sends.push((sent) => {
+      registry.set(edits, []);
+      answer.resolve(sent);
+    });
+    return answer.promise;
+  });
+  await using _screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ReviewThreadCard
+        thread={{ ...thread, id: "typing-while-sending" }}
+        workspaceRoot="/workspace"
+        canReply
+        canResolve={false}
+        canReact={false}
+        environmentId={environmentId}
+        reference={reference}
+        completionScope={null}
+        pending={false}
+        onReply={onReply}
+        onLoadMore={async () => null}
+        canEditComment={() => false}
+        onEditComment={async () => false}
+        onToggleResolved={() => {}}
+        onReacted={() => {}}
+      />
+    </RegistryContext.Provider>,
   );
-  const reply = () => screen.getByRole("textbox", { name: "Reply to this conversation" });
-  await screen.getByRole("button", { name: "Reply", exact: true }).click();
-  await reply().fill("First");
-  await userEvent.keyboard("{Control>}{Enter}{/Control}");
-  await reply().fill("Second");
+  const reply = page.getByRole("textbox", { name: "Reply to this conversation" });
+  const replyButton = page.getByRole("button", { name: "Reply", exact: true });
+  await replyButton.click();
+  await reply.fill("First");
+  await replyButton.dblClick();
+  await reply.fill("Second");
   await act(() => sends[0]?.(true));
-  await expect.element(reply()).toHaveValue("Second");
+  await expect.element(reply).toHaveValue("Second");
   // The review store is what survives a reload.
   const savedReplies = () => Object.values(usePullRequestReviewStore.getState().commentBodies);
   expect(savedReplies()).toEqual(["Second"]);
@@ -213,5 +234,12 @@ it("keeps a reply typed while the previous one was sending", async () => {
   await act(() => sends[1]?.(true));
   expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
   expect(savedReplies()).toEqual([]);
-  await expect.element(reply()).not.toBeInTheDocument();
+  await expect.element(reply).not.toBeInTheDocument();
+
+  entry = { sending: true } as never;
+  await replyButton.click();
+  await reply.fill("Third");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await act(() => sends[2]?.(false));
+  await expect.element(reply).toHaveValue("Third");
 });

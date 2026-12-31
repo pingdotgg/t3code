@@ -20,6 +20,7 @@ import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { FindBar } from "../FindBar";
+import { dropSecondEnter } from "../pullRequest/dropSecondClick";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -101,6 +102,7 @@ function Chat(props: {
       ...compileResolvedKeybindingsConfig([
         { key: "mod+e", command: "chat.find", when: "composerFocus" },
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
+        { key: "ctrl+enter", command: "thread.steerQueuedMessage", when: "!editableFocus" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
       ]),
     ],
@@ -180,6 +182,25 @@ it("does not hijack typing into the composer while the preview panel has focus",
   await userEvent.keyboard("a");
 
   expect(composerKeys).toEqual([]);
+});
+
+it("keeps a second Ctrl+Enter after a sent comment away from the queued message", async () => {
+  const queued: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} queued={queued} />
+      <button type="button" {...dropSecondEnter}>
+        Reply
+      </button>
+    </>,
+    options,
+  );
+
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(queued).toEqual(["main steer"]);
+  screen.getByRole("button", { name: "Reply" }).element().focus();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(queued).toEqual(["main steer"]);
 });
 
 it("reads no context for a key bound only to commands it does not run", async () => {
