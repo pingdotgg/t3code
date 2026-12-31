@@ -630,6 +630,9 @@ describe("markdownLinksJson", () => {
       "/Users/me/My Docs/a.md",
       "/Users/me/c.md",
     ]);
+    expect(preparedMarkdown("`foo` / see `~/My Docs/a.md`", true)).toBe(
+      "`foo` / see [~/My Docs/a.md](<~/My Docs/a.md>)",
+    );
   });
 
   it("links bare file paths and file URLs in prose, as apps/mobile does", () => {

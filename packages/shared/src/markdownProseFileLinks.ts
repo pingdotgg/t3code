@@ -16,7 +16,7 @@ const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsPr
 
 const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
 
-const SPACED_CODE_PATH = /`\s*((?:~[\\/]|\/|[A-Za-z]:[\\/])[^\s`]*\s[^`]*)`/g;
+const SPACED_CODE_PATH = /`\s*((?:~[\\/]|\/|[A-Za-z]:[\\/])[^\s`]*\s[^`]*)(?=`)/g;
 
 /**
  * Writes each bare absolute file path and `file:///` URL in prose as a Markdown link, for a
