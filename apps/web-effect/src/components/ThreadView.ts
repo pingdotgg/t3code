@@ -3690,7 +3690,12 @@ const ThreadViewBase = Html.component({
       PastedEmptyOutsideComposer: ($) => $.run(TakeWslImagePaste.make({})),
       RequestedComposerThreadMention: ($, { threadId, title }) =>
         askComposer($, ComposerAsk.Insert({ text: "", thread: { threadId, title } })),
-      PressedOpenChanges: ($) => askPanel($, PanelAsk.OpenChanges(), $.props.diffPanelOpen),
+      PressedOpenChanges: ($, { repositoryPath, scope }) =>
+        askPanel(
+          $,
+          PanelAsk.OpenChanges({ checkout: { repositoryPath, scope } }),
+          $.props.diffPanelOpen,
+        ),
       PressedLinkedItemsChip: ($) =>
         askPanel($, PanelAsk.OpenSurface({ kind: "pullRequests" }), $.props.diffPanelOpen),
       PressedOpenSubagentsPanel: ($) =>
@@ -4968,7 +4973,10 @@ const ThreadViewBase = Html.component({
                   onEmit: (event) => {
                     switch (event._tag) {
                       case "RequestedOpenChanges":
-                        return ThreadViewMessage.PressedOpenChanges();
+                        return ThreadViewMessage.PressedOpenChanges({
+                          repositoryPath: event.repositoryPath,
+                          scope: event.scope,
+                        });
                       case "RequestedRunScript":
                         return ThreadViewMessage.PressedRunScript({ command: event.command });
                       case "RequestedOpenThread":
@@ -6311,7 +6319,7 @@ function offerTurnDiff<R, L>(step: ThreadViewStep<R, L>, props: ThreadViewProps,
   );
   return userChanged || reviewing
     ? recorded
-    : askPanel(recorded, PanelAsk.OpenChanges(), props.diffPanelOpen, true);
+    : askPanel(recorded, PanelAsk.OpenChanges({}), props.diffPanelOpen, true);
 }
 
 /** apps/web useProactivePanels: the thread's visible pull requests, once per set; after subagents. */

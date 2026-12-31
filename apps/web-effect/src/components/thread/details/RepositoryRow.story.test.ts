@@ -9,8 +9,16 @@ import { I18n } from "../../../i18n/I18n.ts";
 import { serverConfig } from "../../../../testkit/fixtures/ServerConfig.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../../testkit/fixtures/ViewModels.ts";
 import { makePlayApp } from "../../../../testkit/PlayApp.ts";
+import { FailedCommits } from "../failedCommits.ts";
 import { OpenChangedFile } from "../gitRun.ts";
-import { RepositoryRow, RepositoryRowEvents } from "./RepositoryRow.ts";
+import {
+  LoadRepositoryChanges,
+  RepositoryRow,
+  RepositoryRowEvents,
+  RepositoryRowMessage,
+} from "./RepositoryRow.ts";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 
 it.effect("opens a commit dialog's changed file in the editor the card picked", () =>
   Effect.gen(function* () {
@@ -24,6 +32,8 @@ it.effect("opens a commit dialog's changed file in the editor the card picked", 
       removable: false,
       overflow: false,
       showActions: true,
+      showChanges: false,
+      workspaceRevision: null,
       editor: "zed",
     });
     s.shared(I18n, { locale: "en" })
@@ -63,5 +73,60 @@ it.effect("opens a changed file named like `notes:12` as that file, not line 12 
     assert.deepStrictEqual(opened, [
       { cwd: "/workspace/api/notes:12", editor: "zed", position: {} },
     ]);
+  }),
+);
+
+it.effect("a tracked repository's Changes row opens its uncommitted changes, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(RepositoryRow, {
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      threadId: ThreadId.make("thread-1"),
+      sectionKey: "/work/tracks",
+      name: "tracks",
+      cwd: "/work/tracks",
+      expanded: true,
+      removable: true,
+      overflow: false,
+      showActions: false,
+      showChanges: true,
+      workspaceRevision: null,
+      editor: null,
+    });
+    const changes = HtmlLocator.role("button", { name: /^Changes/ });
+    s.shared(I18n, { locale: "en" })
+      .shared(FailedCommits, null)
+      .keepPending("access")
+      .keepPending("config")
+      .loaded("status", {
+        isRepo: true,
+        hasPrimaryRemote: true,
+        isDefaultRef: false,
+        refName: GitRefName.make("five-circuits"),
+        hasWorkingTreeChanges: true,
+        workingTree: { files: [], insertions: 84, deletions: 2, rootPath: "/work/tracks" },
+        hasUpstream: true,
+        aheadCount: 0,
+        behindCount: 0,
+        pr: null,
+      })
+      // The branch diff fills the totals in, read against the base of this checkout only.
+      .expectExact(
+        LoadRepositoryChanges.make({
+          environmentId: LOCAL_ENVIRONMENT_ID,
+          cwd: "/work/tracks",
+          threadId: ThreadId.make("thread-1"),
+          repositoryPath: "/work/tracks",
+        }),
+      )
+      .resolve(LoadRepositoryChanges, RepositoryRowMessage.LoadedBranchChanges({ changes: null }))
+      .expect(HtmlLocator.role("group", { name: "84 additions, 2 deletions" }))
+      .toExist()
+      .click(changes)
+      .emitted(
+        RepositoryRowEvents.RequestedOpenChanges({
+          repositoryPath: "/work/tracks",
+          scope: "unstaged",
+        }),
+      );
   }),
 );

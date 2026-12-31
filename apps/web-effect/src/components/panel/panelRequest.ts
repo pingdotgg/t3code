@@ -53,8 +53,18 @@ export const PanelAsk = UiSchema.TaggedEnum({
   OpenSideChat: { threadId: ThreadId },
   /** apps/web's openLinkedThread: a linked environment's thread, read-only in its own tab. */
   OpenLinkedThread: { target: LinkedThreadTarget },
-  /** apps/web's details-card Changes row: the Diff tab. */
-  OpenChanges: {},
+  /**
+   * apps/web's details-card Changes row: the Diff tab, on `checkout`'s changes when a row names
+   * one. A null `repositoryPath` is the thread's folder, opened on the default scope.
+   */
+  OpenChanges: {
+    checkout: Schema.optional(
+      Schema.Struct({
+        repositoryPath: Schema.NullOr(Schema.String),
+        scope: Schema.Literals(["branch", "unstaged"]),
+      }),
+    ),
+  },
   /** A surface as the "+" menu opens it, e.g. the panel opened on Linked items. */
   /**
    * `proactive`: the app offers it unasked, so it joins behind a side chat whose composer is in

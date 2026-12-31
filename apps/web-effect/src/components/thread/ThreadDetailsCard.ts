@@ -2,7 +2,6 @@ import * as Command from "effect/ui/Command";
 import { editorDisplayName } from "@t3tools/client-runtime/contract-labels";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
-import * as Query from "effect/ui/Query";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -22,7 +21,6 @@ import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { type IssueDetail, ThreadIssueLink } from "@t3tools/contracts/issue";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { VcsRef, VcsStatusResult } from "@t3tools/contracts/git";
-import { changesBaseRefLabel } from "@t3tools/client-runtime/state/vcs";
 import { buildRemoteOpenUrl } from "@t3tools/contracts/editor";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
@@ -40,7 +38,6 @@ import {
   Bot,
   ChevronDown,
   CornerLeftUp,
-  FileDiff,
   Folder,
   FolderGit2,
   GitBranchPlus,
@@ -90,7 +87,6 @@ import {
 } from "./threadDetailsExpanded.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { GetIssue } from "../issue/issueQueries.ts";
-import { diffCountsLabel, diffTotal } from "../../lib/diffStats.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as DiffQueries from "../panel/diffQueries.ts";
@@ -101,13 +97,10 @@ import {
   LucideIcon,
   Menu,
   PlainButton,
-  Skeleton,
   Spinner,
   Toast,
   Tooltip,
 } from "../../ui/index.ts";
-import { readDiffSelection } from "../panel/diffSelection.ts";
-import { ChangeBreakdownGrid } from "../pullRequest/ChangeBreakdownGrid.ts";
 import {
   ActorAvatar,
   HostMark,
@@ -192,6 +185,7 @@ import {
   type GitRun,
 } from "./gitRun.ts";
 import { resolveChanges, VcsChanges } from "./vcs.ts";
+import { type BranchChangesContext, changesRow, loadBranchChanges } from "./details/changesRow.ts";
 import {
   GetRemoteCapableEditors,
   LiveRemoteOpen,
@@ -314,6 +308,10 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   ...gitRunMessages,
   ...openFileMessages,
   PressedChanges: {},
+  PressedRepositoryChanges: {
+    repositoryPath: Schema.String,
+    scope: Schema.Literals(["branch", "unstaged"]),
+  },
   ToggledPullRequests: {},
   ToggledLineageGroup: { group: Schema.String },
   PressedShowMoreLineage: { group: Schema.String },
@@ -363,7 +361,11 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
 type ThreadDetailsCardMessage = typeof ThreadDetailsCardMessage.Type;
 
 export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
-  RequestedOpenChanges: {},
+  /** A Changes row: its checkout, null for the thread's folder, and the scope it opens. */
+  RequestedOpenChanges: {
+    repositoryPath: Schema.NullOr(Schema.String),
+    scope: Schema.Literals(["branch", "unstaged"]),
+  },
   RequestedRunScript: { command: Schema.String },
   RequestedOpenThread: { threadId: ThreadId },
   /** A remote task's thread on an environment this client is connected to: open it there. */
@@ -405,33 +407,10 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const context = yield* Effect.context<DiffQueries.GitDiffQuery | Query.Cache>();
-      const settings = yield* SettingsCoreApi.SettingsCoreApi;
+      const context = yield* Effect.context<BranchChangesContext>();
       return ({ environmentId, cwd, threadId, fresh }) =>
-        Effect.gen(function* () {
-          // The Diff panel's base and whitespace setting, so both read one comparison.
-          const selection = Option.fromNullishOr(
-            threadId === null ? null : readDiffSelection({ environmentId, threadId }),
-          );
-          const client = yield* Stream.runHead(settings.clientSettings);
-          const input = {
-            environmentId,
-            cwd,
-            baseRef: Option.match(selection, {
-              onNone: () => "",
-              onSome: (value) => value.baseRef,
-            }),
-            ignoreWhitespace: Option.match(client, {
-              onNone: () => true,
-              onSome: (value) => value.diffIgnoreWhitespace,
-            }),
-          };
-          if (fresh === true) yield* DiffQueries.invalidateBranchDiffTotals(input);
-          // The panel's own cache entry, so opening it after the card paints at once.
-          return yield* DiffQueries.branchDiffTotals(input);
-        }).pipe(
+        loadBranchChanges({ environmentId, cwd, threadId, repositoryPath: null, fresh }).pipe(
           Effect.provideContext(context),
-          Effect.orElseSucceed(() => null),
           Effect.map((changes) => ThreadDetailsCardMessage.LoadedBranchChanges({ changes })),
         );
     }),
@@ -1308,7 +1287,13 @@ export const ThreadDetailsCard = Html.component({
         $.props.threadId !== null
           ? $.run(FollowBranch.make({ threadId: $.props.threadId, branch }))
           : $,
-      PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),
+      PressedRepositoryChanges: ($, { repositoryPath, scope }) =>
+        $.emit(ThreadDetailsCardEvents.RequestedOpenChanges({ repositoryPath, scope })),
+      // The thread's folder opens on the panel's default scope.
+      PressedChanges: ($) =>
+        $.emit(
+          ThreadDetailsCardEvents.RequestedOpenChanges({ repositoryPath: null, scope: "branch" }),
+        ),
       ToggledPullRequests: ($) =>
         $.run(
           ThreadDetailsPullRequestsExpanded.set(
@@ -1661,8 +1646,15 @@ export const ThreadDetailsCard = Html.component({
             visible.changes &&
             props.awaitsNewWorktree !== true &&
             (status !== null
-              ? changesRow(h, m, resolveChanges(status, model.branchChanges), status)
-              : !model.statusFailed && changesRow(h, m, null, null)),
+              ? changesRow(
+                  h,
+                  m,
+                  resolveChanges(status, model.branchChanges),
+                  status,
+                  ThreadDetailsCardMessage.PressedChanges(),
+                )
+              : !model.statusFailed &&
+                changesRow(h, m, null, null, ThreadDetailsCardMessage.PressedChanges())),
         ],
         repositories: [
           density !== "essential" &&
@@ -1680,9 +1672,17 @@ export const ThreadDetailsCard = Html.component({
                 changed: facts?.repositories ?? [],
                 explainsEmpty: !isRepo,
                 showActions: visible.gitActions,
+                showChanges: visible.changes,
+                workspaceRevision: props.workspaceRevision ?? null,
                 editor: model.editor,
               },
-              onEmit: (event) => ThreadDetailsCardMessage.FailedAction({ message: event.message }),
+              onEmit: (event) =>
+                event._tag === "RequestedOpenChanges"
+                  ? ThreadDetailsCardMessage.PressedRepositoryChanges({
+                      repositoryPath: event.repositoryPath,
+                      scope: event.scope,
+                    })
+                  : ThreadDetailsCardMessage.FailedAction({ message: event.message }),
             }),
         ],
         servers: [
@@ -2669,88 +2669,6 @@ function pullRequestRows(
         .class("flex flex-col")
         .children(others.map(linkRow)),
   );
-}
-
-/** Null while git status loads: placeholders stand in for the totals rather than +0 -0. */
-function changesRow(h: H, m: M, changes: VcsChanges | null, status: VcsStatusResult | null) {
-  const baseRef = changes?.baseRef ?? null;
-  // apps/web: a lone origin's own name is dropped so the branch stays visible; the tooltip keeps
-  // the full ref.
-  const base =
-    changes === null
-      ? null
-      : baseRef === null
-        ? m(msg("Uncommitted"))
-        : m(msg`vs ${{ ref: changesBaseRefLabel(baseRef, status) }}`);
-  const baseTitle = baseRef === null ? base : m(msg`vs ${{ ref: baseRef }}`);
-  const row = (trigger?: Tooltip.TriggerPart) =>
-    PlainButton(h, {
-      onPress: ThreadDetailsCardMessage.PressedChanges(),
-      element: trigger?.(h.button),
-    })
-      .class(ROW)
-      .children(
-        icon(h, FileDiff),
-        h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
-          h.span.class("shrink-0").children(m(msg("Changes"))),
-          // A tooltip component nested in the row's button renders nothing, so the base names itself.
-          base !== null &&
-            h.span
-              .attr("title", baseTitle ?? undefined)
-              .class("min-w-0 truncate font-normal text-muted-foreground")
-              .children(base),
-          changes === null
-            ? h.span
-                .class("ml-auto flex shrink-0 items-center gap-2 self-center ps-2")
-                .children(
-                  Skeleton(h, { shape: "pill" }).class("h-3 w-5"),
-                  Skeleton(h, { shape: "pill" }).class("h-3 w-5"),
-                  h.span.class("sr-only").children(m(msg("Loading totals"))),
-                )
-            : h.span
-                .attr("role", "group")
-                .attr(
-                  "aria-label",
-                  diffCountsLabel(m, {
-                    additions: changes.insertions,
-                    deletions: changes.deletions,
-                  }),
-                )
-                .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
-                .children(
-                  h.span
-                    .attr("aria-hidden", "true")
-                    .class(
-                      changes.insertions
-                        ? "text-diff-addition-foreground"
-                        : "text-muted-foreground",
-                    )
-                    .children(`+${diffTotal(changes.insertions, localeOf(m))}`),
-                  h.span
-                    .attr("aria-hidden", "true")
-                    .class(
-                      changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground",
-                    )
-                    .children(`-${diffTotal(changes.deletions, localeOf(m))}`),
-                ),
-        ),
-      );
-  const breakdown = changes?.breakdown ?? null;
-  if (
-    changes === null ||
-    breakdown === null ||
-    (changes.insertions === 0 && changes.deletions === 0)
-  )
-    return row();
-  return Tooltip.Trigger(h, {
-    key: "changes",
-    label: ChangeBreakdownGrid(h, m, breakdown, {
-      additions: changes.insertions,
-      deletions: changes.deletions,
-    }),
-    side: "bottom",
-    render: row,
-  });
 }
 
 /** apps/web threadRelationshipStatusLabel. */

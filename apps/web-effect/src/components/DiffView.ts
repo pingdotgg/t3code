@@ -472,7 +472,14 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
     preview: Schema.optional(Schema.Boolean),
   },
   RequestedOpenAttachment: { attachment: AttachmentTarget },
-  ReceivedOpenChanges: {},
+  ReceivedOpenChanges: {
+    checkout: Schema.optional(
+      Schema.Struct({
+        repositoryPath: Schema.NullOr(Schema.String),
+        scope: Schema.String,
+      }),
+    ),
+  },
   RequestedMentionFromPanel: { path: Schema.String },
   RequestedToggleExplorerFilePreview: {},
   ChangedServerBrowser: { available: Schema.Boolean },
@@ -1537,7 +1544,8 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     OpenAttachment: ({ attachment }) => DiffViewMessage.RequestedOpenAttachment({ attachment }),
     OpenSideChat: ({ threadId }) => DiffViewMessage.RequestedOpenSideChat({ threadId }),
     OpenLinkedThread: ({ target }) => DiffViewMessage.RequestedOpenLinkedThread({ target }),
-    OpenChanges: () => DiffViewMessage.ReceivedOpenChanges(),
+    OpenChanges: ({ checkout }) =>
+      DiffViewMessage.ReceivedOpenChanges(checkout === undefined ? {} : { checkout }),
     OpenSurface: ({ kind, proactive }) =>
       proactive === true && kind === "subagents"
         ? DiffViewMessage.OfferedSubagents()
@@ -2190,7 +2198,17 @@ export const DiffViewNoDeps = Html.component({
         ...focusChanged($.model.activeId, id),
       );
     },
-    ReceivedOpenChanges: ($) => openSurface($, DIFF_SURFACE),
+    ReceivedOpenChanges: ($, { checkout }) =>
+      checkout === undefined
+        ? openSurface($, DIFF_SURFACE)
+        : openSurface($, DIFF_SURFACE).evolve({
+            diffReveal: {
+              seq: ($.model.diffReveal?.seq ?? 0) + 1,
+              path: "",
+              scope: checkout.scope,
+              gitRepository: checkout.repositoryPath,
+            },
+          }),
     ChangedFilePendingSave: ($, { id, pending }) =>
       // An edited preview tab stays open, as apps/web keeps a file once it has unsaved edits.
       (pending ? keepFile($, id) : $.evolve({})).evolve({
