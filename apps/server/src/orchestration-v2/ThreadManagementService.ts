@@ -81,6 +81,7 @@ import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -782,6 +783,7 @@ const waitWindowDecides = (
 const AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
+const FORCE_STOP_INTERRUPT_WAIT = "2 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 
@@ -2398,6 +2400,66 @@ const make = Effect.gen(function* () {
             : [],
         ),
       );
+      // Another working thread keeps a shared process alive, so the provider must end this turn
+      // itself. Settling first would hide the turn from detach and start a queued follow-up on it.
+      const providerThread = providerThreads.find(
+        (candidate) =>
+          candidate.id === providerTurn?.providerThreadId &&
+          candidate.appThreadId === input.threadId,
+      );
+      if (
+        target !== undefined &&
+        providerTurn !== undefined &&
+        providerThread?.providerSessionId != null
+      ) {
+        const { providerSessionId } = providerThread;
+        const others = yield* sessions.otherWorkingThreads({
+          providerSessionId,
+          threadId: input.threadId,
+        });
+        const runtime =
+          others.length === 0
+            ? Option.none()
+            : yield* sessions.get(providerSessionId, { touchActivity: false });
+        if (Option.isSome(runtime)) {
+          const interrupt = yield* runtime.value
+            .interruptTurn({
+              providerThread,
+              providerTurnId: providerTurn.id,
+              requestRuntimeRestart: true,
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.force-stop-interrupt-failed", {
+                  threadId: input.threadId,
+                  cause,
+                }),
+              ),
+              Effect.forkIn(layerScope),
+            );
+          const turnEnded = orchestrator
+            .getThreadRecords(input.threadId, ["providerTurns"], {
+              providerTurnAttemptId: target.activeAttemptId,
+            })
+            .pipe(
+              Effect.map(
+                (records) =>
+                  !records.providerTurns.some(
+                    (turn) => turn.id === providerTurn.id && turn.status === "running",
+                  ),
+              ),
+            );
+          // The provider refuses the next message until its own end event, which follows the reply.
+          yield* Fiber.join(interrupt).pipe(
+            Effect.andThen(
+              turnEnded.pipe(
+                Effect.repeat({ until: (ended) => ended, schedule: Schedule.spaced("50 millis") }),
+              ),
+            ),
+            Effect.timeoutOption(FORCE_STOP_INTERRUPT_WAIT),
+          );
+        }
+      }
       // A run that already ended may still hold background work; settling it is a no-op otherwise.
       const run = target;
       if (run !== undefined) {
@@ -2482,7 +2544,7 @@ const make = Effect.gen(function* () {
         for (const threadId of others) sharedWith.add(threadId);
         if (others.length > 0) {
           shared = true;
-          yield* detach(providerSessionId);
+          if (!(yield* laterRunActive(providerSessionId))) yield* detach(providerSessionId);
           continue;
         }
         // The session manager re-checks atomically with turn starts and keeps a session a
