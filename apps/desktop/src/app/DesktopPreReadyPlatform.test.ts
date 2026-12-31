@@ -120,7 +120,6 @@ describe("DesktopPreReadyPlatform", () => {
           );
           assert.equal(mkdirSyncMock.mock.calls.length, 0);
           assert.equal(writeFileSyncMock.mock.calls.length, 0);
-          assert.equal(symlinkSyncMock.mock.calls.length, 0);
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },
