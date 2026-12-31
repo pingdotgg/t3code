@@ -1355,10 +1355,10 @@ export const layer: Layer.Layer<
             commandMessageIds.add(source.userMessageId);
         }
       }
-      const deferringMessageIds = new Set(commandMessageIds);
-      for (const candidate of projection.messages) {
-        if (defersInlineContext(candidate)) deferringMessageIds.add(candidate.id);
-      }
+      const deferringMessageIds = new Set([
+        ...commandMessageIds,
+        ...projection.messages.filter(defersInlineContext).map((candidate) => candidate.id),
+      ]);
       let deliveredRuns: ReadonlySet<RunId> | undefined;
       const deliveredRunIds = () =>
         (deliveredRuns ??= new Set(
@@ -1444,6 +1444,7 @@ export const layer: Layer.Layer<
         isOwnSummary(handoff) &&
         (projection.attempts.some(
           (source) =>
+            // The handoff's own run started without the turns it summarizes.
             source.runId !== handoff.targetRunId &&
             source.providerThreadId === providerThread?.id &&
             source.nativeThreadId === nativeThreadId &&
@@ -2836,7 +2837,7 @@ export const layer: Layer.Layer<
                   }),
                 ];
           // History delivery (inline or injected) is text only, so missed images ride on prompts
-          // until a later run's is accepted. Slash command starts carry none. A missed run's
+          // until a later run's is accepted. Slash commands and wake-ups carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
           const runsById = new Map(projection.runs.map((source) => [source.id, source]));
           let lastPromptOrdinal = 0;
@@ -2844,7 +2845,7 @@ export const layer: Layer.Layer<
             if (missedRunIds.has(attempt.runId)) continue;
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
-            if (commandMessageIds.has(source.userMessageId)) continue;
+            if (deferringMessageIds.has(source.userMessageId)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>
@@ -4018,7 +4019,7 @@ export const layer: Layer.Layer<
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           const missedAttachments =
-            compact || slashCommand
+            compact || deferInline
               ? []
               : pendingAttachments(retryHandoff).filter(
                   (missed) =>

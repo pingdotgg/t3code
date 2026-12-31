@@ -8819,14 +8819,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const messageIds = [run, unsentSource].flatMap((source) =>
               source === undefined ? [] : [source.userMessageId],
             );
-            // Provider wake-ups defer pending history just like slash commands, so turn start
-            // needs any wake-up messages from the oldest run whose history is still undelivered.
+            // Provider wake-ups since the oldest undelivered handoff left it for a later prompt.
             const owedRunIds = new Set(
               contextHandoffs
                 .filter(
                   (handoff) =>
                     handoff.status === "ready" &&
                     handoff.delivery === undefined &&
+                    handoff.targetRunId !== runId &&
                     (handoff.transferId == null ||
                       !subagentResultTransferIds.has(handoff.transferId)) &&
                     (handoff.toProviderThreadId === run?.providerThreadId ||
@@ -8835,26 +8835,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 .map((handoff) => handoff.targetRunId),
             );
             const owedFrom = runs.findIndex((source) => owedRunIds.has(source.id));
-            const wakeUps =
-              owedFrom < 0
-                ? []
-                : yield* sql<PayloadRow>`
-                  SELECT payload_json FROM orchestration_v2_projection_messages
-                  WHERE +thread_id = ${threadId}
-                    AND message_id IN (SELECT value FROM json_each(${encodeIdList(runs.slice(owedFrom).map((source) => source.userMessageId))}))
-                    AND json_extract(payload_json, '$.creationSource') = 'provider'
-                    AND json_extract(payload_json, '$.createdBy') = 'agent'
-                `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
+            const owedMessageIds =
+              owedFrom < 0 ? [] : runs.slice(owedFrom).map((source) => source.userMessageId);
             const messages = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_messages
-              WHERE +thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
+              WHERE +thread_id = ${threadId}
+                AND message_id IN (SELECT value FROM json_each(${encodeIdList([...messageIds, ...owedMessageIds])}))
+                AND (message_id IN ${sql.in(messageIds)}
+                  OR (json_extract(payload_json, '$.creationSource') = 'provider'
+                    AND json_extract(payload_json, '$.createdBy') = 'agent'))
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
-            const loadedIds = new Set<string>(messageIds);
-            const extraMessages = [...deferred, ...wakeUps].filter((candidate) => {
-              if (loadedIds.has(candidate.id)) return false;
-              loadedIds.add(candidate.id);
-              return true;
-            });
+            const loadedIds = new Set(messages.map((message) => message.id));
             const conversation = yield* sql<{ present: number }>`
               SELECT EXISTS(
                 SELECT 1 FROM orchestration_v2_projection_messages
@@ -8876,7 +8867,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               providerSessions,
               providerThreads,
               providerTurns,
-              messages: [...extraMessages, ...messages].toSorted(
+              messages: [
+                ...deferred.filter((message) => !loadedIds.has(message.id)),
+                ...messages,
+              ].toSorted(
                 (a, b) =>
                   DateTime.Order(a.createdAt, b.createdAt) ||
                   (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),

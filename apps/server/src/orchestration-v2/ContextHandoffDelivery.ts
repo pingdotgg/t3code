@@ -26,11 +26,7 @@ export const isSlashCommandMessage = (message: {
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
 
-/**
- * Turns whose provider does not consume inline prompt context, so pending history waits for the
- * next turn. A provider's own wake-up drains buffered background work instead of sending a prompt;
- * handing inline history to it would mark the handoff delivered and drop it.
- */
+/** Turns that send no ordinary prompt. A provider's wake-up only drains its buffered output. */
 export const defersInlineContext = (message: {
   readonly role: string;
   readonly text: string;

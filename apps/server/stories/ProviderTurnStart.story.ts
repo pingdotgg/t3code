@@ -7,6 +7,7 @@ import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -740,46 +741,70 @@ describe("Regressions: Provider turn startup", () => {
     },
   );
 
+  const wakeUp = { createdBy: "agent", creationSource: "provider" } as const;
+
   it.effect(
-    "defers a pending context handoff past a provider wake-up turn to the next prompt",
+    "[PR #69905] a provider wake-up leaves switched history and files to the prompt",
     () => {
-      const thread = Thread.ref("wakeup-defer-handoff");
-      const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-      const claudeModel = {
-        instanceId: ProviderInstanceId.make("claude"),
-        model: "claude-sonnet-4-6",
+      const thread = Thread.ref("wake-up-after-switch");
+      const model = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
+      const recording = {
+        type: "file" as const,
+        id: "recording",
+        name: "recording.wav",
+        mimeType: "audio/wav",
+        sizeBytes: 1,
       };
-      const wakeStory = Story.make({
-        name: "wakeup-defer-handoff",
-        defaultModel: codexModel,
+      const story = Story.make({
+        name: "wake-up-after-switch",
         providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
       });
-      const { codex, claude } = wakeStory.providers;
-      return wakeStory(
+      const { codex, claude } = story.providers;
+      return story(
         Story.runningTurn(thread, "Remember SECRET-WAKE-42"),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.when(Thread.switchProvider(thread, claudeModel)),
-        Story.when(
-          Thread.send(thread, "", {
-            createdBy: "agent",
-            creationSource: "provider",
-          }),
-        ),
+        Story.when(Thread.send(thread, "Transcribe this", { attachments: [recording] })),
+        Story.call(codex.startTurn, { threadId: thread, attachments: ["recording.wav"] }),
+        Story.succeed(codex.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnFailed(thread, { message: "429 Too Many Requests" })),
+        Story.when(Thread.switchProvider(thread, model)),
+        Story.when(Thread.send(thread, "", wakeUp)),
         Story.call(codex.unloadThread, { threadId: thread }),
         Story.succeed(codex.unloadThread),
-        Story.turnStarts(thread, /^$/, { provider: claude, model: claudeModel.model }),
-        Story.projection(thread, ({ contextHandoffs }) => {
-          assert.isUndefined(
-            contextHandoffs.at(-1)?.delivery,
-            "provider wake-up must not mark the pending context handoff delivered",
-          );
-        }),
+        Story.call(claude.startTurn, { threadId: thread, text: "", attachments: [] }),
+        Story.succeed(claude.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, "What was the secret?")),
-        Story.turnStarts(thread, /SECRET-WAKE-42[\s\S]*What was the secret\?/, {
-          provider: claude,
-          model: claudeModel.model,
+        Story.call(claude.startTurn, {
+          threadId: thread,
+          text: /SECRET-WAKE-42[\s\S]*What was the secret\?$/,
+          attachments: ["recording.wav"],
         }),
+        Story.succeed(claude.startTurn),
+      );
+    },
+  );
+
+  it.effect(
+    "[PR #69905] a wake-up cut off in a replacement session leaves history to the prompt",
+    () => {
+      const thread = Thread.ref("wake-up-lost-session");
+      return Story.make({ name: "wake-up-lost-session", continueThreadsAfterServerUpdate: false })(
+        Story.runningTurn(thread, "Remember SECRET-WAKE-42"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "", wakeUp)),
+        Story.call(Provider.startTurn, { threadId: thread, text: "" }),
+        Story.advance("1 second"),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new EffectAcpErrors.AcpInputStreamEndedError()),
+        ),
+        Story.turnStarts(thread, /^$/),
+        Story.reconcile("startup"),
+        Story.when(Thread.send(thread, "What was the secret?")),
+        Story.turnStarts(thread, /SECRET-WAKE-42[\s\S]*What was the secret\?$/),
       );
     },
   );
