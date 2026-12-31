@@ -226,6 +226,34 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])(
+  "closes or updates the editor when another window saves the description (typed here: %s)",
+  async (typedHere) => {
+    setup();
+    state.update.mockResolvedValue({ _tag: "Success", value: undefined });
+    const value = { ...detail, url: `https://github.com/owner/repo/pull/shared-${typedHere}` };
+    await using main = await render(value);
+    await main.getByRole("button", { name: "Edit description" }).click();
+    if (typedHere) await userEvent.fill(main.container.querySelector("textarea")!, "Draft");
+    {
+      await using popout = await render(value);
+      if (!typedHere) {
+        await userEvent.click(popout.container.querySelector('[aria-label="Edit description"]')!);
+      }
+      await userEvent.fill(popout.container.querySelector("textarea")!, "Saved elsewhere");
+      expect(main.container.querySelector("textarea")!.value).toBe("Saved elsewhere");
+      await userEvent.click(
+        [...popout.container.querySelectorAll("button")].find((b) => b.textContent === "Save")!,
+      );
+    }
+    await main.rerender(tab({ ...value, body: "Saved elsewhere" }));
+    // An editor nobody typed in stays open, but must not offer the replaced description.
+    expect(main.container.querySelector("textarea")?.value ?? null).toBe(
+      typedHere ? null : "Saved elsewhere",
+    );
+  },
+);
+
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
   setup();
   let finishSave = (_result: unknown) => {};

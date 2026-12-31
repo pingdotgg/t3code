@@ -611,11 +611,15 @@ it("keeps description edits per environment and does not restore one cleared dur
   registry.set(other, { text: "Theirs", saving: true });
 
   clearPullRequestDescriptionEditsEnvironment(registry, removed);
-  finishPullRequestDescriptionSave(registry, edit, false);
+  finishPullRequestDescriptionSave(registry, edit, "Mine", false);
   expect(registry.get(edit)).toBeNull();
 
-  finishPullRequestDescriptionSave(registry, other, false);
+  finishPullRequestDescriptionSave(registry, other, "Theirs", false);
   expect(registry.get(other)).toEqual({ text: "Theirs", saving: false });
-  finishPullRequestDescriptionSave(registry, other, true);
+  // Text typed while an earlier version was saving is still unsaved.
+  registry.set(other, { text: "Theirs, newer", saving: true });
+  finishPullRequestDescriptionSave(registry, other, "Theirs", true);
+  expect(registry.get(other)).toEqual({ text: "Theirs, newer", saving: false });
+  finishPullRequestDescriptionSave(registry, other, "Theirs, newer", true);
   expect(registry.get(other)).toBeNull();
 });

@@ -719,11 +719,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   // Typed text outlives this tab, which unmounts when the reader switches panel tabs or threads.
   const descriptionEditAtom = pullRequestDescriptionEditAtom(environmentId, detail.url);
   const descriptionEdit = useAtomValue(descriptionEditAtom);
-  // The editor keeps the body it opened from, so a failed save cannot reset what was typed.
-  const [bodyScope, setBodyScope] = useState<{
-    readonly url: string;
-    readonly body: string;
-  } | null>(null);
+  // Set only until something is typed. Another window can save or cancel the shared edit, and
+  // this editor must close with it.
+  const [openedUrl, setOpenedUrl] = useState<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<DescriptionDraft | null>(null);
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
@@ -803,8 +801,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
     onRevealSettled?.(revealUrl);
   });
-  const openedBody = bodyScope?.url === detail.url ? bodyScope.body : null;
-  const editingDescription = openedBody !== null || descriptionEdit !== null;
+  const openedHere = openedUrl === detail.url;
+  const editingDescription = openedHere || descriptionEdit !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
   useEffect(() => {
     revealSummary();
@@ -842,13 +840,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   };
   const saveBody = async (body: string) => {
     if (descriptionSaving) return;
-    const savedPullRequestUrl = detail.url;
     registry.set(descriptionEditAtom, { text: body, saving: true });
+    setOpenedUrl(null);
     const saved = await saveDescription(body);
-    finishPullRequestDescriptionSave(registry, descriptionEditAtom, saved);
-    if (saved) {
-      setBodyScope((current) => (current?.url === savedPullRequestUrl ? null : current));
-    }
+    finishPullRequestDescriptionSave(registry, descriptionEditAtom, body, saved);
   };
   const toggleTask = ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
     const body = setMarkdownTaskChecked(description, markerOffset, checked);
@@ -1169,8 +1164,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           {editingDescription ? (
             <PullRequestMarkdownEditor
               allowEmpty
-              autoFocus={openedBody !== null}
-              value={descriptionEdit?.text ?? openedBody ?? description}
+              autoFocus={openedHere}
+              value={descriptionEdit?.text ?? description}
               cwd={detail.workspaceRoot}
               environmentId={environmentId}
               completionScope={completionScope}
@@ -1193,9 +1188,12 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               )}`}
               saving={descriptionSaving}
               onSave={(body) => void saveBody(body)}
-              onDraftChange={(text) => registry.set(descriptionEditAtom, { text, saving: false })}
+              onDraftChange={(text) => {
+                registry.set(descriptionEditAtom, { text, saving: false });
+                setOpenedUrl(null);
+              }}
               onCancel={() => {
-                setBodyScope(null);
+                setOpenedUrl(null);
                 registry.set(descriptionEditAtom, null);
               }}
             />
@@ -1212,7 +1210,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               {canEditDescription ? (
                 <PullRequestEditButton
                   aria-label={gt`Edit description`}
-                  onClick={() => setBodyScope({ url: detail.url, body: description })}
+                  onClick={() => setOpenedUrl(detail.url)}
                 />
               ) : null}
             </div>

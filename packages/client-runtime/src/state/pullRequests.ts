@@ -2379,14 +2379,16 @@ export function pullRequestDescriptionEditAtom(environmentId: EnvironmentId, url
   return descriptionEditFamily(descriptionEditEnvironmentPrefix(environmentId) + url);
 }
 
-/** Settles a save even when its editor is gone. A cleared edit stays cleared. */
+/** Settles a save even when its editor is gone. A cleared edit stays cleared, a newer one stays. */
 export function finishPullRequestDescriptionSave(
   registry: AtomRegistry.AtomRegistry,
   atom: ReturnType<typeof pullRequestDescriptionEditAtom>,
+  submitted: string,
   saved: boolean,
 ) {
   const edit = registry.get(atom);
-  if (edit !== null) registry.set(atom, saved ? null : { ...edit, saving: false });
+  if (edit === null) return;
+  registry.set(atom, saved && edit.text === submitted ? null : { ...edit, saving: false });
 }
 
 export function clearPullRequestDescriptionEditsEnvironment(

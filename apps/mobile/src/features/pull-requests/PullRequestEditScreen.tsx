@@ -138,7 +138,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     inFlight.current = false;
     setBusy(false);
     if (params.field === "body") {
-      finishPullRequestDescriptionSave(registry, editAtom, AsyncResult.isSuccess(result));
+      finishPullRequestDescriptionSave(registry, editAtom, value, AsyncResult.isSuccess(result));
     }
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);

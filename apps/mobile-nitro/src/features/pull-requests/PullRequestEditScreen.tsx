@@ -137,7 +137,12 @@ export function PullRequestEditScreen() {
       inFlight.current = false;
       setBusy(false);
       if (params.field === "body") {
-        finishPullRequestDescriptionSave(appAtomRegistry, editAtom, result._tag === "Success");
+        finishPullRequestDescriptionSave(
+          appAtomRegistry,
+          editAtom,
+          value,
+          result._tag === "Success",
+        );
       }
       const failure = commandError(result);
       if (failure !== null) {
@@ -146,7 +151,9 @@ export function PullRequestEditScreen() {
       }
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
-      if (navigation.isFocused()) {
+      // Text typed while this save ran is still unsaved, so leave it on screen.
+      const newer = params.field === "body" && appAtomRegistry.get(editAtom) !== null;
+      if (!newer && navigation.isFocused()) {
         closed.current = true;
         navigation.goBack();
       }
