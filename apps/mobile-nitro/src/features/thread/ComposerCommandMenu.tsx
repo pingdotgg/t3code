@@ -596,6 +596,7 @@ function usePullRequestSearch(input: {
             projectId: input.projectId!,
             state: "all",
             limit: 200,
+            everyAuthor: true,
             ...(!numeric && settled ? { query: settled.slice(0, 200) } : {}),
           },
         })

@@ -175,6 +175,7 @@ export function useComposerMenuItems({
               state: "all" as const,
               projectId: pullRequestProjectId,
               limit: COMPOSER_PULL_REQUEST_LIST_LIMIT,
+              everyAuthor: true,
               ...(settledPullRequestTextQuery === null
                 ? {}
                 : { query: settledPullRequestTextQuery }),

@@ -206,11 +206,6 @@ export class PullRequestService extends Context.Service<
         readonly cutToLimit?: boolean;
         /** Rows may lack mergeability, labels and review requests. Not for use with `filters`. */
         readonly brief?: boolean;
-        /**
-         * Reads found clones of other people's repositories whole. Without it or an author filter
-         * they list only what the viewer opened there.
-         */
-        readonly everyAuthor?: boolean;
       },
     ) => Effect.Effect<
       PullRequestListResult & {

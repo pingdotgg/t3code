@@ -16,6 +16,7 @@ import {
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestDiffResult,
+  type PullRequestListInput,
   type PullRequestRef,
   type PullRequestSubmitReviewInput,
   type PullRequestSummary,
@@ -1247,9 +1248,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           ...reviewThread(id, false),
           comments: [comment("x".repeat(20_000))],
         });
-        const listed: Array<
-          Parameters<PullRequestService.PullRequestService["Service"]["list"]>[0]
-        > = [];
+        const listed: Array<PullRequestListInput> = [];
         let firstResolved = false;
         const harness = yield* makeHarness({
           thread: branchThread,

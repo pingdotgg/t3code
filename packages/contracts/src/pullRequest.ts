@@ -431,6 +431,11 @@ export const PullRequestListInput = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
   cursors: Schema.optional(PullRequestListCursors),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /**
+   * Reads found clones of other people's repositories whole. Without it or an author filter they
+   * list only what the viewer opened there.
+   */
+  everyAuthor: Schema.optional(Schema.Boolean),
 });
 export type PullRequestListInput = typeof PullRequestListInput.Type;
 
