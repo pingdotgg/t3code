@@ -3,7 +3,11 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
+import {
+  mayAskForUsageAccess,
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+} from "./usageAccess.ts";
 
 describe("resolveUsageAccess", () => {
   it.each(["offline"] as const)(
@@ -71,8 +75,8 @@ describe("unansweredUsageAccessRequests", () => {
     providers: ReadonlyArray<{ instanceId: ProviderInstanceId; enabled: boolean }>,
   ) => ({ settings: { providerInstances }, providers }) as unknown as ServerConfig;
   const live = [
-    { instanceId: codex, enabled: true },
-    { instanceId: custom, enabled: true },
+    { instanceId: codex, driver: ProviderDriverKind.make("codex"), enabled: true },
+    { instanceId: custom, driver: ProviderDriverKind.make("codex"), enabled: true },
   ];
 
   it("asks about live agents that have no saved answer", () => {
@@ -81,6 +85,23 @@ describe("unansweredUsageAccessRequests", () => {
         (entry) => entry.instanceId,
       ),
     ).toEqual([codex, custom]);
+  });
+
+  it("asks only about instances whose usage access can be changed", () => {
+    const managed = {
+      ...config({ codex: { driver: "codex" } }, live),
+      managedPolicy: { organization: "Acme", lockedSettings: ["providerInstances.codex"] },
+    };
+    expect(unansweredUsageAccessRequests({ canAnswer: true, summary, config: managed })).toEqual([
+      request(custom),
+    ]);
+    expect(mayAskForUsageAccess(managed)).toBe(true);
+    const locked = {
+      ...managed,
+      managedPolicy: { organization: "Acme", lockedSettings: ["providerInstances"] },
+    };
+    expect(unansweredUsageAccessRequests({ canAnswer: true, summary, config: locked })).toEqual([]);
+    expect(mayAskForUsageAccess(locked)).toBe(false);
   });
 
   it("drops an agent answered since the summary was scanned", () => {

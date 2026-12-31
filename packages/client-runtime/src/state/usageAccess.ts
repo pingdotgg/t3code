@@ -3,6 +3,7 @@ import {
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts/auth";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type ProviderDriverKind,
@@ -61,6 +62,15 @@ export function resolveUsageAccess(
   };
 }
 
+type UsageAccessConfig = Pick<ServerConfig, "settings" | "providers" | "managedPolicy">;
+
+function canAskForUsageAccess(config: UsageAccessConfig, instanceId: ProviderInstanceId): boolean {
+  return (
+    config.settings.providerInstances[instanceId]?.usageAccess === undefined &&
+    !isManagedSettingPath(config.managedPolicy, `providerInstances.${instanceId}.usageAccess`)
+  );
+}
+
 /**
  * The agents a session can still answer for. A summary lists who was unanswered when its scan
  * began, and a first scan can run long, so it is checked against the live settings.
@@ -69,14 +79,14 @@ export function unansweredUsageAccessRequests(input: {
   readonly canAnswer: boolean;
   readonly summary: Pick<UsageSummary, "accessRequests"> | null;
   /** Null until the environment's settings and provider list have loaded. */
-  readonly config: Pick<ServerConfig, "settings" | "providers"> | null;
+  readonly config: UsageAccessConfig | null;
 }): readonly UsageAccessRequest[] {
   const { config } = input;
   // An answer is saved by rewriting the instance from live settings, so nothing is asked before they load.
   if (!input.canAnswer || config === null) return [];
   return (input.summary?.accessRequests ?? []).filter(
     (request) =>
-      config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&
+      canAskForUsageAccess(config, request.instanceId) &&
       // An agent removed or turned off since the scan must not be saved back into settings.
       config.providers.some(
         (provider) => provider.instanceId === request.instanceId && provider.enabled,
@@ -88,14 +98,12 @@ export function unansweredUsageAccessRequests(input: {
  * Whether an environment may still have an agent to ask about, from its settings alone. Only a usage
  * summary names them, which a page that shows none need not load otherwise.
  */
-export const mayAskForUsageAccess = (
-  config: Pick<ServerConfig, "settings" | "providers"> | null,
-): boolean =>
+export const mayAskForUsageAccess = (config: UsageAccessConfig | null): boolean =>
   config?.providers.some(
     ({ driver, enabled, instanceId }) =>
       enabled &&
       usageAccessReadsSentence(driver) !== null &&
-      config.settings.providerInstances[instanceId]?.usageAccess === undefined,
+      canAskForUsageAccess(config, instanceId),
   ) ?? false;
 
 /** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
