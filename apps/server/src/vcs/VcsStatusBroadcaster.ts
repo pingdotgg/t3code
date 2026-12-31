@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -1493,6 +1494,7 @@ export const make = Effect.gen(function* () {
     ready: Deferred.Deferred<void>,
     watching: Deferred.Deferred<void>,
   ) {
+    const startedAt = yield* Clock.currentTimeMillis;
     const existingHead = yield* workflow.headPath(cwd);
     const headPath = existingHead ?? (yield* awaitInitializedHead(cwd, ready));
     if (headPath === null) return;
@@ -1518,6 +1520,7 @@ export const make = Effect.gen(function* () {
       readyDirs.add(dir);
       if (readyDirs.size < 1 + reftableDirs.length) return;
       Deferred.doneUnsafe(watching, Exit.void);
+      Deferred.doneUnsafe(ready, Exit.void);
     };
     const watchReftable = (dir: string) =>
       fs.watch(dir, { onReady: () => markReady(dir) }).pipe(
@@ -1589,6 +1592,11 @@ export const make = Effect.gen(function* () {
       // may have deleted the watched one.
       return watchedRef === ref ? yield* isDir(ref) : !(yield* isDir(directory));
     }).pipe(Effect.repeat({ while: (appeared) => appeared === true }));
+    // The first read may miss a push made before that watch started. Some disks keep times to 2 s.
+    const moved = Effect.suspend(() => fs.stat(watchedRef ? path.dirname(watchedRef) : "")).pipe(
+      Effect.map(({ mtime }) => Option.exists(mtime, (at) => at.getTime() > startedAt - 2_000)),
+      Effect.orElseSucceed(() => false),
+    );
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
     yield* fs
       .watch(headDirectory, {
@@ -1601,7 +1609,6 @@ export const make = Effect.gen(function* () {
             ? fs.exists(headDirectory).pipe(Effect.map((exists) => !exists))
             : Effect.succeed(false),
         ),
-        Stream.ensuring(Effect.sync(() => markReady(headDirectory))),
         // Commits rewrite index; soft resets and other ref moves through HEAD unlink HEAD.lock
         // after updating the branch ref (filtering to Remove avoids firing while the lock is held).
         Stream.filter((event) => {
@@ -1634,16 +1641,8 @@ export const make = Effect.gen(function* () {
         (arrivals) =>
           Stream.unwrap(
             Effect.map(Stream.toQueue(arrivals, { capacity: 1, strategy: "sliding" }), (queue) =>
-              // Before any read, subscribers' too, so a push they miss is one the watch reports.
               Stream.concat(
-                Stream.drain(
-                  Stream.fromEffect(
-                    Deferred.await(watching).pipe(
-                      Effect.andThen(watchPushes),
-                      Effect.andThen(Deferred.succeed(ready, undefined)),
-                    ),
-                  ),
-                ),
+                Stream.filter(Stream.fromEffect(Effect.andThen(watchPushes, moved)), (yes) => yes),
                 Stream.fromQueue(queue).pipe(Stream.tap(() => watchPushes)),
               ),
             ),
