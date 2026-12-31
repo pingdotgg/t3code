@@ -22,6 +22,7 @@ import {
   type FindRun,
   findRunRange,
   revealFolded,
+  splitMathRange,
 } from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -58,8 +59,10 @@ interface RowMatches {
   readonly lengths: Int32Array;
   /** The index of each run's first match, then the row's match count. */
   readonly runStarts: Int32Array;
-  /** The registered ranges of the row's matches; none when there are too many. */
+  /** The registered text ranges of the row's matches; none when there are too many. */
   readonly painted: readonly Range[];
+  /** Typeset formula elements touched by the row's painted matches. */
+  readonly paintedMath: ReadonlySet<HTMLElement>;
 }
 
 function matchRange(
@@ -80,7 +83,7 @@ function matchRange(
 }
 
 function indexRowMatches(row: Element, query: string): RowMatches {
-  const runs = collectFindRuns(row, true);
+  const runs = collectFindRuns(row, true, true);
   const foundLengths = runs.map((): number[] => []);
   const found = runs.map((run, index) =>
     findThreadSearchOccurrences(run.text, query, foundLengths[index]),
@@ -96,13 +99,17 @@ function indexRowMatches(row: Element, query: string): RowMatches {
     lengths.set(foundLengths[index]!, runStarts[index]!);
   }
   const painted: Range[] = [];
+  const paintedMath = new Set<HTMLElement>();
   if (offsets.length <= MAX_PAINTED_PER_ROW) {
     for (let index = 0; index < offsets.length; index++) {
       const range = matchRange({ runs, offsets, lengths, runStarts }, index);
-      if (range) painted.push(range);
+      if (!range) continue;
+      const parts = splitMathRange(range);
+      painted.push(...parts.text);
+      for (const element of parts.math) paintedMath.add(element);
     }
   }
-  return { runs, offsets, lengths, runStarts, painted };
+  return { runs, offsets, lengths, runStarts, painted, paintedMath };
 }
 
 /** The first match whose bottom is below `top`, or the match count when there is none. */
@@ -145,7 +152,10 @@ function fileFindHighlights(doc: Document) {
 /** Scrolls every scroller around a match, such as the list and a wide code block, to show it. */
 function scrollRangeIntoView(range: Range, surface: HTMLElement) {
   for (
-    let element = range.startContainer.parentElement;
+    let element =
+      range.startContainer instanceof Element
+        ? range.startContainer
+        : range.startContainer.parentElement;
     element && element !== surface;
     element = element.parentElement
   ) {
@@ -230,18 +240,28 @@ export function RenderedMarkdownFind(props: {
       readonly row: HTMLElement;
       readonly index: number;
       readonly range: Range;
+      readonly text: readonly Range[];
+      readonly math: readonly HTMLElement[];
     } | null = null;
     let requestedRow: number | null = null;
     let frame: number | null = null;
     const rowIndex = (row: HTMLElement) => Number(row.dataset.markdownFindRow);
     const clearActive = () => {
-      if (active) highlights?.active.delete(active.range);
+      if (!active) return;
+      for (const part of active.text) highlights?.active.delete(part);
+      const rowMath = rows.get(active.row)?.paintedMath;
+      for (const element of active.math) {
+        if (rowMath?.has(element)) element.dataset.fileFindMatch = "match";
+        else delete element.dataset.fileFindMatch;
+      }
       active = null;
     };
     const drop = (row: HTMLElement) => {
-      for (const range of rows.get(row)?.painted ?? []) highlights?.all.delete(range);
-      if (active?.row === row) clearActive();
+      const existing = rows.get(row);
+      for (const range of existing?.painted ?? []) highlights?.all.delete(range);
+      for (const element of existing?.paintedMath ?? []) delete element.dataset.fileFindMatch;
       rows.delete(row);
+      if (active?.row === row) clearActive();
     };
     const sync = () => {
       const { active: match, complete, showRow } = latest();
@@ -255,8 +275,10 @@ export function RenderedMarkdownFind(props: {
         clearActive();
         const range = matchRange(matches, index);
         if (range) {
-          active = { row, index, range };
-          highlights?.active.add(range);
+          const parts = splitMathRange(range);
+          active = { row, index, range, text: parts.text, math: parts.math };
+          for (const part of parts.text) highlights?.active.add(part);
+          for (const element of parts.math) element.dataset.fileFindMatch = "active";
         }
       }
       if (!match) {
@@ -307,6 +329,7 @@ export function RenderedMarkdownFind(props: {
         if (!matches) {
           rows.set(row, (matches = indexRowMatches(row, query)));
           for (const range of matches.painted) highlights?.all.add(range);
+          for (const element of matches.paintedMath) element.dataset.fileFindMatch = "match";
         }
         const count = matches.offsets.length;
         const index = rowIndex(row);
@@ -344,7 +367,7 @@ export function RenderedMarkdownFind(props: {
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["hidden", "data-wrap"],
+      attributeFilter: ["hidden", "data-wrap", "data-thread-find-math"],
     });
     controller.current = { sync, firstInView };
     repaint();
@@ -352,6 +375,7 @@ export function RenderedMarkdownFind(props: {
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
       for (const row of rows.keys()) drop(row);
+      clearActive();
       controller.current = null;
     };
   }, [

@@ -1,3 +1,4 @@
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -15,6 +16,7 @@ import {
   markdownLinksJson,
   markdownCitationRange,
   markdownParts,
+  markdownPartsWithTemplates,
   markdownWithoutFileLinks,
   markdownWithWholeMath,
   preparedMarkdown,
@@ -129,7 +131,7 @@ export function prewarmMarkdown(
     host.prewarm(preparedText, styleJson, fileLinks, width, mathJson);
   };
   if (splitImages) {
-    for (const part of markdownParts(text)) {
+    for (const part of markdownPartsWithTemplates(text)) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
       prewarm(part.text);
     }
@@ -169,10 +171,14 @@ export interface MarkdownProps {
   readonly onBlockSlotsLayout?: (layoutJson: string) => void;
   /** Draws images alone on a line, as apps/mobile's image renderer does; else the renderer does. */
   readonly renderImage?: (image: MarkdownImage, index: number) => ReactNode;
+  /** Draws the templates Codex saved, with `renderImage`; without it a directive shows as written. */
+  readonly renderTemplate?: ((template: CodexArtifactTemplate) => ReactNode) | undefined;
 }
 
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
+// apps/mobile's cards keep 8 pt of their own on each side; the gap between parts is one of them.
+const TEMPLATE_MARGIN = 8;
 
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 /**
@@ -188,7 +194,11 @@ interface CitationGroup {
 
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
-  const parts = props.renderImage ? markdownParts(props.text) : null;
+  const parts = !props.renderImage
+    ? null
+    : props.renderTemplate
+      ? markdownPartsWithTemplates(props.text)
+      : markdownParts(props.text);
   const cite = props.onCite;
   // A render that never commits must not change what the committed text views cite.
   /* oxlint-disable react/immutability -- `group` is one mutable record per mounted Markdown; only event callbacks read it, never render. */
@@ -197,7 +207,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     group.cite = cite;
   }, [group, parts, cite]);
   /* oxlint-enable react/immutability */
-  if (parts === null || parts.length === 1) {
+  if (parts === null || (parts.length === 1 && parts[0]!.kind !== "template")) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
       props.renderImage!(only.image, 0)
@@ -229,6 +239,16 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
             {/* oxlint-disable-next-line react/immutability -- map runs during render, so the count never changes after it */}
             {props.renderImage!(part.image, imageIndex++)}
+          </View>
+        ) : part.kind === "template" ? (
+          <View
+            key={`template:${part.line}`}
+            layout={{
+              marginTop: index === 0 || parts[index - 1]!.kind === "template" ? TEMPLATE_MARGIN : 0,
+              marginBottom: index === parts.length - 1 ? TEMPLATE_MARGIN : 0,
+            }}
+          >
+            {props.renderTemplate!(part.template)}
           </View>
         ) : (
           <MarkdownText

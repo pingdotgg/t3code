@@ -872,6 +872,15 @@ it.effect.each([
       ),
   },
   {
+    name: "HEAD now has a submodule in place of captured files",
+    reuses: true,
+    setup: ({ write }: CaptureIndexChange) => write("nested.txt", "beside it\n"),
+    change: ({ git }: CaptureIndexChange) =>
+      git(["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},nested`]).pipe(
+        Effect.andThen(git(["commit", "--quiet", "-m", "add submodule"])),
+      ),
+  },
+  {
     name: "an untracked repository switched to an unborn branch",
     reuses: false,
     setup: makeNestedRepository,
@@ -1062,6 +1071,7 @@ it.effect.each([
       const path = yield* Path.Path;
       const liveProcess = yield* VcsProcess.VcsProcess;
       let rebuilt = 0;
+      let matched: string | undefined;
       let afterPublish: Effect.Effect<void> = Effect.void;
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
@@ -1071,6 +1081,20 @@ it.effect.each([
               input.args.includes("read-tree")
             )
               rebuilt++;
+            if (
+              input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION &&
+              input.args.includes("check-ignore")
+            ) {
+              // Without --no-index Git scans the whole index for each path it is asked about.
+              if (!input.args.includes("--no-index")) assert.strictEqual(input.stdin, matched);
+              return liveProcess.run(input).pipe(
+                Effect.tap((result) =>
+                  Effect.sync(() => {
+                    matched = result.exitCode === 0 ? result.stdout : undefined;
+                  }),
+                ),
+              );
+            }
             const onStdoutChunk = input.onStdoutChunk;
             if (cutListing && onStdoutChunk && input.args.includes("diff-tree")) {
               return liveProcess.run({
@@ -2099,11 +2123,29 @@ it.effect.each(["full", "targeted"] as const)(
 );
 
 it.effect.each([
-  { workspace: ".", restore: "full" },
-  { workspace: "pkg", restore: "prepared" },
+  { workspace: ".", restore: "full", rules: ".gitignore", staged: true, turn: "" },
+  { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: true, turn: "" },
+  { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: false, turn: "" },
+  { workspace: ".", restore: "prepared", rules: "app/.gitignore", staged: false, turn: "" },
+  // The new rule file ignores itself, so Git does not list it.
+  {
+    workspace: ".",
+    restore: "prepared",
+    rules: "app/.gitignore",
+    staged: false,
+    turn: ".gitignore",
+  },
+  // The checkpoint ignores rule files, but this one is the turn's and hides another of its files.
+  {
+    workspace: ".",
+    restore: "prepared",
+    rules: "app/.gitignore",
+    staged: false,
+    turn: "added.txt",
+  },
 ] as const)(
-  "a $restore restore of $workspace keeps a local file staged after the turn dropped its ignore rule",
-  ({ workspace, restore }) =>
+  "a $restore restore of $workspace keeps a local file the turn stopped ignoring in $rules (staged: $staged, also ignores: $turn)",
+  ({ workspace, restore, rules, staged, turn }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -2111,18 +2153,28 @@ it.effect.each([
       const cwd = path.join(root, workspace);
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
-      yield* fs.makeDirectory(cwd, { recursive: true });
-      yield* fs.writeFileString(path.join(root, ".gitignore"), "*.local\n");
+      yield* fs.makeDirectory(path.join(cwd, "app"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(root, ".gitignore"),
+        turn === "added.txt" ? "*.local\n.gitignore\n" : "*.local\n",
+      );
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "before\n");
-      yield* git(["add", "-A"]);
+      const deleted = path.join(cwd, "app", "deleted.local");
+      yield* fs.writeFileString(deleted, "committed\n");
+      yield* git(["add", "-Af"]);
       yield* git(["commit", "-qm", "rules"]);
-      yield* fs.writeFileString(path.join(cwd, "overrides.local"), "theme=red\n");
+      yield* fs.writeFileString(path.join(cwd, "app", "overrides.local"), "theme=red\n");
+      yield* git(["rm", "-q", deleted]);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
-      yield* fs.writeFileString(path.join(root, ".gitignore"), "dist/\n");
+      yield* fs.writeFileString(path.join(root, rules), `!.gitignore\n!*.local\n${turn}\n`);
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "turn\n");
-      yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
-      yield* git(["add", "-A"]);
+      yield* fs.writeFileString(path.join(cwd, "app", "added.txt"), "turn\n");
+      yield* fs.writeFileString(deleted, "turn\n");
+      if (staged) yield* git(["add", "-A"]);
+      yield* git(["config", "splitIndex.sharedIndexExpire", "now"]);
+      yield* git(["update-index", "--split-index"]);
+      yield* git(["config", "core.splitIndex", "true"]);
 
       const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
@@ -2138,9 +2190,14 @@ it.effect.each([
           ...(prepared === undefined ? {} : { currentCheckpointRef, prepared }),
         }),
       );
-      assert.equal(yield* fs.readFileString(path.join(cwd, "overrides.local")), "theme=red\n");
+      assert.equal(
+        yield* fs.readFileString(path.join(cwd, "app", "overrides.local")),
+        "theme=red\n",
+      );
       assert.equal(yield* fs.readFileString(path.join(cwd, "tracked.txt")), "before\n");
-      assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
+      assert.isFalse(yield* fs.exists(path.join(cwd, "app", "added.txt")));
+      assert.isFalse(yield* fs.exists(deleted));
+      assert.equal((yield* git(["diff", "--cached", "--name-only", "--", cwd])).stdout, "");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -2846,6 +2903,8 @@ it.effect("copies a checkpoint only while a capture would record the same files"
       "a captured file becoming ignored",
       write(".git/info/exclude", "*.log\nuntracked.txt\n"),
     );
+    yield* refusesAfter("an ignored file being staged", git(["add", "--force", "untracked.txt"]));
+    assert.isTrue(yield* copy(ordinal, { excludePaths }));
     // Git hashes a file whose stat is unchanged by the rules it was first hashed under.
     yield* git(["config", "core.autocrlf", "input"]);
     assert.isFalse(yield* copy(ordinal, { excludePaths }));
