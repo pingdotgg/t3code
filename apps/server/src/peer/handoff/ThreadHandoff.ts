@@ -1495,8 +1495,10 @@ const make = Effect.gen(function* () {
           message: "This request to move the thread was already answered.",
         });
       }
-      const link = (yield* links.list.pipe(Effect.orElseSucceed(() => []))).find(
-        (candidate) => candidate.environmentId === input.environmentId,
+      // The move keeps this label for good, so the machine is asked for its current one.
+      const link = yield* links.summary(input.environmentId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
       );
       if (link === undefined) {
         return yield* new ThreadHandoffError({
