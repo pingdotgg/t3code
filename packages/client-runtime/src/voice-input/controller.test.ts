@@ -563,10 +563,11 @@ describe("VoiceInputController", () => {
     await next.controller.interruptRecording();
   });
 
-  it("ignores a late transcript after the draft owner changes", async () => {
+  it("keeps a late transcript for retry after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
     const harness = createHarness({
+      retryFailedRecording: true,
       getTranscriber: () => ({
         prepare: async () =>
           preparedTranscription(() => {
@@ -584,6 +585,13 @@ describe("VoiceInputController", () => {
 
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.error).toContain("draft changed");
+    expect(harness.deleted).toEqual([]);
+
+    harness.setDraft(draft());
+    await harness.controller.start();
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(harness.commits[0]?.text).toBe("hello late text");
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
   it("discards recorder errors and audio interruptions without transcribing", async () => {

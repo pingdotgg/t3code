@@ -801,10 +801,20 @@ export class VoiceInputController {
         transcription.locale,
       );
       if (result.kind === "stale") {
+        const keepsRecording = this.dependencies.retryFailedRecording && recordingUri;
+        if (keepsRecording) {
+          // The words are already known, so a retry adds them without transcribing again.
+          this.retryRecording = {
+            uri: recordingUri,
+            ownerKey: capturedDraft.ownerKey,
+            transcription: { locale: transcription.locale, transcribe: async () => transcript },
+          };
+        }
         this.setError(
           msg("The draft changed while voice input was running. The transcript was not added."),
           "retry",
-          "draft-changed",
+          // Clients offer Retry instead of a new recording for a failed transcription.
+          keepsRecording ? "transcription-failed" : "draft-changed",
         );
         return;
       }
