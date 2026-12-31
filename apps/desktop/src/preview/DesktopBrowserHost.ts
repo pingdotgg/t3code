@@ -4,8 +4,8 @@ import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
-  type PreviewAutomationLoadError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBrowser";
+import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -35,6 +35,19 @@ const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|cal
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
+const LOCAL_PRESS = new Set<string>(["mouseDown", "keyDown", "touchStart"]);
+/** The relayed input Electron reports as one of those. */
+const RELAYED_PRESS = new Set<unknown>(["mousePressed", "keyDown", "rawKeyDown", "touchStart"]);
+/**
+ * Commands that can leave work running in the page. The server's own reads run in a world of
+ * their own or fetch a plain value, and Playwright's calls look the same whoever they are for.
+ */
+const claimsPage = (method: string, params: Record<string, unknown>) =>
+  method.startsWith("Input.") ||
+  method === "Page.navigate" ||
+  (method === "Runtime.evaluate" &&
+    params["contextId"] === undefined &&
+    (params["awaitPromise"] !== undefined || params["returnByValue"] !== true));
 /** Page-level commands whose navigation a page can block with an unsaved-changes guard. */
 const LEAVE_METHODS = new Set(["Page.navigate", "Page.navigateToHistoryEntry", "Page.reload"]);
 const ANNOTATING_MESSAGE =
@@ -44,6 +57,8 @@ const FOCUS_IDLE = "5 seconds";
 const CAPTURE_DRAW_WAIT = "1 second";
 /** Most waits settle within a frame or two of this, so a quick one is never prodded. */
 const PAINT_NUDGE_FIRST_MS = 250;
+/** A hidden guest draws no frame of a new document by itself, so the agent's first wait there is prodded soon. */
+const PAINT_NUDGE_UNDRAWN_MS = 25;
 /** A long wait, such as a page awaiting a timer, is prodded less often as it goes on. */
 const PAINT_NUDGE_LONGEST_MS = 2_000;
 /** Electron's capture has no deadline and a cold guest can stall one, so a second may follow. */
@@ -155,6 +170,16 @@ interface AttachedTab {
   agentInputAt: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
+  /** The agent drove the page and no person has since, so what it still does is the agent's. */
+  agentOwnsPage: boolean;
+  /**
+   * Relayed presses sent and not answered. Electron reports each as a press before its answer,
+   * but over some cross-site frames, such as a rounded one, only after the send has returned.
+   */
+  relayedPresses: number;
+  /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
+  pressedLocally: boolean;
+  readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -177,6 +202,8 @@ interface AttachedTab {
   /** Input sent to a frame session, waiting to learn if the frame detaches first. */
   readonly frameDetachListeners: Map<string, Set<() => void>>;
   nudging: Fiber.Fiber<void> | null;
+  /** The document has not been prodded, so while hidden it has probably drawn nothing. */
+  undrawn: boolean;
   /** A wait outlasted its first nudge, so the guest is painted and unthrottled like a capture. */
   frameStalled: boolean;
   /** Whether the client keeps the guest painting, as published on `painting`. */
@@ -228,8 +255,12 @@ export class DesktopBrowserHost extends Context.Service<
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
+    /** A person used this window's own controls, such as the address bar, on the page. */
+    readonly personTookPage: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
+    /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
+    readonly pressedLocally: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -427,7 +458,10 @@ export const make = Effect.gen(function* () {
   /** By guest rather than attachment, since reopening DevTools reattaches the same guest. */
   const nativeCaptures = new WeakMap<Electron.WebContents, number>();
   const startNudging = (tab: AttachedTab) => {
-    tab.nudging ??= runFork(nudgePaint(tab, PAINT_NUDGE_FIRST_MS));
+    const undrawn = tab.undrawn && tab.agentUsed && !isShown(tab.key);
+    tab.nudging ??= runFork(
+      nudgePaint(tab, undrawn ? PAINT_NUDGE_UNDRAWN_MS : PAINT_NUDGE_FIRST_MS),
+    );
   };
 
   const endNudging = (tab: AttachedTab) => {
@@ -455,6 +489,7 @@ export const make = Effect.gen(function* () {
             endNudging(tab);
             return Effect.void;
           }
+          tab.undrawn = false;
           // On Windows a hidden window's throttled guest draws nothing, and capturePage cannot wake it.
           if (!tab.frameStalled) {
             tab.frameStalled = true;
@@ -468,7 +503,10 @@ export const make = Effect.gen(function* () {
             };
             webContents.capturePage().then(settled, settled);
           }
-          return nudgePaint(tab, Math.min(delayMs * 2, PAINT_NUDGE_LONGEST_MS));
+          return nudgePaint(
+            tab,
+            Math.min(Math.max(delayMs * 2, PAINT_NUDGE_FIRST_MS), PAINT_NUDGE_LONGEST_MS),
+          );
         }),
       ),
     );
@@ -648,7 +686,18 @@ export const make = Effect.gen(function* () {
           );
         }
       };
-      checkInput();
+      let pressSent = false;
+      const beforeDispatch = () => {
+        checkInput();
+        if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
+        if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
+        pressSent = true;
+        tab.relayedPresses += 1;
+      };
+      // Pointer input can wait its turn, and a person's press until then is still theirs.
+      if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
+        checkInput();
+      else beforeDispatch();
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -679,15 +728,19 @@ export const make = Effect.gen(function* () {
             params,
             sessionId,
             routeMouse,
-            checkInput,
+            beforeDispatch,
             routeKeys,
-          ));
+          ).finally(() => {
+            if (pressSent) tab.relayedPresses -= 1;
+          }));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
     const detachedOwners = new Set<string>();
     /** Viewers and recordings stream; the agent's own sessions never do. */
     const streamingOwners = new Set<string>();
+    const fromAgent = (owner: string | undefined) =>
+      owner === undefined || !streamingOwners.has(owner);
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
@@ -709,11 +762,12 @@ export const make = Effect.gen(function* () {
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
           if (AGENT_INPUT_METHOD.test(method)) {
-            if (owner === undefined || !streamingOwners.has(owner)) {
+            if (fromAgent(owner)) {
               tab.agentUsed = true;
               tab.agentLedAt = performance.now();
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
+              tab.agentOwnsPage = false;
             }
           }
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
@@ -868,6 +922,9 @@ export const make = Effect.gen(function* () {
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
+    tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
+    tab.debuggee.webContents.off("before-input-event", tab.onLocalInput);
+    tab.debuggee.webContents.off("input-event", tab.onLocalInput);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
@@ -898,6 +955,14 @@ export const make = Effect.gen(function* () {
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
+      agentOwnsPage: false,
+      relayedPresses: 0,
+      pressedLocally: false,
+      onLocalInput: (_event, input) => {
+        if (!LOCAL_PRESS.has(input.type)) return;
+        tab.pressedLocally = tab.relayedPresses === 0;
+        if (tab.pressedLocally) tab.agentOwnsPage = false;
+      },
       focusEmulated: false,
       focusChange: null,
       viewerSize: null,
@@ -908,6 +973,7 @@ export const make = Effect.gen(function* () {
       frameSessions: new Map(),
       frameDetachListeners: new Map(),
       nudging: null,
+      undrawn: true,
       frameStalled: false,
       painting: false,
       agentUsed: false,
@@ -971,6 +1037,7 @@ export const make = Effect.gen(function* () {
       onNewDocument: () => {
         // Before the next screenshot starts, so its own holds survive.
         tab.capturing.clear();
+        tab.undrawn = true;
         dropFocusHolds(tab);
         // A press taken after the navigation started still aimed at the document it replaced.
         tab.navigation++;
@@ -980,6 +1047,10 @@ export const make = Effect.gen(function* () {
     };
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
+    debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
+    debuggee.webContents.on("before-input-event", tab.onLocalInput);
+    // The two above miss touch, and this one misses cross-site frames.
+    debuggee.webContents.on("input-event", tab.onLocalInput);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
@@ -1089,12 +1160,26 @@ export const make = Effect.gen(function* () {
 
   const humanStartedDownload = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
+    return (
+      tab !== undefined &&
+      !tab.agentOwnsPage &&
+      performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS
+    );
+  };
+
+  const personTookPage = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    if (tab) tab.agentOwnsPage = false;
   };
 
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
+  };
+
+  const pressedLocally = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    return tab === undefined || tab.pressedLocally;
   };
 
   const announceAll = Effect.suspend(() => {
@@ -1142,7 +1227,9 @@ export const make = Effect.gen(function* () {
     setCaptureDrawn,
     placeDownload,
     humanStartedDownload,
+    personTookPage,
     agentLedPage,
+    pressedLocally,
   });
 });
 

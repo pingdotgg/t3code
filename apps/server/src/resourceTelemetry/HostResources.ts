@@ -1,20 +1,18 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-import type {
-  HostDiskSnapshot,
-  HostPressure,
-  HostPressureAgent,
-  HostPressureLevel,
-  HostPressureSevereSince,
-  HostResourcesSnapshot,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  type HostDiskSnapshot,
+  type HostPressure,
+  type HostPressureAgent,
+  type HostPressureLevel,
+  type HostPressureSevereSince,
+  type HostResourcesSnapshot,
   CALM_HOST_PRESSURE,
   HOST_PRESSURE_KINDS,
   hostPressureRanking,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
@@ -32,9 +30,11 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as Config from "../config.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
@@ -63,6 +63,7 @@ interface HostCpuSample {
 interface HostStatfsSample {
   readonly blocks: number;
   readonly bsize: number;
+  readonly frsize?: number;
   readonly bavail: number;
 }
 
@@ -180,11 +181,12 @@ function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): nu
 function darwinAvailableMemory(output: string): number | null {
   const pageSize = /page size of (\d+) bytes/.exec(output)?.[1];
   const free = /^Pages free:\s+(\d+)\./m.exec(output)?.[1];
-  const inactive = /^Pages inactive:\s+(\d+)\./m.exec(output)?.[1];
-  const speculative = /^Pages speculative:\s+(\d+)\./m.exec(output)?.[1];
-  if (!pageSize || !free || !inactive || !speculative) return null;
-  // vm_stat excludes speculative from free; add it once, without overlapping purgeable pages.
-  const available = (Number(free) + Number(inactive) + Number(speculative)) * Number(pageSize);
+  const purgeable = /^Pages purgeable:\s+(\d+)\./m.exec(output)?.[1];
+  const fileBacked = /^File-backed pages:\s+(\d+)\./m.exec(output)?.[1];
+  if (!pageSize || !free || !purgeable || !fileBacked) return null;
+  // Inactive pages include anonymous ones macOS must compress or swap before reuse; file-backed
+  // already includes speculative pages, which vm_stat leaves out of free.
+  const available = (Number(free) + Number(purgeable) + Number(fileBacked)) * Number(pageSize);
   return Number.isSafeInteger(available) && Number(pageSize) > 0 ? available : null;
 }
 
@@ -790,11 +792,7 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   // libuv cannot cancel started `statfs`/`realpath` calls; keep separate bounded budgets for primary
   // T3 storage (2) and optional discovery (1) so total probes stay below libuv's 4-worker default.
-  type StatfsResult = {
-    readonly blocks: number;
-    readonly bsize: number;
-    readonly bavail: number;
-  } | null;
+  type StatfsResult = HostStatfsSample | null;
   const pendingStatfs = new Map<
     string,
     { readonly promise: Promise<StatfsResult>; timedOut: boolean }
@@ -856,8 +854,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     }).pipe(
       Effect.map((stats) => {
         if (stats === null) return null;
-        const total = Math.round(stats.blocks * stats.bsize);
-        const free = Math.min(total, Math.max(0, Math.round(stats.bavail * stats.bsize)));
+        const blockSize = fileSystemBlockSize(stats);
+        const total = Math.round(stats.blocks * blockSize);
+        const free = Math.min(total, Math.max(0, Math.round(stats.bavail * blockSize)));
         if (!Number.isSafeInteger(total) || !Number.isSafeInteger(free) || total < 0 || free < 0) {
           return null;
         }
@@ -1044,26 +1043,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     return { disk, disks };
   });
 
-  // File scans can fill memory.high with reclaimable cache. Only discount mild stalls
-  // when both the host and the agents' working set have room.
-  const agentsHaveMemoryHeadroom = Effect.fn("HostResources.agentsHaveMemoryHeadroom")(function* (
-    path: string,
-  ) {
-    const high = yield* readFile(`${path}/memory.high`);
-    const max = yield* readFile(`${path}/memory.max`);
-    const limit = Math.min(
-      high.trim() === "max" ? Infinity : Number(high),
-      max.trim() === "max" ? Infinity : Number(max),
-    );
-    if (!(limit > 0 && Number.isFinite(limit))) return false;
-    const current = cgroupNumber(yield* readFile(`${path}/memory.current`), /^(\d+)$/m);
-    const inactive = cgroupNumber(yield* readFile(`${path}/memory.stat`), /^inactive_file (\d+)$/m);
-    return (
-      current !== null && inactive !== null && (current - inactive) / limit < 1 - SHORT_MEMORY_SHARE
-    );
-  });
-
-  // Walk the server's cgroup and ancestors so unconstrained systemd services still gate on host
+  // Walk the cgroup and its ancestors so unconstrained systemd services still gate on host
   // MemAvailable, while memory-capped containers or slices gate on their tightest limit.
   const cgroupMemoryAvailableShare = Effect.fnUntraced(function* (
     cgroupPath: string,
@@ -1202,17 +1182,20 @@ const make = Effect.fn("makeHostResources")(function* () {
       disk: disk === null ? counts.disk + 1 : 0,
     }));
     const graded = nextPressureLevels(previous, sample);
-    const cachePressure =
-      graded.memory === "elevated" &&
+    // Agents also stall on cache reclaim and huge-page compaction with plenty of memory left. Only
+    // room under every limit rules out a shortage: an ancestor's cap can be tighter than the slice's.
+    const stalledWithRoom =
+      graded.memory !== "none" &&
       agents !== undefined &&
       sample.agentsMemoryFull !== null &&
       sample.memoryAvailableShare !== null &&
       sample.memoryAvailableShare >= SHORT_MEMORY_SHARE &&
-      (yield* agentsHaveMemoryHeadroom(`${root}${agents.slice}`));
+      ((yield* cgroupMemoryAvailableShare(`${root}${agents.slice}`, root)).availableShare ?? 0) >=
+        SHORT_MEMORY_SHARE;
     // A dead sidecar or a vanished mount must not leave a warning up long after it ended.
     const next = {
       memory:
-        cachePressure || unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,
+        stalledWithRoom || unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,
       cpu: unread.cpu >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.cpu,
       io: unread.io >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.io,
       disk: unread.disk >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.disk,

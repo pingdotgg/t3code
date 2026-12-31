@@ -1,26 +1,20 @@
 import { canWhenClauseMatch } from "@t3tools/client-runtime/keybinding-when";
+import type { KeybindingShortcut, KeybindingWhenNode } from "@t3tools/contracts/keybindings";
 import {
   isModifierPairShortcut,
   snapShotModifierPairLabel,
   snapShotShortcutModifierPair,
-  type KeybindingShortcut,
-  type KeybindingWhenNode,
   type SnapShotModifier,
   type SnapShotShortcut,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 
 import { formatShortcutKeyLabel, formatShortcutLabel, shortcutConflictKey } from "../keybindings";
 import { isMacPlatform, isWindowsPlatform } from "./utils";
 
 const DESKTOP_KEY_ALIASES: Readonly<Record<string, string>> = {
-  return: "enter",
   page_up: "pageup",
   page_down: "pagedown",
-  left: "arrowleft",
-  right: "arrowright",
-  up: "arrowup",
-  down: "arrowdown",
   plus: "+",
   minus: "-",
   equal: "=",

@@ -1,4 +1,4 @@
-import { parseGoalCommand } from "@t3tools/contracts";
+import { type OrchestrationV2Run, parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
@@ -109,6 +109,12 @@ export const outputRequestProblem = (
   isProviderCommand(message)
     ? "A command cannot be asked for a result. Ask for it in a message."
     : outputSchemaProblem(schema);
+
+/** Whether a restart cut the run before it gave the result it was asked for. */
+export const wasCutOwingOutput = (
+  run: Pick<OrchestrationV2Run, "status" | "outputSchema" | "output">,
+): boolean =>
+  run.status === "cancelled" && run.outputSchema !== undefined && run.output === undefined;
 
 /** Appended to the turn's prompt: the agent learns the shape and how to hand the result back. */
 export const outputInstructions = (schema: OutputSchema): string =>

@@ -1,12 +1,14 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  type DesktopBridge,
-  type DesktopSnapShotEvent,
-  type DesktopSnapShotId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopBridge,
+  DesktopSnapShotEvent,
+  DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -34,6 +36,7 @@ import {
   resolveSnapShotDeliveryTarget,
   SnapShotCoordinator,
 } from "./SnapShotCoordinator";
+import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 import {
   beginSnapShotAnimation,
   dismissAllSnapShotAnimations,
@@ -226,7 +229,7 @@ describe("durable snapshot delivery", () => {
 });
 
 describe("snapshot destination ownership", () => {
-  it.each(["unmount"])("keeps the original environment and thread after %s", async (reason) => {
+  it("keeps the original environment and thread after unmount", async () => {
     using _env = setup();
     const original = scopeThreadRef(environmentId, ThreadId.make("original"));
     const next = scopeThreadRef(EnvironmentId.make("another-environment"), ThreadId.make("next"));
@@ -234,13 +237,9 @@ describe("snapshot destination ownership", () => {
     let current = original;
     const resolveTarget = async () => current;
     const requested = resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget);
-    if (reason !== "disabled animations") {
-      beginSnapShotAnimation("capture", original);
-      if (reason === "unmount") {
-        const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
-        unmount();
-      } else dismissAllSnapShotAnimations();
-    }
+    beginSnapShotAnimation("capture", original);
+    const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
+    unmount();
     current = next;
     await requested;
     expect(getPendingSnapShotAnimations()).toHaveLength(0);
@@ -322,6 +321,94 @@ describe("snapshot destination ownership", () => {
         "window.png",
       ]),
     );
+  });
+
+  it("sends a capture to the pop-out the user last worked in", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("popout-project"));
+    const mainThread = scopeThreadRef(environmentId, ThreadId.make("main-window-thread"));
+    const poppedOutThread = scopeThreadRef(environmentId, ThreadId.make("popped-out-thread"));
+    const store = useComposerDraftStore.getState();
+    // Both threads exist, so either is a valid destination.
+    for (const threadRef of [mainThread, poppedOutThread]) {
+      store.setProjectDraftThreadId(projectRef, DraftId.make(`draft-${threadRef.threadId}`), {
+        threadId: threadRef.threadId,
+      });
+    }
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: mainThread });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: projectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread: async () => null,
+      routeDraftId: null,
+      routeThreadRef: mainThread,
+    });
+    const key = scopedThreadKey(poppedOutThread);
+    const popout: ThreadPopout = {
+      key,
+      name: "t3-thread-popout:1",
+      threadRef: poppedOutThread,
+      window,
+      chat: document.createElement("div"),
+      popups: document.createElement("div"),
+      ChatView: () => null,
+      stopMirroringStyles: () => undefined,
+    };
+    useThreadPopoutStore.setState({ popouts: [popout], workingKey: key });
+    using _popouts = {
+      [Symbol.dispose]: () => useThreadPopoutStore.setState({ popouts: [], workingKey: null }),
+    };
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abe" as DesktopSnapShotId,
+      name: "popout.png",
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
+    };
+    let pending = false;
+    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+    const acknowledgeSnapShot = vi.fn(async () => {
+      pending = false;
+    });
+    using _bridge = stubGlobal("desktopBridge", {
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        receive = listener;
+        return () => {
+          receive = undefined;
+        };
+      },
+      listPendingSnapShots: async () => (pending ? [capture] : []),
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot,
+    });
+    await using _screen = await render(createElement(SnapShotCoordinator));
+
+    await act(async () => receive?.({ type: "requested", id: capture.id }));
+    // Revealing the main window for the capture makes it the window last worked in.
+    useThreadPopoutStore.setState({ workingKey: null });
+    await act(async () => {
+      pending = true;
+      receive?.({ type: "ready", id: capture.id });
+    });
+    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(capture.id));
+
+    const imageNames = (threadRef: typeof mainThread) =>
+      store.getComposerDraft(threadRef)?.images.map(({ name }) => name) ?? [];
+    expect({ main: imageNames(mainThread), popout: imageNames(poppedOutThread) }).toEqual({
+      main: [],
+      popout: ["popout.png"],
+    });
   });
 
   it("remembers the route's project without starting SnapShot while it is off", async () => {

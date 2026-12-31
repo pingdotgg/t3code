@@ -1,11 +1,12 @@
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -46,6 +47,24 @@ export function oldestHistorySeam(
 ): ThreadHistoryGapSeam | undefined {
   const first = items.find((row) => row.item.type !== "run_interrupt_request");
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
+}
+
+export type CutOffRun = Pick<OrchestrationV2Run, "id" | "startedAt">;
+
+/** The finished run the loaded history starts inside. Its loaded rows cannot tell when it began. */
+export function cutOffRun(
+  first: OrchestrationV2TurnItem | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): CutOffRun | undefined {
+  // A prompt, a wake's notification and a folded run's anchor are the start of their run.
+  return first === undefined || first.type === "notification" || first.deferredWork !== undefined
+    ? undefined
+    : runs.find(
+        (run) =>
+          run.id === first.runId &&
+          run.completedAt !== null &&
+          (first.type !== "user_message" || first.messageId !== run.userMessageId),
+      );
 }
 
 /** Whether `cursor` still loads rows the timeline lacks: its top, or one of its gaps. */
@@ -311,13 +330,23 @@ export function mergeOlderHistoryIntoProjection(
       else turnItems[index] = updated.item;
     }
   } else {
-    visible = detached
-      ? placeByOrdinal(projection.visibleTurnItems, page, keyOf, currentIndex)
-      : // Outside deferred work, every held row the page names joins it.
-        requestedIndices.length > 0
-        ? interleavePage(projection.visibleTurnItems, page, keyOf, currentIndex, requestedIndices)
-        : // With no shared row to place it by, interleavePage puts the whole page first.
-          [...page, ...projection.visibleTurnItems];
+    const current = projection.visibleTurnItems;
+    const first = current[0];
+    const last = page.at(-1);
+    const isLocal = (row: ThreadHistoryRow) => row.visibility === "local" && isOwnRow(row);
+    // Outside deferred work, every held row the page names joins it.
+    const overlapsCurrent = requestedIndices.length > 0;
+    // A live update can restore a row before the end of the page.
+    const crossesCurrent =
+      first !== undefined &&
+      last !== undefined &&
+      first.item.ordinal < last.item.ordinal &&
+      current.every(isLocal) &&
+      page.every(isLocal);
+    if (detached || crossesCurrent) visible = placeByOrdinal(current, page, keyOf, currentIndex);
+    else if (overlapsCurrent)
+      visible = interleavePage(current, page, keyOf, currentIndex, requestedIndices);
+    else visible = [...page, ...current];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&

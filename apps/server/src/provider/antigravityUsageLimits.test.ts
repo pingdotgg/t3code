@@ -291,6 +291,7 @@ describe("Antigravity usage limits", () => {
                       remaining_fraction: 0.9,
                       reset_time: "2026-12-02T20:37:12Z",
                     },
+                    { id: "3p-daily", name: "Daily", window: "daily", remaining_fraction: 1 },
                   ],
                 },
                 USAGE_OUTPUT.command.data.groups[0],
@@ -307,11 +308,43 @@ describe("Antigravity usage limits", () => {
           ["gemini-weekly", "Weekly"],
           ["3p-5h", "Claude and GPT session"],
           ["3p-weekly", "Claude and GPT weekly"],
+          ["3p-daily", "Claude and GPT Daily"],
         ]);
       }).pipe(Effect.scoped),
     );
 
     it.effect.each([
+      {
+        name: "a managed account whose CLI directs the user to their administrator",
+        script: `printf '%s' ${shellQuote(
+          JSON.stringify({
+            status: "SUCCESS",
+            command: {
+              name: "usage",
+              data: {
+                groups: [
+                  {
+                    name: "Gemini Models",
+                    description: "Contact your administrator for usage details.",
+                    buckets: [],
+                  },
+                  { name: "Third-Party Models", buckets: [] },
+                ],
+              },
+            },
+          }),
+        )}`,
+        expected: { reason: "unsupported", message: expect.stringContaining("administrator") },
+        externalUsage: {
+          label: "Antigravity quota",
+          url: "https://docs.cloud.google.com/gemini-enterprise/client/team/admin/manage-antigravity",
+        },
+      },
+      {
+        name: "an unexplained empty quota response",
+        script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}'`,
+        expected: { reason: "probeFailed" },
+      },
       {
         name: "a runtime older than 1.5.22",
         version: "1.5.21",
@@ -339,13 +372,19 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
+      {
+        name: "full per-model buckets without a window or reset",
+        script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-a","remaining_fraction":1},{"id":"gemini-b","remaining_fraction":1}]}]}}}'`,
+        expected: { reason: "unsupported" },
+      },
+    ])("reports $name as unavailable", ({ script, version, expected, externalUsage }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
+        expect(limits.externalUsage).toEqual(externalUsage);
       }).pipe(Effect.scoped),
     );
 

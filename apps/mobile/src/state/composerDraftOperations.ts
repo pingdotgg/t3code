@@ -1,4 +1,45 @@
-const operationsByDraftKey = new Map<string, Set<AbortController>>();
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
+import * as Atom from "effect/reactivity/Atom";
+
+import { appAtomRegistry } from "./atom-registry";
+
+interface ComposerDraftOperation {
+  readonly controller: AbortController;
+  draftKey: string;
+  /** Files the user already chose, which can land in another draft when this one's content moves. */
+  importsAttachments: boolean;
+}
+
+const operationsByDraftKey = new Map<string, Set<ComposerDraftOperation>>();
+
+/** Drafts with files still being imported, which hold nothing yet but follow a moved thread. */
+export const composerAttachmentImportKeysAtom = Atom.make<ReadonlyArray<string>>([]).pipe(
+  Atom.keepAlive,
+);
+
+function publishAttachmentImportKeys(): void {
+  appAtomRegistry.set(
+    composerAttachmentImportKeysAtom,
+    [...operationsByDraftKey.keys()].filter(hasComposerAttachmentImports),
+  );
+}
+
+function addOperation(operation: ComposerDraftOperation): void {
+  const operations = operationsByDraftKey.get(operation.draftKey) ?? new Set();
+  operations.add(operation);
+  operationsByDraftKey.set(operation.draftKey, operations);
+}
+
+function removeOperation(operation: ComposerDraftOperation): void {
+  const operations = operationsByDraftKey.get(operation.draftKey);
+  if (operations?.delete(operation) && operations.size === 0) {
+    operationsByDraftKey.delete(operation.draftKey);
+  }
+}
 
 export function hasComposerDraftOperations(draftKey: string): boolean {
   return operationsByDraftKey.has(draftKey);
@@ -12,27 +53,61 @@ export function hasComposerDraftOperations(draftKey: string): boolean {
 export function startComposerDraftOperation(draftKey: string): {
   readonly signal: AbortSignal;
   readonly finish: () => void;
+  /** The draft the result belongs in now. */
+  readonly draftKey: () => string;
+  /** The user chose files: from here on they follow the draft's content. */
+  readonly startAttachmentImport: () => void;
+  /** Keeps what this work attaches ahead of anything that joins a draft while it runs. */
+  readonly addition: AttachmentAddition;
 } {
-  const controller = new AbortController();
-  const operations = operationsByDraftKey.get(draftKey) ?? new Set();
-  operations.add(controller);
-  operationsByDraftKey.set(draftKey, operations);
+  const addition = beginAttachmentAddition();
+  const operation: ComposerDraftOperation = {
+    controller: new AbortController(),
+    draftKey,
+    importsAttachments: false,
+  };
+  addOperation(operation);
   return {
-    signal: controller.signal,
+    signal: operation.controller.signal,
     finish: () => {
-      operations.delete(controller);
-      if (operations.size === 0 && operationsByDraftKey.get(draftKey) === operations) {
-        operationsByDraftKey.delete(draftKey);
-      }
+      endAttachmentAddition(addition);
+      removeOperation(operation);
+      if (operation.importsAttachments) publishAttachmentImportKeys();
+    },
+    addition,
+    draftKey: () => operation.draftKey,
+    startAttachmentImport: () => {
+      operation.importsAttachments = true;
+      publishAttachmentImportKeys();
     },
   };
+}
+
+export function hasComposerAttachmentImports(draftKey: string): boolean {
+  return [...(operationsByDraftKey.get(draftKey) ?? [])].some(
+    (operation) => operation.importsAttachments,
+  );
+}
+
+/** Sends attachments still being imported into `from` to `to`; other work stays with `from`. */
+export function moveComposerAttachmentImports(from: string, to: string): void {
+  if (!hasComposerAttachmentImports(from)) return;
+  for (const operation of operationsByDraftKey.get(from) ?? []) {
+    if (!operation.importsAttachments) continue;
+    removeOperation(operation);
+    operation.draftKey = to;
+    addOperation(operation);
+  }
+  publishAttachmentImportKeys();
 }
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
   if (!operations) return;
+  const importing = hasComposerAttachmentImports(draftKey);
   operationsByDraftKey.delete(draftKey);
-  for (const controller of operations) controller.abort();
+  if (importing) publishAttachmentImportKeys();
+  for (const { controller } of operations) controller.abort();
 }
 
 export function abortComposerDraftOperationsWhere(matches: (draftKey: string) => boolean): void {
