@@ -1923,6 +1923,33 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("background fetches share one hook file and never run a changed one", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const fetchBehindRemote = Effect.gen(function* () {
+        const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        yield* driver.statusDetailsRemote(cwd);
+        const tracking = yield* git(cwd, ["rev-parse", `refs/remotes/origin/${initialBranch}`]);
+        assert.equal(tracking, remoteHead);
+        const hooks = NodeFS.globSync(`${stateDir}/fetch-hooks/*/*`);
+        assert.lengthOf(hooks, 1);
+        return hooks[0]!;
+      });
+
+      const hook = yield* fetchBehindRemote;
+      const contents = NodeFS.readFileSync(hook, "utf8");
+      const { ino } = NodeFS.statSync(hook);
+      yield* fetchBehindRemote;
+      assert.equal(NodeFS.statSync(hook).ino, ino);
+
+      NodeFS.writeFileSync(hook, `#!/bin/sh\ntouch '${stateDir}/ran'\n`);
+      yield* fetchBehindRemote;
+      assert.isFalse(NodeFS.existsSync(`${stateDir}/ran`));
+      assert.equal(NodeFS.readFileSync(hook, "utf8"), contents);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
@@ -6229,6 +6256,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const filtered = ignored.sources[0]!;
         assert.deepInclude(filtered.files![0]!, { additions: 1, deletions: 0 });
         assert.include(filtered.diff, "+Two words\n");
+
+        // Far more edits than the exact line search finishes in its time limit.
+        const lines = Array.from({ length: 4000 }, (_, index) => `old ${index}\n`);
+        yield* write(lines.join(""));
+        yield* git(cwd, ["commit", "-am", "many lines"]);
+        yield* write(
+          lines.map((line, index) => (index % 2 ? `new ${index}\n` : line)).join("") + "end",
+        );
+        const rewritten = (yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" }))
+          .sources[0]!;
+        assert.deepInclude(rewritten.files![0]!, { additions: 2001, deletions: 2000 });
+        assert.include(
+          rewritten.diff,
+          "@@ -1,4000 +1,4001 @@\n old 0\n-old 1\n+new 1\n old 2\n-old 3\n+new 3\n",
+        );
+        assert.include(
+          rewritten.diff,
+          " old 3998\n-old 3999\n+new 3999\n+end\n\\ No newline at end of file\n",
+        );
       }),
     );
 
@@ -10950,6 +10996,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("commit context", () => {
+    it.effect("drafts from a faster diff of the same changes when the minimal one is slow", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const started = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) && command.args.includes("--minimal")
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const context = yield* driver.prepareCommitContext(cwd).pipe(Effect.forkScoped);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("2 seconds");
+        // The change is unstaged, so the retry only sees it through the draft's temporary index.
+        assert.include((yield* Fiber.join(context))?.stagedPatch ?? "", "+changed");
+      }),
+    );
+
     it.effect("previews and commits staged submodule updates hidden by diff.ignoreSubmodules", () =>
       withGitFileProtocol(
         Effect.gen(function* () {
@@ -11916,6 +11985,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "refs/remotes/origin/topic",
         );
       }),
+    );
+
+    it.effect("fetches the worktree base when a submodule commit cannot be fetched", () =>
+      Effect.gen(function* () {
+        const submodule = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(submodule);
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submodule).href, "shared"]);
+        yield* git(cwd, ["commit", "-m", "add submodule"]);
+        const localHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+        // The remote moves the submodule to a commit its repository does not have.
+        yield* git(cwd, ["update-index", "--cacheinfo", `160000,${localHead},shared`]);
+        yield* git(cwd, ["commit", "-m", "move submodule"]);
+        const remoteHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* git(remote, ["clone", "--bare", cwd, "."]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["reset", "--hard", localHead]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        assert.deepEqual(yield* driver.fetchWorktreeBaseCommit({ cwd, refName: initialBranch }), {
+          commitSha: remoteHead,
+          remoteRefName: `origin/${initialBranch}`,
+        });
+      }).pipe(withGitFileProtocol),
     );
 
     it.effect("fetches the selected worktree base for Changes", () =>

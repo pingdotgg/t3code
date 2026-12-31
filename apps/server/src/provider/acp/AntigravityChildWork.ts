@@ -32,6 +32,8 @@ import {
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
 const STEP_METADATA = 5;
 const METADATA_TOOL_CALL = 4;
+const STEP_USER_INPUT = 19;
+const USER_INPUT_TEXT = 2;
 const STEP_PLANNER_RESPONSE = 20;
 const PLANNER_REPLY_TEXT = 1;
 const PLANNER_TOOL_CALLS = 7;
@@ -195,6 +197,11 @@ const decodeInvokeRecord = safely((payload): InvokeRecord | undefined => {
     children,
   };
 });
+
+/** Whether a protobuf `USER_INPUT` step payload is a bare `/compact`; `undefined` if unreadable. */
+export const antigravityIsCompactInput = safely(
+  (payload) => text(message(payload, STEP_USER_INPUT), USER_INPUT_TEXT)?.trim() === "/compact",
+);
 
 /** What a protobuf `PLANNER_RESPONSE` step payload answered; `undefined` if unreadable. */
 export const antigravityPlannerStepReply = safely((payload) => {

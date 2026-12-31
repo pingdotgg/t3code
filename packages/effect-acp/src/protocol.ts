@@ -74,6 +74,7 @@ export interface AcpStdio extends Omit<Stdio.Stdio, "stdin"> {
 
 export interface AcpPatchedProtocolOptions {
   readonly stdio: AcpStdio;
+  readonly rawNotifications?: boolean;
   readonly terminationError?: Effect.Effect<AcpError.AcpError>;
   readonly serverRequestMethods: ReadonlySet<string>;
   readonly logIncoming?: boolean;
@@ -424,13 +425,16 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const parser = makeStrictNdJsonRpcParser();
   const serverQueue = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
   const clientQueue = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
-  const rawNotifications = yield* Queue.unbounded<AcpBufferedRawNotification, Cause.Done<void>>();
+  const rawNotifications =
+    options.rawNotifications === false
+      ? undefined
+      : yield* Queue.unbounded<AcpBufferedRawNotification, Cause.Done<void>>();
   // JSON length of the notifications still in the queue. `incoming` takes one
   // at a time, so a slow reader holds at most one outside this budget.
   let rawNotificationsJsonLength = 0;
   // Raw readers finish with the connection: termination ends the queue, and so
   // does closing the scope, which interrupts the reader before it terminates.
-  yield* Effect.addFinalizer(() => Queue.end(rawNotifications));
+  if (rawNotifications) yield* Effect.addFinalizer(() => Queue.end(rawNotifications));
   const disconnects = yield* Queue.unbounded<number>();
   const outgoing = yield* Queue.unbounded<AcpOutgoingWrite, AcpError.AcpError | Cause.Done<void>>();
   const outgoingWriterState = yield* Ref.make<AcpOutgoingWriterState>({
@@ -604,11 +608,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       ),
     );
 
-  // Offer first so an ended queue rejects the notification without evicting the
-  // backlog readers are still draining. Offer and eviction share one sync block,
-  // so readers never see more than the limits allow.
-  const bufferRawNotification = (notification: AcpIncomingNotification, lineLength: number) =>
-    Effect.sync(() => {
+  const dispatchNotification = (notification: AcpIncomingNotification, lineLength: number) => {
+    // A failing or dying handler must not stop the reader, or every later
+    // message on the connection goes unanswered.
+    const handle = options.onNotification
+      ? isolateNotificationHandler(options.onNotification(notification))
+      : Effect.void;
+    if (!rawNotifications) return handle;
+
+    // Offer first so an ended queue rejects the notification without evicting the
+    // backlog readers are still draining. Offer and eviction share one sync block,
+    // so readers never see more than the limits allow.
+    return Effect.sync(() => {
       if (!Queue.offerUnsafe(rawNotifications, { notification, lineLength })) return;
       rawNotificationsJsonLength += lineLength;
       while (
@@ -620,19 +631,8 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         if (dropped === undefined || Exit.isFailure(dropped)) break;
         rawNotificationsJsonLength -= dropped.value.lineLength;
       }
-    });
-
-  const dispatchNotification = (notification: AcpIncomingNotification, lineLength: number) =>
-    bufferRawNotification(notification, lineLength).pipe(
-      Effect.andThen(
-        // A failing or dying handler must not stop the reader, or every later
-        // message on the connection goes unanswered.
-        options.onNotification
-          ? isolateNotificationHandler(options.onNotification(notification))
-          : Effect.void,
-      ),
-      Effect.asVoid,
-    );
+    }).pipe(Effect.andThen(handle));
+  };
 
   const emitClientProtocolError = (error: AcpError.AcpError) =>
     Queue.offer(clientQueue, {
@@ -668,7 +668,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         return [
           Effect.gen(function* () {
             yield* Queue.offer(disconnects, 0);
-            yield* Queue.end(rawNotifications);
+            if (rawNotifications) yield* Queue.end(rawNotifications);
             const classified = yield* Effect.exit(restore(classify));
             const error = Exit.isSuccess(classified) ? classified.value : fallback;
             yield* Deferred.fail(terminationFailure, error);
@@ -1238,6 +1238,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     clientProtocol,
     serverProtocol,
     get incoming() {
+      if (!rawNotifications) return Stream.empty;
       return Stream.fromPull(
         Effect.succeed(
           Queue.take(rawNotifications).pipe(
