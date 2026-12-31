@@ -1074,6 +1074,26 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     ],
     [
       "usage_limit",
+      {
+        type: "provider.quota",
+        message:
+          "You have used today's 200,000,000 tokens. The allowance resets at 2027-01-01T00:00:00.000Z (00:00 UTC).",
+        status: 429,
+        response: {
+          body: JSON.stringify({
+            error: {
+              type: "rate_limit_error",
+              code: "daily_quota_exceeded",
+              reset_at: "2027-01-01T00:00:00.000Z",
+              retry_after_s: 30512,
+            },
+          }),
+        },
+      },
+      "2027-01-01T00:00:00.000Z",
+    ],
+    [
+      "usage_limit",
       { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       undefined,
     ],
