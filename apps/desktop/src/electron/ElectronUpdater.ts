@@ -46,30 +46,61 @@ interface DebUpdaterInternals {
   };
   hasCommand: (cmd: string) => boolean;
   detectPackageManager: (pms: Array<string>) => string;
+  sudoWithArgs: (installComment: string) => Array<string>;
   runCommandWithSudoIfNeeded: (commandWithArgs: Array<string>) => string;
   spawnSyncLog: (cmd: string, args?: Array<string>, env?: object) => string;
   sanitizeEnvPath: (envPath: string) => string;
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
+class DebInstallNeedsPasswordError extends Schema.TaggedError<DebInstallNeedsPasswordError>()(
+  "DebInstallNeedsPasswordError",
+  { installCommand: Schema.String },
+) {
+  override get message(): string {
+    return `This computer cannot show a password prompt, and passwordless sudo is not available. To install the update by hand, run this in a terminal: sudo ${this.installCommand}`;
+  }
+}
+
+interface CommandResult {
+  readonly cmd: string;
+  readonly status: number | null;
+  readonly stderr: string;
+}
+
+const PASSWORDLESS_SUDO = ["sudo", "-n"];
+
+// pkexec also exits 127 when the user is refused, which must not fall through to sudo. These
+// messages (never translated) mean no polkit agent or no polkit daemon, so nobody was asked.
+const pkexecCannotPrompt = ({ cmd, status, stderr }: CommandResult) =>
+  cmd === "pkexec" &&
+  status === 127 &&
+  (stderr.includes("No authentication agent found") || stderr.includes("Error getting authority"));
+
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
 // quoting, PATH sanitizing) and runs it asynchronously instead.
-const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
+const runWithSudoInBackground = (
+  updater: DebUpdaterInternals,
+  commandWithArgs: Array<string>,
+  sudo?: Array<string>,
+) => {
   let resolved: { cmd: string; args: Array<string> } | undefined;
   updater.spawnSyncLog = function (cmd, args = [], env) {
     if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
     resolved = { cmd, args };
     return "";
   };
+  if (sudo) updater.sudoWithArgs = () => sudo;
   try {
     updater.runCommandWithSudoIfNeeded(commandWithArgs);
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
+    delete (updater as Partial<DebUpdaterInternals>).sudoWithArgs;
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<CommandResult>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
       env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
       shell: true,
@@ -81,12 +112,14 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     });
     child.once("error", reject);
     child.once("close", (status) => {
-      if (status === 0) return resolve();
-      updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
+      if (status !== 0) updater._logger.error(stderr);
+      resolve({ cmd, status, stderr });
     });
   });
 };
+
+const hasPasswordlessSudo = async (updater: DebUpdaterInternals) =>
+  (await runWithSudoInBackground(updater, ["true"], PASSWORDLESS_SUDO)).status === 0;
 
 const installDebInBackground = async (
   updater: DebUpdaterInternals,
@@ -113,14 +146,29 @@ const installDebInBackground = async (
   );
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
-      updater._logger.warn(String(error instanceof Error ? error.message : error));
+    const needsPassword = () =>
+      new DebInstallNeedsPasswordError({ installCommand: install!.join(" ") });
+    let sudo: Array<string> | undefined;
+    let result = await runWithSudoInBackground(updater, install!);
+    if (pkexecCannotPrompt(result)) {
+      if (!(await hasPasswordlessSudo(updater))) throw needsPassword();
+      sudo = PASSWORDLESS_SUDO;
+      result = await runWithSudoInBackground(updater, install!, sudo);
+    }
+    if (result.status !== 0 && install![0] === "dpkg") {
+      updater._logger.warn(`Command ${result.cmd} exited with code ${result.status}`);
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
       );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
-    });
+      result = await runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"], sudo);
+    }
+    if (result.status !== 0) {
+      // Without pkexec, electron-updater picks plain sudo, which cannot ask without a terminal.
+      if (result.cmd === "sudo" && !sudo && !(await hasPasswordlessSudo(updater))) {
+        throw needsPassword();
+      }
+      throw new Error(`Command ${result.cmd} exited with code ${result.status}`);
+    }
   } finally {
     updater.quitAndInstallCalled = false;
   }
