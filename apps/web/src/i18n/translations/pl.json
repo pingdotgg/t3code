@@ -1231,7 +1231,6 @@
   "4ff099da295322ea": "W worktree nie ma zmian. Wprowadź zmiany przed commitowaniem.",
   "3185100fcff5e9b5": "Commit jest obecnie niedostępny.",
   "208b09bf47d09af2": "Detached HEAD: przełącz się na gałąź przed pushem.",
-  "4c0ada2e443d6ec8": "Zrób commit lub stash lokalnych zmian przed pushem.",
   "967be4590b4e8cee": "Gałąź jest w tyle za upstream. Zrób pull/rebase przed pushem.",
   "2f6451d740159f3f": "Dodaj zdalne repozytorium \"origin\" przed pushem.",
   "ab6c5c4ec7614435": "Push jest obecnie niedostępny.",

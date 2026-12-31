@@ -19,6 +19,21 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
 }
 
 describe("git action copy", () => {
+  it("lets mobile push existing commits while the next change is in progress", () => {
+    const dirty = status({ hasWorkingTreeChanges: true, aheadCount: 1 });
+    expect(buildMenuItems(dirty, false).find((item) => item.id === "push")?.disabled).toBe(false);
+    const synced = { ...dirty, aheadCount: 0 };
+    const push = buildMenuItems(synced, false).find((item) => item.id === "push")!;
+    expect(
+      getGitActionDisabledReason({
+        item: push,
+        gitStatus: synced,
+        isBusy: false,
+        hasOriginRemote: true,
+      }),
+    ).toBe("No local commits to push.");
+  });
+
   it("offers creating a PR after the feature branch has been fully pushed", () => {
     const pushed = status({ aheadCount: 0, behindCount: 0, aheadOfDefaultCount: 1 });
     expect(resolveQuickAction(pushed, false)).toMatchObject({

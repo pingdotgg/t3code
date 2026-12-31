@@ -934,7 +934,6 @@
   "4ff099da295322ea": "Worktree är ren. Gör ändringar innan du committar.",
   "3185100fcff5e9b5": "Commit är inte tillgängligt just nu.",
   "208b09bf47d09af2": "Frånkopplat HEAD: checka ut en gren innan du pushar.",
-  "4c0ada2e443d6ec8": "Committa eller stasha lokala ändringar innan du pushar.",
   "967be4590b4e8cee": "Grenen ligger efter upstream. Pulla/rebasa innan du pushar.",
   "2f6451d740159f3f": "Lägg till en ”origin”-remote innan du pushar.",
   "ab6c5c4ec7614435": "Push är inte tillgängligt just nu.",

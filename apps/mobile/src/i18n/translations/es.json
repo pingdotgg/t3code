@@ -3891,7 +3891,6 @@
   "4ff099da295322ea": "El worktree está limpio. Haz cambios antes de hacer commit.",
   "3185100fcff5e9b5": "El commit no está disponible en este momento.",
   "208b09bf47d09af2": "HEAD desacoplado: haz checkout de una rama antes de hacer push.",
-  "4c0ada2e443d6ec8": "Haz commit o stash de los cambios locales antes de hacer push.",
   "967be4590b4e8cee": "La rama está por detrás de upstream. Haz pull o rebase antes de hacer push.",
   "2f6451d740159f3f": "Añade un remoto \"origin\" antes de hacer push.",
   "ab6c5c4ec7614435": "El push no está disponible en este momento.",

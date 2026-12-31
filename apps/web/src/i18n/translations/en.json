@@ -918,7 +918,6 @@
   "4ff099da295322ea": "Worktree is clean. Make changes before committing.",
   "3185100fcff5e9b5": "Commit is currently unavailable.",
   "208b09bf47d09af2": "Detached HEAD: checkout a branch before pushing.",
-  "4c0ada2e443d6ec8": "Commit or stash local changes before pushing.",
   "967be4590b4e8cee": "Branch is behind upstream. Pull/rebase before pushing.",
   "2f6451d740159f3f": "Add an \"origin\" remote before pushing.",
   "ab6c5c4ec7614435": "Push is currently unavailable.",

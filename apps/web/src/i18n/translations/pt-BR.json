@@ -934,7 +934,6 @@
   "4ff099da295322ea": "O worktree está limpo. Faça alterações antes de fazer commit.",
   "3185100fcff5e9b5": "O commit não está disponível no momento.",
   "208b09bf47d09af2": "HEAD desanexado: faça checkout de um branch antes de fazer push.",
-  "4c0ada2e443d6ec8": "Faça commit ou stash das alterações locais antes de fazer push.",
   "967be4590b4e8cee": "O branch está atrás do upstream. Faça pull/rebase antes de fazer push.",
   "2f6451d740159f3f": "Adicione um remote \"origin\" antes de fazer push.",
   "ab6c5c4ec7614435": "O push não está disponível no momento.",
