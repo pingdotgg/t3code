@@ -1397,6 +1397,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           },
         });
         const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
         const resume = thread
           .resume()
           .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
@@ -1408,6 +1409,21 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
         assert.isTrue(Exit.isSuccess(yield* Fiber.join(second)));
         assert.isTrue(controller.requests().some(({ method }) => method === "thread/name/set"));
+        // Either one may have loaded the thread, so its listeners must carry the recorded owner.
+        const load = harness.session.listenerLoadId?.(thread.currentProviderThread());
+        assert.isString(load);
+        assert.deepEqual(
+          controller
+            .requests()
+            .filter(({ method }) => method === "thread/resume")
+            .map(
+              ({ params }) =>
+                (params as { config: Record<string, unknown> }).config[
+                  "shell_environment_policy.set.T3CODE_LISTENER_OWNER"
+                ],
+            ),
+          Array(2).fill(`${encodeURIComponent(harness.session.providerSessionId)}/${load}`),
+        );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

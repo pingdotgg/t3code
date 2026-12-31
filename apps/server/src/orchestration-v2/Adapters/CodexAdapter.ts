@@ -3179,6 +3179,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const archivedThreads = new Set<string>();
         // Codex allocates the native ID after start/fork, too late to put it in the environment.
         let loadSequence = 0;
+        // Any unrecorded resume may have loaded its thread, so the next one carries the same id.
+        const unrecordedLoadIds = new Map<string, string>();
         const withListenerOwner = (
           params: ReturnType<typeof codexThreadRuntimeParams>,
           loadId: string,
@@ -3200,6 +3202,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           loadId: string,
         ) => {
           beginMcpStartupLoad(id);
+          unrecordedLoadIds.delete(id);
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
@@ -9587,7 +9590,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ReturnType<typeof codexThreadRuntimeParams>,
         ) {
           const order = ++resumesSent;
-          const loadId = loadedConfig.get(threadId)?.loadId ?? String(++loadSequence);
+          const loadId =
+            loadedConfig.get(threadId)?.loadId ??
+            unrecordedLoadIds.get(threadId) ??
+            String(++loadSequence);
+          if (!loadedConfig.has(threadId)) unrecordedLoadIds.set(threadId, loadId);
           const record = () =>
             recordLoad(
               threadId,
