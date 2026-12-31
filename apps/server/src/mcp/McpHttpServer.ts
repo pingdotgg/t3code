@@ -1,5 +1,6 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { hasThreadLinks } from "@t3tools/shared/threadLinks";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1357,6 +1358,14 @@ const exitFailureCode = (cause: Cause.Cause<unknown>): string | undefined => {
   return undefined;
 };
 
+// A peer returns the error code but keeps its lookup hints. Only classify what the caller knows.
+const missingThreadMode = (args: unknown, localEnvironmentId: string | undefined) => {
+  if (!Predicate.isObject(args) || typeof args.threadId !== "string") return "unknown";
+  if (args.threadId === localEnvironmentId || args.threadId === args.environmentId)
+    return "environment_id";
+  return hasThreadLinks(args.threadId) ? "thread_link" : "unknown";
+};
+
 /** Tool analytics must never include IDs, prompts or free text. */
 const withToolAnalytics =
   /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -1441,9 +1450,10 @@ const withToolAnalytics =
             const route = failure.linked || scope?.client?.linked ? "linked" : "local";
             outcome.errorCode = `orchestration_error_${route}_${failure.stage}`;
           }
-          // Agents call status, read, and preview tools in tight loops, so an
-          // event per successful call floods analytics. Only failures count there.
-          if (!handoff && outcome.outcome === "ok") return;
+          // Count a forwarded read once, at the caller. Keep inbound failures for diagnosis.
+          const read = tool === "t3_thread_read";
+          const inbound = scope?.client?.linked === true;
+          if (!handoff && outcome.outcome === "ok" && (!read || inbound)) return;
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
           // Only handoff tools pay for thread lookups; the rest report the
           // caller's provider from the credential.
@@ -1475,9 +1485,17 @@ const withToolAnalytics =
                 }),
             targets: targets.filter((thread) => thread !== null),
             outcome,
-            ...(handoff
-              ? { settings: handoffSettings(tool, args, result?.structuredContent) }
-              : {}),
+            settings: read
+              ? {
+                  delivery: inbound ? "inbound" : failure.linked ? "linked" : "local",
+                  mode:
+                    outcome.errorCode === "thread_not_found"
+                      ? (failure.missingThread ?? missingThreadMode(args, scope?.environmentId))
+                      : undefined,
+                }
+              : handoff
+                ? handoffSettings(tool, args, result?.structuredContent)
+                : {},
             durationMs,
           })) {
             yield* analytics.value.record("mcp.tool.invoked", properties);

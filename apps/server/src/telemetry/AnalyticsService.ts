@@ -475,6 +475,35 @@ export const make = Effect.gen(function* () {
       const dropped = yield* Ref.modify(bufferRef, (current) => {
         // The tier dropped while this event was being prepared, so it is not queued.
         if (revokedSince(before, tier)) return [undefined, current] as const;
+        // Coalesce only unsent reads. A retry must keep the original counts and UUID.
+        const fields = projected.properties;
+        if (
+          event === "mcp.tool.invoked" &&
+          fields.tool === "t3_thread_read" &&
+          fields.batchSize === 1
+        ) {
+          const index = current.findLastIndex(
+            (entry) =>
+              entry.event === event &&
+              entry.tier === tier &&
+              entry.properties.tool === fields.tool &&
+              entry.properties.callerProvider === fields.callerProvider &&
+              entry.properties.delivery === fields.delivery &&
+              entry.properties.outcome === fields.outcome &&
+              entry.properties.errorCode === fields.errorCode &&
+              entry.properties.mode === fields.mode,
+          );
+          const previous = current[index];
+          if (previous && typeof previous.properties.batchSize === "number") {
+            return [
+              false,
+              current.with(index, {
+                ...previous,
+                properties: { ...fields, batchSize: previous.properties.batchSize + 1 },
+              }),
+            ] as const;
+          }
+        }
         const next = [
           ...current,
           {
