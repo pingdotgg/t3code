@@ -327,6 +327,9 @@ describe("OpenCode replay fixtures", () => {
               ],
               cursor: {},
             }),
+            // The subagent left no report in its caller's history, so it stays lost.
+            out("message.list", { sessionID: BACKGROUND_PARENT, order: "desc", limit: "50" }),
+            reply("message.list", { data: [], cursor: {} }),
             out("session.get", { sessionID: BACKGROUND_PARENT }),
             reply("session.get", {
               data: {
