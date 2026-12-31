@@ -7189,7 +7189,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           };
         }
       }
-      const remoteName = yield* resolvePushRemoteName(cwd, branch, goneUpstream?.remoteName);
+      const fallbackRemote =
+        mergeRef === null && configuredRemoteName !== "."
+          ? configuredRemoteName
+          : goneUpstream?.remoteName;
+      const remoteName = yield* resolvePushRemoteName(cwd, branch, fallbackRemote);
       if (!remoteName) return null;
       // A gone local upstream still gets the full local name, as below.
       const branchName =
