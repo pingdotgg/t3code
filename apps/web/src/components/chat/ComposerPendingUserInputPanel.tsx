@@ -23,12 +23,14 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Kbd } from "../ui/kbd";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isEditableFocused } from "~/lib/editableFocus";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { ComposerBanner } from "./ComposerBanner";
+import { ESCAPE_LAYER_SELECTOR } from "./composerFocusRedirect";
 import ChatMarkdown from "../ChatMarkdown";
 
 interface PendingUserInputPanelProps {
+  embedded?: boolean;
   pendingUserInputs: PendingUserInput[];
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
@@ -43,6 +45,7 @@ interface PendingUserInputPanelProps {
 }
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
+  embedded = false,
   pendingUserInputs,
   cwd,
   threadRef,
@@ -61,6 +64,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   return (
     <ComposerPendingUserInputCard
       key={activePrompt.requestId}
+      embedded={embedded}
       prompt={activePrompt}
       cwd={cwd}
       threadRef={threadRef}
@@ -76,6 +80,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
 });
 
 const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
+  embedded,
   prompt,
   cwd,
   threadRef,
@@ -87,6 +92,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onAdvance,
   onDismiss,
 }: {
+  embedded: boolean;
   prompt: PendingUserInput;
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
@@ -141,9 +147,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         autoAdvanceTimerRef.current = null;
       }
     };
-    if (disabled || activeQuestion?.id === undefined) clearAutoAdvance();
+    if (responseDisabled || activeQuestion?.id === undefined) clearAutoAdvance();
     return clearAutoAdvance;
-  }, [activeQuestion?.id, disabled]);
+  }, [activeQuestion?.id, responseDisabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- typing replaces the picked option, so it stops that option's auto-advance timer
   useEffect(() => {
@@ -212,9 +218,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         if (isEditableFocused(target)) return;
         if (
-          target instanceof HTMLElement &&
+          isElementOfAnyWindow(target) &&
           target.closest(
-            '[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+            '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
           )
         ) {
           return;
@@ -226,6 +232,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (optionIndex >= activeQuestion.options.length) return;
       const option = activeQuestion.options[optionIndex];
       if (!option) return;
+      if (ownerDocument.querySelector(ESCAPE_LAYER_SELECTOR) !== null) return;
       event.preventDefault();
       if (event.repeat) return;
       selectOptionFromShortcut(activeQuestion.id, option.value ?? option.label);
@@ -383,7 +390,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                           </span>
                         ) : null}
                       </div>
-                      {index < 9 ? (
+                      {/* Not `shortcutOptionCount`: it also drops to 0 while responding or under Settings, which would rewrap the rows. */}
+                      {index < 9 && !embedded ? (
                         <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
                           <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
                         </span>
@@ -445,7 +453,7 @@ function OptionRadio({ checked }: { checked: boolean }) {
 
 function isComposerEditorElement(target: EventTarget | null): boolean {
   return (
-    target instanceof Element &&
+    isElementOfAnyWindow(target) &&
     !isInSideChatPane(target) &&
     target.closest('[data-testid="composer-editor"]') !== null
   );

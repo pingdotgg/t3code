@@ -45,7 +45,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -53,6 +53,7 @@ import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { isModelPickerOpen } from "~/modelPickerVisibility";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import {
@@ -790,15 +791,36 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape in the empty composer dismisses usage limits before stopping the turn", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        usageLimits: {
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 40 }],
+        },
+      },
+    ],
+  });
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("/usage-limits");
+  await userEvent.keyboard("{Enter}");
+  const dismissUsage = page.getByRole("button", { name: "Dismiss usage limits" });
+  await expect.element(dismissUsage).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dismissUsage).not.toBeInTheDocument();
+  expect(
+    dispatchedCommands().some(({ type }) => /^(thread\.stop|run\.interrupt)$/.test(type)),
+  ).toBe(false);
+
   await userEvent.keyboard("{Escape}");
 
   await vi.waitFor(() =>
@@ -1701,7 +1723,7 @@ it("the context meter drops Claude's limit when Codex is picked, before any mess
   await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
   await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
   await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
-  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
   // Using the picker dismissed the details popover.
   await userEvent.keyboard("{Escape}");
   await expect.element(toggleDetails).toHaveAttribute("aria-pressed", "false");
@@ -1873,9 +1895,24 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const trigger = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
   if (!trigger) throw new Error("composer model picker trigger missing");
-  await userEvent.click(trigger);
   const search = page.getByPlaceholder("Search models...");
-  await expect.element(search).toBeVisible();
+  const beforeFocus = document.activeElement;
+  await userEvent.hover(trigger);
+  await expect.element(search).toBeInTheDocument();
+  await expect.element(search).not.toBeVisible();
+  expect(isModelPickerOpen()).toBe(false);
+  expect(document.activeElement).toBe(beforeFocus);
+  const preparedInput = search.element();
+  await commands.pointerDown();
+  try {
+    await expect.element(search).toBeVisible();
+    expect(search.element()).toBe(preparedInput);
+    // In a short window the menu can open under the mouse before release.
+    await page.getByRole("option").first().hover({ force: true });
+  } finally {
+    await commands.pointerUp();
+  }
+  await expect.element(search).toHaveFocus();
 
   await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
   await vi.waitFor(() =>

@@ -18,6 +18,7 @@ import {
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
+  createProjectHasThreadsAtom,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
@@ -115,9 +116,6 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   environmentShell.commandHistoryAtom,
 );
 
-// The trial has no thread-tag filter setting, so no tag hides a thread.
-const NO_HIDDEN_TAGS = Atom.make<ReadonlyArray<string> | null>(null);
-
 /** When the app was last opened: null in the background, 0 since its launch. */
 const appOpenedAtAtom = Atom.make((get) => {
   let openedAt = currentAppState() === "background" ? null : 0;
@@ -143,8 +141,12 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
-  hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+export const projectHasThreadsAtom = createProjectHasThreadsAtom({
+  threadRefsByProject: environmentThreadShells.environmentThreadRefsByProjectAtom,
+  olderSettled: olderSettledThreads.olderSettledAtom,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
@@ -262,7 +264,7 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
   snapshotAtom: steadyShells.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
-  hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 }).navigationThreadShellsAtom;
 
@@ -310,6 +312,11 @@ function updateComposerSettings(
 ) {
   const atom = composerSettingsAtom(ref);
   appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
+}
+
+/** Stores a composer pick without applying it to the live thread. */
+export function setComposerModelSelection(ref: ThreadRef, modelSelection: ModelSelection) {
+  updateComposerSettings(ref, (current) => ({ ...current, modelSelection: { ...modelSelection } }));
 }
 
 /**

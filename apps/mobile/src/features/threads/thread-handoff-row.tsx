@@ -145,7 +145,7 @@ export function ThreadHandoffRow(props: {
   );
 }
 
-export function ThreadHandoffDivider(props: {
+function ThreadHandoffDivider(props: {
   environmentId: EnvironmentId;
   endpoints: HandoffEndpoints;
   iconColor: ColorValue;
