@@ -93,21 +93,28 @@ export const collectAdapterEvents = Effect.fn("AdapterHarness.collectAdapterEven
     recorded.filter((event): event is AdapterEventOf<Type> => event.type === type);
 
   /** Answers with the first matching event, including one that was already recorded. */
-  const awaitEventOf = <Type extends EventType>(
-    type: Type,
-    predicate: (event: AdapterEventOf<Type>) => boolean = () => true,
-    label: string = type,
-  ): Effect.Effect<AdapterEventOf<Type>, AdapterHarnessWaitError> =>
+  const awaitMatchingEvent = (
+    matches: (event: AdapterEvent) => boolean,
+    label = "matching adapter event",
+  ): Effect.Effect<AdapterEvent, AdapterHarnessWaitError> =>
     Effect.gen(function* () {
-      const matches = (event: AdapterEvent): event is AdapterEventOf<Type> =>
-        event.type === type && predicate(event as AdapterEventOf<Type>);
       const existing = recorded.find(matches);
       if (existing !== undefined) return existing;
       if (ended !== undefined) return yield* waitError(label, ended);
       const deferred = yield* Deferred.make<AdapterEvent, AdapterHarnessWaitError>();
       waiters = [...waiters, { label, matches, deferred }];
-      return (yield* Deferred.await(deferred)) as AdapterEventOf<Type>;
+      return yield* Deferred.await(deferred);
     });
+
+  const awaitEventOf = <Type extends EventType>(
+    type: Type,
+    predicate: (event: AdapterEventOf<Type>) => boolean = () => true,
+    label: string = type,
+  ) =>
+    awaitMatchingEvent(
+      (event) => event.type === type && predicate(event as AdapterEventOf<Type>),
+      label,
+    ) as Effect.Effect<AdapterEventOf<Type>, AdapterHarnessWaitError>;
 
   const latestBy = <A extends { readonly id: string }>(values: ReadonlyArray<A>) => [
     ...new Map(values.map((value) => [value.id, value])).values(),
@@ -116,7 +123,9 @@ export const collectAdapterEvents = Effect.fn("AdapterHarness.collectAdapterEven
   return {
     events: (): ReadonlyArray<AdapterEvent> => recorded.slice(),
     eventsOf,
+    awaitMatchingEvent,
     awaitEventOf,
+    terminals: () => eventsOf("turn.terminal"),
     subagents: (): ReadonlyArray<OrchestrationV2Subagent> =>
       latestBy(eventsOf("subagent.updated").map((event) => event.subagent)),
     providerTurns: (): ReadonlyArray<OrchestrationV2ProviderTurn> =>
