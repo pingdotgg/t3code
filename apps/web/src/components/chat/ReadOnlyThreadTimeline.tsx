@@ -1,4 +1,4 @@
-import { deriveWorkflowAgentCounts } from "@t3tools/client-runtime/state/subagentRuntime";
+import { deriveWorkflowAgentCounts } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { LegendListRef } from "@legendapp/list/react";
 import {
   deriveRunlessWorkStartedAt,

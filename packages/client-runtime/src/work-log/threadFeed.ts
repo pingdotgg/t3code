@@ -1,3 +1,4 @@
+import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
@@ -16,11 +17,11 @@ import {
 import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subagentDisplay.ts";
 import {
   isLiveSubagentTurnItem,
+  changedWorkflowAgents,
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
   waitingOnSubagentsLabel,
-  type WorkflowAgentCounts,
 } from "../state/subagentRuntime.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
@@ -2178,7 +2179,6 @@ function presentationRestart(
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
     previous.display.hasSubagents !== display.hasSubagents ||
-    previous.display.workflowAgents !== display.workflowAgents ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -2186,7 +2186,19 @@ function presentationRestart(
   ) {
     return null;
   }
-  const firstChanged = firstChangedIndex(previous.feed, feed);
+  let firstChanged = firstChangedIndex(previous.feed, feed);
+  const recounted = changedWorkflowAgents(previous.display.workflowAgents, display.workflowAgents);
+  if (recounted.size > 0) {
+    const launch = feed.findIndex(
+      (entry) =>
+        entry.type === "activity-group" &&
+        entry.activities.some(
+          ({ projectedItem: { item } }) =>
+            item.type === "subagent" && recounted.has(item.subagentId),
+        ),
+    );
+    if (launch >= 0) firstChanged = Math.min(firstChanged, launch);
+  }
   let index = previous.restarts.length - 1;
   while (index >= 0 && previous.restarts[index]!.entry > firstChanged) index -= 1;
   const restart = previous.restarts[index];
@@ -2953,7 +2965,7 @@ export function deriveThreadFeedPresentation(
     )
   ) {
     const waitingItems = activeRunId === null ? [] : subagentsAtRunTail(feed, activeRunId);
-    const waitingOn = countLiveSubagentTurnItems(waitingItems, display.workflowAgents);
+    const waitingOn = countLiveSubagentTurnItems(waitingItems);
     const providerStartingLabel =
       latestRun?.providerStartingLabelMsg === undefined
         ? latestRun?.providerStartingLabel
@@ -2964,14 +2976,21 @@ export function deriveThreadFeedPresentation(
       lastContentRow.runId === activeRunId &&
       lastContentRow.activities.filter(({ projectedItem }) =>
         isLiveSubagentTurnItem(projectedItem.item),
-      ).length === countLiveSubagentTurnItems(waitingItems);
+      ).length === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
       const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
       result.push(
         thinkingRow(
           activeWorkStartedAt,
           activeRunId,
-          waitingOn > 0 ? waitingOnSubagentsLabel(waitingOn, resolve) : (zenPreview?.line ?? null),
+          waitingOn > 0
+            ? waitingOnSubagentsLabel(
+                display.workflowAgents?.size
+                  ? countLiveSubagentTurnItems(waitingItems, display.workflowAgents)
+                  : waitingOn,
+                resolve,
+              )
+            : (zenPreview?.line ?? null),
           waitingOn > 0,
           providerStartingLabel,
           latestRun?.providerStarting?.driver,

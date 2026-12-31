@@ -20,7 +20,11 @@ import {
   runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
-import { deriveWorkflowAgentCounts, type WorkflowAgentCounts } from "./subagentRuntime.ts";
+import { changedWorkflowAgents } from "./subagentRuntime.ts";
+import {
+  deriveWorkflowAgentCounts,
+  type WorkflowAgentCounts,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   deriveUsageLimitNoticeRows,
   presentRunStop,
@@ -707,15 +711,7 @@ function makeWorkflowAgentCountsSelector() {
     } else if (source.subagents !== subagents) {
       subagents = source.subagents;
       const next = deriveWorkflowAgentCounts(subagents);
-      if (
-        next.size !== value.size ||
-        [...next].some(([id, { live, total }]) => {
-          const previous = value.get(id);
-          return previous?.live !== live || previous.total !== total;
-        })
-      ) {
-        value = next;
-      }
+      if (changedWorkflowAgents(value, next).size > 0) value = next;
     }
     return value;
   };

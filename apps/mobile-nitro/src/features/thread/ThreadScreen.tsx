@@ -1596,6 +1596,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   } = props;
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
+  const openingThread = projection?.thread;
+  const openingMessages = projection?.messages;
+  const workflowScriptId = useMemo(
+    () =>
+      openingThread &&
+      openingMessages &&
+      workflowOpeningParentThreadId({ thread: openingThread, messages: openingMessages })
+        ? openingMessages.find((message) => message.role === "user")?.id
+        : undefined,
+    [openingThread, openingMessages],
+  );
   const { environmentId, threadId } = threadRef;
   const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(threadRef));
   const workflowAgents = useAtomValue(environmentThreadDetails.workflowAgentCountsAtom(threadRef));
@@ -1833,10 +1844,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         : null,
     );
 
-    const workflowScriptId =
-      projection && workflowOpeningParentThreadId(projection)
-        ? projection.messages.find((message) => message.role === "user")?.id
-        : undefined;
     const toRow = (
       entry: ThreadFeedEntry,
       previous: ThreadFeedEntry | undefined,
@@ -2137,6 +2144,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasSubagents,
     activeAgentCount,
     workflowAgents,
+    workflowScriptId,
     historyError,
     historyLoading,
     items,

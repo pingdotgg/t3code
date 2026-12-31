@@ -1,3 +1,4 @@
+import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -14,11 +15,11 @@ import {
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
+  changedWorkflowAgents,
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
   waitingOnSubagentsLabel,
-  type WorkflowAgentCounts,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
@@ -3260,6 +3261,7 @@ function updateTimelineRows(
     expandedWorkGroupIds: previousExpandedGroups,
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
+    workflowAgents: previousWorkflowAgents,
     ...previousContext
   } = previous.input;
   const {
@@ -3271,6 +3273,7 @@ function updateTimelineRows(
     expandedWorkGroupIds,
     pendingApprovalRequestIds,
     availableRevertTurnCounts,
+    workflowAgents,
     ...context
   } = input;
   // Shell/checkpoint selectors rebuild summaries per event; compare contents.
@@ -3286,7 +3289,8 @@ function updateTimelineRows(
   ) {
     return null;
   }
-  if (timelineEntries.length === previousEntries.length) {
+  const recounted = changedWorkflowAgents(previousWorkflowAgents, workflowAgents);
+  if (recounted.size === 0 && timelineEntries.length === previousEntries.length) {
     const patched = replaceStreamingMessageRows(timelineEntries, previous);
     if (patched !== null) return patched;
   }
@@ -3315,6 +3319,7 @@ function updateTimelineRows(
     if (entry.kind === "event") {
       const { item } = entry.projectedItem;
       if (item.type === "secret_request" && item.secretStatus === "pending") return null;
+      if (item.type === "subagent" && recounted.has(item.subagentId)) return null;
     }
   }
   for (const entries of [previousEntries, timelineEntries]) {

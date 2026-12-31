@@ -2310,6 +2310,47 @@ it.effect(
       yield* assertCount(1);
       yield* emitSubagentItem("b", "completed", ThreadId.make("thread:running-subagent-count:b"));
       yield* assertCount(undefined);
+
+      const workflowThreadId = ThreadId.make("thread:running-subagent-count:workflow");
+      yield* emitSubagentItem("workflow", "running", workflowThreadId);
+      for (const [states, expected] of [
+        [["completed", "running", "queued", "running"], 3],
+        [["completed", "completed"], 1],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:running-subagent-count:workflow:${expected}`),
+          type: "subagent.updated",
+          threadId,
+          runId: activeRun.id,
+          occurredAt: at,
+          payload: {
+            id: NodeId.make("node:running-subagent-count:workflow"),
+            threadId,
+            runId: activeRun.id,
+            parentNodeId: NodeId.make("node:running-subagent-count:root"),
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: workflowThreadId,
+            nativeTaskRef: null,
+            prompt: "Workflow",
+            title: "Workflow",
+            model: null,
+            workflow: {
+              phases: [],
+              agents: states.map((state, index) => ({ index, label: `agent ${index}`, state })),
+            },
+            status: "running",
+            result: null,
+            startedAt: at,
+            completedAt: null,
+            updatedAt: at,
+          },
+        });
+        yield* assertCount(expected);
+      }
     }).pipe(Effect.provide(layerTest)),
 );
 

@@ -9,11 +9,11 @@ import {
   type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
+import { countWorkflowAgents } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
 import {
-  countWorkflowAgents,
   deriveWorkflowGroups,
   isActiveSubagentStatus,
   isTerminalSubagentStatus,
@@ -1208,23 +1208,23 @@ export function deriveThreadSubagentsOverview(input: {
     if (isActiveSubagentStatus(status)) liveCount += 1;
     else if (isTerminalSubagentStatus(status)) settledCount += 1;
   };
-  /** A workflow counts as its agents. Between phases none of them runs, so it counts as one too. */
+  /** A workflow counts as its agents. Between phases it still works, in place of a finished one. */
   const countRow = (row: ThreadSubagentOverviewRow) => {
     const members = row.workflowGroup === null ? [] : workflowMembers(row.workflowGroup);
-    const liveBefore = liveCount;
-    for (const member of members) {
+    const memberStatuses = members.map((member) => {
       // A member's thread can work again after its workflow finished.
       const shell =
         row.active || member.childThreadId === null
           ? undefined
           : shellsById.get(member.childThreadId as ThreadId);
-      countAgent(
-        shell !== undefined && isSubagentShellActive(shell)
-          ? shellSubagentStatus(shell)
-          : normalizeSubagentStatus(member.status),
-      );
+      return shell !== undefined && isSubagentShellActive(shell)
+        ? shellSubagentStatus(shell)
+        : normalizeSubagentStatus(member.status);
+    });
+    if (members.length === 0 || (row.active && !memberStatuses.some(isActiveSubagentStatus))) {
+      memberStatuses.splice(-1, 1, row.status);
     }
-    if (members.length === 0 || (row.active && liveCount === liveBefore)) countAgent(row.status);
+    for (const status of memberStatuses) countAgent(status);
   };
   for (const row of rows) countRow(row);
   for (const descendants of workflowMemberDescendants.values()) {

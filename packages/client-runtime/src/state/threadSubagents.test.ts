@@ -250,6 +250,34 @@ describe("deriveThreadTurnSubagents", () => {
     expect(pill?.label).toBe(label);
   });
 
+  it("keeps a workflow between phases within its own agents", () => {
+    const { totalCount, liveCount, statuses } = deriveThreadSubagentsOverview({
+      currentThreadId: ThreadId.make("thread-parent"),
+      projection: {
+        runs: [run("run-1", "running")],
+        subagents: [
+          subagent({
+            id: "workflow",
+            status: "running",
+            workflow: {
+              phases: [],
+              agents: [
+                { index: 1, label: "one", state: "completed" },
+                { index: 2, label: "two", state: "completed" },
+              ],
+            },
+          }),
+        ],
+      },
+      shells: [],
+    });
+    expect({ totalCount, liveCount, statuses }).toEqual({
+      totalCount: 2,
+      liveCount: 1,
+      statuses: ["completed", "running"],
+    });
+  });
+
   it("drops finished agents from the pill once a later turn ran without any", () => {
     const turn = deriveThreadTurnSubagents({
       runs: [finishedRun, run("run-2", "completed")],

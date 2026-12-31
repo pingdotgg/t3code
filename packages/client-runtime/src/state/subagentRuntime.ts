@@ -10,6 +10,7 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
+import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -104,28 +105,19 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
 }
 
-/** The agents inside each workflow, by the workflow's subagent id. */
-export type WorkflowAgentCounts = ReadonlyMap<
-  string,
-  { readonly live: number; readonly total: number }
->;
-
-/** `live` applies while the workflow runs; between phases the workflow itself is the one agent. */
-export function countWorkflowAgents(workflow: OrchestrationV2SubagentWorkflow) {
-  const unfinished = workflow.agents.filter(
-    (agent) => agent.state === "queued" || (agent.state === "running" && agent.stopped !== true),
-  );
-  return { live: Math.max(1, unfinished.length), total: Math.max(1, workflow.agents.length) };
-}
-
-export function deriveWorkflowAgentCounts(
-  subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "id" | "workflow">>,
-): WorkflowAgentCounts {
-  const counts = new Map<string, ReturnType<typeof countWorkflowAgents>>();
-  for (const { id, workflow } of subagents) {
-    if (workflow !== undefined) counts.set(id, countWorkflowAgents(workflow));
+/** The workflows whose agent counts differ, so timelines rebuild only from where those launched. */
+export function changedWorkflowAgents(
+  previous: WorkflowAgentCounts | undefined,
+  next: WorkflowAgentCounts | undefined,
+): ReadonlySet<string> {
+  const changed = new Set<string>();
+  if (previous === next) return changed;
+  for (const [id, count] of next ?? []) {
+    const before = previous?.get(id);
+    if (before?.live !== count.live || before.total !== count.total) changed.add(id);
   }
-  return counts;
+  for (const id of previous?.keys() ?? []) if (!next?.has(id)) changed.add(id);
+  return changed;
 }
 
 /** Follow-ups queued to one linked-environment thread are separate items but one subagent. */
