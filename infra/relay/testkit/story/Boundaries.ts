@@ -13,6 +13,9 @@ import {
 } from "@t3tools/shared/relayJwt";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -43,6 +46,7 @@ import * as FcmDeliveryQueueSender from "../../src/agentActivity/FcmDeliveryQueu
 import * as IdentityProvider from "../../src/auth/IdentityProvider.ts";
 import * as RelayConfiguration from "../../src/Config.ts";
 import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.ts";
+import * as EnvironmentConnector from "../../src/environments/EnvironmentConnector.ts";
 import * as EnvironmentCredentials from "../../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../../src/environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "../../src/environments/ManagedEndpointProvider.ts";
@@ -51,8 +55,11 @@ import * as HookForwarder from "../../src/hooks/HookForwarder.ts";
 import * as HookInbox from "../../src/hooks/HookInbox.ts";
 import * as HookInboxStore from "../../src/hooks/HookInboxStore.ts";
 import * as Upstream from "../../src/hooks/upstream.ts";
+import * as CloudMintSigner from "../../src/auth/CloudMintSigner.ts";
+import { refreshDeliveryProof } from "../../src/hooks/deliveryProof.ts";
 import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
 import * as RelayRuntime from "../../src/runtime.ts";
+import * as SharedCache from "../../src/SharedCache.ts";
 import * as PGliteRelayDb from "../PGliteRelayDb.ts";
 import * as Crypto from "./Crypto.ts";
 
@@ -385,6 +392,20 @@ const makeFakeCloudflare = (logBoundaryCall: (line: string) => void) => {
       createRecord: (request) =>
         Effect.gen(function* () {
           yield* checkDnsHook("dns.create", request.name, "create-record");
+          const existing = Array.from(state.dnsRecords.values()).find(
+            (record) => record.name === request.name,
+          );
+          if (existing !== undefined) {
+            return yield* new ManagedEndpointProvider.ManagedEndpointDnsClientError({
+              operation: "create-record",
+              hostname: request.name,
+              // The SDK knows the code for an identical record but not the one for another target.
+              cause:
+                existing.content === request.content
+                  ? { _tag: "DnsRecordAlreadyExists", code: 81058, message: "Identical record." }
+                  : { _tag: "BadRequest", message: "A record with that host already exists." },
+            });
+          }
           const id = `dns-${String(nextDnsNum++).padStart(4, "0")}`;
           state.dnsRecords.set(id, {
             id,
@@ -786,7 +807,10 @@ const makeFakeExternalHttp = (
   };
 };
 
-const makeRealSqliteHookInbox = (httpClient: HttpClient.HttpClient) => {
+const makeRealSqliteHookInbox = (
+  httpClient: HttpClient.HttpClient,
+  mint: CloudMintSigner.CloudMintSigner["Service"],
+) => {
   const stores = new Map<string, Context.Context<SqlClient.SqlClient>>();
   const clearedEndpoints: Array<string> = [];
   const wokenEndpoints: Array<{ readonly endpointKey: string; readonly baseUrl: string }> = [];
@@ -801,8 +825,10 @@ const makeRealSqliteHookInbox = (httpClient: HttpClient.HttpClient) => {
       return built;
     }).pipe(Effect.orDie);
 
+  // Re-signs like HookInboxObject, so stories see the proof a held delivery is sent with.
   const deliver = (baseUrl: string, hook: HookInboxStore.HeldHook) =>
-    Upstream.sendUpstream(baseUrl, hook).pipe(
+    refreshDeliveryProof(mint, hook).pipe(
+      Effect.flatMap((fresh) => Upstream.sendUpstream(baseUrl, fresh)),
       Effect.result,
       Effect.map((result): HookInboxStore.DeliveryOutcome => {
         if (Result.isFailure(result) || Option.isNone(result.success)) return "unreachable";
@@ -868,6 +894,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   options: RelayContextOptions = {},
 ) {
   EnvironmentCredentials.__resetCredentialCachesForTest();
+  HostRequests.__resetActiveRequestsForTest();
   ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
 
   const boundaryCalls: Array<string> = [];
@@ -888,6 +915,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     },
     fcmServiceAccount: Redacted.make(keys.fcmServiceAccountJson),
     apnsDeliveryJobSigningSecret: Redacted.make("apns-story-delivery-secret"),
+    managedEndpointConnectorTokenKey: Redacted.make("connector-token-story-key"),
     clerkSecretKey: Redacted.make("sk_test_story"),
     clerkPublishableKey: "pk_test_story",
     clerkJwtAudience: Crypto.TEST_CLERK_AUDIENCE,
@@ -909,11 +937,18 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const identity = makeFakeIdentityProvider();
   const cloudflare = makeFakeCloudflare(logBoundaryCall);
   const http = makeFakeExternalHttp(config.cloudMintPublicKey, logBoundaryCall);
-  const hookInbox = makeRealSqliteHookInbox(http.client);
+  const inboxMint = yield* CloudMintSigner.make(config).pipe(
+    Effect.provide(
+      Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(
+        Layer.provide(SecureRandom.layerWebCrypto),
+      ),
+    ),
+  );
+  const hookInbox = makeRealSqliteHookInbox(http.client, inboxMint);
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];
-  const tunnelReleaseJobs: Array<unknown> = [];
+  const tunnelReleaseJobs: Array<{ readonly body: unknown; readonly attempts: number }> = [];
   const sentEmails: Array<AccountEmails.AccountEmailMessage> = [];
   let emailFailNext: Error | null = null;
   const sourceMaps = new Map<string, string>();
@@ -921,6 +956,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     allowHook: (_key: string) => true,
     allowEndpoint: (_key: string) => true,
     allowHostRequestCreate: (_key: string) => true,
+    allowConnectProof: (_key: string) => true,
     allowAgentActivityPublish: (_key: string) => true,
     allowMobileTelemetry: (_key: string) => true,
   };
@@ -946,7 +982,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender.of({
         sendBatch: (jobs) =>
           Effect.sync(() => {
-            tunnelReleaseJobs.push(...jobs);
+            tunnelReleaseJobs.push(...jobs.map((body) => ({ body, attempts: 1 })));
           }),
       }),
     ),
@@ -970,9 +1006,23 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     ),
   );
 
+  const sharedEntries = new Map<string, { readonly value: string; readonly expiresAt: number }>();
+  const layerSharedCache = Layer.succeed(SharedCache.SharedCache, {
+    get: Effect.fnUntraced(function* (key) {
+      const entry = sharedEntries.get(key);
+      return entry && entry.expiresAt > (yield* Clock.currentTimeMillis) ? entry.value : undefined;
+    }),
+    put: Effect.fnUntraced(function* (key, value, ttlSeconds) {
+      const expiresAt = (yield* Clock.currentTimeMillis) + ttlSeconds * 1_000;
+      sharedEntries.set(key, { value, expiresAt });
+    }),
+  });
+
   const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
     Layer.provideMerge(cloudflare.layer.pipe(Layer.provide(CloudflareApiPause.layer))),
-    Layer.provideMerge(Layer.mergeAll(hookInbox.layer, layerAccountEmails, layerQueues)),
+    Layer.provideMerge(
+      Layer.mergeAll(hookInbox.layer, layerAccountEmails, layerQueues, layerSharedCache),
+    ),
     Layer.provideMerge(identity.layer),
     Layer.provideMerge(http.layer),
     Layer.provideMerge(pglite.layer),
@@ -1017,6 +1067,9 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const layerRateLimiters = Layer.mergeAll(
     Layer.succeed(HostRequests.HostRequestRateLimiter, {
       allowCreate: (key) => Effect.sync(() => rateLimits.allowHostRequestCreate(key)),
+    }),
+    Layer.succeed(EnvironmentConnector.ConnectProofRateLimiter, {
+      allow: (key) => Effect.sync(() => rateLimits.allowConnectProof(key)),
     }),
     Layer.succeed(AgentActivityPublisher.AgentActivityPublishRateLimiter, {
       allow: (key) => Effect.sync(() => rateLimits.allowAgentActivityPublish(key)),
@@ -1107,22 +1160,25 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     return { processed: batch.length, acked, retried };
   });
 
-  /** Runs queued tunnel releases through the real consumer; retried jobs go back on the queue. */
+  /** Runs queued tunnel releases through the real consumer; retried jobs go back until they run out. */
   const drainTunnelReleaseQueue = Effect.fn("RelayStory.drainTunnelReleaseQueue")(function* () {
     const batch = tunnelReleaseJobs.splice(0, tunnelReleaseJobs.length);
     let retried = 0;
     const nowDate = DateTime.toDateUtc(yield* DateTime.now);
-    const messages: Array<Cloudflare.Queues.Message<unknown>> = batch.map((body, idx) => ({
-      id: `tunnel-release-msg-${idx + 1}`,
-      timestamp: nowDate,
-      body,
-      attempts: 1,
-      ack: () => {},
-      retry: () => {
-        retried++;
-        tunnelReleaseJobs.push(body);
-      },
-    }));
+    const messages: Array<Cloudflare.Queues.Message<unknown>> = batch.map(
+      ({ body, attempts }, idx) => ({
+        id: `tunnel-release-msg-${idx + 1}`,
+        timestamp: nowDate,
+        body,
+        attempts,
+        ack: () => {},
+        retry: () => {
+          if (attempts > ManagedEndpointReleaseQueue.RELEASE_MAX_RETRIES) return;
+          retried++;
+          tunnelReleaseJobs.push({ body, attempts: attempts + 1 });
+        },
+      }),
+    );
     const result = yield* run(
       ManagedEndpointReleaseQueue.processBatch(Stream.fromIterable(messages)),
     );

@@ -10,6 +10,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import * as session from "../state/session";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { installChatRouteCommands } from "./chatRouteCommands";
+import { hasCommandForKeyDown } from "./dispatcher";
 
 vi.mock(import("../state/session"), { spy: true });
 vi.mock(import("../lib/chatThreadActions"), { spy: true });
@@ -23,7 +24,12 @@ type Match = {
 };
 
 function routerAt(matches: Match[]) {
-  const state = { matches };
+  const state = {
+    matches,
+    get location() {
+      return { pathname: this.matches.at(-1)?.pathname ?? "/" };
+    },
+  };
   return {
     router: { state } as unknown as AnyRouter,
     navigate: (next: Match[]) => {
@@ -91,8 +97,12 @@ describe("chat route commands", () => {
     stack.defer(() => panel.remove());
     pullRequestTab.focus();
 
-    for (const key of ["r", "l", "=", "+", "-", "0"])
-      expect(pressMod(key).defaultPrevented).toBe(false);
+    for (const key of ["r", "l", "=", "+", "-", "0"]) {
+      const event = pressMod(key);
+      expect(event.defaultPrevented).toBe(false);
+      // A widget that asks first, such as the terminal, must not give up a key nothing will run.
+      expect(hasCommandForKeyDown(event)).toBe(false);
+    }
 
     const browser = document.createElement("div");
     browser.setAttribute("data-preview-view", "");

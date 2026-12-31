@@ -1,11 +1,11 @@
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type AuthMcpClientAccess,
-  type EnvironmentId,
   type PeerLinkCreateInput,
   type PeerLinkFailureKind,
   type PeerLinkSummary,
   peerLinkFailureKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
 import * as Result from "effect/Result";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -194,7 +194,7 @@ export const linkBatchFailureLabel = (failure: LinkBatchFailure, resolve: M = mS
  * Only the linking environment's own error passes its message through:
  * anything else may carry the request, and with it the pairing code.
  */
-const linkFailure = (failure: unknown): LinkAttemptOutcome & { readonly kind: "failed" } => {
+export const linkFailure = (failure: unknown): LinkAttemptOutcome & { readonly kind: "failed" } => {
   if (
     typeof failure === "object" &&
     failure !== null &&
