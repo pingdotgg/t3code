@@ -715,6 +715,51 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("saves without a record when the disk has no room for both", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const recordsDir = path.join(stateDir, "unfinished-saves");
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "notes.md", "original");
+
+        const fsPromises: {
+          writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
+          readdir: (target: string) => Promise<ReadonlyArray<string>>;
+        } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
+        const { writeFile } = fsPromises;
+        let refused = 0;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            fsPromises.writeFile = async (target, contents, ...rest) => {
+              if ((await fsPromises.readdir(recordsDir)).length === 0) {
+                return writeFile(target, contents, ...rest);
+              }
+              refused++;
+              await writeFile(target, contents.slice(0, 4), ...rest);
+              throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+            };
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              fsPromises.writeFile = writeFile;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "notes.md",
+          contents: "replacement",
+        });
+        expect(refused).toBe(1);
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("replacement");
+        expect(yield* fileSystem.readDirectory(recordsDir)).toEqual([]);
+      }),
+    );
+
     it.effect("puts the old text back at the next start when the server died during a save", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -722,7 +767,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const path = yield* Path.Path;
         const { stateDir } = yield* ServerConfig.ServerConfig;
         const cwd = yield* makeTempDir;
-        const names = ["longer.md", "shorter.md", "changed.md"];
+        const outside = yield* makeTempDir;
+        // Windows cannot rename a folder that holds an open file.
+        const relinks = HostProcess.Platform.defaultValue() !== "win32";
+        const names = [
+          "longer.md",
+          "shorter.md",
+          "edited.md",
+          ...(relinks ? ["dir/moved.md"] : []),
+        ];
         const inodes = new Map<string, unknown>();
         for (const name of names) {
           yield* writeTextFile(cwd, name, "original");
@@ -761,22 +814,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             }),
         );
         for (const relativePath of names) {
-          const contents = relativePath === "shorter.md" ? "new!" : "replacement";
+          const contents = /shorter|edited/.test(relativePath) ? "new!" : "replacement";
           yield* Effect.forkChild(workspaceFileSystem.writeFile({ cwd, relativePath, contents }));
         }
         yield* Effect.promise(() => cutOff.promise);
         const read = (name: string) => fileSystem.readFileString(path.join(cwd, name));
         expect(yield* read("longer.md")).toBe("replinal");
         expect(yield* read("shorter.md")).toBe("new!inal");
-        yield* writeTextFile(cwd, "changed.md", "from an agent");
+        // Somebody's later change, of the same size and with the same start.
+        yield* writeTextFile(cwd, "edited.md", "new!EDIT");
+        if (relinks) {
+          yield* writeTextFile(outside, "moved.md", "replinal");
+          yield* fileSystem.rename(path.join(cwd, "dir"), path.join(cwd, "old-dir"));
+          yield* fileSystem.symlink(outside, path.join(cwd, "dir"));
+        }
 
         yield* WorkspaceFileSystem.make.pipe(Effect.provide(layerKnownWorkspacesTest));
         yield* Effect.promise(() => recovered.promise);
         expect(yield* read("longer.md")).toBe("original");
         expect(yield* read("shorter.md")).toBe("original");
-        expect(yield* read("changed.md")).toBe("from an agent");
+        expect(yield* read("edited.md")).toBe("new!EDIT");
+        if (relinks) expect(yield* read("dir/moved.md")).toBe("replinal");
         // A new inode would drop the file's ACL and leave containers that mount it with the old one.
-        for (const name of names) {
+        for (const name of ["longer.md", "shorter.md"]) {
           expect((yield* fileSystem.stat(path.join(cwd, name))).ino).toEqual(inodes.get(name));
         }
       }),
