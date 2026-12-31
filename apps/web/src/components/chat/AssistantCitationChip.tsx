@@ -441,6 +441,7 @@ export function AssistantCitationChip({
             <PopoverPopup
               // The editor stays mounted while its voice setup dialog replaces the popover.
               keepMounted
+              container={sourceAnchor?.popupContainer}
               {...composerFloatingLayerProps}
               side={activeSourceAnchor && !activeSourceAnchor.clickedAt ? "bottom" : "top"}
               align="end"
@@ -493,7 +494,9 @@ export function AssistantCitationChip({
               }}
               anchor={popupAnchor}
               scrollAnchor={
-                activeSourceAnchor && { element: activeSourceAnchor.source, name: anchorName }
+                activeSourceAnchor && !sourceAnchor?.popupContainer
+                  ? { element: activeSourceAnchor.source, name: anchorName }
+                  : undefined
               }
               initialFocus={() => {
                 const input = commentInputRef.current;

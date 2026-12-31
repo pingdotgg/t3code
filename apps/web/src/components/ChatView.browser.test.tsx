@@ -1921,12 +1921,13 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
-it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
+it.each(["inline", "fullscreen", "keyboard"] as const)("cites HTML in %s", async (mode) => {
   await page.viewport(1400, 900);
+  if (mode !== "inline") await import("~/index.css");
   const thread = threadWithHistory("cite-preview", 1);
   const reply = thread.items[1]!;
   const html =
-    injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;font:20px sans-serif"><span>Revenue</span><script>
+    injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;min-height:1200px;font:20px sans-serif"><span>Revenue</span><script>
     parent.postMessage({ loaded: true }, "*");
     addEventListener("message", ({ data }) => {
       if (data.params?.shortcuts?.some(({ key }) => key === "u")) parent.postMessage({ canCite: true }, "*");
@@ -1975,6 +1976,7 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
       },
     ],
     {
+      acceptCommands: true,
       keybindings: [
         ...DEFAULT_RESOLVED_KEYBINDINGS,
         {
@@ -2004,11 +2006,81 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
     { signal: listener.signal },
   );
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  const chart = page.getByTitle("Chart");
+  let chart = page.getByTitle("Chart");
   await expect.element(chart).toBeInTheDocument();
   // The frame loads lazily, once it is on screen.
   chart.element().scrollIntoView();
   await vi.waitFor(() => expect(loaded).toBe(true));
+  if (mode !== "inline") {
+    loaded = false;
+    await page.getByRole("button", { name: "Open full screen", exact: true }).click();
+    chart = page.getByRole("dialog", { name: "Expanded Chart preview" }).getByTitle("Chart");
+    await vi.waitFor(() => expect(loaded).toBe(true), { timeout: 15_000 });
+    await vi.waitFor(() => {
+      const frame = chart.element() as HTMLIFrameElement;
+      expect(frame.style.colorScheme).not.toBe("");
+      expect(frame.getBoundingClientRect().height).toBeGreaterThanOrEqual(1200);
+      expect(getComputedStyle(frame).opacity).toBe("1");
+    });
+    await expect.element(chart).toHaveFocus();
+    await page.frameLocator(chart).getByText("Revenue").dblClick();
+    const cite = page.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    if (mode === "keyboard") {
+      cite.element().focus();
+      await userEvent.keyboard("{Enter}");
+    } else await cite.click();
+    await expect
+      .element(page.getByRole("dialog", { name: "Expanded Chart preview" }))
+      .toHaveAttribute("data-open");
+    const comment = page.getByPlaceholder("Add an optional comment...");
+    await expect.element(comment).toBeVisible();
+    await expect.element(comment).toHaveFocus();
+    await vi.waitFor(() => {
+      const popup = comment.element().closest('[data-slot="popover-popup"]')!;
+      expect(popup.closest('[data-slot="media-dialog-popup"]')).toBe(
+        chart.element().closest('[data-slot="media-dialog-popup"]'),
+      );
+      // Revenue is at the start of this document; a composer-anchored popup is far below it.
+      const bounds = popup.getBoundingClientRect();
+      const quote = chart.element().getBoundingClientRect();
+      expect(Math.abs(bounds.top - quote.top)).toBeLessThan(150);
+      expect(bounds.right).toBeGreaterThan(quote.left);
+      expect(bounds.left).toBeLessThan(quote.left + 300);
+    });
+    await comment.fill("Keep this visible");
+    const scroller = chart.element().closest<HTMLElement>("[data-assistant-citation-viewport]")!;
+    scroller.scrollTop = 500;
+    await vi.waitFor(() => {
+      expect(chart.element().getBoundingClientRect().top).toBeLessThan(0);
+      const popup = comment.element().getBoundingClientRect();
+      const bounds = scroller.getBoundingClientRect();
+      expect(popup.bottom).toBeGreaterThan(bounds.top);
+      expect(popup.top).toBeLessThan(bounds.bottom);
+    });
+    await page
+      .getByRole("button", { name: mode === "keyboard" ? "Send" : "Save", exact: true })
+      .click();
+    await expect.element(comment).not.toBeInTheDocument();
+    await expect.element(chart).toHaveFocus();
+    await expect
+      .element(page.getByRole("dialog", { name: "Expanded Chart preview" }))
+      .toHaveAttribute("data-open");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    if (mode === "keyboard") {
+      await vi.waitFor(() =>
+        expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+      );
+      await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("");
+      return;
+    }
+    await vi.waitFor(() =>
+      expect(page.getByTestId("composer-editor").element().textContent).toContain(
+        "Keep this visible",
+      ),
+    );
+    return;
+  }
   await userEvent.click(page.getByText("ran the tests"));
   await userEvent.dblClick(chart, { position: { x: 20, y: 10 } });
   await expect

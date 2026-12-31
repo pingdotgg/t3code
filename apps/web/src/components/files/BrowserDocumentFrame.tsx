@@ -373,7 +373,6 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
-  readonly onSelectionHandled?: () => void;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?:
     | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
@@ -408,8 +407,11 @@ export function HtmlRenderDocument(props: {
   } | null>(null);
   const handleSelection = (handled: boolean | undefined) => {
     if (!handled) return;
+    // Removing a focused toolbar would make the dialog restore focus over the citation comment.
+    const menu = menuRef.current;
+    if (menu?.contains(menu.ownerDocument.activeElement))
+      frameRef.current?.focus({ preventScroll: true });
     setSelection(null);
-    props.onSelectionHandled?.();
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
     const frame = frameRef.current;

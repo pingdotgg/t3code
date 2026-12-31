@@ -28,6 +28,11 @@ export function HtmlRenderDialog(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const askInSideChat = (text: string) => {
+    const accepted = props.onAskInSideChat?.(text) ?? false;
+    if (accepted) props.onClose();
+    return accepted;
+  };
   const { title } = props.htmlRender;
   const [zoom, setZoom] = useState(1);
   const previewRef = useRef<HTMLIFrameElement>(null);
@@ -66,7 +71,10 @@ export function HtmlRenderDialog(props: {
             <XIcon />
           </Button>
           {/* Keep the measured width fixed when a page reflows just enough to toggle the scrollbar. */}
-          <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
+          <div
+            data-assistant-citation-viewport
+            className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70"
+          >
             <div ref={measureBox}>
               <div className="relative" style={{ zoom, height }}>
                 <HtmlRenderDocument
@@ -80,8 +88,7 @@ export function HtmlRenderDialog(props: {
                   onContentHeight={(height) => setContentHeight(height)}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                   onCite={props.onCite}
-                  onAskInSideChat={props.onAskInSideChat}
-                  onSelectionHandled={props.onClose}
+                  onAskInSideChat={props.onAskInSideChat && askInSideChat}
                   onUnhandledEscape={props.onClose}
                 />
               </div>

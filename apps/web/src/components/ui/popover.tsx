@@ -55,6 +55,7 @@ function PopoverPopup({
   tooltipStyle = false,
   layoutWhileClosed = false,
   keepMounted = false,
+  container,
   anchor,
   scrollAnchor,
   touchBackdrop = false,
@@ -71,11 +72,13 @@ function PopoverPopup({
   /** While `keepMounted` holds a closed popup, lay it out invisibly so opening only reveals it. */
   layoutWhileClosed?: boolean;
   keepMounted?: PopoverPrimitive.Portal.Props["keepMounted"];
+  container?: PopoverPrimitive.Portal.Props["container"];
   anchor?: PopoverPrimitive.Positioner.Props["anchor"];
   scrollAnchor?: { element: HTMLElement; name: string } | undefined;
   width?: keyof typeof popoverPopupWidthClassName;
   touchBackdrop?: boolean;
 }) {
+  const portalContainer = usePortalContainer();
   // Viewport rekeys on close; persistent single-trigger forms need stable containers for drafts and submit
   // guards, and a popup laid out before it opens must not mount its content again.
   const Viewport = keepMounted || layoutWhileClosed ? "div" : PopoverPrimitive.Viewport;
@@ -99,7 +102,7 @@ function PopoverPopup({
         )
     : undefined;
   return (
-    <PopoverPrimitive.Portal container={usePortalContainer()} keepMounted={keepMounted}>
+    <PopoverPrimitive.Portal container={container ?? portalContainer} keepMounted={keepMounted}>
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
       {keepMounted ? null : <OpenPopupRegistration />}
       {touchBackdrop ? (
