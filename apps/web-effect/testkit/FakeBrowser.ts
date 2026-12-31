@@ -13,6 +13,8 @@ class MemoryStorage implements Storage {
   private readonly values: Map<string, string>;
   /** Reads throw while set, as a browser whose storage is blocked or full does. */
   unreadable = false;
+  /** Writes it matches throw QuotaExceededError, as a full browser storage does. */
+  refuses: ((key: string) => boolean) | null = null;
   /** The keys the page wrote, in order. */
   readonly written: Array<string> = [];
   constructor(initial: Readonly<Record<string, string>> = {}) {
@@ -38,6 +40,7 @@ class MemoryStorage implements Storage {
     this.values.delete(key);
   }
   setItem(key: string, value: string) {
+    if (this.refuses?.(key)) throw new DOMException("Storage is full", "QuotaExceededError");
     this.written.push(key);
     this.values.set(key, String(value));
   }
@@ -177,6 +180,12 @@ export const writeFromAnotherTab = (key: string | null, value: string | null) =>
 export const setStorageUnreadable = (unreadable: boolean) =>
   Effect.sync(() => {
     page().localStorage.unreadable = unreadable;
+  });
+
+/** Local storage writes to keys `refuses` matches throw, as a full store does; null takes them again. */
+export const setStorageRefuses = (refuses: ((key: string) => boolean) | null) =>
+  Effect.sync(() => {
+    page().localStorage.refuses = refuses;
   });
 
 /** Uploads through `fetch`, which a Play routes to its fake servers, reporting whole-file progress. */

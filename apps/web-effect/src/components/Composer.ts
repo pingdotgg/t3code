@@ -1093,7 +1093,11 @@ class PersistDraft extends Command.Service<PersistDraft>()("t3/ComposerPersistDr
       return ({ key, draft }) =>
         api
           .persistDraft(key, draft)
-          .pipe(Effect.map((unsaved) => ComposerMessage.SavedDraft({ unsaved: [...unsaved] })));
+          .pipe(
+            Effect.map(({ unsaved, saved, warn }) =>
+              ComposerMessage.SavedDraft({ unsaved: [...unsaved], saved, warn }),
+            ),
+          );
     }),
   );
 }
@@ -5797,7 +5801,7 @@ const persistKeyOf = ($: ComposerStep) =>
 /** The save of edits the autosave is still waiting on, if any. */
 const pendingDraftSave = ($: ComposerStep) => {
   const key = persistKeyOf($);
-  return key === null || $.model.unsavedEdits === 0
+  return key === null || ($.model.unsavedEdits === 0 && $.model.saveRefused !== true)
     ? null
     : PersistDraft.make({
         key,
@@ -10849,13 +10853,37 @@ export const ComposerNoDeps = ComposerDef.make({
             }),
           );
     },
-    SavedDraft: ($, { unsaved }) =>
-      $.model.pending.some((entry) => entry.notSaved !== unsaved.includes(entry.id))
-        ? $.evolve({
-            pending: (list) =>
-              list.map((entry) => ({ ...entry, notSaved: unsaved.includes(entry.id) })),
-          })
-        : $.model,
+    SavedDraft: ($, { unsaved, saved, warn }) => {
+      const notSavedChanged = $.model.pending.some(
+        (entry) => entry.notSaved !== unsaved.includes(entry.id),
+      );
+      const next =
+        notSavedChanged || ($.model.saveRefused === true) !== !saved
+          ? $.evolve({
+              saveRefused: !saved,
+              ...(notSavedChanged
+                ? {
+                    pending: (list: ComposerModel["pending"]) =>
+                      list.map((entry) => ({ ...entry, notSaved: unsaved.includes(entry.id) })),
+                  }
+                : {}),
+            })
+          : $;
+      if (!warn) return next === $ ? $.model : next;
+      const m = messagesFor($.reads.i18n.locale);
+      return next.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-draft-not-saved",
+          variant: "error",
+          title: m(msg("Draft not saved")),
+          description: m(
+            msg("Storage may be full. Copy your text before you reload or close T3 Code."),
+          ),
+          timeout: 0,
+        }),
+      );
+    },
     PressedRetryAttachment: ($, { id }) => retryPending($, id),
     RemovedPendingAttachment: ($, { id }) => {
       const removed = $.model.pending.find((entry) => entry.id === id);
@@ -12694,7 +12722,7 @@ export const ComposerNoDeps = ComposerDef.make({
             Effect.as(Effect.sleep(DRAFT_SAVE_DELAY), ComposerMessage.PausedTyping()),
           ),
         ),
-      model.unsavedEdits > 0 &&
+      (model.unsavedEdits > 0 || model.saveRefused === true) &&
         HtmlSubscription.onVisibility((visible) =>
           visible ? undefined : ComposerMessage.HidPage(),
         ),

@@ -66,6 +66,7 @@ import {
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import { directFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import { createDraftSaveReporter } from "@t3tools/client-runtime/state/saved-drafts";
 import {
   type ComposerThreadCandidate,
   matchComposerProjectItems,
@@ -428,12 +429,18 @@ export class ComposerApi extends Context.Service<
     readonly holdsUnsentWork: (key: string) => Effect.Effect<boolean>;
     /**
      * The composer's save: images still uploading keep their bytes in the draft, as apps/web's.
-     * When storage can't hold them, the draft is kept without them; answers those images' ids.
+     * When storage can't hold them, the draft is kept without them; answers those images' ids,
+     * whether storage took the draft, and `warn` on the first of a run of refused saves, as
+     * apps/web warns once.
      */
     readonly persistDraft: (
       key: string,
       draft: StoredDraft,
-    ) => Effect.Effect<ReadonlyArray<string>>;
+    ) => Effect.Effect<{
+      readonly unsaved: ReadonlyArray<string>;
+      readonly saved: boolean;
+      readonly warn: boolean;
+    }>;
     readonly listStash: Effect.Effect<ReadonlyArray<StashEntry>>;
     /**
      * apps/web's promptStashStore: the stash now, then as any composer in this tab or another tab
@@ -1404,12 +1411,23 @@ const make = Effect.gen(function* () {
       draftBaselines.set(key, isEmptyDraft(draft) ? null : draft);
   });
 
+  // One for the app, as apps/web's store has one: a refused save warns once until a save lands.
+  let warnNow = false;
+  const reportDraftSave = createDraftSaveReporter(() => {
+    warnNow = true;
+  });
+  const reported = (saved: boolean) => {
+    warnNow = false;
+    reportDraftSave(saved);
+    return { saved, warn: warnNow };
+  };
+
   const persistDraft = Effect.fn("ComposerApi.persistDraft")(function* (
     key: string,
     draft: StoredDraft,
   ) {
     const merged = yield* mergedDraft(key, draft);
-    if (Option.isNone(merged)) return [];
+    if (Option.isNone(merged)) return { unsaved: [], saved: true, warn: false };
     const saved = (written: StoredDraft) =>
       Effect.tap(writeDraft(key, written), (kept) =>
         Effect.sync(() => {
@@ -1417,12 +1435,14 @@ const make = Effect.gen(function* () {
         }),
       );
     const withBytes = (merged.value.files ?? []).filter((file) => file.dataUrl !== undefined);
-    if ((yield* saved(merged.value)) || withBytes.length === 0) return [];
-    yield* saved({
+    const kept = yield* saved(merged.value);
+    if (kept || withBytes.length === 0) return { unsaved: [], ...reported(kept) };
+    // A new picture that doesn't fit is dropped quietly; only the text alone failing warns.
+    const textKept = yield* saved({
       ...merged.value,
       files: (merged.value.files ?? []).map(({ dataUrl: _, ...file }) => file),
     });
-    return withBytes.map((file) => file.id);
+    return { unsaved: withBytes.map((file) => file.id), ...reported(textKept) };
   });
 
   const notices = (environmentId: EnvironmentId) => {

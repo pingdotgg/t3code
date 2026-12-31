@@ -604,6 +604,8 @@ export const ComposerModel = Schema.Struct({
   promptSelectsAll: Schema.optional(Schema.Boolean),
   /** Edits typed since the draft was last saved; each one restarts the autosave's wait. */
   unsavedEdits: Schema.Number,
+  /** Storage refused the last save; a hidden page saves again, as apps/web keeps the write pending. */
+  saveRefused: Schema.optional(Schema.Boolean),
   /** The number of the last prompt editor report the composer took, applied or refused. */
   promptEditSeq: Schema.Number,
   attachments: Schema.Array(UploadedAttachment),
@@ -1274,7 +1276,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   PressedRetryAttachment: { id: Schema.String },
   ReadDraftImage: { id: Schema.String, dataUrl: Schema.String },
-  SavedDraft: { unsaved: Schema.Array(Schema.String) },
+  SavedDraft: { unsaved: Schema.Array(Schema.String), saved: Schema.Boolean, warn: Schema.Boolean },
   RemovedPendingAttachment: { id: Schema.String },
   RemovedQuestionAttachment: { id: Schema.String },
   /** Question files saved unfinished, asked back by id: those the page's queue still holds. */

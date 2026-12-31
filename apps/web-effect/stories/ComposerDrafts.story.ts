@@ -7,6 +7,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -58,11 +59,13 @@ import {
   editorChips,
   ONE_PIXEL_PNG,
   pngFile,
+  shownToast,
   surface,
 } from "../testkit/ComposerHost.ts";
 import {
   firePageEvent,
   localStorageWrites,
+  setStorageRefuses,
   setStorageUnreadable,
   storedLocally,
   writeFromAnotherTab,
@@ -1237,6 +1240,48 @@ const savedEntry = (key: string) =>
 const savedDraft = savedEntry(THREAD_DRAFT);
 const promptOf = (entry: unknown) =>
   entry === null ? null : (entry as { readonly prompt: string }).prompt;
+
+it.effect(
+  "a draft full storage refuses warns once to copy the text, and is saved once storage takes it, as apps/web (#69828)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const warning = Locator.inside(shownToast, Locator.text("Draft not saved"));
+      yield* play.mounted(MountPromptEditor, edited("saved"));
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual(promptOf(yield* savedDraft), "saved");
+      yield* play.expect(warning).toBeAbsent();
+
+      yield* setStorageRefuses((key) => key === DRAFTS_KEY);
+      yield* play.mounted(MountPromptEditor, edited("saved, then edited"));
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual(promptOf(yield* savedDraft), "saved");
+      yield* play.expect(warning).toExist();
+
+      // Hiding the page saves the refused draft again, as apps/web's unload flush does.
+      yield* setStorageRefuses(null);
+      yield* TestHost.setVisible(false);
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual(promptOf(yield* savedDraft), "saved, then edited");
+    }).pipe(Effect.provide(composerApp({ url: "/threads/thread-1" }))),
+);
+
+it.effect(
+  "a new picture storage cannot hold leaves the text beside it saved without a warning, as apps/web (#69828)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* setStorageRefuses((key) => key.startsWith(APPS_WEB_DRAFT_IMAGE_PREFIX));
+      yield* play.mounted(MountPromptEditor, edited("text beside it "));
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Draft attachment may not persist" }))
+        .toExist();
+      yield* TestClock.adjust("1 second");
+      assert.match(promptOf(yield* savedDraft) ?? "", /^text beside it/);
+      yield* play.expect(Locator.inside(shownToast, Locator.text("Draft not saved"))).toBeAbsent();
+    }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.never } }))),
+);
 
 it.effect(
   "a draft open in two tabs keeps what each tab changed, and waits out unreadable storage, as apps/web [#56802] [#56835]",
