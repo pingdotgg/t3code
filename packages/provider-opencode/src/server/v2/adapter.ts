@@ -5082,7 +5082,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 });
                 turn.tools.delete(part.id);
               } else {
-                yield* emitTool(state, turn, part.id, "running");
+                yield* emitTool(state, turn, part.id, "running", {
+                  output: undefined,
+                  metadata: part.state.status === "running" ? part.state.metadata : undefined,
+                });
               }
             }
           }
@@ -5309,10 +5312,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const entry of Array.from(pending.values())) {
-            const open = listed.get(entry.sessionId);
-            if (open?.has(entry.native.id) !== true) {
-              // Rejected tools already settled from history, so one still open was approved elsewhere.
-              if (open !== undefined && !entry.answering) clearApprovedTool(entry);
+            if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
               yield* settleRequest(entry, "cancelled");
             }
           }
