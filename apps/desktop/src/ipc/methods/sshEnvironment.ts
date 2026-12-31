@@ -31,6 +31,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
+import { requireRemoteEnvironments } from "../../app/DesktopManagedPolicy.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as SshOnboardingClaims from "../SshOnboardingClaims.ts";
@@ -139,6 +140,7 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
     { target, options },
     event,
   ) {
+    yield* requireRemoteEnvironments();
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
     const renderer = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
     const document =

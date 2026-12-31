@@ -18,7 +18,11 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { connectPairing, reachesEnvironment } from "../connection/onboarding";
+import {
+  connectPairing,
+  getRemoteEnvironmentsDenial,
+  reachesEnvironment,
+} from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -280,7 +284,7 @@ export function useConnectLinkedEnvironment(
       label: surface.label,
       requestPairing: async () => {
         // Without it the linking environment refuses; the user can still pair by hand.
-        if (!mayPair) return null;
+        if (!mayPair || (await getRemoteEnvironmentsDenial()) !== null) return null;
         const result = await requestPairing({
           environmentId: surface.viaEnvironmentId,
           input: { environmentId: surface.environmentId },

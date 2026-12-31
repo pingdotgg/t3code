@@ -37,6 +37,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
@@ -484,13 +485,18 @@ const layerFileResponse = Layer.mergeAll(
 const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (
   staticDir: string,
   layerPlatform: typeof NodeHttpPlatform.layer = NodeHttpPlatform.layer,
+  policy?: ManagedPolicyDocument,
 ) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const layerApp = Layer.merge(
     ServerHttp.layerStaticAndDevRoute,
     ServerHttp.layerHttpCompression,
-  ).pipe(Layer.provideMerge(layerPlatform));
+  ).pipe(
+    Layer.provide(ServerHttp.layerRemoteClientPolicy),
+    Layer.provide(ManagedPolicy.layerTest(policy)),
+    Layer.provideMerge(layerPlatform),
+  );
   // HttpRouter.serve prefers outer services; inject the test FileSystem between it and NodeHttpServer.layerTest.
   const services = yield* Layer.build(
     HttpRouter.serve(layerApp, { disableListenLog: true }).pipe(
@@ -509,6 +515,29 @@ it.layer(
     Layer.provideMerge(NodeServices.layer),
   ),
 )("static HTTP responses", (it) => {
+  it.effect("refuses proxied loopback requests only when policy excludes remote clients", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(path.join(dir, "app.js"), "ok");
+      const local = yield* makeStaticRequest(dir, NodeHttpPlatform.layer, {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { clients: ["local-browser"] },
+      });
+      const forwarded = { headers: { "x-forwarded-for": "192.0.2.1" } };
+      expect((yield* local("/app.js")).status).toBe(200);
+      const refused = yield* local("/app.js", forwarded);
+      expect(refused.status).toBe(403);
+      expect(yield* refused.text).toContain("Example Corp's policy does not allow remote clients");
+      expect((yield* local("/app.js", { headers: { "cf-ray": "abc" } })).status).toBe(403);
+
+      const unrestricted = yield* makeStaticRequest(dir);
+      expect((yield* unrestricted("/app.js", forwarded)).status).toBe(200);
+    }),
+  );
+
   it.effect("serves favicon.ico as an icon", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

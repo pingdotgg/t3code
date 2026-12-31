@@ -70,7 +70,7 @@ import {
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { isDirectRouteRequest } from "./auth/utils.ts";
+import { isDirectLoopbackRequest, isDirectRouteRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
   annotateEnvironmentRequest,
@@ -88,6 +88,8 @@ import {
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as ManagedLimits from "./policy/managedLimits.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -638,6 +640,23 @@ function withVaryOrigin(
     existing ? `${existing}, Origin` : "Origin",
   );
 }
+
+export const layerRemoteClientPolicy = Layer.unwrap(
+  Effect.gen(function* () {
+    const policy = yield* ManagedPolicy.ManagedPolicy;
+    if (ManagedLimits.allowsRemoteClients(policy)) return Layer.empty;
+    const message = ManagedLimits.refuseRemoteClients(policy).message;
+    return HttpRouter.middleware(
+      (httpEffect) =>
+        Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+          isDirectLoopbackRequest(request)
+            ? httpEffect
+            : Effect.succeed(HttpServerResponse.text(message, { status: 403 })),
+        ),
+      { global: true },
+    );
+  }),
+);
 
 export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {

@@ -4,7 +4,10 @@
  *
  * @module DesktopManagedPolicy
  */
-import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import {
+  type ManagedPolicyDocument,
+  managedPolicyDeniedMessage,
+} from "@t3tools/contracts/managedPolicy";
 import {
   layerWindowsRegistry,
   ManagedPolicyFileError,
@@ -40,6 +43,25 @@ const layerSystemHttpClient = FetchHttpClient.layer.pipe(
     }),
   ),
 );
+
+export class RemoteEnvironmentsDeniedError extends Schema.TaggedError<RemoteEnvironmentsDeniedError>()(
+  "RemoteEnvironmentsDeniedError",
+  { organization: Schema.String },
+) {
+  override get message(): string {
+    return managedPolicyDeniedMessage(this.organization, "connecting to T3 Code on other machines");
+  }
+}
+
+/** Fails when the policy keeps this app off other machines, or cannot be used. */
+export const requireRemoteEnvironments = Effect.fn(
+  "DesktopManagedPolicy.requireRemoteEnvironments",
+)(function* () {
+  const found = yield* (yield* DesktopManagedPolicy).read;
+  if (found?.document.limits?.remoteEnvironments === false) {
+    return yield* new RemoteEnvironmentsDeniedError({ organization: found.document.organization });
+  }
+});
 
 export const layer = Layer.effect(
   DesktopManagedPolicy,

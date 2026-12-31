@@ -289,6 +289,7 @@ export const WINDOWS_POLICY_VALUES = {
   PreviewTunnel: { type: "boolean", path: ["limits", "previewTunnel"] },
   WorktreeLayoutCommands: { type: "boolean", path: ["limits", "worktreeLayoutCommands"] },
   LinkedEnvironments: { type: "boolean", path: ["limits", "linkedEnvironments"] },
+  RemoteEnvironments: { type: "boolean", path: ["limits", "remoteEnvironments"] },
   McpGateway: { type: "boolean", path: ["limits", "mcpGateway"] },
   ProviderInstances: { type: "json", path: ["limits", "providers", "instances"] },
   UpdatesMode: { type: "string", path: ["limits", "updates", "mode"] },

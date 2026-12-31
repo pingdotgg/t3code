@@ -138,6 +138,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "LinkedEnvironments",
   },
   {
+    id: "RemoteEnvironments",
+    title: "Allow desktop connections to other machines",
+    help: "Disabled stops the desktop app connecting to T3 Code on other machines by pairing, T3 Connect or SSH. Saved environments are hidden until allowed again.",
+    toggle: "RemoteEnvironments",
+  },
+  {
     id: "McpGateway",
     title: "Allow the MCP gateway",
     help: "Disabled stops T3 Code from signing in to MCP servers and from starting its command servers on demand in Claude sessions. Agents sign in and start servers themselves.",

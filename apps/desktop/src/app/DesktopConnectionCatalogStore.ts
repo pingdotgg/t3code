@@ -14,6 +14,7 @@ import {
   type ConnectionCatalogDocument as RuntimeConnectionCatalogDocumentType,
 } from "@t3tools/client-runtime/platform";
 import type { PersistedSavedEnvironmentRecord } from "@t3tools/contracts/ipc";
+import type { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -24,11 +25,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopManagedPolicy from "./DesktopManagedPolicy.ts";
 
 const EncryptedConnectionCatalogDocument = Schema.Struct({
   version: Schema.Literal(1),
@@ -170,7 +173,10 @@ export class DesktopConnectionCatalogStore extends Context.Service<
       catalog: string,
     ) => Effect.Effect<
       boolean,
-      DesktopConnectionCatalogStoreWriteError | DesktopConnectionCatalogStoreProtectionError
+      | DesktopConnectionCatalogStoreWriteError
+      | DesktopConnectionCatalogStoreProtectionError
+      | DesktopManagedPolicy.RemoteEnvironmentsDeniedError
+      | ManagedPolicyFileError
     >;
   }
 >()("@t3tools/desktop/app/DesktopConnectionCatalogStore") {}
@@ -378,6 +384,15 @@ export const make = Effect.gen(function* () {
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const random = yield* SecureRandom.SecureRandom;
   const savedEnvironments = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
+  const requireRemoteEnvironments = DesktopManagedPolicy.requireRemoteEnvironments().pipe(
+    Effect.provideService(
+      DesktopManagedPolicy.DesktopManagedPolicy,
+      yield* DesktopManagedPolicy.DesktopManagedPolicy,
+    ),
+  );
+  // Under a policy without remote environments the file stays as it is, for when the policy is
+  // lifted. Local backends such as WSL still keep their credentials here for the session.
+  const localCatalog = yield* Ref.make(Option.none<string>());
   const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
   const encryptionAvailable = safeStorage.isEncryptionAvailable.pipe(
     Effect.mapError(
@@ -558,18 +573,35 @@ export const make = Effect.gen(function* () {
     return Option.some(encoded);
   });
 
+  const readCatalog = Effect.gen(function* () {
+    const document = yield* readDocument(fileSystem, catalogPath);
+    if (Option.isNone(document)) {
+      return yield* migrateLegacyCatalog;
+    }
+    if (!(yield* encryptionAvailable)) {
+      return Option.none<string>();
+    }
+    return yield* decryptDocument(document.value);
+  });
+
   return DesktopConnectionCatalogStore.of({
-    get: Effect.gen(function* () {
-      const document = yield* readDocument(fileSystem, catalogPath);
-      if (Option.isNone(document)) {
-        return yield* migrateLegacyCatalog;
-      }
-      if (!(yield* encryptionAvailable)) {
-        return Option.none<string>();
-      }
-      return yield* decryptDocument(document.value);
-    }).pipe(Effect.withSpan("desktop.connectionCatalogStore.get")),
+    get: requireRemoteEnvironments.pipe(
+      Effect.matchEffect({
+        onFailure: () => Ref.get(localCatalog),
+        onSuccess: () => readCatalog,
+      }),
+      Effect.withSpan("desktop.connectionCatalogStore.get"),
+    ),
     set: Effect.fn("desktop.connectionCatalogStore.set")(function* (catalog) {
+      const denied = yield* Effect.flip(requireRemoteEnvironments).pipe(Effect.option);
+      if (Option.isSome(denied)) {
+        const document = yield* decodeRuntimeConnectionCatalogDocumentJson(catalog).pipe(
+          Effect.mapError(() => denied.value),
+        );
+        if (document.targets.length > 0) return yield* denied.value;
+        yield* Ref.set(localCatalog, Option.some(catalog));
+        return true;
+      }
       if (!(yield* encryptionAvailable)) {
         return false;
       }

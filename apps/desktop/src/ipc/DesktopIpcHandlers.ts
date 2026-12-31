@@ -13,7 +13,11 @@ import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import * as ThreadNotificationsIpc from "./methods/threadNotifications.ts";
 import * as DesktopThreadNotifications from "../app/DesktopThreadNotifications.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
-import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
+import {
+  getConnectionCatalog,
+  getRemoteEnvironmentsDenial,
+  setConnectionCatalog,
+} from "./methods/connectionCatalog.ts";
 import {
   getHostEnvironmentId,
   getLocalEnvironmentEnabled,
@@ -142,6 +146,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(restartAudioService);
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);
+  yield* ipc.handle(getRemoteEnvironmentsDenial);
   yield* ipc.handle(getConnectionCatalog);
   yield* ipc.handle(getSnapShotState);
   yield* ipc.handle(setupSnapShot);

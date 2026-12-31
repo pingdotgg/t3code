@@ -27,7 +27,7 @@ import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
-import { environmentCatalog } from "~/connection/catalog";
+import { connectRelayEnvironment as connectRelayEnvironmentAtom } from "~/connection/onboarding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isPageInView, subscribePageInView } from "~/lib/documentActivity";
 import { cn } from "~/lib/utils";
@@ -106,7 +106,7 @@ export function CloudEnvironmentConnectRows({
   const retainedEnvironments = useRetainedRelayEnvironments();
   // A single row is a machine the user picked: it stays through a refresh, as it does on the map.
   const discovered = only === undefined ? environmentsState.environments : retainedEnvironments;
-  const registerEnvironment = useAtomCommand(environmentCatalog.register, {
+  const registerEnvironment = useAtomCommand(connectRelayEnvironmentAtom, {
     reportFailure: false,
   });
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {

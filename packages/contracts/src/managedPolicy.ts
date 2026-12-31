@@ -87,6 +87,8 @@ export const ManagedPolicyLimits = Schema.Struct({
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
   /** `false` turns links to other environments off, existing ones included; they can still be unlinked. */
   linkedEnvironments: Schema.optionalKey(Schema.Boolean),
+  /** `false` keeps the desktop app off other machines' servers; saved ones return when allowed. */
+  remoteEnvironments: Schema.optionalKey(Schema.Boolean),
   /** `false` leaves MCP sign-in and command server startup to the agents. */
   mcpGateway: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
