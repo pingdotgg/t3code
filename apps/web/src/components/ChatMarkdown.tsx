@@ -2318,7 +2318,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       >
         <Suspense
           fallback={
-            <pre {...props} className="invisible" aria-hidden>
+            // Copying a long selection mounts code and reads it before the highlighter loads, and
+            // copies skip hidden elements.
+            <pre {...props} className="opacity-0">
               {children}
             </pre>
           }

@@ -32,10 +32,10 @@ import {
   liveWorkEntryLabel,
   resolveWorkGroupScrollIndex,
   shouldFollowWorkGroupAppend,
-  timelineRowSpanIndices,
   workEntryIsVisibleInGroup,
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
+import { usePinnedSelectionIndices } from "./usePinnedSelectionIndices";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
@@ -43,7 +43,7 @@ import { cn } from "~/lib/utils";
 import { textDirection, type TextDirection } from "~/textDirection";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import {
-  SelectedTimelineRowsCtx,
+  SelectedTimelineRowIdsCtx,
   TimelineRowCtx,
   TimelineRowActivityCtx,
   WorkGroupViewCtx,
@@ -201,11 +201,12 @@ function ExpandedWorkGroupEntries({
     resolveWorkGroupScrollIndex(entries, viewState.scrollPositions.get(anchorKey)),
   );
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
+  const pinnedSelectionIndices = usePinnedSelectionIndices(entries, use(SelectedTimelineRowIdsCtx));
   const alwaysRenderIndices = [
     // Measure the restored row even when an intra-row offset puts its
     // estimated bounds outside the list's small bootstrap render window.
     ...(restoringPosition && initialScrollIndex ? [initialScrollIndex.index] : []),
-    ...timelineRowSpanIndices(entries, use(SelectedTimelineRowsCtx)),
+    ...pinnedSelectionIndices,
   ];
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);

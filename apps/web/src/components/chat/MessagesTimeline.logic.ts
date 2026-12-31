@@ -787,25 +787,16 @@ export interface StableMessagesTimelineRowsState {
   result: MessagesTimelineRow[];
 }
 
-export interface SelectedTimelineRows {
-  readonly rowIds: ReadonlyArray<string>;
-  readonly copying: boolean;
-}
-
-// Mounting a longer span freezes the page, so it waits until the selection is copied.
-const MAX_PINNED_SELECTION_ROWS = 200;
-
 // Rows between the selected ones are covered too, even if not mounted right now.
 export function timelineRowSpanIndices(
   rows: ReadonlyArray<{ readonly id: string }>,
-  { rowIds, copying }: SelectedTimelineRows,
+  rowIds: ReadonlyArray<string>,
 ): number[] {
   if (rowIds.length === 0) return [];
   const selected = new Set(rowIds);
   const first = rows.findIndex((row) => selected.has(row.id));
   const last = rows.findLastIndex((row) => selected.has(row.id));
   if (first < 0) return [];
-  if (!copying && last - first + 1 > MAX_PINNED_SELECTION_ROWS) return [first, last];
   return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
 

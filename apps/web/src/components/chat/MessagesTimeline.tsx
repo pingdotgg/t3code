@@ -122,14 +122,13 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
-  timelineRowSpanIndices,
   liveAnswerPreview,
   type MessagesTimelineRow,
-  type SelectedTimelineRows,
   type TimelineLatestRun,
   timelineEntryRunId,
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
+import { usePinnedSelectionIndices } from "./usePinnedSelectionIndices";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
@@ -143,7 +142,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
-  SelectedTimelineRowsCtx,
+  SelectedTimelineRowIdsCtx,
   TimelineRowCtx,
   TimelineRowActivityCtx,
   type WorkGroupViewState,
@@ -1014,10 +1013,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
-  const selectedRows = useSelectedTimelineRows(timelineViewportElement);
+  const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
+  const pinnedSelectionIndices = usePinnedSelectionIndices(rows, selectedRowIds);
   const alwaysRenderIndices = [
     ...(restoringAlwaysRender?.indices ?? []),
-    ...timelineRowSpanIndices(rows, selectedRows),
+    ...pinnedSelectionIndices,
   ];
   // Screen readers can only reach headings in the DOM. Keeping the first and
   // last messages mounted lets heading navigation wrap to either end.
@@ -1965,7 +1965,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 {...(readFromHere ? { readFromHere } : {})}
               />
             ) : null}
-            <SelectedTimelineRowsCtx value={selectedRows}>
+            <SelectedTimelineRowIdsCtx value={selectedRowIds}>
               <LegendList<MessagesTimelineRow>
                 ref={setTimelineList}
                 data={rows}
@@ -2012,7 +2012,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ListHeaderComponent={listHeader}
                 ListFooterComponent={timelineListFooter}
               />
-            </SelectedTimelineRowsCtx>
+            </SelectedTimelineRowIdsCtx>
             {timelineScrollNode ? (
               <TimelineMinimap
                 ref={minimapRef}
@@ -2128,15 +2128,14 @@ function isMessageRow(row: MessagesTimelineRow) {
 // LegendList recycles a row's container once it leaves the draw buffer, which
 // moves a native selection's ends onto other rows. Pin the selected rows, and the selected
 // entries of an expanded tool group, which scrolls in a list of its own.
-function useSelectedTimelineRows(viewport: HTMLElement | null): SelectedTimelineRows {
+function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
   const [rowIds, setRowIds] = useState<ReadonlyArray<string>>([]);
-  const [copying, setCopying] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and copy to track which timeline rows a native selection covers
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
   useEffect(() => {
     if (!viewport) return;
     // A thread pop-out shows the timeline in another window than the one running this code.
     const viewportDocument = viewport.ownerDocument;
-    const readRowIds = () => {
+    const update = () => {
       const selection = viewportDocument.getSelection();
       const range =
         selection && !selection.isCollapsed && selection.rangeCount > 0
@@ -2151,33 +2150,17 @@ function useSelectedTimelineRows(viewport: HTMLElement | null): SelectedTimeline
           if (rowId && range.intersectsNode(row)) next.push(rowId);
         }
       }
-      return next;
-    };
-    const update = () => {
-      const next = readRowIds();
       setRowIds((current) =>
         current.length === next.length && current.every((id, i) => id === next[i]) ? current : next,
       );
     };
-    // The browser reads the selection after the listeners, so every selected row has to be in the
-    // DOM by then. A timer releases them: React would flush a plain update before the read.
-    const mountForCopy = () => {
-      if (readRowIds().length < 2) return;
-      flushSync(() => {
-        update();
-        setCopying(true);
-      });
-      setTimeout(() => setCopying(false), 0);
-    };
     viewportDocument.addEventListener("selectionchange", update);
-    viewportDocument.addEventListener("copy", mountForCopy, true);
     return () => {
       viewportDocument.removeEventListener("selectionchange", update);
-      viewportDocument.removeEventListener("copy", mountForCopy, true);
       setRowIds([]);
     };
   }, [viewport]);
-  return { rowIds, copying };
+  return rowIds;
 }
 
 function createTimelineKeyExtractor() {

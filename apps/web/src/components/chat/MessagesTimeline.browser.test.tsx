@@ -1882,7 +1882,12 @@ describe("MessagesTimeline citations", () => {
     const routeThreadKey = `environment-local:thread-long-select-${Math.random().toString(36).slice(2)}`;
     const entries = Array.from({ length: 120 }, (_, index) => [
       message(`Question ${index}`, {}, `long-user-${index}`),
-      message(`Marker[${index}] reply`, { role: "assistant" }, `long-assistant-${index}`),
+      message(
+        // The fence's language must be new to the page, so its highlighter is still loading.
+        index === 60 ? "```lua\nlocal middle = 1\n```" : `Marker[${index}] reply`,
+        { role: "assistant" },
+        `long-assistant-${index}`,
+      ),
     ]).flat();
     await using screen = await renderElement(
       <>
@@ -1908,13 +1913,13 @@ describe("MessagesTimeline citations", () => {
     await vi.waitFor(() => {
       expect(viewport.scrollTop).toBe(0);
       expect(reply(1)).not.toBeNull();
-      expect(reply(60)).toBeNull();
+      expect(reply(59)).toBeNull();
     });
     await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
     await userEvent.wheel(viewport, { delta: { y: 5_000 } });
     // Row 2 leaving proves the list recycled rows with the selection in place.
     await vi.waitFor(() => expect(reply(2)).toBeNull());
-    expect(reply(60)).toBeNull();
+    expect(reply(59)).toBeNull();
     expect(selection.anchorNode).toBe(start);
     expect(selection.anchorOffset).toBe(12);
     expect(reply(1)!.contains(selection.focusNode)).toBe(true);
@@ -1928,6 +1933,7 @@ describe("MessagesTimeline citations", () => {
     expect(pasteTarget.value.match(/(?<=Question )\d+/g)).toEqual(
       Array.from({ length: 116 }, (_, index) => String(index + 2)),
     );
+    expect(pasteTarget.value).toContain("local middle = 1");
   });
 });
 
