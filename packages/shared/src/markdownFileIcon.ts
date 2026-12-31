@@ -71,7 +71,8 @@ const MARKDOWN_FILE_ICONS = [
 
 export type MarkdownFileIcon = (typeof MARKDOWN_FILE_ICONS)[number];
 
-const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
+const POSITION_SUFFIX_PATTERN =
+  /(?::\d+(?::\d+|[-\u2013]\d+)?|#L\d+(?:C\d+)?(?:[-\u2013]L?\d+(?:C\d+)?)?)$/i;
 
 const FILE_ICON_BY_NAME: Readonly<Record<string, MarkdownFileIcon>> = {
   ".babelrc": "babel",
