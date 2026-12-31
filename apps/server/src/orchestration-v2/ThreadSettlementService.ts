@@ -252,6 +252,16 @@ function pullRequestSettles(
   return pullRequestAtMs >= userAnchorMs;
 }
 
+/** A delegated thread stays on the parent-driven fast path only until a person writes to it directly. */
+function settlesAsDelegated(
+  thread: Pick<
+    ProjectionStore.ProjectionSettlementCandidate,
+    "lineage" | "delegatedFrom" | "hasDirectUserMessage"
+  >,
+): boolean {
+  return isDelegatedAppThread(thread) && thread.hasDirectUserMessage !== true;
+}
+
 export function isAutoSettlementCandidate(
   thread: Omit<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">,
   nowMs: number,
@@ -266,8 +276,8 @@ export function isAutoSettlementCandidate(
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;
   // Blocked tool calls wait until the user has seen them. A delegated thread's outcome goes to
-  // its parent instead.
-  if (thread.hasUnseenPermissionDenial === true && !isDelegatedAppThread(thread)) return false;
+  // its parent instead, unless a person has written to it directly.
+  if (thread.hasUnseenPermissionDenial === true && !settlesAsDelegated(thread)) return false;
   // A guest is waiting on the owner; settling would hide the Request.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
@@ -472,7 +482,7 @@ export const make = Effect.gen(function* () {
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
     const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
-      isDelegatedAppThread(thread) ||
+      settlesAsDelegated(thread) ||
       (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();

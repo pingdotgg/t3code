@@ -313,11 +313,13 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
 > &
-  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "settleOnMerge"> & {
+  Pick<OrchestrationV2AppThread, "delegatedFrom" | "lastSnoozeWakeAt" | "settleOnMerge"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
     readonly hasUnseenPermissionDenial?: boolean;
+    /** Whether a person has written directly to this thread (excluding scheduled runs, idle compaction, and runtime-request answers). */
+    readonly hasDirectUserMessage?: boolean;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -2005,6 +2007,7 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly unseen_permission_denial: number | null;
+  readonly has_direct_user_message: number;
   readonly latest_resuming_message_at: string | null;
 };
 
@@ -14168,7 +14171,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND ${sql.literal(resumingMessageCondition("message.payload_json"))}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
-              ) AS latest_resuming_message_at
+              ) AS latest_resuming_message_at,
+              CASE WHEN (
+                ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+                OR ${indexedField("$.delegatedFrom")} IS NOT NULL
+              ) THEN EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_messages message
+                WHERE message.thread_id = t.thread_id
+                  AND message.role = 'user'
+                  AND json_valid(message.payload_json)
+                  AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                  AND json_extract(message.payload_json, '$.creationSource') IS NOT 'server'
+                  AND message.message_id NOT LIKE 'approval-feedback:%'
+                  AND message.message_id NOT LIKE 'async-answer:%'
+                  AND NOT ${isIdleCompactionMessage("message")}
+              ) ELSE 0 END AS has_direct_user_message
             FROM orchestration_v2_projection_threads t
             LEFT JOIN ${readableRuns} r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -14304,6 +14323,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
                   hasUnseenPermissionDenial: row.unseen_permission_denial === 1,
+                  hasDirectUserMessage: row.has_direct_user_message === 1,
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null

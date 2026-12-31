@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -907,4 +908,229 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       [newer],
     );
   }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect(
+  "[#70246] delegated threads with a direct user follow-up follow ordinary settlement rules instead of settling immediately",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(now));
+      const dependencies = Layer.mergeAll(
+        PendingSettleScripts.layer,
+        pullRequestServiceTestLayer(),
+        gitManagerTestLayer(),
+      ).pipe(
+        Layer.provideMerge(
+          makeMcpTestBaseLayer({
+            settings: {
+              sidebarAutoSettleOnMerge: false,
+              sidebarAutoSettleAfterDays: 7,
+              sidebarAutoSettleKeepPullRequests: false,
+            },
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const fs = yield* FileSystem.FileSystem;
+        yield* projects.create({
+          projectId: ProjectId.make("project:settlement"),
+          commandId: CommandId.make("settlement:delegated-followup-project"),
+          title: "Delegated",
+          workspaceRoot: yield* fs.makeTempDirectoryScoped(),
+        });
+        const delegatedFrom = {
+          environmentId: EnvironmentId.make("environment:remote"),
+          threadId: ThreadId.make("thread:remote-parent"),
+          title: "Remote parent",
+        };
+        const visitedBeforeReply = DateTime.subtract(now, { minutes: 1 });
+        const addMessage = (input: {
+          readonly threadId: ThreadId;
+          readonly messageId: string;
+          readonly createdBy: "user" | "agent";
+          readonly creationSource: "web" | "mcp" | "server";
+          readonly at: DateTime.Utc;
+          readonly text: string;
+        }) =>
+          store.apply({
+            id: EventId.make(`event:msg:${input.messageId}`),
+            type: "message.updated",
+            threadId: input.threadId,
+            occurredAt: input.at,
+            payload: {
+              createdBy: input.createdBy,
+              creationSource: input.creationSource,
+              id: MessageId.make(input.messageId),
+              threadId: input.threadId,
+              runId: null,
+              nodeId: null,
+              role: "user",
+              text: input.text,
+              attachments: [],
+              streaming: false,
+              createdAt: input.at,
+              updatedAt: input.at,
+            },
+          });
+
+        // Pure delegated thread (including approval/question card replies) still settles immediately.
+        const pureDelegated = yield* createThread("delegated-pure", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          delegatedFrom,
+          createdAt: now,
+          updatedAt: now,
+          lastVisitedAt: visitedBeforeReply,
+        });
+        yield* createRun(pureDelegated, "completed", 1, {
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+        });
+        yield* addMessage({
+          threadId: pureDelegated,
+          messageId: "delegated-pure-prompt",
+          createdBy: "agent",
+          creationSource: "mcp",
+          at: now,
+          text: "Do the delegated task.",
+        });
+        yield* addMessage({
+          threadId: pureDelegated,
+          messageId: "approval-feedback:req-1",
+          createdBy: "user",
+          creationSource: "server",
+          at: now,
+          text: "Approved for this test.",
+        });
+        yield* addMessage({
+          threadId: pureDelegated,
+          messageId: "async-answer:req-2",
+          createdBy: "user",
+          creationSource: "web",
+          at: now,
+          text: "Option A",
+        });
+
+        // Delegated thread where the user sent a follow-up stays active with its unread answer.
+        const userFollowup = yield* createThread("delegated-user-followup", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          delegatedFrom,
+          createdAt: now,
+          updatedAt: now,
+          lastVisitedAt: visitedBeforeReply,
+        });
+        yield* createRun(userFollowup, "completed", 1, {
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+        });
+        yield* addMessage({
+          threadId: userFollowup,
+          messageId: "delegated-user-followup-prompt",
+          createdBy: "agent",
+          creationSource: "mcp",
+          at: now,
+          text: "Do the delegated task.",
+        });
+        yield* addMessage({
+          threadId: userFollowup,
+          messageId: "delegated-user-followup-q",
+          createdBy: "user",
+          creationSource: "web",
+          at: now,
+          text: "Can you explain the second change?",
+        });
+
+        // Once inactive past sidebarAutoSettleAfterDays, a user-followed-up delegated thread still settles.
+        const userFollowupStale = yield* createThread("delegated-user-followup-stale", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          delegatedFrom,
+          createdAt: old,
+          updatedAt: old,
+          lastVisitedAt: old,
+        });
+        yield* createRun(userFollowupStale, "completed", 1);
+        yield* addMessage({
+          threadId: userFollowupStale,
+          messageId: "delegated-user-followup-stale-q",
+          createdBy: "user",
+          creationSource: "web",
+          at: old,
+          text: "Old follow-up.",
+        });
+
+        // A blocked tool call on a user-followed-up delegated thread holds settlement until opened.
+        const userFollowupDenied = yield* createThread("delegated-user-followup-denied", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          delegatedFrom,
+          createdAt: old,
+          updatedAt: old,
+          lastVisitedAt: DateTime.subtract(old, { minutes: 1 }),
+        });
+        yield* createRun(userFollowupDenied, "completed", 1, { permissionDenied: true });
+        yield* addMessage({
+          threadId: userFollowupDenied,
+          messageId: "delegated-user-followup-denied-q",
+          createdBy: "user",
+          creationSource: "web",
+          at: old,
+          text: "Run the migration.",
+        });
+
+        // Local subagent with a direct user follow-up also stays active once its parent holds its result.
+        const localParent = yield* createThread("delegated-local-parent", {
+          createdAt: now,
+          updatedAt: now,
+        });
+        const localSubagentFollowup = yield* createThread("delegated-local-subagent-followup", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          lineage: {
+            parentThreadId: localParent,
+            relationshipToParent: "subagent",
+            rootThreadId: localParent,
+          },
+          createdAt: now,
+          updatedAt: now,
+          lastVisitedAt: visitedBeforeReply,
+        });
+        yield* createRun(localSubagentFollowup, "completed", 1, {
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+        });
+        yield* addMessage({
+          threadId: localSubagentFollowup,
+          messageId: "delegated-local-subagent-q",
+          createdBy: "user",
+          creationSource: "web",
+          at: now,
+          text: "What about edge case B?",
+        });
+
+        const service = yield* ThreadSettlementService.make;
+        yield* service.start();
+        yield* TestClock.adjust("1 second");
+        yield* service.drain;
+
+        const isSettled = (id: ThreadId) =>
+          store.getThread(id).pipe(Effect.map((thread) => thread.settledAt !== null));
+        assert.deepEqual(
+          yield* Effect.all([
+            isSettled(pureDelegated),
+            isSettled(userFollowup),
+            isSettled(userFollowupStale),
+            isSettled(userFollowupDenied),
+            isSettled(localSubagentFollowup),
+          ]),
+          [true, false, true, false, false],
+        );
+      }).pipe(Effect.provide(dependencies));
+    }),
 );
