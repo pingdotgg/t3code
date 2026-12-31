@@ -88,6 +88,7 @@ export interface IssueEdit {
   readonly changes: Partial<
     Pick<IssueDetail, "state" | "closedAt" | "title" | "body" | "labels" | "assignees">
   >;
+  readonly before: IssueEdit["changes"];
   readonly acceptedAfter?: number;
   readonly confirmedAt?: number;
 }
@@ -120,8 +121,12 @@ function confirmIssueEdits(
 ): ReadonlyArray<IssueEdit> {
   const edited = editedIssueOf(issue);
   const updatedAt = Date.parse(issue.updatedAt);
+  const shows = ({ changes }: IssueEdit) => {
+    const own = { ...changes, closedAt: issue.closedAt };
+    return reuseUnchanged(own, { ...own, ...Struct.pick(issue, Struct.keys(changes)) }) === own;
+  };
   let oldest = true;
-  return edits.map((edit) => {
+  return edits.map((edit, index) => {
     if (edit.issue !== edited || edit.acceptedAfter === undefined) return edit;
     const confirmed = {
       ...edit,
@@ -131,11 +136,17 @@ function confirmIssueEdits(
     if (edit.confirmedAt !== undefined) return updatedAt < edit.confirmedAt ? edit : confirmed;
     const isOldest = oldest;
     oldest = false;
-    const own = { ...edit.changes, closedAt: issue.closedAt };
-    const shown = reuseUnchanged(own, { ...own, ...confirmed.changes }) === own;
+    const shown = shows(edit);
+    const unchanged = reuseUnchanged(edit.before, confirmed.changes) === edit.before;
+    const next = edits.findLast(
+      (later, at) =>
+        at > index &&
+        later.issue === edited &&
+        Struct.keys(edit.changes).some((key) => key in later.changes),
+    );
     const seen =
       updatedAt > edit.acceptedAfter
-        ? isOldest || shown
+        ? shown || (next === undefined ? isOldest && !unchanged : isOldest || shows(next))
         : updatedAt === edit.acceptedAfter && isOldest && shown;
     if (accepted.has(edit.write) && seen) return confirmed;
     return shown ? edit : { ...edit, acceptedAfter: Math.max(edit.acceptedAfter, updatedAt) };
@@ -720,10 +731,12 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (read === null) return command.run(registry, target);
         const shown = withIssueEdits(read, registry.get(issueEditsAtom));
         const sent = { ...target, input: { ...target.input } };
+        const changes = changesOf(target, shown, DateTime.formatIso(now));
         const added: IssueEdit = {
           write: sent.input,
           issue: editedIssueOf(shown),
-          changes: changesOf(target, shown, DateTime.formatIso(now)),
+          changes,
+          before: Struct.pick(read, Struct.keys(changes)),
         };
         const drop = (unless: (edit: IssueEdit) => boolean = () => false) =>
           Effect.sync(() =>

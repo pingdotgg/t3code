@@ -351,6 +351,7 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
     const later = { ...before, title: "Renamed later", updatedAt: "2026-10-02T00:00:00.000Z" };
     for (const [answer, title] of [
       [before, "Renamed"],
+      [{ ...before, body: "Elsewhere", updatedAt: "2026-10-01T12:00:00.000Z" }, "Renamed"],
       [later, "Renamed later"],
       [before, "Renamed later"],
     ] as const) {
@@ -385,6 +386,35 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
       registry.refresh(atom);
       expect((yield* settled).state).toEqual(open);
     }
+
+    for (const state of ["Closed", "Open", "Closed"])
+      yield* setState.run(registry, { environmentId, input: { ...input, state } });
+    host = { ...third, state: closed, updatedAt: "2026-10-07T00:00:00.000Z" };
+    registry.refresh(atom);
+    yield* settled;
+    const newer = new Map([
+      [
+        environmentId,
+        { entries: [{ ...row, state: closed, updatedAt: "2026-10-08T00:00:00.000Z" }] },
+      ],
+    ]);
+    expect(editIssuePages(newer, registry.get(issueEditsAtom), "closed")).toEqual(newer);
+
+    const taken = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const;
+    moves = Deferred.await(taken[0]);
+    const queued = yield* Effect.forEach(["Open", "Closed"], (state) =>
+      run(setState.run(registry, { environmentId, input: { ...input, state } })),
+    );
+    moves = Deferred.await(taken[1]);
+    host = { ...host, updatedAt: "2026-10-09T00:00:00.000Z" };
+    for (const [index, write] of queued.entries()) {
+      yield* Deferred.succeed(taken[index]!, undefined);
+      yield* Fiber.join(write);
+      yield* settled;
+    }
+    host = { ...host, state: open, updatedAt: "2026-10-10T00:00:00.000Z" };
+    registry.refresh(atom);
+    expect((yield* settled).state).toEqual(open);
   }),
 );
 
