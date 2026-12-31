@@ -8,6 +8,7 @@ import {
   createScopeStopper,
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
+import { markdownCodeRanges } from "@t3tools/shared/markdownLinks";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
@@ -784,12 +785,24 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         const id = `t3-prompt-${nextPromptId++}`;
-        if (prompt.inlineContextLength !== undefined) {
+        const message = String(prompt.record["message"]);
+        const ownText = message.slice(prompt.inlineContextLength ?? 0);
+        const code = /\p{Sc}/u.test(ownText)
+          ? markdownCodeRanges(ownText).filter(({ start, end }) =>
+              /\p{Sc}/u.test(ownText.slice(start, end)),
+            )
+          : [];
+        if (prompt.inlineContextLength !== undefined || code.length > 0) {
+          const args = [
+            prompt.inlineContextLength ?? 0,
+            message.length,
+            ...code.flatMap(({ start, end }) => [start, end]),
+          ];
           // Pi runs an extension command before it reads the next record, so no reply is awaited.
           yield* connection.send({
             type: "prompt",
             id: `${id}-inline-context`,
-            message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${prompt.inlineContextLength} ${String(prompt.record["message"]).length}`,
+            message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${args.join(" ")}`,
           });
         }
         yield* connection.send({ ...prompt.record, id });

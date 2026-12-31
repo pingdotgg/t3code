@@ -1,5 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsResult, VcsRef as ContractVcsRef } from "@t3tools/contracts/git";
+import type {
+  VcsListRefsResult,
+  VcsRef as ContractVcsRef,
+  VcsStatusResult,
+} from "@t3tools/contracts/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 export interface VcsRefTarget {
@@ -9,6 +13,14 @@ export interface VcsRefTarget {
 }
 
 export type VcsRef = ContractVcsRef;
+
+export function changesBaseRefLabel(baseRef: string, status: VcsStatusResult | null | undefined) {
+  if (!status?.hasOnlyOriginRemote || !status.refName || !baseRef.startsWith("origin/")) {
+    return baseRef;
+  }
+  const branch = baseRef.slice("origin/".length);
+  return branch === status.refName ? baseRef : branch;
+}
 
 export function mergeBranchRefPages(pages: ReadonlyArray<VcsListRefsResult>) {
   const refs = new Map<string, VcsRef>();
