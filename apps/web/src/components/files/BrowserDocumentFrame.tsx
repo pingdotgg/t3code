@@ -344,9 +344,15 @@ function FileDocument(props: {
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
     const link = readFilePreviewLink(event.data);
     if (link !== undefined) {
-      const page = shownFrame.current?.contentWindow;
-      // Only a click gives activation, so a page cannot open links by itself.
-      if (!page || event.source !== page || view.navigator.userActivation?.isActive === false)
+      const frame = shownFrame.current;
+      const page = frame?.contentWindow;
+      // A page can post this at any time, so it takes a click, and one inside the frame.
+      if (
+        !page ||
+        event.source !== page ||
+        view.document.activeElement !== frame ||
+        view.navigator.userActivation?.isActive === false
+      )
         return;
       if (
         !link.newTab &&

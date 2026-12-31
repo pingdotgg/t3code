@@ -15,5 +15,7 @@ export const INERT_LINKS_FRAGMENT_KEY = "t3-inert-links";
 export const FILE_PREVIEW_SCROLL_METHOD = "t3/notifications/file-preview-scroll";
 export const FILE_PREVIEW_RESTORE_SCROLL_METHOD = "t3/file-preview/restore-scroll";
 export const FILE_PREVIEW_SCROLL_RESTORED_METHOD = "t3/notifications/file-preview-scroll-restored";
+/** Asks the server to append `fileLinks.js` to an HTML file. */
+export const FILE_PREVIEW_LINKS_PARAM = "t3-links";
 export const FILE_PREVIEW_LINK_METHOD = "t3/notifications/file-preview-link";
 export const SELECTION_METHOD = "t3/notifications/selection";

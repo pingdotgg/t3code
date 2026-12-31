@@ -677,8 +677,7 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
   } as const;
 }
 
-/** Asks for `FILE_PREVIEW_LINKS_SCRIPT` on a served HTML file. */
-export const FILE_PREVIEW_LINKS_PARAM = "t3-links";
+export { FILE_PREVIEW_LINKS_PARAM } from "./htmlRender/protocol.ts";
 /**
  * Reports clicks on localhost links, which name the environment and not the reader's machine. The
  * frame is an opaque origin, so only the page can see them.

@@ -1,4 +1,4 @@
-import { FILE_PREVIEW_LINK_METHOD } from "./protocol.ts";
+import { FILE_PREVIEW_LINK_METHOD, FILE_PREVIEW_LINKS_PARAM } from "./protocol.ts";
 
 const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])$/;
 
@@ -15,13 +15,16 @@ function reportLoopbackLink(event) {
   } catch {
     return;
   }
+  if (!/^https?:$/.test(url.protocol)) return;
   // The page's own files share its origin, which is a loopback one over SSH or on this machine.
-  if (
-    !/^https?:$/.test(url.protocol) ||
-    !LOOPBACK_HOST.test(url.hostname) ||
-    url.origin === new URL(location.href).origin
-  )
+  // Another page of the report needs this script too.
+  if (url.origin === new URL(location.href).origin) {
+    if (url.href.split("#")[0] === location.href.split("#")[0]) return;
+    url.searchParams.set(FILE_PREVIEW_LINKS_PARAM, "");
+    link.href = url.href;
     return;
+  }
+  if (!LOOPBACK_HOST.test(url.hostname)) return;
   event.preventDefault();
   const target = link.target || document.querySelector("base[target]")?.target || "_self";
   host.postMessage(
