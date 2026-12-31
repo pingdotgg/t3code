@@ -10,6 +10,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-react";
 import {
   hasUnseenCompletion,
+  resolveThreadListRowStatus,
   resolveThreadListStatus,
   shouldRecedeThreadListRow,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -251,6 +252,17 @@ describe("resolveThreadStatusPill", () => {
     // Opening the thread clears a failure, but a usage limit still holds, as its sidebar row says.
     const opened = { ...failed, lastVisitedAt: "2026-03-09T10:06:00.000Z" };
     expect(resolveThreadStatusPill({ thread: opened })).toBeNull();
+    // With a subagent still at work, the palette's pill and the sidebar row must still agree.
+    const openedWithSubagent = {
+      ...opened,
+      pendingBackgroundTasks: [
+        { taskId: "subagent", description: "Still at work", kind: "subagent" as const },
+      ],
+    };
+    const pill = resolveThreadStatusPill({ thread: openedWithSubagent });
+    expect(resolveThreadListRowStatus(openedWithSubagent)).toBe(
+      pill === null ? "ready" : mSource(pill.label).toLowerCase(),
+    );
     const limited = {
       ...opened,
       runtime: { ...failed.runtime, lastErrorClass: "usage_limit" as const },
