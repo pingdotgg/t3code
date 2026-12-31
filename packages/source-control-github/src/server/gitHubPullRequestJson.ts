@@ -195,6 +195,7 @@ interface CheckFields {
   /** Branch protection requires this check; asked for on github.com only. */
   readonly isRequired?: boolean | null | undefined;
   readonly placeholder?: boolean;
+  readonly unreported?: boolean;
 }
 
 interface PageInfoFields {
@@ -797,6 +798,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
             }),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
           ...(check.placeholder ? { placeholder: true } : {}),
+          ...(check.unreported ? { unreported: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
         at:
@@ -840,6 +842,7 @@ function missingRequiredChecks(
     name,
     state: "EXPECTED",
     isRequired: true,
+    unreported: true,
     description: "Waiting for this required check to report a status.",
   }));
 }

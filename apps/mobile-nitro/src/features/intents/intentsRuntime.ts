@@ -50,7 +50,7 @@ const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
     labels,
     // Rows keep a running thread's status while the opened app connects. Siri counts it only on a
     // connected machine.
-    threads: get(environmentThreadShells.threadShellsAtom).map((thread) => {
+    threads: get(environmentThreadShells.visibleThreadShellsAtom).map((thread) => {
       const connectionPhase = presentations.get(thread.environmentId)?.connection.phase;
       // Idle threads have no phase.
       return thread.connectionPhase === undefined || thread.connectionPhase === connectionPhase
@@ -197,7 +197,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
             environmentId: request.environmentId,
             input: { cwd: project.workspaceRoot, limit: 100 },
           }),
-          (result) => (AsyncResult.isSuccess(result) ? result.value : null),
+          (result) => AsyncResult.getOrElse(result, () => null),
         ),
       );
       // Like the composer, don't guess the workspace mode without the branches.
