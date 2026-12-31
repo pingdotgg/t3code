@@ -8,14 +8,18 @@ const { getSystemLocaleMock, getUserDefaultMock } = vi.hoisted(() => ({
   getUserDefaultMock: vi.fn((_key: string) => false),
 }));
 
-vi.mock("electron", () => ({
-  app: {
-    getSystemLocale: getSystemLocaleMock,
-  },
-  systemPreferences: {
-    getUserDefault: getUserDefaultMock,
-  },
-}));
+vi.mock("electron", async () => {
+  const { EventEmitter } = await import("node:events");
+  return {
+    app: {
+      getSystemLocale: getSystemLocaleMock,
+    },
+    autoUpdater: new EventEmitter(),
+    systemPreferences: {
+      getUserDefault: getUserDefaultMock,
+    },
+  };
+});
 
 import * as ElectronApp from "./ElectronApp.ts";
 
@@ -63,6 +67,17 @@ describe("ElectronApp", () => {
       assert.strictEqual(systemLocale, "fr-FR");
     }).pipe(Effect.provide(ElectronApp.layer)),
   );
+});
+
+it.effect("tells the quit listener that an update is about to exit the app", () => {
+  let announced = 0;
+  return Effect.gen(function* () {
+    yield* ElectronApp.make.onBeforeQuitForUpdate(() => {
+      announced += 1;
+    });
+    yield* ElectronApp.make.emitBeforeQuitForUpdate;
+    assert.strictEqual(announced, 1);
+  });
 });
 
 it.effect("reads both macOS hour preferences without overriding explicit formats", () =>

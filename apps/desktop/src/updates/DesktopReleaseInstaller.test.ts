@@ -29,6 +29,9 @@ function makeTestInstallerLayer(options: {
       Effect.sync(() => {
         events.push(`exit:${code}`);
       }),
+    emitBeforeQuitForUpdate: Effect.sync(() => {
+      events.push("before-quit-for-update");
+    }),
     quit: Effect.sync(() => {
       events.push("quit");
     }).pipe(Effect.andThen(options.onQuit ?? Effect.void)),
@@ -136,6 +139,7 @@ describe("DesktopReleaseInstaller", () => {
           assert.equal(NodeFS.statSync(target).mode & 0o777, 0o755);
           assert.deepEqual(events, [
             `spawn:bash:-p -c ${CLOSE_INHERITED_FDS_THEN_EXEC} bash ${target}:true`,
+            "before-quit-for-update",
             "exit:0",
           ]);
         }),

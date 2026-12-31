@@ -159,6 +159,7 @@ const installAppImage = Effect.fn("DesktopReleaseInstaller.installAppImage")(fun
         cause,
       }),
   });
+  yield* electronApp.emitBeforeQuitForUpdate;
   yield* electronApp.exit(0);
   return { mechanism: "self-update" as const };
 });

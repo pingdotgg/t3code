@@ -73,6 +73,8 @@ export class ElectronApp extends Context.Service<
     readonly onBeforeQuitForUpdate: (
       listener: () => void,
     ) => Effect.Effect<void, never, Scope.Scope>;
+    /** Announces an update's own quit, so that exiting leaves the relaunched app running. */
+    readonly emitBeforeQuitForUpdate: Effect.Effect<void>;
     readonly removeCommandLineSwitch: (switchName: string) => Effect.Effect<void>;
     readonly on: <Args extends ReadonlyArray<unknown>>(
       eventName: string,
@@ -243,6 +245,9 @@ export const make = ElectronApp.of({
           Electron.autoUpdater.removeListener("before-quit-for-update", listener);
         }),
     ).pipe(Effect.asVoid);
+  }),
+  emitBeforeQuitForUpdate: Effect.sync(() => {
+    Electron.autoUpdater.emit("before-quit-for-update");
   }),
   removeCommandLineSwitch: Effect.fn("ElectronApp.removeCommandLineSwitch")(function (switchName) {
     return Effect.sync(() => {
