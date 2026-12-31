@@ -3,6 +3,7 @@ import {
   OrchestrationV2ProjectedTurnItemJson,
   OrchestrationV2ShellStreamItemBase,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadProjectionJson,
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadStreamItemBase,
   ORCHESTRATION_V2_WS_METHODS,
@@ -130,6 +131,23 @@ const VisibleTurnItemsReadByRow = Schema.declareConstructor<
   { toCodecJson: () => undefined },
 );
 
+/** Reads a whole table, or leaves it to the codec when any row is not in the encoded form. */
+const readTableFirst = <S extends Schema.Codec<unknown, unknown>>(table: S, json: Schema.Top) => {
+  const read = makeJsonRowReader(json);
+  const decode = SchemaParser.decodeUnknownEffect(Schema.toCodecJson(table));
+  return Schema.declareConstructor<S["Type"], S["Encoded"]>()(
+    [],
+    () => (wire, _ast, options) => {
+      const rows = read(wire);
+      return rows === undefined ? decode(wire, options) : Effect.succeed(rows);
+    },
+    // The wire value is already JSON, so the parser above receives it undecoded.
+    { toCodecJson: () => undefined },
+  );
+};
+
+const json = OrchestrationV2ThreadProjectionJson.fields;
+
 const ThreadStreamItem = withThreadStreamItemIdTable(
   OrchestrationV2ThreadStreamItemBase.mapMembers(([synchronized, snapshot, ...others]) => [
     synchronized,
@@ -137,6 +155,12 @@ const ThreadStreamItem = withThreadStreamItemIdTable(
       ...fields,
       projection: fields.projection.mapFields((projectionFields) => ({
         ...projectionFields,
+        // The other tables that grow with a thread's turns, as the saved thread cache reads them.
+        attempts: readTableFirst(projectionFields.attempts, json.attempts),
+        nodes: readTableFirst(projectionFields.nodes, json.nodes),
+        providerTurns: readTableFirst(projectionFields.providerTurns, json.providerTurns),
+        messages: readTableFirst(projectionFields.messages, json.messages),
+        checkpoints: readTableFirst(projectionFields.checkpoints, json.checkpoints),
         visibleTurnItems: VisibleTurnItemsReadByRow,
       })),
     })),
@@ -146,7 +170,8 @@ const ThreadStreamItem = withThreadStreamItemIdTable(
 
 /**
  * `WsRpcGroup` as the client decodes it: shell stream thread updates reuse unchanged decodes, and
- * thread snapshots, a linked environment's too, read visible rows without the codec.
+ * thread snapshots, a linked environment's too, read the tables that grow with a thread's turns
+ * without the codec.
  */
 export const WsRpcClientGroup = WsRpcGroup.omit(
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,

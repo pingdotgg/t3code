@@ -193,8 +193,26 @@ describe("WsRpcClientGroup thread stream", () => {
         },
       };
     });
+  const wireNodes = (count: number) =>
+    Array.from({ length: count }, (_, position) => ({
+      id: `node-${position}`,
+      threadId: v2ThreadId,
+      runId: "run",
+      parentNodeId: null,
+      rootNodeId: "node-0",
+      kind: "tool_call",
+      status: "completed",
+      countsForRun: false,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+      startedAt: "2026-06-20T00:00:00.000Z",
+      completedAt: null,
+    }));
   /** The JSON text of a message that opens a thread. */
-  const openingChunk = (visibleTurnItems: unknown) => {
+  const openingChunk = (visibleTurnItems: unknown, nodes: unknown = wireNodes(3)) => {
     const [snapshot, ...rest] = JSON.parse(
       JSON.stringify(
         encodeContract([
@@ -203,7 +221,7 @@ describe("WsRpcClientGroup thread stream", () => {
         ]),
       ),
     );
-    const projection = { ...snapshot.projection, visibleTurnItems };
+    const projection = { ...snapshot.projection, visibleTurnItems, nodes };
     return JSON.stringify([{ ...snapshot, projection }, ...rest]);
   };
   const compactIds = (chunk: string) => {
@@ -213,20 +231,20 @@ describe("WsRpcClientGroup thread stream", () => {
   };
 
   it.each([ORCHESTRATION_V2_WS_METHODS.subscribeThread, WS_METHODS.peerLinksSubscribeThread])(
-    "%s reads visible rows of an opening thread without a codec pass per row",
+    "%s reads the rows of an opening thread without a codec pass per row",
     (method) => {
       const decode = chunkDecoder(method);
       // The codec trims every id it decodes; the rest of the chunk is the same in both.
       // The first decode may also check a driver that the second one reuses.
       const trims = [6, 60].map((count) => {
-        const wire = JSON.parse(compactIds(openingChunk(wireRows(count))));
+        const wire = JSON.parse(compactIds(openingChunk(wireRows(count), wireNodes(count))));
         using trim = vi.spyOn(String.prototype, "trim");
         decode(wire);
         return trim.mock.calls.length;
       });
       expect(
         trims[1]! - trims[0]!,
-        "ids the codec decoded in 54 added visible rows",
+        "ids the codec decoded in 54 added visible rows and nodes",
       ).toBeLessThanOrEqual(0);
     },
   );
@@ -276,12 +294,14 @@ describe("WsRpcClientGroup thread stream", () => {
       withEditedItem({ type: "future_item" }),
       withEveryItem({ extra: 1 }),
       withEveryItem({ type: "future_item" }),
+      openingChunk(wireRows(6), [...wireNodes(2), { ...wireNodes(1)[0], extra: 1 }]),
     ];
     const rejected = [
       withEditedItem({ ordinal: -1 }),
       withEditedItem({ updatedAt: "2026-13-01T00:00:00.000Z" }),
       withEveryItem({ status: "future_status" }),
       openingChunk({}),
+      openingChunk(wireRows(6), [{ ...wireNodes(1)[0], status: "future_status" }]),
     ];
     for (const [key, chunks] of Object.entries({ decoded: accepted, rejected })) {
       for (const chunk of chunks) {
