@@ -750,14 +750,17 @@ describe("Regressions: Provider turn startup", () => {
   };
   const wakeUp = { createdBy: "agent", creationSource: "provider" } as const;
 
-  it.effect(
-    "[PR #69905] a provider wake-up leaves switched history and files to the prompt",
-    () => {
+  it.effect.each([false, true])(
+    "[PR #69905] a provider wake-up leaves switched history and files to the prompt (injected = %s)",
+    (injectsHistory) => {
       const thread = Thread.ref("wake-up-after-switch");
       const model = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
       const story = Story.make({
         name: "wake-up-after-switch",
-        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+        providers: {
+          codex: { driver: "codex" },
+          claude: { driver: "claudeAgent", injectsHistory },
+        },
       });
       const { codex, claude } = story.providers;
       return story(
@@ -782,9 +785,22 @@ describe("Regressions: Provider turn startup", () => {
         Story.when(Thread.send(thread, "What was the secret?")),
         Story.call(claude.startTurn, {
           threadId: thread,
-          text: /SECRET-WAKE-42[\s\S]*What was the secret\?$/,
+          text: injectsHistory
+            ? "What was the secret?"
+            : /SECRET-WAKE-42[\s\S]*What was the secret\?$/,
           attachments: ["recording.wav"],
         }),
+        Story.succeed(claude.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.projection(thread, ({ contextHandoffs }) => {
+          assert.equal(
+            contextHandoffs.at(-1)?.delivery?.status,
+            injectsHistory ? "injected" : "inline",
+          );
+        }),
+        Story.when(Thread.send(thread, "Thanks")),
+        Story.call(claude.startTurn, { threadId: thread, text: "Thanks", attachments: [] }),
         Story.succeed(claude.startTurn),
       );
     },
