@@ -277,8 +277,9 @@ export function ProviderAccount(props: {
   );
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const [attemptError, setAttemptError] = useState<ProviderSignInError | null>(null);
-  const [linkErrorId, setLinkErrorId] = useState<string | null>(null);
+  const [accountError, setAccountError] = useState<
+    (ProviderSignInError & { readonly linkId?: string | undefined }) | null
+  >(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [values, setValues] = useState<{
@@ -303,8 +304,11 @@ export function ProviderAccount(props: {
   const discovering = authError === null && isDiscoveringSignInMethods(provider, state);
   const needsExternalSetup = signsInOutsideApp(provider, state);
   const error =
-    attemptError !== null && providerSignInErrorApplies(attemptError, state, signedIn)
-      ? attemptError.message
+    accountError !== null &&
+    (accountError.linkId
+      ? state?.phase === "waiting" && accountError.linkId === draftId
+      : providerSignInErrorApplies(accountError, state, signedIn))
+      ? accountError.message
       : null;
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
@@ -331,8 +335,8 @@ export function ProviderAccount(props: {
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
   const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
 
-  const setError = (message: string | null) =>
-    setAttemptError(message === null ? null : { message, signedIn, from: state });
+  const setError = (message: string | null, linkId?: string) =>
+    setAccountError(message === null ? null : { message, signedIn, from: state, linkId });
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     if (pendingRef.current) return false;
     pendingRef.current = true;
@@ -375,7 +379,9 @@ export function ProviderAccount(props: {
   const openSignInPage = async (page: string) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
-    setLinkErrorId((await t3Platform().openURL(page)) ? null : draftId);
+    if (await t3Platform().openURL(page)) {
+      setAccountError((current) => (current?.linkId ? null : current));
+    } else setError(m(msg("Could not open the sign-in page.")), draftId);
   };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
@@ -393,9 +399,6 @@ export function ProviderAccount(props: {
   const signInFailure = state?.phase === "failed" ? state.message : null;
   const failure =
     error ??
-    (linkErrorId === draftId && state?.phase === "waiting"
-      ? m(msg("Could not open the sign-in page."))
-      : null) ??
     authError ??
     installError ??
     (install?.kind === "offer" ? install.problem : null) ??

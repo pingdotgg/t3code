@@ -120,8 +120,9 @@ export function ProviderAccount({
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const [attemptError, setAttemptError] = useState<ProviderSignInError | null>(null);
-  const [linkError, setLinkError] = useState<{ id: string; message: string } | null>(null);
+  const [accountError, setAccountError] = useState<
+    (ProviderSignInError & { readonly linkId?: string | undefined }) | null
+  >(null);
   // The account chosen here, so the status can name it while OpenAI waits for it.
   const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
@@ -136,19 +137,23 @@ export function ProviderAccount({
   const isDiscovering = auth.error === null && isDiscoveringSignInMethods(provider, state);
   const needsExternalSetup = signsInOutsideApp(provider, state);
   const error =
-    attemptError !== null && providerSignInErrorApplies(attemptError, state, signedIn)
-      ? attemptError.message
+    accountError !== null &&
+    (accountError.linkId
+      ? state?.phase === "waiting" && accountError.linkId === draftId
+      : providerSignInErrorApplies(accountError, state, signedIn))
+      ? accountError.message
       : null;
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl;
   const disabled = pending || auth.error !== null || isDiscovering;
-  function setError(message: string | null) {
-    setAttemptError(message === null ? null : { message, signedIn, from: state });
+  function setError(message: string | null, linkId?: string) {
+    setAccountError(message === null ? null : { message, signedIn, from: state, linkId });
   }
   function settleLinkAction(succeeded: boolean, message: string) {
-    setLinkError(succeeded ? null : { id: draftId, message });
+    if (succeeded) setAccountError((current) => (current?.linkId ? null : current));
+    else setError(message, draftId);
   }
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
@@ -216,7 +221,6 @@ export function ProviderAccount({
   const signInFailure = state?.phase === "failed" ? state.message : null;
   const failure =
     error ??
-    (linkError?.id === draftId && state?.phase === "waiting" ? linkError.message : null) ??
     auth.error ??
     installation.error ??
     (install?.kind === "offer" ? install.problem : null) ??
