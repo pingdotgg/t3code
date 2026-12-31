@@ -459,6 +459,12 @@ it("repaints a terminal only when a root style change alters its colors", async 
   await act(() => root.style.setProperty("--terminal-cursor", "rgb(1, 2, 3)"));
   await vi.waitFor(() => expect(fixture.themes.at(-1)?.cursor).toEqual({ r: 1, g: 2, b: 3 }));
   expect(fixture.themes.length, "unchanged terminal colors were repainted").toBe(1);
+
+  // Returning to the theme the terminal opened with is a change too.
+  await act(() => void root.style.removeProperty("--terminal-cursor"));
+  await vi.waitFor(() =>
+    expect(fixture.themes.at(-1)).toEqual(fixture.surfaceOptions.at(-1)!.theme),
+  );
 });
 
 it("applies theme changes made while a terminal loads and after it opens", async () => {
