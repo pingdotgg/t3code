@@ -13172,20 +13172,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // A window from inside one long turn starts after its prompt. Rows before the window are
     // read from older pages; the prompt joins the window on its own, so the open shows it.
+    // The byte budget can later cut a prompt these rows hold, so that prompt is read too.
     const readDetachedPrompt = Effect.fn("ProjectionStore.readDetachedPrompt")(function* (
       threadId: ThreadId,
       projection: OrchestrationV2ThreadProjection,
       options: Parameters<ProjectionStoreV2Shape["getThreadSnapshotWindow"]>[1],
     ) {
       const visible = projection.visibleTurnItems;
-      const first = visible[0];
+      const first = visible[visible.findLastIndex((row) => isThreadHistoryUserTurn(row.item)) + 1];
       if (
         options.detachPrompt !== true ||
         options.anchorItemId !== undefined ||
         options.requiredRunId !== undefined ||
         first === undefined ||
         inheritedRunFork(projection.thread) !== null ||
-        visible.some((row) => row.visibility !== "local" || isThreadHistoryUserTurn(row.item))
+        visible.some((row) => row.visibility !== "local")
       ) {
         return undefined;
       }
