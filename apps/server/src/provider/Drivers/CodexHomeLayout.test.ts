@@ -11,6 +11,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
+  codexHookTrustLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
   withCodexSqliteHome,
@@ -295,6 +296,36 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(logLinkResult._tag).toBe("Failure");
           expect(memoriesLinkResult._tag).toBe("Failure");
           expect(tmpLinkResult._tag).toBe("Failure");
+        }),
+    );
+
+    // Codex keys hook trust by the path it loads hooks.json from, which differs in a shadow home.
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps hooks approved in the shared home trusted in the shadow home",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const hookKey = (home: string) => `${path.join(home, "hooks.json")}:pre_tool_use:0:0`;
+
+          yield* writeTextFile(path.join(sharedHome, "hooks.json"), '{"hooks":{}}\n');
+          yield* writeTextFile(
+            path.join(sharedHome, "config.toml"),
+            `[hooks.state.${JSON.stringify(hookKey(sharedHome))}]\ntrusted_hash = "sha256:approved"\nenabled = false\n`,
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(layout);
+
+          const config = yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"));
+          const launchArgs = yield* codexHookTrustLaunchArgs(layout, "");
+          expect(`${config}\n${launchArgs}`).toContain(hookKey(shadowHome));
+          expect(launchArgs).toContain("enabled=false");
         }),
     );
 

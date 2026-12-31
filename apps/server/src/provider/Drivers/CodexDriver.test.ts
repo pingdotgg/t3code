@@ -566,6 +566,154 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "starts an added Codex instance in its own account folder with the shared home's instructions and hook approvals",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" }),
+        );
+        const sharedHome = path.join(home, ".codex");
+        const hookKey = (codexHome: string) =>
+          `${path.join(codexHome, "hooks.json")}:pre_tool_use:0:0`;
+        yield* fs.makeDirectory(sharedHome);
+        yield* fs.writeFileString(path.join(sharedHome, "hooks.json"), '{"hooks":{}}\n');
+        yield* fs.writeFileString(
+          path.join(sharedHome, "config.toml"),
+          `[hooks.state.${JSON.stringify(hookKey(sharedHome))}]\ntrusted_hash = "sha256:approved"\n`,
+        );
+        const sharedEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        const linked = yield* Deferred.make<void>();
+        const launches: Array<
+          Parameters<CodexAdapterSupport.CodexAppServerClientFactoryShape["open"]>[0]
+        > = [];
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex_second"),
+          displayName: "Second",
+          enabled: true,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+          // OS watchers can miss events written right after they start, so the test supplies them.
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: (watched) =>
+              watched === sharedHome ? Stream.fromQueue(sharedEvents) : Stream.never,
+            symlink: (target, link) =>
+              fs
+                .symlink(target, link)
+                .pipe(
+                  Effect.tap(() =>
+                    path.basename(link) === "AGENTS.override.md"
+                      ? Deferred.succeed(linked, undefined)
+                      : Effect.void,
+                  ),
+                ),
+          }),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              PlatformError.badArgument({
+                module: "ChildProcessSpawner",
+                method: "spawn",
+                description: "The fixture has no Codex executable",
+              }),
+            ),
+          ),
+          Effect.provideService(
+            CodexAdapterSupport.CodexAppServerClientFactory,
+            CodexAdapterSupport.CodexAppServerClientFactory.of({
+              open: (launch) =>
+                Effect.sync(() => launches.push(launch)).pipe(
+                  Effect.andThen(Effect.die("The fixture stops after recording the launch")),
+                ),
+            }),
+          ),
+        );
+
+        // Written while the server runs, after the account folder was set up.
+        yield* fs.writeFileString(path.join(sharedHome, "AGENTS.override.md"), "Answer in French.");
+        yield* Queue.offer(sharedEvents, { _tag: "Create", path: "AGENTS.override.md" });
+        yield* Deferred.await(linked);
+
+        yield* instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("second-thread"),
+            providerSessionId: ProviderSessionId.make("second-session"),
+            modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: home,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.exit);
+
+        expect(launches).toHaveLength(1);
+        const accountHome = launches[0]!.settings.homePath;
+        expect(accountHome).not.toBe("");
+        expect(accountHome).not.toBe(sharedHome);
+        expect(yield* fs.exists(path.join(accountHome, "auth.json"))).toBe(false);
+        expect(yield* fs.readFileString(path.join(accountHome, "AGENTS.override.md"))).toBe(
+          "Answer in French.",
+        );
+        expect(launches[0]!.settings.launchArgs).toContain(
+          JSON.stringify(hookKey(yield* fs.realPath(accountHome))).replaceAll('"', '\\"'),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { name: "the default Config folder chosen in settings", windowsWithoutLinks: false },
+    { name: "a Windows host that cannot link files", windowsWithoutLinks: true },
+  ])("leaves an added Codex instance on the shared sign-in for $name", ({ windowsWithoutLinks }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
+      const create = (id: string, homePath: string) =>
+        CodexDriver.create({
+          instanceId: ProviderInstanceId.make(id),
+          displayName: id,
+          enabled: false,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), setupMode: "existing", homePath },
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, {}),
+          windowsWithoutLinks
+            ? (effect) =>
+                effect.pipe(
+                  Effect.provideService(HostProcess.Platform, "win32"),
+                  Effect.provideService(FileSystem.FileSystem, {
+                    ...fs,
+                    symlink: (_target, link) =>
+                      Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "PermissionDenied",
+                          module: "FileSystem",
+                          method: "symlink",
+                          pathOrDescriptor: link,
+                        }),
+                      ),
+                  }),
+                )
+            : (effect) => effect,
+        );
+      const original = yield* create("codex", "");
+      const added = yield* create(
+        "codex_second",
+        windowsWithoutLinks ? "" : path.join(home, ".codex"),
+      );
+      expect(added.auth?.credentialBinding?.key).toBe(original.auth?.credentialBinding?.key);
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+  );
+
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

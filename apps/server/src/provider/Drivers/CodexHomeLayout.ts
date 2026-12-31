@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as PlatformError from "effect/PlatformError";
+import { parse as parseToml } from "smol-toml";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -103,6 +104,93 @@ export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, la
   // User launch args come last so an explicit source still wins.
   return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
 }
+
+const decodeHookStates = Schema.decodeUnknownSync(
+  Schema.Struct({
+    hooks: Schema.optional(
+      Schema.Struct({
+        state: Schema.optional(
+          Schema.Record(
+            Schema.String,
+            Schema.Struct({
+              enabled: Schema.optional(Schema.Boolean),
+              trusted_hash: Schema.optional(Schema.String),
+            }),
+          ),
+        ),
+      }),
+    ),
+  }),
+);
+
+const parseHookStates = (configToml: string) =>
+  decodeHookStates(parseToml(configToml)).hooks?.state ?? {};
+
+const hookStateToml = (key: string, trustedHash: string, enabled: boolean | undefined) =>
+  `${JSON.stringify(key)}={trusted_hash=${JSON.stringify(trustedHash)}${
+    enabled === undefined ? "" : `,enabled=${enabled}`
+  }}`;
+
+/**
+ * Codex keys hook approvals by the path under CODEX_HOME, so a shadow home misses those saved for
+ * the shared home. Codex still compares the approved hash with the hook it loads.
+ */
+export const codexHookTrustLaunchArgs = Effect.fn("CodexHomeLayout.codexHookTrustLaunchArgs")(
+  function* (layout: CodexHomeLayout, launchArgs: string) {
+    const shadowHomePath = layout.effectiveHomePath;
+    if (layout.mode !== "authOverlay" || shadowHomePath === undefined) return launchArgs;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const configPath = path.join(layout.sharedHomePath, "config.toml");
+    const text = yield* fileSystem.readFileString(configPath).pipe(Effect.orElseSucceed(() => ""));
+    if (!text.includes("trusted_hash")) return launchArgs;
+
+    const realPath = (value: string) =>
+      fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
+    // Where Windows refuses the link, the shadow home keeps its own config and approvals.
+    if (
+      (yield* realPath(path.join(shadowHomePath, "config.toml"))) !== (yield* realPath(configPath))
+    ) {
+      return launchArgs;
+    }
+    const states = yield* Effect.try({
+      try: () => parseHookStates(text),
+      catch: () => "unreadable" as const,
+    }).pipe(
+      // The parse error quotes the config, which can hold secrets.
+      Effect.catch(() =>
+        Effect.logWarning("Could not read Codex hook approvals for the shadow home.", {
+          path: configPath,
+        }).pipe(Effect.as<ReturnType<typeof parseHookStates>>({})),
+      ),
+    );
+
+    // Codex resolves links in CODEX_HOME, but not in its default ~/.codex.
+    const sharedPrefixes = [
+      path.join(yield* realPath(layout.sharedHomePath), path.sep),
+      path.join(layout.sharedHomePath, path.sep),
+    ];
+    const shadowRealPath = yield* realPath(shadowHomePath);
+    const carried = new Map<string, string>();
+    for (const [key, state] of Object.entries(states)) {
+      const prefix = sharedPrefixes.find((candidate) => key.startsWith(candidate));
+      if (prefix === undefined || state.trusted_hash === undefined) continue;
+      const hook = key.slice(prefix.length);
+      // Deeper paths are project hooks, whose keys do not depend on CODEX_HOME.
+      if (hook.includes(path.sep)) continue;
+      const shadowKey = path.join(shadowRealPath, hook);
+      const own = states[shadowKey];
+      if (own?.trusted_hash !== undefined) continue;
+      carried.set(
+        shadowKey,
+        hookStateToml(shadowKey, state.trusted_hash, own?.enabled ?? state.enabled),
+      );
+    }
+    if (carried.size === 0) return launchArgs;
+    const override = `-c ${quoteCliArg(`hooks.state={${[...carried.values()].join(",")}}`)}`;
+    return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
+  },
+);
 
 export function withCodexSqliteHome(
   layout: CodexHomeLayout,
@@ -531,18 +619,36 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   });
 });
 
-/** Edits of the shared config.toml. Watches its folder, because editors often replace the file. */
-export const codexSharedConfigChanges = (layout: CodexHomeLayout) =>
+// Files Codex reads from its home at session start. One created after setup has no link yet.
+const LATE_SHARED_FILE_NAMES: ReadonlySet<string> = new Set([
+  "config.toml",
+  "AGENTS.md",
+  "AGENTS.override.md",
+  "hooks.json",
+]);
+
+/**
+ * Names of the shared home's session files as they change. Watches the folder, because editors
+ * often replace a file.
+ */
+export const codexSharedFileChanges = (layout: CodexHomeLayout) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       return fileSystem.watch(layout.sharedHomePath).pipe(
-        Stream.filter((event) => path.basename(event.path) === "config.toml"),
-        Stream.as(undefined),
+        Stream.map((event) => path.basename(event.path)),
+        Stream.filter((name) => LATE_SHARED_FILE_NAMES.has(name)),
       );
     }),
   ).pipe(Stream.ignoreCause({ log: true }));
+
+/** Edits of the shared config.toml. */
+export const codexSharedConfigChanges = (layout: CodexHomeLayout) =>
+  codexSharedFileChanges(layout).pipe(
+    Stream.filter((name) => name === "config.toml"),
+    Stream.as(undefined),
+  );
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
   return {

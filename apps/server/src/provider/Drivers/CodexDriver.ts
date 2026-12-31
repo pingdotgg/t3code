@@ -77,12 +77,13 @@ import {
 import {
   codexContinuationIdentity,
   codexHomeLaunchArgs,
-  codexSharedConfigChanges,
+  codexSharedFileChanges,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
   withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
+import { withCodexCliAccountHome } from "../CodexManagedHome.ts";
 import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
@@ -237,10 +238,16 @@ export const CodexDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const environmentHome = instanceEnv.CODEX_HOME;
+    const accountConfig = yield* withCodexCliAccountHome({
+      stateDir: (yield* ServerConfig.ServerConfig).stateDir,
+      instanceId,
+      config,
+      environment,
+    });
     const homeConfig =
-      !config.homePath.trim() && environmentHome?.trim()
-        ? { ...config, homePath: environmentHome }
-        : config;
+      !accountConfig.homePath.trim() && environmentHome?.trim()
+        ? { ...accountConfig, homePath: environmentHome }
+        : accountConfig;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
@@ -557,21 +564,29 @@ export const CodexDriver: ProviderDriver<
       }),
     );
     if (effectiveConfig.enabled) {
-      // A shared config created after overlay setup has no link yet. Only add the
+      // A shared file created after overlay setup has no link yet. Only add the
       // missing file before debouncing both events. Leave local files and live locks alone.
-      const linkSharedConfig = Effect.gen(function* () {
-        const shared = pathService.join(homeLayout.sharedHomePath, "config.toml");
-        const local = pathService.join(accountKey, "config.toml");
-        if ((yield* fileSystem.exists(local)) || !(yield* fileSystem.exists(shared))) return;
-        yield* fileSystem
-          .symlink(shared, local)
-          .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
-      }).pipe(Effect.ignoreCause({ log: true }));
+      const linkSharedFile = Effect.fn("CodexDriver.linkSharedFile")(
+        function* (name: string) {
+          const shared = pathService.join(homeLayout.sharedHomePath, name);
+          const local = pathService.join(accountKey, name);
+          if ((yield* fileSystem.exists(local)) || !(yield* fileSystem.exists(shared))) return;
+          yield* fileSystem
+            .symlink(shared, local)
+            .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
+        },
+        Effect.ignoreCause({ log: true }),
+      );
       const changes =
         homeLayout.mode === "authOverlay"
           ? Stream.merge(
               homeChanges,
-              codexSharedConfigChanges(homeLayout).pipe(Stream.tap(() => linkSharedConfig)),
+              codexSharedFileChanges(homeLayout).pipe(
+                Stream.tap(linkSharedFile),
+                // Only the config changes what the provider snapshot reports.
+                Stream.filter((name) => name === "config.toml"),
+                Stream.as(undefined),
+              ),
             )
           : homeChanges;
       let helperLogin = login;
