@@ -3314,24 +3314,15 @@ describe("AcpAdapter", () => {
           "building\nlate\nmake: denied\n",
           (id) => [fail(id, denied), print(id, "late\n"), exit(id)],
         ],
-        ["building\nmake: denied\n", (id) => [fail(id, text("make: denied")), exit(id)]],
-        [
-          "building\nmake: denied\nsee log\n",
-          (id) => [fail(id, denied), exit(id), u.tcc(id, "see log\n")],
-        ],
+        ["building\nmake: denied", (id) => [fail(id, text("make: denied")), exit(id)]],
         [
           "building\nmake: denied\n",
-          (id) => [fail(id, denied), fail(id, text("building")), exit(id)],
+          (id) => [fail(id, text("make: den")), u.tcc(id, "ied\n"), exit(id)],
         ],
+        // The terminal has the error, so its output stays as it is.
         [
-          "building\nmake: denied\n",
-          (id) => [fail(id, text("building")), fail(id, denied), exit(id)],
-        ],
-        ["building\nnot building\n", (id) => [fail(id, text("not building")), exit(id)]],
-        // The terminal has all of the error, so its output stays as it is.
-        [
-          "building\nmake: denied\n",
-          (id) => [fail(id, text("building")), print(id, "make: denied\n"), exit(id)],
+          "building\nmake: denied\r\n",
+          (id) => [fail(id, denied), print(id, "make: denied\r\n"), exit(id)],
         ],
         ["building\n", (id) => [u.tcu(id, { status: "cancelled", ...denied }), exit(id)]],
         ["make: denied\n", (id) => [exit(id), fail(id, denied)]],
