@@ -760,12 +760,18 @@ it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
       );
       yield* recheckAfter("5 minutes");
 
-      signedIn = true;
       yield* expectNoCheckFor("25 minutes");
+      // A manual check five minutes before the next tick must not postpone it.
+      const refreshed = yield* next(isSignedOut);
+      yield* instance.snapshot.refresh;
+      const { checkedAt } = Option.getOrThrow(yield* Fiber.join(refreshed));
+
+      signedIn = true;
       const discovered = yield* next((snapshot) =>
         snapshot.models.some((model) => model.slug === "model-b"),
       );
       yield* TestClock.adjust("5 minutes");
+      expect((yield* getSnapshot).checkedAt).not.toBe(checkedAt);
       expect(Option.getOrThrow(yield* Fiber.join(discovered)).auth.status).toBe("unknown");
     }),
   );

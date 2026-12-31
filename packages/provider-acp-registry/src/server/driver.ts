@@ -1014,6 +1014,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         if (enriched.auth.status === "unauthenticated") {
           yield* Ref.update(enrichmentCache, (current) => {
             if (current.generation !== cacheState.generation) return current;
+            // An early refresh must not push the next scheduled check further away.
+            if (current.signedOut && completedAt < current.signedOut.recheckAt) return current;
             const probes = (current.signedOut?.probes ?? 0) + 1;
             // The first recheck waits only for the next interval; later ones wait twice as long.
             const delay = Math.min(
