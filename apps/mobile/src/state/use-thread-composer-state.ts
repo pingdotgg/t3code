@@ -544,11 +544,11 @@ export function useThreadComposerState(input: {
     queuedRunEdit !== null ||
     selectedDraft.freshContext === true
       ? null
-      : (offeredPromptSuggestion(
+      : offeredPromptSuggestion(
           promptSuggestionQuery.data,
           latestRun,
           selectedThreadProjection?.projection.runs ?? [],
-        )?.text ?? null);
+        );
   const nowMinuteMs = useNowMinuteMs();
   const compactTokens =
     selectedDraft.freshContext === true

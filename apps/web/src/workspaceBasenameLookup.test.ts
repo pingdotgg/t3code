@@ -146,22 +146,23 @@ describe("agentWorkingDirectories", () => {
     expect(directories("cd -", "cd -- -")).toEqual([]);
   });
 
-  it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
-    expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
+  it("reads cd ~ as the home folder, and cd ~\\folder and /c/folder only in a Windows workspace", () => {
+    const script = String.raw`cd ~; cd ~\repo; cd /c/repo; cd "/d/my repo"; cd /c/my\ repo`;
+    expect(directories(script)).toEqual(["/d/my repo", "/c/repo", "/home/user"]);
     expect(
       agentWorkingDirectories(
         [
           {
             sourceThreadId: "t",
             sourceItemId: "a",
-            item: { type: "command_execution", input: "cd ~; cd ~\\repo" },
+            item: { type: "command_execution", input: script },
           },
           { sourceThreadId: "t", sourceItemId: "b", item: { type: "agent_message" } },
         ],
         { sourceThreadId: "t", sourceItemId: "b" },
         "C:\\Users\\me\\project",
       ),
-    ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+    ).toEqual(["D:/my repo", "C:/repo", "C:\\Users\\me\\repo", "C:\\Users\\me"]);
   });
 });
 
