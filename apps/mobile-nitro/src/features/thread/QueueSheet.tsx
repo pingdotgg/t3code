@@ -242,6 +242,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
             disabled={workspaceMissing || resuming || busyRunId !== null}
             onPress={() => {
               if (workspaceMissing) return;
+              setFailure(null);
               setResuming(true);
               void resumeQueue(target).then((result) => {
                 setResuming(false);
