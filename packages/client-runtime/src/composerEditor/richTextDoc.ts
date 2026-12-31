@@ -1429,8 +1429,8 @@ function horizontalRuleSource(block: ProseMirrorNode): string {
 }
 
 // A blank line keeps prose out of a quote or list (lazy continuation) and a dash rule from
-// underlining the line above into a setext heading; lists, non-1 ordered lists, and dash rules
-// still emit it past empty paragraphs so intentional blank lines survive round-trips.
+// underlining the line above into a setext heading. A dash rule gets it below any empty paragraphs,
+// so a caret on one of them stays on that line.
 function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number): boolean {
   const previous = blocks[index - 1]!;
   const block = blocks[index]!;
@@ -1451,10 +1451,9 @@ function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number
     if (blocks[next]?.type.name === "orderedList" && Number.parseInt(marker, 10) !== 1) return true;
   }
   if (block.type.name === "horizontalRule" && DASH_RULE_LINE.test(horizontalRuleSource(block))) {
-    let prev = index - 1;
-    while (isEmptyParagraph(blocks[prev])) prev -= 1;
-    const before = blocks[prev];
-    return before?.type.name === "paragraph" && before.content.size > 0;
+    let before = index - 1;
+    while (isEmptyParagraph(blocks[before])) before -= 1;
+    return blocks[before]?.type.name === "paragraph";
   }
   return false;
 }

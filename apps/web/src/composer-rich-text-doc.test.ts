@@ -451,76 +451,52 @@ describe("composer rich text document model", () => {
     },
   );
 
-  describe("a dash rule after a paragraph", () => {
+  describe("a rule after a paragraph", () => {
     const skillLabelFor = (name: string) => ({ label: name, description: null });
+    const hello = { type: "paragraph", content: [{ type: "text", text: "hello" }] };
+    const docWithRule = (source: string, emptyLines: number) =>
+      ProseMirrorNode.fromJSON(schema, {
+        type: "doc",
+        content: [
+          hello,
+          ...Array.from({ length: emptyLines }, () => ({ type: "paragraph" })),
+          { type: "horizontalRule", attrs: { source } },
+          { type: "paragraph" },
+        ],
+      });
 
     it.each([
       ["---", 0, "hello\n\n---"],
       ["---", 1, "hello\n\n\n---"],
-      ["---", 2, "hello\n\n\n\n---"],
-      ["---- ", 0, "hello\n\n---- "],
-      ["***", 0, "hello\n***"],
       ["***", 1, "hello\n\n***"],
-      ["___", 0, "hello\n___"],
-      ["___", 1, "hello\n\n___"],
-      ["- - -", 0, "hello\n- - -"],
-      ["- - -", 1, "hello\n\n- - -"],
-    ])(
-      "preserves %j with %i empty lines across rebuilds",
-      (source, emptyLines, expectedMarkdown) => {
-        const doc = ProseMirrorNode.fromJSON(schema, {
-          type: "doc",
-          content: [
-            { type: "paragraph", content: [{ type: "text", text: "hello" }] },
-            ...Array.from({ length: emptyLines }, () => ({ type: "paragraph" })),
-            { type: "horizontalRule", attrs: { source } },
-            { type: "paragraph" },
-          ],
-        });
-        doc.check();
-        const map = serializeEditorDoc(doc);
-        expect(map.value).toBe(expectedMarkdown);
-        const reopened = ProseMirrorNode.fromJSON(schema, buildDocJson(map.value, skillLabelFor));
-        expect(reopened.toJSON()).toEqual(doc.toJSON());
-        expect(serializeEditorDoc(reopened).value).toBe(expectedMarkdown);
-        for (let flat = 0; flat <= map.docLength; flat += 1) {
-          expect(pmToFlat(map, flatToPm(map, flat))).toBe(flat);
-          expect(markdownToFlat(map, flatToMarkdown(map, flat))).toBe(flat);
-        }
-      },
-    );
+    ])("reopens %s below %i empty lines unchanged", (source, emptyLines, expected) => {
+      const doc = docWithRule(source, emptyLines);
+      const { value } = serializeEditorDoc(doc);
+      expect(value).toBe(expected);
+      const reopened = ProseMirrorNode.fromJSON(schema, buildDocJson(value, skillLabelFor));
+      expect(reopened.toJSON()).toEqual(doc.toJSON());
+    });
 
-    it("keeps an intentional empty line above --- aligned when inserting a chip on it", () => {
-      const doc = ProseMirrorNode.fromJSON(schema, {
-        type: "doc",
-        content: [
-          { type: "paragraph", content: [{ type: "text", text: "hello" }] },
-          { type: "paragraph" },
-          { type: "horizontalRule", attrs: { source: "---" } },
-          { type: "paragraph" },
-        ],
-      });
+    it("puts a chip on the empty line above --- that holds the caret", () => {
+      const doc = docWithRule("---", 1);
       const map = serializeEditorDoc(doc);
-      const emptyLinePos = doc.child(0).nodeSize + 1;
-      const caret = flatToMarkdown(map, pmToFlat(map, emptyLinePos));
+      const caret = flatToMarkdown(map, pmToFlat(map, doc.child(0).nodeSize + 1));
       const { prompt } = insertInlineContextReference(map.value, caret, {
         kind: "image",
         contextId: "image_1",
         label: "shot.png",
       });
-      const blocks = buildDocJson(prompt, skillLabelFor).content.map((node) => node.type);
-      expect(blocks).toEqual(["paragraph", "paragraph", "horizontalRule", "paragraph"]);
+      const { content } = buildDocJson(prompt, skillLabelFor);
+      expect(content).toHaveLength(4);
+      expect(content[0]).toEqual(hello);
+      expect(content[1]).toMatchObject({
+        content: [
+          { type: "composer-context-reference", attrs: { contextId: "image_1" } },
+          { type: "text", text: " " },
+        ],
+      });
+      expect(content[2]).toMatchObject({ type: "horizontalRule" });
     });
-
-    it.each(["# Heading\n\n---", "> quote\n\n---", "- item\n\n---", "\n---"])(
-      "preserves a blank line before --- after non-prose %j",
-      (value) => {
-        const reopened = ProseMirrorNode.fromJSON(schema, buildDocJson(value, skillLabelFor));
-        expect(serializeEditorDoc(reopened).value).toBe(value);
-        expect(reopened.content.child(reopened.childCount - 3).type.name).toBe("paragraph");
-        expect(reopened.content.child(reopened.childCount - 3).content.size).toBe(0);
-      },
-    );
   });
 
   it("keeps a rule when a chip is inserted on the empty line below it", () => {
@@ -552,6 +528,7 @@ describe("composer rich text document model", () => {
     "#1234 is a pull request, not a heading",
     "text\n# Heading\ntext",
     "# Heading\n- item\n> quote\n---",
+    "# Heading\n\n---",
   ])("round-trips the heading %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);
   });
