@@ -1185,6 +1185,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("generated thread titles source control content default provider")],
   },
   {
+    id: "generate-thread-titles",
+    title: msg("Generate thread titles with AI"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("disable stop off AI generated thread names inference")],
+  },
+  {
     id: "prompt-suggestions",
     title: msg("Suggest next prompt"),
     to: "/settings/threads",
@@ -1905,6 +1912,7 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Text generation"),
     rows: [
       "text-generation-model",
+      "generate-thread-titles",
       "prompt-suggestions",
       "thread-title-instructions",
       "response-streaming",

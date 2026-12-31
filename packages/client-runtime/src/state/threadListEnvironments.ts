@@ -30,6 +30,7 @@ interface ListEnvironment {
   readonly providers: ReadonlyArray<ThreadListProvider>;
   readonly machineKind: EnvironmentMachineKind;
   readonly threadAutoSettleOptOut: boolean;
+  readonly titleRegenerationEnabled: boolean;
   readonly snoozePresets: ServerConfig["settings"]["snoozePresets"];
 }
 
@@ -108,6 +109,7 @@ function selectEnvironment(
       : selectedProviders;
   const machineKind = resolveEnvironmentMachineKind(config);
   const threadAutoSettleOptOut = config.environment.capabilities.threadAutoSettleOptOut === true;
+  const titleRegenerationEnabled = config.settings.generateThreadTitles !== false;
   const snoozePresets =
     prior !== undefined && sameSnoozePresets(prior.snoozePresets, config.settings.snoozePresets)
       ? prior.snoozePresets
@@ -118,6 +120,7 @@ function selectEnvironment(
     providers,
     machineKind,
     threadAutoSettleOptOut,
+    titleRegenerationEnabled,
     snoozePresets,
   };
 }
@@ -143,6 +146,7 @@ function collectEnvironments(
   const nextMachineByEnvironmentId = new Map<EnvironmentId, EnvironmentMachineKind>();
   // Every protocol-2 server supports these thread actions; they only wait for its config.
   const nextLoadedEnvironmentIds = new Set<EnvironmentId>();
+  const nextTitleRegenerationEnvironmentIds = new Set<EnvironmentId>();
   const nextAutoSettleOptOutEnvironmentIds = new Set<EnvironmentId>();
   const nextReorderableEnvironmentIds = new Set<EnvironmentId>();
   const nextSnoozePresetsByEnvironmentId = new Map<
@@ -151,12 +155,22 @@ function collectEnvironments(
   >();
   for (const [
     id,
-    { providers, machineKind, threadAutoSettleOptOut, isConnected, snoozePresets },
+    {
+      providers,
+      machineKind,
+      threadAutoSettleOptOut,
+      titleRegenerationEnabled,
+      isConnected,
+      snoozePresets,
+    },
   ] of environments) {
     nextProvidersByEnvironmentId.set(id, providers);
     nextSnoozePresetsByEnvironmentId.set(id, snoozePresets);
     nextMachineByEnvironmentId.set(id, machineKind);
     nextLoadedEnvironmentIds.add(id);
+    if (titleRegenerationEnabled) {
+      nextTitleRegenerationEnvironmentIds.add(id);
+    }
     if (threadAutoSettleOptOut) nextAutoSettleOptOutEnvironmentIds.add(id);
     if (isConnected) nextReorderableEnvironmentIds.add(id);
   }
@@ -178,6 +192,11 @@ function collectEnvironments(
     sameSet(previous.autoSettleOptOutEnvironmentIds, nextAutoSettleOptOutEnvironmentIds)
       ? previous.autoSettleOptOutEnvironmentIds
       : nextAutoSettleOptOutEnvironmentIds;
+  const titleRegenerationEnvironmentIds =
+    previous !== undefined &&
+    sameSet(previous.titleRegenerationEnvironmentIds, nextTitleRegenerationEnvironmentIds)
+      ? previous.titleRegenerationEnvironmentIds
+      : nextTitleRegenerationEnvironmentIds;
   const reorderableEnvironmentIds =
     previous !== undefined &&
     sameSet(previous.pinReorderEnvironmentIds, nextReorderableEnvironmentIds)
@@ -194,6 +213,7 @@ function collectEnvironments(
     machineByEnvironmentId === previous.machineByEnvironmentId &&
     loadedEnvironmentIds === previous.settlementEnvironmentIds &&
     autoSettleOptOutEnvironmentIds === previous.autoSettleOptOutEnvironmentIds &&
+    titleRegenerationEnvironmentIds === previous.titleRegenerationEnvironmentIds &&
     reorderableEnvironmentIds === previous.pinReorderEnvironmentIds &&
     snoozePresetsByEnvironmentId === previous.snoozePresetsByEnvironmentId
   ) {
@@ -208,7 +228,7 @@ function collectEnvironments(
     autoSettleOptOutEnvironmentIds,
     pinReorderEnvironmentIds: reorderableEnvironmentIds,
     activeReorderEnvironmentIds: reorderableEnvironmentIds,
-    titleRegenerationEnvironmentIds: loadedEnvironmentIds,
+    titleRegenerationEnvironmentIds,
     snoozePresetsByEnvironmentId,
   };
 }
@@ -233,7 +253,8 @@ export function createThreadListEnvironmentsAtom(
         prior.machineKind === selected.machineKind &&
         prior.isConnected === selected.isConnected &&
         prior.snoozePresets === selected.snoozePresets &&
-        prior.threadAutoSettleOptOut === selected.threadAutoSettleOptOut;
+        prior.threadAutoSettleOptOut === selected.threadAutoSettleOptOut &&
+        prior.titleRegenerationEnabled === selected.titleRegenerationEnabled;
       next.set(id, selected);
       if (!unchanged) changed = true;
     }

@@ -14035,5 +14035,9 @@
   "b6a3887f9f88accc": ["Различается · подключено на ", ["count"], " из ", ["total"]],
   "48f84d1e9a268072": ["Различается · вход выполнен на ", ["count"], " из ", ["total"]],
   "e093287cf174e3bb": "Нет прав на изменение",
-  "2b2a670d42a82cb0": "Выключен"
+  "2b2a670d42a82cb0": "Выключен",
+  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
+  "6601721638a9201c": "Reset thread title generation to default",
+  "66a34cc5cd1d795c": "Generate thread titles with AI",
+  "1287e39652584448": "disable stop off AI generated thread names inference"
 }

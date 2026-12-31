@@ -120,6 +120,16 @@ describe("ServerSettings secret providers", () => {
   });
 });
 
+describe("thread title generation setting", () => {
+  it("defaults on and accepts an explicit environment-wide opt-out", () => {
+    expect(DEFAULT_SERVER_SETTINGS.generateThreadTitles).toBe(true);
+    expect(decodeServerSettings({ generateThreadTitles: false }).generateThreadTitles).toBe(false);
+    expect(decodeServerSettingsPatch({ generateThreadTitles: false })).toEqual({
+      generateThreadTitles: false,
+    });
+  });
+});
+
 describe("custom model settings", () => {
   const capabilities = {
     optionDescriptors: [

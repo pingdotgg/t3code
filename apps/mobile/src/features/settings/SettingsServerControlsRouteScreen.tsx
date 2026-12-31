@@ -361,6 +361,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     });
   };
   const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
+  const supportsThreadTitleGenerationSetting = targets.every(
+    (target) =>
+      target.environment.serverConfig.environment.capabilities.threadTitleGenerationSetting ===
+      true,
+  );
   const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
   // A locked row keeps its explanation and says who manages it.
   const managedSubtitle = (key: string, subtitle: string) => {
@@ -383,6 +388,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const switchState = (
     key:
       | "promptSuggestionsEnabled"
+      | "generateThreadTitles"
       | "enableAgentBrowserAccess"
       | "newWorktreesStartFromOrigin"
       | "fastWorktreeCheckout",
@@ -503,7 +509,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     targets={displayTargets}
                     disabled={disabledFor("defaultModelSelection")}
                   />
-                  {projectSelected ? null : (
+                  {projectSelected || !supportsThreadTitleGenerationSetting ? null : (
                     <ModelSettingRow
                       icon="arrow.triangle.2.circlepath"
                       setting="fallbackModelSelection"
@@ -563,7 +569,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <SettingsSection
                   separated
                   title={gt`Text generation`}
-                  footer={managed("textGenerationModelSelection", "threadTitleInstructions")}
+                  footer={managed(
+                    "generateThreadTitles",
+                    "textGenerationModelSelection",
+                    "threadTitleInstructions",
+                  )}
                 >
                   <ModelSettingRow
                     icon="brain"
@@ -572,6 +582,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     targets={displayTargets}
                     disabled={disabledFor("textGenerationModelSelection")}
                   />
+                  {projectSelected ? null : (
+                    <ScopedSwitchRow
+                      icon="text.bubble"
+                      label={gt`Generate thread titles with AI`}
+                      description={gt`For new and regenerated titles`}
+                      state={switchState("generateThreadTitles")}
+                      saving={false}
+                      onChange={(value) => write({ generateThreadTitles: value })}
+                    />
+                  )}
                   <TextSettingRow
                     icon="textformat"
                     setting="threadTitleInstructions"

@@ -601,6 +601,13 @@ export function readEnvironmentServerConfigLoaded(environmentId: EnvironmentId):
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
 }
 
+export function readEnvironmentSupportsThreadTitleGeneration(
+  environmentId: EnvironmentId,
+): boolean {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  return config !== undefined && config.settings.generateThreadTitles !== false;
+}
+
 export function readEnvironmentSupportsAutoSettleOptOut(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities

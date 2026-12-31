@@ -12313,5 +12313,9 @@
   "b6a3887f9f88accc": ["不一致 · 已连接 ", ["count"], " / ", ["total"]],
   "48f84d1e9a268072": ["不一致 · 已登录 ", ["count"], " / ", ["total"]],
   "e093287cf174e3bb": "无权更改",
-  "2b2a670d42a82cb0": "已关闭"
+  "2b2a670d42a82cb0": "已关闭",
+  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
+  "6601721638a9201c": "Reset thread title generation to default",
+  "66a34cc5cd1d795c": "Generate thread titles with AI",
+  "1287e39652584448": "disable stop off AI generated thread names inference"
 }

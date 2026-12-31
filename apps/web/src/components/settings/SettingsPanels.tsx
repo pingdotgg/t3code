@@ -670,6 +670,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
+    ...(settings.generateThreadTitles !== DEFAULT_UNIFIED_SETTINGS.generateThreadTitles
+      ? [gt`Generate thread titles with AI`]
+      : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
       : []),
@@ -794,6 +797,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+      generateThreadTitles: DEFAULT_UNIFIED_SETTINGS.generateThreadTitles,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
@@ -2070,6 +2074,42 @@ function PromptSuggestionsRow() {
   );
 }
 
+function ThreadTitleGenerationRow() {
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["generateThreadTitles"]);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("generate-thread-titles")}
+      settingKeys={["generateThreadTitles"]}
+      description={gt`Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.`}
+      resetAction={
+        mixed || settings.generateThreadTitles !== DEFAULT_UNIFIED_SETTINGS.generateThreadTitles ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset thread title generation to default`}
+            onClick={() =>
+              updateSettings({
+                generateThreadTitles: DEFAULT_UNIFIED_SETTINGS.generateThreadTitles,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["generateThreadTitles"]}
+          checked={settings.generateThreadTitles}
+          onCheckedChange={(checked) => updateSettings({ generateThreadTitles: Boolean(checked) })}
+          aria-label={gt`Generate thread titles with AI`}
+        />
+      }
+    />
+  );
+}
+
 /** The Providers panel can render without a settings scope, as its tests do; this row needs one. */
 export function CompactIdleThreadsRow() {
   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
@@ -2166,6 +2206,12 @@ export function ThreadsSettingsPanel() {
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
+  const supportsThreadTitleGenerationSetting =
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every(
+      (target) =>
+        target.serverConfig?.environment.capabilities.threadTitleGenerationSetting === true,
+    );
 
   const textGenerationTargets = useTextGenerationTargets({
     environmentId,
@@ -2528,6 +2574,7 @@ export function ThreadsSettingsPanel() {
             )
           }
         />
+        {supportsThreadTitleGenerationSetting ? <ThreadTitleGenerationRow /> : null}
         <PromptSuggestionsRow />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}

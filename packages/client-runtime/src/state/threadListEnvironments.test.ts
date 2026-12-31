@@ -20,6 +20,7 @@ function makeConfig(
     }>;
     readonly machine?: "laptop" | "desktop" | "server";
     readonly threadAutoSettleOptOut?: boolean;
+    readonly generateThreadTitles?: boolean;
     readonly snoozePresets?: ReadonlyArray<SnoozePresetSetting> | undefined;
   } = {},
 ): ServerConfig {
@@ -34,8 +35,12 @@ function makeConfig(
           : { threadAutoSettleOptOut: options.threadAutoSettleOptOut },
       platform: { machine: options.machine ?? "laptop" },
     },
-    settings:
-      options.snoozePresets === undefined ? {} : { snoozePresets: [...options.snoozePresets] },
+    settings: {
+      ...(options.snoozePresets === undefined ? {} : { snoozePresets: [...options.snoozePresets] }),
+      ...(options.generateThreadTitles === undefined
+        ? {}
+        : { generateThreadTitles: options.generateThreadTitles }),
+    },
   } as unknown as ServerConfig;
 }
 
@@ -337,6 +342,26 @@ describe("createThreadListEnvironmentsAtom", () => {
       expect(afterAdd.activeReorderEnvironmentIds).toBe(
         afterSnoozeEmpty.activeReorderEnvironmentIds,
       );
+
+      const configCWithoutTitleGeneration = makeConfig({
+        machine: "server",
+        threadAutoSettleOptOut: false,
+        generateThreadTitles: false,
+      });
+      registry.set(
+        configsAtom,
+        new Map([
+          [hostA, configASnoozeEmpty],
+          [hostB, configB],
+          [hostC, configCWithoutTitleGeneration],
+        ]),
+      );
+      const afterTitleSetting = registry.get(environmentsAtom);
+      expect(afterTitleSetting.titleRegenerationEnvironmentIds).not.toBe(
+        afterAdd.titleRegenerationEnvironmentIds,
+      );
+      expect(afterTitleSetting.titleRegenerationEnvironmentIds.has(hostC)).toBe(false);
+      expect(afterTitleSetting.settlementEnvironmentIds).toBe(afterAdd.settlementEnvironmentIds);
 
       // 6. Removing a connected host with auto-settle opt-out updates every affected collection.
       registry.set(

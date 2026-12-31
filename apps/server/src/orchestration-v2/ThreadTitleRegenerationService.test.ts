@@ -64,6 +64,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly generateThreadTitles?: boolean;
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -76,6 +77,9 @@ function makeHarness(
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
+      ...(options.generateThreadTitles === undefined
+        ? {}
+        : { settings: { generateThreadTitles: options.generateThreadTitles } }),
       textGeneration: { generateThreadTitle },
     },
   );
@@ -453,6 +457,70 @@ describe("ThreadTitleRegenerationService", () => {
         }
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("does not call text generation when thread titles are disabled", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ generateThreadTitles: false });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const initialThreadId = yield* createThread({
+          command: "command:title:disabled:initial:create",
+          thread: "thread:title:disabled:initial",
+        });
+        const initialMessageCommand = "command:title:disabled:initial:message";
+        yield* dispatchUserMessage({
+          command: initialMessageCommand,
+          threadId: initialThreadId,
+          text: "Investigate the flaky login test",
+        });
+        const initialRequestId = yield* armRegeneration({
+          command: "command:title:disabled:initial:request",
+          threadId: initialThreadId,
+        });
+        yield* titleRegeneration.execute({
+          threadId: initialThreadId,
+          requestId: initialRequestId,
+          kind: {
+            type: "initial",
+            messageId: MessageId.make(`${initialMessageCommand}:message`),
+          },
+        });
+        const initialProjection = yield* threads.getThreadProjection(initialThreadId);
+        assert.equal(initialProjection.thread.title, "Seed title");
+        assert.isNotOk(initialProjection.thread.titleRegeneration);
+
+        const threadId = yield* createThread({
+          command: "command:title:disabled:create",
+          thread: "thread:title:disabled",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:disabled:message",
+          threadId,
+          text: "Investigate the flaky login test",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:disabled:regenerate",
+          threadId,
+        });
+
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId,
+          kind: { type: "regenerate" },
+        });
+
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 0);
+        assert.equal(projection.thread.title, "Seed title");
+        assert.isNotOk(projection.thread.titleRegeneration);
+        assert.deepInclude(projection.thread.lastTitleRegeneration, {
+          requestId,
+          status: "unchanged",
+        });
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect.each([{ name: "its first message", followUp: true }])(

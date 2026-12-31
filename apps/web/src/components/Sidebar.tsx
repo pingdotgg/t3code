@@ -172,6 +172,7 @@ import {
   useServerConfigEnvironmentIds,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
+  readEnvironmentSupportsThreadTitleGeneration,
 } from "../state/entities";
 import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
@@ -3139,8 +3140,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           serverConfigs.has(thread.environmentId) &&
           canSnooze(thread, { now: selectionNow.toISOString() }),
       );
-      const titleRegenerationThreads = selectedThreads.filter((thread) =>
-        serverConfigs.has(thread.environmentId),
+      const titleRegenerationThreads = selectedThreads.filter(
+        (thread) =>
+          serverConfigs.has(thread.environmentId) &&
+          readEnvironmentSupportsThreadTitleGeneration(thread.environmentId),
       );
       const regeneratableTitleThreads = titleRegenerationThreads.filter(
         (thread) => thread.titleRegeneration == null,
@@ -3553,7 +3556,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   settlement: configLoaded,
                   snooze: configLoaded,
                   pinning: configLoaded,
-                  titleRegeneration: configLoaded,
+                  titleRegeneration: readEnvironmentSupportsThreadTitleGeneration(
+                    thread.environmentId,
+                  ),
                 },
                 snoozePresets,
                 confirmsDelete: confirmThreadDelete,

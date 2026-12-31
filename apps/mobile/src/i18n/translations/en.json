@@ -8089,5 +8089,7 @@
   "090873a9148d7a14": "Use 48 characters or fewer.",
   "e16b34af251301d1": "Another theme has this name.",
   "b1735c6043d3add0": ["Enter a color such as ", ["example"], "."],
-  "3bc863e1b606f92e": "Paste JSON"
+  "3bc863e1b606f92e": "Paste JSON",
+  "66a34cc5cd1d795c": "Generate thread titles with AI",
+  "d3a741f228937c85": "For new and regenerated titles"
 }

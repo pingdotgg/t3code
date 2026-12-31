@@ -7640,5 +7640,7 @@
   "090873a9148d7a14": "请使用不超过 48 个字符。",
   "e16b34af251301d1": "已有其他主题使用此名称。",
   "b1735c6043d3add0": ["请输入颜色，例如 ", ["example"], "。"],
-  "3bc863e1b606f92e": "粘贴 JSON"
+  "3bc863e1b606f92e": "粘贴 JSON",
+  "66a34cc5cd1d795c": "Generate thread titles with AI",
+  "d3a741f228937c85": "For new and regenerated titles"
 }

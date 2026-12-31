@@ -321,6 +321,13 @@ export function ServerSettingsScreen() {
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
   const targets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
+  const supportsThreadTitleGenerationSetting =
+    targets.length > 0 &&
+    targets.every(
+      (target) =>
+        target.environment.serverConfig.environment.capabilities.threadTitleGenerationSetting ===
+        true,
+    );
   const settingsPage = useScopedSettingsTargets();
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId ?? ""}`)
@@ -711,7 +718,7 @@ export function ServerSettingsScreen() {
               )}
             >
               {modelRow("defaultModelSelection", "brain", m(msg("Model")))}
-              {projectSelected
+              {projectSelected || !supportsThreadTitleGenerationSetting
                 ? null
                 : modelRow(
                     "fallbackModelSelection",
@@ -881,9 +888,23 @@ export function ServerSettingsScreen() {
             <GroupedSection
               separated
               title={m(msg("Text generation"))}
-              {...footerOf(managed("textGenerationModelSelection", "threadTitleInstructions"))}
+              {...footerOf(
+                managed(
+                  "generateThreadTitles",
+                  "textGenerationModelSelection",
+                  "threadTitleInstructions",
+                ),
+              )}
             >
               {modelRow("textGenerationModelSelection", "brain", m(msg("Model")))}
+              {projectSelected
+                ? null
+                : switchRow(
+                    "generateThreadTitles",
+                    "text.bubble",
+                    m(msg("Generate thread titles with AI")),
+                    m(msg("For new and regenerated titles")),
+                  )}
               {textRow("threadTitleInstructions", "textformat")}
             </GroupedSection>
             {projectSelected ? null : (

@@ -8591,5 +8591,7 @@
   "090873a9148d7a14": "48 文字以内で入力してください。",
   "e16b34af251301d1": "同じ名前のテーマがすでにあります。",
   "b1735c6043d3add0": ["色を入力してください (例: ", ["example"], ")。"],
-  "3bc863e1b606f92e": "JSON を貼り付け"
+  "3bc863e1b606f92e": "JSON を貼り付け",
+  "66a34cc5cd1d795c": "Generate thread titles with AI",
+  "d3a741f228937c85": "For new and regenerated titles"
 }
