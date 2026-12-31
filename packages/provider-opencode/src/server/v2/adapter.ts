@@ -6934,6 +6934,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   detail: `OpenCode session ${sessionId} is not registered`,
                 });
               }
+              const stopped = state.active;
+              // OpenCode confirmed this Stop, but the event that ends the run can be late or never sent,
+              // such as when its disk is full.
+              if (stopped?.interruptConfirmed === true && busy.has(sessionId)) {
+                const { starts } = state;
+                const active = yield* client.session
+                  .active()
+                  .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+                yield* lock.withPermit(
+                  Effect.suspend(() =>
+                    active._tag === "Some" &&
+                    !(sessionId in active.value) &&
+                    state.active === stopped &&
+                    state.starts === starts &&
+                    // A reconnect reads what the turn missed before it settles the turn.
+                    streamFailure === undefined
+                      ? finishLostTurn(state)
+                      : Effect.void,
+                  ),
+                );
+              }
               if (state.active !== undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: OPENCODE_PROVIDER,
