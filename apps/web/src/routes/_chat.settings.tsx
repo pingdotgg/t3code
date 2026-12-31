@@ -182,7 +182,12 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
-          <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
+          <div
+            key={`${contentScopeKey}:${restoreSignal}`}
+            // Chrome before 137 paints the page's scroll fade mask as solid black inside the
+            // modal's rounded clip. Containing paint here keeps the mask apart from that clip.
+            className="min-h-0 flex flex-1 flex-col contain-paint"
+          >
             <SettingsScopeBoundary pathname={pathname}>
               <Outlet />
             </SettingsScopeBoundary>
