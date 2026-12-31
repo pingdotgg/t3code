@@ -898,17 +898,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
       }),
       usageLimitResetAt: Effect.fn("AntigravityProvider.usageLimitResetAt")(function* (model) {
-        if (usesCredentials) return null;
-        // Reuses a recent read, so repeated refusals do not each launch agy, which takes seconds.
-        yield* refreshUsage(true).pipe(
+        if (usesCredentials || !(yield* usageAccess)) return null;
+        const published = Effect.gen(function* () {
+          const { draft } = yield* SubscriptionRef.get(metadata);
+          const now = yield* Clock.currentTimeMillis;
+          const slug = draft.models.find(({ aliases }) => model && aliases?.includes(model))?.slug;
+          return antigravityLimitResetAt(draft.usageLimits?.windows ?? [], slug ?? model, now);
+        });
+        // Repeated refusals reuse a reading that shows the spent window; each read launches agy.
+        const known = yield* published;
+        if (known !== null) return known;
+        // An older reading misses what this turn used, so this read skips the interval.
+        yield* refreshUsage().pipe(
           Effect.andThen(FiberHandle.awaitEmpty(usageRead)),
           Effect.timeout("10 seconds"),
           Effect.ignore,
         );
-        const { draft } = yield* SubscriptionRef.get(metadata);
-        const now = yield* Clock.currentTimeMillis;
-        const slug = draft.models.find(({ aliases }) => model && aliases?.includes(model))?.slug;
-        return antigravityLimitResetAt(draft.usageLimits?.windows ?? [], slug ?? model, now);
+        return yield* published;
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,

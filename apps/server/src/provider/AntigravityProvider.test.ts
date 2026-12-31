@@ -1047,7 +1047,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             { id: "3p-weekly", usedPercent: thirdPartyUsed, resetsAt: weekly },
           ].map((window) => ({ ...window, kind: "other" as const, label: window.id })),
         }) satisfies ServerProviderUsageLimits;
-      const usage = yield* Ref.make(limits(20, 60));
+      const usage = yield* Ref.make(limits(20, 95));
       const reads = yield* Ref.make(0);
       const harness = yield* makeHarness({
         probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
@@ -1057,12 +1057,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* published;
       const resetAt = harness.provider.snapshot.usageLimitResetAt!;
 
-      // Room in every window: the refusal has some other cause.
+      // A nearly full week is not a spent one: the refusal has some other cause.
       expect(yield* resetAt("gemini-4-neon")).toBeNull();
 
       // The turn used up the window after the last read. Google leaves about 1% showing.
-      yield* TestClock.adjust("6 minutes");
-      yield* Ref.set(usage, limits(98.76, 60, 100));
+      yield* Ref.set(usage, limits(98.76, 95, 100));
       expect(yield* resetAt("gemini-4-neon")).toBe(fiveHour);
       expect(yield* resetAt("claude-opus-5-5")).toBe(weekly);
       // "Default" uses the pool of the model it stands for.
@@ -1083,15 +1082,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         "/workspace",
       );
       expect(yield* resetAt(ANTIGRAVITY_DEFAULT_MODEL)).toBe(weekly);
-      expect(yield* Ref.get(reads)).toBe(2);
-
-      yield* TestClock.adjust("6 minutes");
-      yield* Ref.set(usage, limits(99, 100));
-      expect(yield* resetAt("gemini-4-neon")).toBe(weekly);
+      // The spent window is known by now, so these refusals launched agy only once.
+      expect(yield* Ref.get(reads)).toBe(3);
 
       // A reset that has passed says nothing about when the model runs again.
-      yield* TestClock.adjust("6 minutes");
-      yield* Ref.set(usage, limits(99, 60));
+      yield* TestClock.adjust("16 minutes");
       expect(yield* resetAt("gemini-4-neon")).toBeNull();
     }),
   );

@@ -165,9 +165,8 @@ function antigravityUsageOutputToLimits(
         });
 }
 
-// Google can refuse a turn while the window that ran out still shows about 1% left, and the
-// reading can be a few minutes old.
-const SPENT_PERCENT = 90;
+// Google can refuse a turn while the window that ran out still shows about 1% left.
+const SPENT_PERCENT = 98;
 
 /** When the fullest spent window of the model's quota pool resets. */
 export function antigravityLimitResetAt(
