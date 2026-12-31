@@ -311,6 +311,132 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    // regression: #48279 weekly-exhausted Antigravity groups mark 5h disabled with a stale fraction
+    it.effect(
+      "treats a disabled 5-hour bucket as exhausted and inherits its group's weekly reset",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const payload = {
+            status: "SUCCESS",
+            command: {
+              name: "usage",
+              data: {
+                groups: [
+                  {
+                    name: "Gemini Models",
+                    buckets: [
+                      {
+                        id: "gemini-weekly",
+                        name: "Weekly Limit Remaining",
+                        window: "weekly",
+                        remaining_fraction: 0,
+                        reset_time: "2026-12-08T11:55:08Z",
+                      },
+                      {
+                        id: "gemini-5h",
+                        name: "Five Hour Limit Remaining",
+                        window: "5h",
+                        disabled: true,
+                        remaining_fraction: 0.9899866580963135,
+                      },
+                    ],
+                  },
+                  {
+                    name: "Claude and GPT models",
+                    buckets: [
+                      {
+                        id: "3p-weekly",
+                        name: "Weekly Limit Remaining",
+                        window: "weekly",
+                        remaining_fraction: 0.1,
+                        reset_time: "2026-12-04T16:32:52Z",
+                      },
+                      {
+                        id: "3p-5h",
+                        name: "Five Hour Limit Remaining",
+                        window: "5h",
+                        remaining_fraction: 1,
+                        reset_time: "1970-01-01T00:00:00Z",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          };
+          const limits = yield* (yield* probeWith({
+            script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
+          })).probe;
+          expect(limits.unavailable).toBeUndefined();
+          expect(limits.windows).toEqual([
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Session",
+              usedPercent: 100,
+              resetsAt: "2026-12-08T11:55:08.000Z",
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 100,
+              resetsAt: "2026-12-08T11:55:08.000Z",
+              windowDurationMins: 10080,
+            },
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "Claude and GPT session",
+              usedPercent: 0,
+              windowDurationMins: 300,
+            },
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Claude and GPT weekly",
+              usedPercent: 90,
+              resetsAt: "2026-12-04T16:32:52.000Z",
+              windowDurationMins: 10080,
+            },
+          ]);
+
+          const withoutFraction = {
+            status: "SUCCESS",
+            command: {
+              name: "usage",
+              data: {
+                groups: [
+                  {
+                    name: "Claude and GPT models",
+                    buckets: [
+                      {
+                        id: "3p-5h",
+                        name: "Five Hour Limit Remaining",
+                        window: "5h",
+                        disabled: true,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          };
+          const standalone = yield* (yield* probeWith({
+            script: `printf '%s' ${shellQuote(JSON.stringify(withoutFraction))}`,
+          })).probe;
+          expect(standalone.windows).toEqual([
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "Claude and GPT session",
+              usedPercent: 100,
+            },
+          ]);
+        }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
       {
         name: "a managed account whose CLI directs the user to their administrator",
