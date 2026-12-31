@@ -148,6 +148,9 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
 export const trackHostComposition = (host: Electron.WebContents) =>
   host.executeJavaScript(trackCompositionScript);
 
+/** The field another tab's press takes the keyboard from; focus() on its webview reaches only the page. */
+const HELD_FIELD = "globalThis.__t3PreviewHeldField";
+
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
   webContents: Electron.WebContents,
@@ -159,15 +162,25 @@ const sendPointerPress = async (
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
   await host.executeJavaScript(saveHostFocusScript.replace("__guestId__", String(webContents.id)));
+  // The window's focused frame can be inside another tab's page.
+  const frame = host.focusedFrame === host.mainFrame ? null : host.focusedFrame;
+  // Never awaited: a busy page would hold up the press.
+  const runInFrame = (script: string) => {
+    if (frame && !frame.isDestroyed()) frame.executeJavaScript(script).catch(() => {});
+  };
+  runInFrame(`${HELD_FIELD} = document.activeElement; 0`);
+  let returnedToPage = false;
   try {
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
       // Membership check: a host reload starts a new state without this press.
-      await host.executeJavaScript(
+      returnedToPage = await host.executeJavaScript(
         restoreHostFocusScript.replace("__guestId__", String(webContents.id)),
       );
     }
+    runInFrame(`(() => { const field = ${HELD_FIELD}; delete ${HELD_FIELD};
+      if (${returnedToPage === true}) field?.focus({ preventScroll: true }); })()`);
   }
 };
 
