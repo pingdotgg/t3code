@@ -2,6 +2,10 @@ import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
+import {
+  nextGuestSharingEnabledValue,
+  resolveGuestSharingControlState,
+} from "@t3tools/client-runtime/state/guest-share";
 import { useAuth } from "@clerk/react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { hiddenSettingInUse, hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
@@ -233,28 +237,21 @@ function FoldBackgroundUpdatesRow() {
   );
 }
 
-/** Signed out of T3 Connect, the row offers to sign in instead of its switch. */
+/** Signed out of T3 Connect, the row offers to sign in unless guest sharing is already enabled. */
 function GuestLinksRowWithSignIn() {
-  const searchableSetting = useSearchableSetting();
-  const gt = useGT();
   const { isSignedIn } = useAuth();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   // `isSignedIn` is undefined until Clerk loads.
-  if (isSignedIn !== false) return <GuestLinksRow />;
-  return (
-    <SettingsRow
-      {...searchableSetting("guest-links")}
-      description={gt`Let guests watch and suggest messages. Sign in to T3 Connect to enable.`}
-      control={
-        <Button size="sm" variant="outline" onClick={openAuthPrompt}>
-          <T>Sign in</T>
-        </Button>
-      }
-    />
-  );
+  return <GuestLinksRow signedOut={isSignedIn === false} onSignIn={openAuthPrompt} />;
 }
 
-function GuestLinksRow() {
+function GuestLinksRow({
+  signedOut = false,
+  onSignIn,
+}: {
+  readonly signedOut?: boolean;
+  readonly onSignIn?: () => void;
+} = {}) {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -263,25 +260,54 @@ function GuestLinksRow() {
   const scope = useOptionalSettingsScope();
   const primaryPolicy = usePrimaryManagedPolicy();
   // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
-  const connectDenial = firstManagedDenial(
-    scope
-      ? scope.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
-      : [primaryPolicy],
-    (policy) => managedCapabilityDenial(policy, "connect", messages),
+  const managedPolicies = scope
+    ? scope.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
+    : [primaryPolicy];
+  const connectDenial = firstManagedDenial(managedPolicies, (policy) =>
+    managedCapabilityDenial(policy, "connect", messages),
   );
+  const { anyEnabled, canTurnOn, showSignIn } = resolveGuestSharingControlState({
+    signedOut,
+    currentEnabled: settings.guestSharingEnabled,
+    targetEnabledValues: scope
+      ? scope.targets.map((target) => target.settings.guestSharingEnabled)
+      : [],
+    connectDenied: connectDenial !== undefined,
+    managedPolicies,
+  });
+
+  if (showSignIn) {
+    return (
+      <SettingsRow
+        {...searchableSetting("guest-links")}
+        description={gt`Let guests watch and suggest messages. Sign in to T3 Connect to enable.`}
+        control={
+          <Button size="sm" variant="outline" onClick={onSignIn}>
+            <T>Sign in</T>
+          </Button>
+        }
+      />
+    );
+  }
+
   return (
     <SettingsRow
       serverScoped
       {...searchableSetting("guest-links")}
       settingKeys={["guestSharingEnabled"]}
       // Turning guest links off still works without T3 Connect.
-      managed={settings.guestSharingEnabled ? undefined : connectDenial}
+      managed={anyEnabled ? undefined : connectDenial}
+      canApplyToAll={canTurnOn}
       description={gt`Let guests watch and suggest messages.`}
       control={
         <ScopedSwitch
           settingKeys={["guestSharingEnabled"]}
           checked={settings.guestSharingEnabled}
-          onCheckedChange={(checked) => updateSettings({ guestSharingEnabled: Boolean(checked) })}
+          onCheckedChange={(checked) =>
+            updateSettings({
+              guestSharingEnabled: nextGuestSharingEnabledValue(Boolean(checked), canTurnOn),
+            })
+          }
           aria-label={gt`Guest links`}
         />
       }

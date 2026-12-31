@@ -344,6 +344,7 @@ export function SettingsRow({
   settingField,
   mixed: mixedOverride,
   managed,
+  canApplyToAll = true,
   children,
   className,
   ...rowProps
@@ -365,6 +366,8 @@ export function SettingsRow({
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
   managed?: string | undefined;
+  /** Whether the inheritance popover may apply one target's value to every target in scope. */
+  canApplyToAll?: boolean;
   children?: ReactNode;
 }) {
   const gt = useGT();
@@ -494,7 +497,7 @@ export function SettingsRow({
         keys={settingKeys}
         field={settingField}
         // Actions save together with their shortcuts, on their own page.
-        canApplyToAll={writable && !settingKeys.includes("defaultProjectScripts")}
+        canApplyToAll={canApplyToAll && writable && !settingKeys.includes("defaultProjectScripts")}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {
