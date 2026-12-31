@@ -314,6 +314,8 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
+  /** Exited shells of a subagent whose reports, which wake it, OpenCode has yet to queue. */
+  readonly awaitedShellReports: Set<string>;
   /** Work that died with the server, on the root thread until the agent is told. */
   readonly lostTasks: Array<OrchestrationV2PendingBackgroundTask>;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
@@ -819,6 +821,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
 const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
+const SHELL_REPORT_TIMEOUT = "10 seconds";
 const MODEL_DISCOVERY_WINDOW_MS = 20_000;
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
@@ -1202,6 +1205,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Set(),
+      awaitedShellReports: new Set(),
       lostTasks: [],
       imageJobs: new Map(),
       goalRevision: 0,
@@ -1351,6 +1355,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const owesWork = (state: ThreadState) =>
       state.pendingScriptDiscovery !== undefined ||
       state.scriptJobs.size > 0 ||
+      state.awaitedShellReports.size > 0 ||
       [...shells.values()].some((shell) => shell.state === state && shell.running) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
       state.wakes.length > 0 ||
@@ -2347,6 +2352,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* syncRoster(current);
         current = current.subagent?.call.state;
       }
+    });
+
+    // Only a pending subagent has a run that stores its turns, so it stays pending until the report
+    // that wakes it. The limit covers a report that never comes.
+    const awaitShellReport = Effect.fnUntraced(function* (state: ThreadState, id: string) {
+      state.awaitedShellReports.add(id);
+      yield* Effect.suspend(() =>
+        state.awaitedShellReports.delete(id) ? syncRosterAncestors(state) : Effect.void,
+      ).pipe(lock.withPermit, Effect.delay(SHELL_REPORT_TIMEOUT), Effect.forkIn(sessionScope));
     });
 
     const refreshDirectory = Effect.fnUntraced(function* (state: ThreadState) {
@@ -4194,6 +4208,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       if (stringField(payload.metadata, "source") === "shell") {
         const id = stringField(payload.metadata, "shellID");
+        if (id !== undefined) state.awaitedShellReports.delete(id);
         const shell = id === undefined ? undefined : shells.get(id);
         if (shell !== undefined && shell.state !== state) return;
         state.reports.set(inboxId, {
@@ -4589,6 +4604,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
         shells.delete(event.data.id);
         shellInfo.delete(event.data.id);
+        if (shell.state.subagent !== undefined) yield* awaitShellReport(shell.state, event.data.id);
         yield* syncRosterAncestors(shell.state);
         return;
       }
