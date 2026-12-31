@@ -24,8 +24,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { parseCliArgs } from "@t3tools/shared/cliArgs";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -57,9 +55,10 @@ import {
   makeClaudeEnvironment,
 } from "./Drivers/ClaudeHome.ts";
 import {
-  claudeLaunchArgParseOptions,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
+  claudeLaunchArgSettingsScope,
+  claudeSettingSources,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
   SkillOverrides,
@@ -242,12 +241,6 @@ const CAPABILITIES_PROBE_TIMEOUT_MS = 25_000;
 // Native CLI startup on Windows can exceed the shared probe deadline.
 const CLAUDE_VERSION_CHECK_TIMEOUT_MS = 20_000;
 
-const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
-  "user",
-  "project",
-  "local",
-] as const satisfies ReadonlyArray<SettingSource>;
-
 /**
  * The SDK's own spawn forks the whole server on Linux and hands libuv the workspace as cwd, so a
  * mount that stops answering freezes the server. The server's spawner launches the CLI from the
@@ -293,6 +286,7 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly managedMcpConfig: boolean;
   readonly spawnVia: LaunchedChild.Spawn | "launcher-thread" | undefined;
   readonly settingsFile?: string | undefined;
+  readonly settingSources?: SettingSource[];
 }): ClaudeQueryOptions {
   const { spawnVia } = input;
   return {
@@ -309,7 +303,7 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,
     abortController: input.abortController,
-    settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
+    settingSources: input.settingSources ?? claudeSettingSources(),
     // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
     settings: input.settingsFile ?? CLAUDE_CAPABILITIES_PROBE_SETTINGS,
     allowedTools: [],
@@ -356,6 +350,10 @@ export type ClaudeCapabilitiesProbe = {
   /** `ANTHROPIC_BASE_URL` in Claude Code's merged settings (or the launch --settings one when unavailable), so launch and managed settings rank as the CLI ranks them. */
   readonly settingsBaseUrl?: string;
 };
+
+/** Claude Code names an environment token, from its settings too, as the source of its login. */
+export const usesOauthToken = ({ tokenSource }: Pick<ClaudeCapabilitiesProbe, "tokenSource">) =>
+  tokenSource === "CLAUDE_CODE_OAUTH_TOKEN";
 
 function claudeEffectiveBaseUrl(settings: { readonly effective?: unknown } | undefined) {
   const env =
@@ -531,6 +529,7 @@ const CLAUDE_LAUNCH_ARG_AUTH_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
 ] as const;
 
 // Claude Code drops the whole --settings layer, disableAllHooks included, over any value these
@@ -561,12 +560,7 @@ const readClaudeLaunchArgProbeSettings = Effect.fn("readClaudeLaunchArgProbeSett
   FileSystem.FileSystem | Path.Path
 > {
   const path = yield* Path.Path;
-  const value =
-    parseCliArgs(claudeSettings.launchArgs, claudeLaunchArgParseOptions).flags.settings?.trim() ??
-    "";
-  const machineWide =
-    value.startsWith("{") ||
-    (value.length > 0 && path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory)));
+  const machineWide = (yield* claudeLaunchArgSettingsScope(claudeSettings)) === "instance";
   const settings = yield* readClaudeLaunchArgSettings({
     settings: claudeSettings,
     cwd: cwd ?? null,
@@ -603,6 +597,7 @@ const probeClaudeCapabilities = (
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeStatus: boolean | "usageOnly" = true,
+  launchSettings?: Effect.Success<ReturnType<typeof readClaudeLaunchArgProbeSettings>>,
 ) => {
   const includeUsage = includeStatus !== false;
   const includeSettings = includeStatus === true;
@@ -616,7 +611,7 @@ const probeClaudeCapabilities = (
       authEnv: launchAuthEnv,
       enabledPlugins,
       skillOverrides,
-    } = yield* readClaudeLaunchArgProbeSettings(claudeSettings, cwd);
+    } = launchSettings ?? (yield* readClaudeLaunchArgProbeSettings(claudeSettings, cwd));
     const hasLaunchAuth = Object.keys(launchAuthEnv).length > 0;
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
@@ -677,6 +672,7 @@ const probeClaudeCapabilities = (
             cwd,
             managedMcpConfig,
             spawnVia,
+            settingSources: claudeSettingSources(claudeSettings.launchArgs),
             settingsFile,
           }),
         });
@@ -1076,6 +1072,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const resetCredits =
     resolveResetCredits &&
     capabilities.subscriptionType &&
+    !usesOauthToken(capabilities) &&
     !usageLimits.unavailable &&
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
@@ -1155,4 +1152,4 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
   },
 );
 
-export { probeClaudeCapabilities };
+export { probeClaudeCapabilities, readClaudeLaunchArgProbeSettings };

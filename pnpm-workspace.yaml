@@ -151,6 +151,7 @@ overrides:
   "@react-native-menu/menu": 2.0.0
   "@react-navigation/native-stack": 7.21.0
   dbus-next: 0.10.2
+  playwright-core: 1.64.1
   node-pty: 1.2.0-beta.15
   prosemirror-view: 1.42.3
   "@e2e-dev/core": 0.24.0
@@ -182,6 +183,9 @@ overrides:
   # The dbus-next patch drops usocket from the package, but pnpm resolves from the
   # registry manifest, so the edge has to be cut here as well.
   "dbus-next>usocket": "-"
+  # gt-react-native pulls this in, and pnpm names its folder after every peer. Expo hashes that
+  # path, so with Vite in it each Vite upgrade changes the mobile fingerprint and stops OTAs.
+  "@generaltranslation/web>vite": "-"
   # The SDK always receives the user's Claude executable, so its bundled binaries are unused.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64": "-"
@@ -312,6 +316,8 @@ patchedDependencies:
   "@react-native-menu/menu@2.0.0": patches/@react-native-menu__menu@2.0.0.patch
   "@react-navigation/native-stack@7.21.0": patches/@react-navigation%2Fnative-stack@7.21.0.patch
   dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
+  # Bounds page snapshots inside the page, so a large one is not serialized and sent to be cut.
+  playwright-core@1.64.1: patches/playwright-core@1.64.1.patch
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
   react-native-gesture-handler@3.5.0: patches/react-native-gesture-handler@3.5.0.patch
   # Screens v5 stack, split and tab screens leave at once, like legacy screens. Exiting animations
