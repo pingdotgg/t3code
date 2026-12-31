@@ -996,7 +996,15 @@ export const make = Effect.gen(function* () {
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
           const forward = (current?: () => boolean) => {
             const change = tab.focusChange;
-            const stale = () => tab.relay !== relay || (current !== undefined && !current());
+            const stale = () =>
+              tab.relay !== relay ||
+              (current !== undefined && !current()) ||
+              // A child enable queued behind the focus change must not reach a
+              // session that detached while it waited; its entry is gone by then.
+              (method === "Network.enable" &&
+                sessionId !== undefined &&
+                networkChild !== undefined &&
+                tab.networkChildren.get(sessionId) !== networkChild.child);
             const sendUnlessStale = () =>
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
@@ -1061,17 +1069,29 @@ export const make = Effect.gen(function* () {
               return dispatched.then(
                 (result) => {
                   child.generation += 1;
+                  if (tab.networkChildren.get(sessionId) !== child) {
+                    // The detach dropped this entry while the enable was in
+                    // flight, so it reached the native session after the
+                    // detach's own disable. Turn it back off now that it settled.
+                    retireNetworkRequests(tab, false, sessionId);
+                    void tab.debuggee.debugger
+                      .sendCommand("Network.disable", {}, sessionId)
+                      .catch(() => {});
+                    return result;
+                  }
                   child.recording = true;
                   child.suspended = false;
                   syncChildNetworkRecording(tab, sessionId, child);
                   return result;
                 },
                 (cause: unknown) => {
-                  if (child.generation === generation) {
-                    child.recording = false;
-                    child.suspended = true;
+                  if (tab.networkChildren.get(sessionId) === child) {
+                    if (child.generation === generation) {
+                      child.recording = false;
+                      child.suspended = true;
+                    }
+                    syncChildNetworkRecording(tab, sessionId, child);
                   }
-                  syncChildNetworkRecording(tab, sessionId, child);
                   throw cause;
                 },
               );

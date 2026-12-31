@@ -1157,6 +1157,141 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
+  // regression: a child enable queued behind a focus change must not reach
+  // a session that detached while it waited, or it records with nobody left
+  // to turn it off.
+  it.effect("does not record a child session detached behind its queued enable", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ deferFocus: true });
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+      const workerNetwork = () =>
+        debuggee.methods.filter(
+          (method, index) =>
+            method.startsWith("Network.") && debuggee.sessionIds[index] === "WORKER-SESSION",
+        );
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+
+      host.setShown(key, false);
+      yield* turn(true);
+      // The screencast puts the focus change in flight, and the child's enable
+      // next queues behind it instead of reaching the debugger.
+      yield* command(host, 1, "Page.startScreencast");
+      yield* send(2, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      expect(debuggee.methods).toEqual([]);
+
+      // The browser-scoped detach drops the child entry and stops its recording.
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 3,
+            method: "Target.detachFromTarget",
+            params: { sessionId: "WORKER-SESSION" },
+          }),
+        }),
+      );
+      expect(yield* Queue.take(replies)).toBe(3);
+      yield* settle;
+      expect(workerNetwork()).toEqual(["Network.disable"]);
+
+      // The queued enable now wakes behind the settled focus change. It must
+      // not reach the detached session, and ending the turn adds nothing.
+      debuggee.settleFocus();
+      yield* settle;
+      debuggee.release();
+      yield* settle;
+      expect(workerNetwork()).toEqual(["Network.disable"]);
+      yield* turn(false);
+      yield* settle;
+      debuggee.release();
+      yield* settle;
+      expect(workerNetwork()).toEqual(["Network.disable"]);
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: a child enable already in flight when its session detaches
+  // lands after the detach's disable, so it has to be turned off again once
+  // it settles or it records with nobody left to turn it off.
+  it.effect("disables a child session whose in-flight enable settles after its detach", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+      const workerNetwork = () =>
+        debuggee.methods.filter(
+          (method, index) =>
+            method.startsWith("Network.") && debuggee.sessionIds[index] === "WORKER-SESSION",
+        );
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+
+      host.setShown(key, false);
+      yield* turn(true);
+      yield* send(1, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      expect(workerNetwork()).toEqual(["Network.enable"]);
+
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 2,
+            method: "Target.detachFromTarget",
+            params: { sessionId: "WORKER-SESSION" },
+          }),
+        }),
+      );
+      expect(yield* Queue.take(replies)).toBe(2);
+      yield* settle;
+      expect(workerNetwork()).toEqual(["Network.enable", "Network.disable"]);
+
+      // The in-flight enable settles after the detach's disable, so turning
+      // recording off has to happen again for the detached session.
+      debuggee.releaseFirst();
+      yield* settle;
+      expect(workerNetwork()).toEqual(["Network.enable", "Network.disable", "Network.disable"]);
+      debuggee.release();
+      yield* settle;
+
+      yield* turn(false);
+      yield* settle;
+      debuggee.release();
+      yield* settle;
+      expect(workerNetwork()).toEqual(["Network.enable", "Network.disable", "Network.disable"]);
+    }).pipe(Effect.scoped),
+  );
+
   // regression: a root disable does not reach child sessions, so it must not
   // clear the requests a child suspension still has to retire.
   it.effect("keeps a child request when the root session disables recording", () =>
