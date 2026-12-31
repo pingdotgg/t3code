@@ -120,7 +120,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer with it now. Only on explicit request to interrupt for a queued skill, pass targetRunId and activeAttemptId from list as targetRunId and restartForSkillAttemptId. Writes fail after it leaves the queue.",
+    "Queued messages (default: this thread). list: send order (cursor, limit). read: 16,000 chars max. edit: text only. reorder: beforeRunId (null for last). promote_to_steer: steer now. Only if asked to interrupt for a skill, pass list's targetRunId and restartForSkillAttemptId.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -144,7 +144,7 @@ const QueueTool = Tool.make("t3_queue", {
       items: Schema.Array(queueEntry),
       nextCursor: Schema.NullOr(NonNegativeInt),
       targetRunId: Schema.optional(RunId),
-      activeAttemptId: Schema.optional(RunAttemptId),
+      restartForSkillAttemptId: Schema.optional(RunAttemptId),
     }),
     queueEntry,
     OrchestrationV2DispatchCommandResult,

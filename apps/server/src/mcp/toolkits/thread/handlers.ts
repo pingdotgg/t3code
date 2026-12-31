@@ -471,7 +471,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const end = cursor + (input.limit ?? 20);
           return {
             ...(active?.activeAttemptId
-              ? { targetRunId: active.id, activeAttemptId: active.activeAttemptId }
+              ? { targetRunId: active.id, restartForSkillAttemptId: active.activeAttemptId }
               : {}),
             items: runs.slice(cursor, end).flatMap((run) => {
               const entry = queueEntry(projection, run.id, 1000);
