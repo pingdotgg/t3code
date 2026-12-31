@@ -164,10 +164,11 @@ export function createCloudAccountService<S extends CloudAccountSource>(
   ) => {
     const activation = generation;
     const isCurrent = () => activation === generation;
+    const wasSignedOut = state._tag === "SignedOut";
     state = { _tag: "Activating", accountId: step.accountId };
     if (cleanUp !== null) {
       pendingCleanUp ??= cleanUp;
-      handlers.deactivate();
+      if (!wasSignedOut) handlers.deactivate();
     }
     enqueue("cloud account activation", async () => {
       try {
@@ -208,12 +209,12 @@ export function createCloudAccountService<S extends CloudAccountSource>(
       if (step.isAccountTransition) handlers.onSignOutTransition?.();
       handlers.deactivate();
       const cleanUp = pendingCleanUp ?? {
-        accountId: step.previousAccountId,
+        accountId: previousState._tag === "Failed" ? null : step.previousAccountId,
         wasActive,
       };
-      if (cleanUp.accountId !== null) pendingCleanUp ??= cleanUp;
+      pendingCleanUp ??= cleanUp;
       enqueue("cloud account cleanup", async () => {
-        if (cleanUp.accountId !== null && pendingCleanUp !== cleanUp) return;
+        if (pendingCleanUp !== cleanUp) return;
         await handlers.cleanUp({ source, ...cleanUp });
         if (pendingCleanUp === cleanUp) pendingCleanUp = null;
       });
@@ -221,12 +222,10 @@ export function createCloudAccountService<S extends CloudAccountSource>(
     }
 
     const cleanUp =
-      previousState._tag === "Failed"
-        ? pendingCleanUp
-        : (pendingCleanUp ??
-          (step.switchFromAccountId === null
-            ? null
-            : { accountId: step.switchFromAccountId, wasActive }));
+      pendingCleanUp ??
+      (step.switchFromAccountId === null
+        ? null
+        : { accountId: step.switchFromAccountId, wasActive });
     activate(source, step, wasActive, cleanUp);
   };
 

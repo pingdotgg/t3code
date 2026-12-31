@@ -374,6 +374,100 @@ describe("createCloudAccountService", () => {
     ]);
   });
 
+  it("cleans up the failed account before a later account activates", async () => {
+    const log: string[] = [];
+    const activatedA = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    const activatedC = Promise.withResolvers<void>();
+    const service = createCloudAccountService<CloudAccountSource>({
+      deactivate: () => log.push("deactivate"),
+      detach: () => log.push("detach"),
+      cleanUp: async ({ accountId, wasActive }) => {
+        log.push(`cleanUp:${accountId}:${wasActive}`);
+      },
+      prepare: async ({ accountId }) => {
+        log.push(`prepare:${accountId}`);
+        if (accountId === "b") {
+          queueMicrotask(failed.resolve);
+          throw new Error("restore failed");
+        }
+      },
+      activate: ({ accountId }) => {
+        log.push(`activate:${accountId}`);
+        if (accountId === "a") activatedA.resolve();
+        if (accountId === "c") activatedC.resolve();
+      },
+    });
+    const { source, emit } = makeSource();
+    service.attach(source);
+
+    emit({ id: "a" });
+    await activatedA.promise;
+    emit({ id: "b" });
+    await failed.promise;
+    emit({ id: "c" });
+    await activatedC.promise;
+
+    expect(log).toEqual([
+      "prepare:a",
+      "activate:a",
+      "deactivate",
+      "cleanUp:a:true",
+      "prepare:b",
+      "deactivate",
+      "cleanUp:b:false",
+      "prepare:c",
+      "activate:c",
+    ]);
+  });
+
+  it("retains null cleanup ownership after failed cold-start sign-out", async () => {
+    const log: string[] = [];
+    const failed = Promise.withResolvers<void>();
+    const cleanedUp = Promise.withResolvers<void>();
+    const activated = Promise.withResolvers<void>();
+    let cleanupAttempts = 0;
+    let prepareAttempts = 0;
+    const service = createCloudAccountService<CloudAccountSource>({
+      deactivate: () => log.push("deactivate"),
+      detach: () => log.push("detach"),
+      cleanUp: async ({ accountId, wasActive }) => {
+        log.push(`cleanUp:${accountId}:${wasActive}`);
+        if (++cleanupAttempts === 1) throw new Error("remove environments failed");
+        cleanedUp.resolve();
+      },
+      prepare: async ({ accountId }) => {
+        log.push(`prepare:${accountId}`);
+        if (++prepareAttempts === 1) {
+          queueMicrotask(failed.resolve);
+          throw new Error("restore failed");
+        }
+      },
+      activate: ({ accountId }) => {
+        log.push(`activate:${accountId}`);
+        activated.resolve();
+      },
+    });
+    const { source, emit } = makeSource();
+    service.attach(source);
+
+    emit({ id: "b" });
+    await failed.promise;
+    emit(null);
+    emit({ id: "b" });
+    await cleanedUp.promise;
+    await activated.promise;
+
+    expect(log).toEqual([
+      "prepare:b",
+      "deactivate",
+      "cleanUp:null:false",
+      "cleanUp:null:false",
+      "prepare:b",
+      "activate:b",
+    ]);
+  });
+
   it("releases credentials and stops observing when detached", async () => {
     const { service, log, nextActivation } = makeService();
     const { source, emit, isSubscribed } = makeSource();
