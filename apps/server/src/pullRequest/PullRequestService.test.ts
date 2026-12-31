@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   type PullRequestListInput,
@@ -255,8 +255,9 @@ it.effect(
         "/ws/api": identityOf("acme/api"),
       };
       const detailCwds: Array<string> = [];
+      const listed: Array<string> = [];
       let projectReads = 0;
-      const service = yield* makeService({
+      const { service, projectService } = yield* makePullRequestServiceHarness({
         onProjectRead: () => {
           projectReads += 1;
         },
@@ -273,12 +274,14 @@ it.effect(
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            listChangeRequests: ({ repository }) =>
-              Effect.succeed({
+            listChangeRequests: ({ repository }) => {
+              listed.push(repository);
+              return Effect.succeed({
                 items: [changeRequest(repository === "acme/web" ? 1 : 2, "2026-07-02T00:00:00Z")],
                 truncated: false,
                 continues: false,
-              }),
+              });
+            },
             getChangeRequest: ({ cwd }) =>
               Effect.sync(() => {
                 detailCwds.push(cwd);
@@ -330,6 +333,28 @@ it.effect(
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
+
+      const workspaceId = ProjectId.make("p1");
+      const setArchived = (archived: boolean) =>
+        projectService.update({
+          commandId: CommandId.make(`archive:${archived}`),
+          projectId: workspaceId,
+          archived,
+        });
+      const inbox = () => service.list({ state: "open" });
+      assert.lengthOf((yield* inbox()).entries, 2);
+      yield* setArchived(true);
+      listed.length = 0;
+      const active = yield* inbox();
+      assert.deepStrictEqual(
+        active.entries.map(({ projectId, repository }) => [projectId, repository]),
+        [["p2", "acme/api"]],
+      );
+      assert.deepStrictEqual(listed, ["acme/api"]);
+      const scoped = yield* service.list({ state: "open", projectId: workspaceId });
+      assert.lengthOf(scoped.entries, 2);
+      yield* setArchived(false);
+      assert.lengthOf((yield* inbox()).entries, 2);
     }),
 );
 

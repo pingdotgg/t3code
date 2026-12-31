@@ -1238,7 +1238,7 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
-    const rawShells = yield* (
+    const shells = yield* (
       filter.projectId === undefined
         ? projects.listShells(
             filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
@@ -1254,6 +1254,8 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const allProjects = filter.projectId === undefined && filter.projectIds === undefined;
+    const rawShells = allProjects ? shells.filter((project) => project.archivedAt == null) : shells;
     const withIdentities = yield* Effect.forEach(
       rawShells,
       (project) =>
@@ -1380,7 +1382,7 @@ const make = Effect.gen(function* () {
           : indexed.filter((repo) => repo.host.toLowerCase() === normalizedFilterHost);
       return sameIndexedRepos(expected, reposByProjectId.get(projectId) ?? []);
     };
-    if (filter.projectId === undefined && filter.projectIds === undefined) {
+    if (allProjects) {
       if (filter.host === undefined) {
         if (topologyStable) {
           const observedAt = yield* Clock.currentTimeMillis;
@@ -3988,6 +3990,7 @@ const make = Effect.gen(function* () {
     (key: string) => {
       const [
         ,
+        ,
         state,
         involvement,
         filters,
@@ -4000,6 +4003,7 @@ const make = Effect.gen(function* () {
         brief,
         cursorEntries,
       ] = JSON.parse(key) as [
+        number,
         number,
         string,
         string | null,
@@ -4039,9 +4043,10 @@ const make = Effect.gen(function* () {
           : Duration.zero,
     },
   );
-  const list: PullRequestService["Service"]["list"] = (input) => {
-    const key = JSON.stringify([
+  const listCacheKey = (input: Parameters<typeof listUncached>[0], topologyRevision: number) =>
+    JSON.stringify([
       listingsEpoch,
+      topologyRevision,
       input.state,
       input.involvement ?? null,
       input.filters === undefined
@@ -4066,14 +4071,16 @@ const make = Effect.gen(function* () {
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
     ]);
+  const list: PullRequestService["Service"]["list"] = Effect.fnUntraced(function* (input) {
+    const key = listCacheKey(input, yield* projects.topologyRevision);
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
+    return yield* Cache.get(listCache, key).pipe(
       Effect.catchCauseIf(
         (cause) => Cause.hasInterruptsOnly(cause),
         (_cause) => Cache.get(listCache, key),
       ),
     );
-  };
+  });
 
   /** `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`. */
   type HeldChecks = PullRequestChecks & {
