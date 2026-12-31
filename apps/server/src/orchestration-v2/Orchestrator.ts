@@ -21500,7 +21500,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               cleanup: true,
               occurredAt: yield* DateTime.now,
-              payload: { ...item, leadThread: { ...item.leadThread, told: true } },
+              // No message told it, so none being cancelled can bring the move back.
+              payload: {
+                ...item,
+                leadThread: { ...item.leadThread, told: true, toldBy: undefined },
+              },
             });
           }
         }

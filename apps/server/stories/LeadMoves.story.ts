@@ -171,4 +171,32 @@ describe("Spec: what a working lead hears of moved threads", () => {
       Story.turnStarts(lead, /are you there[\s\S]*assigned these threads[\s\S]*login/),
     ),
   );
+
+  it.effect("a lead made one again hears nothing of threads that left with the role", () =>
+    story(
+      ...idleThread(login),
+      ...busyLead,
+      // The message goes out before the move wakes the lead by itself.
+      Story.when(Thread.moveToLead(login, lead)),
+      Story.when(Thread.steer(lead, "take care of the login thread")),
+      Story.call(Provider.steerTurn, {
+        threadId: lead,
+        text: /assigned these threads[\s\S]*login/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(lead, { status: "pending" })),
+      Story.when(Thread.stop(lead)),
+      Story.call(Provider.interruptTurn, { threadId: lead }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(lead)),
+      Story.advance("10 seconds"),
+      ...reactorRuns,
+      Story.when(Thread.lead(lead, false)),
+      Story.call(Provider.unloadThread, { threadId: lead }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.lead(lead, true)),
+      Story.when(Thread.send(lead, "are you there?")),
+      Story.turnStarts(lead, /are you there(?![\s\S]*assigned these threads)/),
+    ),
+  );
 });
