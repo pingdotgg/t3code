@@ -157,7 +157,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
       className="flex-row gap-3 rounded-xl pr-4 active:bg-row-hover"
     >
       {depth > 0 ? <View className="-ml-2 w-px self-stretch bg-border" /> : null}
-      <View className="self-start pt-2.5">
+      <View className="w-[37px] shrink-0 flex-row items-center gap-0.5 self-start pt-2.5">
         <SymbolView
           name={status?.icon ?? PullRequestGlyph.pullRequest}
           size={20}

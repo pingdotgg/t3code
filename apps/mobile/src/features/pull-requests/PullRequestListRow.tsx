@@ -152,7 +152,12 @@ export const PullRequestListRow = memo(
               props.busy && "opacity-50",
             )}
           >
-            <View className={cn("self-start", props.sidebar ? "pt-0.5" : "pt-2.5")}>
+            <View
+              className={cn(
+                "w-[37px] shrink-0 flex-row items-center gap-0.5 self-start",
+                props.sidebar ? "pt-0.5" : "pt-2.5",
+              )}
+            >
               <SymbolView name={status.icon} size={20} tintColorClassName={status.tint} />
               {conflict ? (
                 <PullRequestConflictBadge

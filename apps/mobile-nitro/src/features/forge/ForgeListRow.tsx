@@ -19,6 +19,13 @@ const ROW_PRESSABLE_LAYOUT = {
   paddingRight: 16,
 };
 const ICON_WRAP_LAYOUT = { paddingTop: 10, alignSelf: "flex-start" as const };
+const ICON_WRAP_WITH_BADGE_LAYOUT = {
+  paddingTop: 10,
+  alignSelf: "flex-start" as const,
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 2,
+};
 const CONTENT_COL_LAYOUT = { flex: 1, paddingTop: 10, paddingBottom: 10 };
 const HEADER_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
 const SCOPE_ROW_LAYOUT = { flex: 1, flexDirection: "row" as const, gap: 4, marginLeft: 6 };
@@ -236,7 +243,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
       layout={ROW_PRESSABLE_LAYOUT}
       style={props.selected === true ? rowStyles.selectedBg : rowStyles.screenBg}
     >
-      <View layout={ICON_WRAP_LAYOUT}>
+      <View layout={props.iconBadge ? ICON_WRAP_WITH_BADGE_LAYOUT : ICON_WRAP_LAYOUT}>
         <Icon name={props.icon} size={20} color={props.iconColor} />
         {props.iconBadge}
       </View>

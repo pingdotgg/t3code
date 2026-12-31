@@ -68,6 +68,7 @@ import type { PullRequestFilterOption } from "./PullRequestListFilters";
 import { resolveFilterOptions, SORT_OPTIONS } from "./pullRequestListOptions";
 import {
   PULL_REQUEST_ROW_CLASS,
+  PULL_REQUEST_ROW_GLYPH_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowAuthor,
   PullRequestRowBranches,
@@ -219,10 +220,14 @@ function LinkRowImpl({
     >
       {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
       {status === null ? (
-        <PullRequestGlyph.pullRequest
-          aria-label={gt`Waiting for host state`}
-          className="size-4 shrink-0 text-muted-foreground"
-        />
+        <span
+          className={cn("inline-flex items-center justify-center", PULL_REQUEST_ROW_GLYPH_CLASS)}
+        >
+          <PullRequestGlyph.pullRequest
+            aria-label={gt`Waiting for host state`}
+            className="size-4 text-muted-foreground"
+          />
+        </span>
       ) : (
         <PullRequestRowGlyph
           state={status.state}

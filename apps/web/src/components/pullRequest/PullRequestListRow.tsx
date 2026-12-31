@@ -26,6 +26,8 @@ export const PULL_REQUEST_PAGE_ROW_CLASS =
 export const PULL_REQUEST_ROW_NUMBER_CLASS =
   "shrink-0 font-mono text-xs tabular-nums text-muted-foreground";
 
+export const PULL_REQUEST_ROW_GLYPH_CLASS = "w-[30px] shrink-0";
+
 export function PullRequestRowGlyph({
   state,
   isDraft,
@@ -42,7 +44,9 @@ export function PullRequestRowGlyph({
   className?: string;
 }) {
   return (
-    <span className={cn("flex shrink-0 flex-col items-center gap-0.5", className)}>
+    <span
+      className={cn("flex flex-col items-center gap-0.5", PULL_REQUEST_ROW_GLYPH_CLASS, className)}
+    >
       <span className="inline-flex items-center gap-0.5">
         <PullRequestStateGlyph state={state} isDraft={isDraft} />
         <PullRequestConflictGlyph

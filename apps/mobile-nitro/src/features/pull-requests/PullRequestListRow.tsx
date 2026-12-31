@@ -29,7 +29,11 @@ const TRAILING_ROW_LAYOUT = {
   alignItems: "center" as const,
   flexShrink: 0,
 };
-const ICON_BADGE_LAYOUT = { position: "absolute" as const, right: -4, bottom: -4 };
+const ICON_BADGE_LAYOUT = {
+  width: 15,
+  height: 15,
+  position: "relative" as const,
+};
 const ICON_BADGE_OVERLAY_LAYOUT = { position: "absolute" as const, top: 0, left: 0 };
 const STACK_ROW_LAYOUT = {
   flexDirection: "row" as const,
@@ -81,19 +85,22 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
   const review = pullRequestListReview(entry);
   const diff = entry.additions > 0 || entry.deletions > 0;
   const isPrivate = entry.visibility === "private";
+  const conflict = pullRequestHasConflict(entry);
   return (
     <ForgeListRow
       icon={status.icon}
       iconColor={toneColor(theme, status.tone)}
       iconBadge={
-        pullRequestHasConflict(entry) ? (
-          <View layout={ICON_BADGE_LAYOUT}>
+        <View layout={ICON_BADGE_LAYOUT}>
+          {conflict ? (
             <Icon name="exclamationmark.triangle.fill" size={15} color={theme.screen} />
+          ) : null}
+          {conflict ? (
             <View layout={ICON_BADGE_OVERLAY_LAYOUT}>
               <Icon name="exclamationmark.triangle" size={15} color={theme.danger} />
             </View>
-          </View>
-        ) : undefined
+          ) : null}
+        </View>
       }
       author={entry.author}
       scope={entry.repository}
