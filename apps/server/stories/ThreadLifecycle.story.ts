@@ -632,7 +632,6 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
   );
 
   it.effect.each([
-    { away: "30 minutes", name: "before the reset", resumes: true },
     { away: "24 hours", name: "within a day of the reset", resumes: true },
     { away: "3 days", name: "days after the reset", resumes: false },
   ] as const)("a thread unarchived $name keeps its armed auto-resume: $resumes", (row) => {

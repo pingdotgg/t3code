@@ -6710,10 +6710,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         case "thread.unarchive": {
           const recovery = thread.limitRecovery;
-          // Reopening a thread long after its reset must not start the agent.
+          // Reopening a thread long after its resume was due must not start the agent. A snooze
+          // that outlasts the reset delays the resume until it ends.
           const stale =
             recovery?.autoResume === true &&
-            DateTime.toEpochMillis(now) - Date.parse(recovery.resetAt) > MAX_OVERDUE_ARM_MS;
+            DateTime.toEpochMillis(now) -
+              Math.max(
+                Date.parse(recovery.resetAt),
+                thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil),
+              ) >
+              MAX_OVERDUE_ARM_MS;
           return {
             ...thread,
             archivedAt: null,
