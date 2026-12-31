@@ -228,7 +228,7 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
     val stableEvent = MotionEvent.obtain(event)
     stableEvent.transform(matrix)
     scaleDetector.onTouchEvent(stableEvent)
-    gestureDetector.onTouchEvent(event)
+    gestureDetector.onTouchEvent(stableEvent)
     if (isZoomed || event.pointerCount > 1) {
       parent?.requestDisallowInterceptTouchEvent(true)
     }
