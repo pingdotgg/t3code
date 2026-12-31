@@ -3,6 +3,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
@@ -11,13 +12,8 @@ import {
   encodePreferences,
   type Preferences,
 } from "./preferences.logic.ts";
+import { PREFERENCES_FILE, readPreferencesFile } from "./preferencesFile.ts";
 import { appAtomRegistry } from "./registry.ts";
-
-/**
- * The RN app keeps these in its own SQLite store, not in client-runtime, so the trial keeps them as
- * a file beside its environment caches. Clearing client storage leaves it alone.
- */
-const PREFERENCES_FILE = "preferences.json";
 
 export const preferencesAtom = Atom.make<Preferences>(DEFAULT_PREFERENCES).pipe(
   Atom.keepAlive,
@@ -42,47 +38,42 @@ function systemLocales(): ReadonlyArray<string> {
   return locales;
 }
 
-let loaded = false;
+let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 // Saves made since the launch read found no file. That read cannot tell a missing file from one it
 // could not read, so the first write reads again before it replaces anything.
 let unread: Partial<Preferences> | null = null;
 
 /**
- * Reads the saved preferences and applies the theme, once, before the app module loads. The
- * file is small and read synchronously, so the first render already has the saved shelves,
- * filters and theme, and nothing can save a preference before they are read.
+ * Reads and applies the saved preferences, once. Launch waits for it before the app module loads, so
+ * the first render already has the saved shelves, filters and theme, and nothing can save a
+ * preference before they are read.
  */
-export function loadPreferences(): void {
-  if (loaded) return;
-  loaded = true;
-  let raw: string | undefined;
-  try {
-    raw = t3Platform().readCacheFileSync(PREFERENCES_FILE);
-  } catch {
-    raw = undefined;
-  }
-  if (raw === undefined) unread = {};
-  applyLoaded(raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw));
-  appAtomRegistry.set(preferencesLoadedAtom, true);
+export function loadPreferences(): Promise<void> {
+  return (loading ??= readPreferencesFile().then((raw) => {
+    if (raw === undefined) unread = {};
+    applyPreferences(raw);
+  }));
 }
 
-function applyLoaded(preferences: Preferences): void {
+function applyPreferences(raw: string | undefined, changes?: Partial<Preferences>): void {
+  const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw, changes);
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
   void applyLanguage(preferences.language, systemLocales());
+  appAtomRegistry.set(preferencesLoadedAtom, true);
 }
 
 async function writePreferences(): Promise<void> {
   if (unread !== null) {
     // Unlike the launch read, this one rejects when the file is there but unreadable. The save
     // then fails, and the next one tries again with every change so far.
-    const raw = await t3Platform().readCacheFile(PREFERENCES_FILE);
-    if (raw !== undefined) applyLoaded(decodePreferences(raw, unread));
+    const raw = await readDocumentFileMovedFromCache(t3Platform(), PREFERENCES_FILE);
+    if (raw !== undefined) applyPreferences(raw, unread);
     unread = null;
   }
-  await t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(readPreferences()));
+  await t3Platform().writeDocumentFile(PREFERENCES_FILE, encodePreferences(readPreferences()));
 }
 
 export function readPreferences(): Preferences {

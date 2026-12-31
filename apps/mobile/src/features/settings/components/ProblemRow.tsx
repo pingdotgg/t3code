@@ -15,7 +15,15 @@ export function useReasonAlert() {
 }
 
 /** What went wrong in a section, in one line. Tapping it shows the rest. */
-export function ProblemRow({ title, reason }: { readonly title: string; readonly reason: string }) {
+export function ProblemRow({
+  title,
+  reason,
+  retry,
+}: {
+  readonly title: string;
+  readonly reason: string;
+  readonly retry?: () => void;
+}) {
   const showReason = useReasonAlert();
   return (
     <ListRow
@@ -23,7 +31,7 @@ export function ProblemRow({ title, reason }: { readonly title: string; readonly
       tone="danger"
       description={firstSentence(reason)}
       oneLine
-      onPress={() => showReason(title, reason)}
+      onPress={() => showReason(title, reason, retry)}
     />
   );
 }

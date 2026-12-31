@@ -28,6 +28,22 @@ export function onFirstThreadRowsLoaded(listener: () => void): () => void {
   };
 }
 
+let launchSettled: Promise<void> | undefined;
+
+/**
+ * apps/mobile's whenLaunchSettled: resolves once the first Chats rows have drawn, or after 3 s on
+ * a launch that lists none. Work that can wait goes behind it to stay out of cold launch.
+ */
+export function whenLaunchSettled(): Promise<void> {
+  return (launchSettled ??= new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 3000);
+    onFirstThreadRowsLoaded(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  }));
+}
+
 /** Runs `listener` once the frame holding the first live thread list has been drawn. */
 export function onLiveThreadShellDrawn(listener: () => void): () => void {
   if (liveShellDrawn) {

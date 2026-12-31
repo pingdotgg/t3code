@@ -4,65 +4,98 @@ import {
   appleSystemSpeechRate,
   createEnvironmentReadAloud,
   createReadAloudController,
+  createSystemSpeech,
   isAppleWebKit,
   type SpeechPlayback,
-  type SpokenWord,
 } from "@t3tools/client-runtime/read-aloud";
-import { spokenWordAt } from "@t3tools/shared/read-aloud";
 import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 
-function systemPlayback(
+// Chromium starts loading the voices when they are first asked for, and returns none until then.
+// A computer without voices never reports any, so the wait is bounded.
+async function loadSystemVoices() {
+  if (speechSynthesis.getVoices().length > 0) return;
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      speechSynthesis.removeEventListener("voiceschanged", check);
+      resolve();
+    };
+    const check = () => {
+      if (speechSynthesis.getVoices().length > 0) finish();
+    };
+    const timer = setTimeout(finish, 2_000);
+    speechSynthesis.addEventListener("voiceschanged", check);
+  });
+}
+
+// Chromium's Linux speech engine stays silent after a cancel while paused, fails when a piece ends
+// while paused, and skips the rest of the piece on resume. There a pause cancels the speech instead,
+// and playing speaks again from the current position.
+const pausesByCancelling = () => /Linux(?!; Android)/.test(navigator.userAgent);
+
+async function systemPlayback(
   text: string,
   voice: string,
   speed: number,
   language: string,
-): SpeechPlayback {
+  signal: AbortSignal,
+): Promise<SpeechPlayback> {
   if (!("speechSynthesis" in window))
     throw new Error("System voices are not available in this browser.");
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = isAppleWebKit(navigator.userAgent) ? appleSystemSpeechRate(speed) : speed;
-  if (language !== "auto") utterance.lang = language;
-  utterance.voice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
-  let done: () => void = () => {};
-  let reject: (error: Error) => void = () => {};
-  const finished = new Promise<void>((resolve, fail) => {
-    done = resolve;
-    reject = fail;
+  if (voice) await loadSystemVoices();
+  signal.throwIfAborted();
+  const systemVoice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
+  // Chrome drops the events of an utterance nothing refers to.
+  const utterances: SpeechSynthesisUtterance[] = [];
+  const speech = createSystemSpeech({
+    text,
+    voice: JSON.stringify([voice, language]),
+    speakPiece: (piece, { onWord, onDone, onError }) => {
+      const utterance = new SpeechSynthesisUtterance(piece);
+      utterance.rate = isAppleWebKit(navigator.userAgent) ? appleSystemSpeechRate(speed) : speed;
+      if (language !== "auto") utterance.lang = language;
+      utterance.voice = systemVoice;
+      utterance.onend = onDone;
+      utterance.onerror = () =>
+        onError(new Error("The system voice could not read this response."));
+      // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
+      utterance.onboundary = (event) => {
+        if (event.name === "word") onWord(event.charIndex);
+      };
+      utterances.push(utterance);
+      speechSynthesis.speak(utterance);
+    },
   });
-  utterance.onend = done;
-  utterance.onerror = () => reject(new Error("The system voice could not read this response."));
-  const listeners = new Set<(word: SpokenWord | null) => void>();
-  // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
-  utterance.onboundary = (event) => {
-    if (event.name !== "word") return;
-    const word = spokenWordAt(text, event.charIndex);
-    for (const listener of listeners) listener(word);
+  const silence = () => {
+    speech.interrupt();
+    speechSynthesis.cancel();
+    utterances.length = 0;
   };
   let started = false;
   return {
     play: async () => {
-      if (started) speechSynthesis.resume();
-      else {
-        started = true;
-        speechSynthesis.resume();
-        speechSynthesis.speak(utterance);
+      speechSynthesis.resume();
+      if (started) return;
+      started = true;
+      speech.speak();
+    },
+    pause: () => {
+      if (!pausesByCancelling()) {
+        speechSynthesis.pause();
+        return;
       }
+      silence();
+      started = false;
     },
-    pause: () => speechSynthesis.pause(),
     stop: () => {
-      utterance.onerror = null;
-      speechSynthesis.cancel();
-      done();
+      silence();
+      speech.finish();
     },
-    finished,
-    words: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    finished: speech.finished,
+    position: speech.position,
+    words: speech.words,
   };
 }
 
@@ -92,7 +125,7 @@ function primeAudio() {
 export const readAloudController = createReadAloudController(
   async (text, settings, signal, from) => {
     if (settings.provider === "system")
-      return systemPlayback(text, settings.voice, settings.speed, settings.language);
+      return systemPlayback(text, settings.voice, settings.speed, settings.language, signal);
     const speech = await environmentReadAloud.start(text, settings, signal, from);
     signal.throwIfAborted();
     const audio = (speechAudio ??= new Audio());
