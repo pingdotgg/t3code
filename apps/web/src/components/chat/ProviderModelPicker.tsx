@@ -118,6 +118,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   size?: ComposerControlSize;
   compact?: boolean;
   isComposerOwned?: boolean;
+  /** Raise the model's version, small, after its name, so only the name can truncate. */
+  raisesVersion?: boolean;
   disabled?: boolean;
   terminalOpen?: boolean;
   open?: boolean;
@@ -395,10 +397,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .join(" · ");
 
   const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
-  // As on mobile, a phone-width composer raises the version, so only the name can truncate.
-  const isPhoneWidth = useMediaQuery("max-sm");
   const composerModel =
-    isPhoneWidth && triggerText === triggerTitle
+    props.raisesVersion && triggerText === triggerTitle
       ? splitModelVersion(triggerTitle)
       : { name: triggerText, version: null };
   const triggerTextProps = {
