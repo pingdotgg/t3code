@@ -41,6 +41,10 @@ const inputKind = (kind: OrchestrationV2RuntimeRequest["kind"]): MilestoneInputK
 export class OrchestrationMilestones extends Context.Service<
   OrchestrationMilestones,
   {
+    /**
+     * Returns once the pending guest requests are read. Run it after startup recovery, whose events
+     * are not news, and before commands are accepted, or a request answered first is never told.
+     */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
@@ -55,7 +59,7 @@ const make = Effect.gen(function* () {
   const isNew = (at: DateTime.Utc | string) =>
     DateTime.isGreaterThanOrEqualTo(typeof at === "string" ? DateTime.makeUnsafe(at) : at, since);
   /** Each thread's waiting guest messages, so a resolution is told once and a closed link is seen. */
-  const guestPending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
+  let guestPending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
 
   const envelope = (
     id: string,
@@ -134,8 +138,9 @@ const make = Effect.gen(function* () {
       switch (event.type) {
         case "run.updated": {
           const run = event.payload;
+          if (run.completedAt === null || !isNew(run.completedAt)) return;
           // A queued run cancelled before it started did no work worth telling of.
-          if (run.startedAt === null || run.completedAt === null || !isNew(run.completedAt)) return;
+          if (run.startedAt === null && run.status === "cancelled") return;
           if (
             run.status !== "completed" &&
             run.status !== "failed" &&
@@ -145,8 +150,11 @@ const make = Effect.gen(function* () {
             return;
           }
           const thread = yield* projections.getThread(event.threadId);
+          // Retrying a worktree setup ends the same run again, and the hub drops an id it has seen.
+          const settledId =
+            run.startedAt === null ? `${run.id}:${DateTime.formatIso(run.completedAt)}` : run.id;
           out.push({
-            ...envelope(`thread.run_settled:${run.id}`, thread, run.completedAt, {
+            ...envelope(`thread.run_settled:${settledId}`, thread, run.completedAt, {
               type: "agent",
               id: run.providerInstanceId,
             }),
@@ -235,8 +243,21 @@ const make = Effect.gen(function* () {
   const start: OrchestrationMilestones["Service"]["start"] = Effect.fn(
     "OrchestrationMilestones.start",
   )(function* () {
+    const snapshot = yield* projections
+      .getPendingGuestSnapshot()
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Reading pending guest requests failed", { cause }).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
+    if (snapshot) guestPending = snapshot.pending;
+    const events = snapshot
+      ? engine.streamDomainEventsFrom(snapshot.snapshotSequence)
+      : engine.streamDomainEvents;
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, handle).pipe(
+      Stream.runForEach(events, handle).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration milestone stream failed", { cause }),
         ),

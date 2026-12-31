@@ -16,6 +16,7 @@ import {
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 const TOOL = 8;
+const CHECKPOINT = 23;
 const ERROR_MESSAGE = 17;
 
 // Error-step payloads trimmed from Antigravity 1.4.5 against a local Gemini endpoint.
@@ -712,6 +713,14 @@ describe("watchAntigravityPromptOutcome", () => {
           "completed",
         );
 
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, protoField(19, protoField(2, Buffer.from("Explain /compact")))],
+            [CHECKPOINT, 3, 0, Buffer.alloc(0)],
+          ]),
+          "the model still replies after an automatic compaction",
+        );
+
         // agy writes the reply to field 1. Only whitespace there is blank; a missing field is not.
         const outcomeOf = (payload: Uint8Array, steered = false) =>
           runRetired(
@@ -805,9 +814,17 @@ describe("readAntigravityTurnUsage", () => {
 
       insert.run(PLANNER_RESPONSE, bytesField(9, usage("third", { 2: 12, 3: 7 })));
       insert.run(PLANNER_RESPONSE, null);
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("fourth", { 2: 4, 3: 3 })));
       const continuation = yield* readAntigravityTurnUsage(turn!.end);
-      assert.equal(continuation?.usage.totalTokens, 19);
+      assert.equal(continuation?.usage.totalTokens, 26);
       assert.isTrue(continuation?.partial);
+
+      db.prepare("UPDATE steps SET metadata = ? WHERE step_type = ? AND metadata IS NULL").run(
+        bytesField(9, usage("late", { 2: 3, 3: 2 })),
+        PLANNER_RESPONSE,
+      );
+      const completed = yield* readAntigravityTurnUsage(continuation!.end);
+      assert.equal(completed?.usage.totalTokens, 5, "a step recorded late is counted once");
 
       insert.run(PLANNER_RESPONSE, Buffer.from([0x4a, 0xff]));
       assert.isUndefined(yield* readAntigravityTurnUsage(start));
