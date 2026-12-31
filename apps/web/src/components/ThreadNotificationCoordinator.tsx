@@ -529,7 +529,9 @@ export function startThreadNotifications(
     const subagentRequests = registry.get(
       environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
     );
-    const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
+    const delegatedUnderParent = registry.get(
+      environmentThreadShells.delegatedUnderListedParentAtom,
+    );
     const changed: Array<[ThreadNotificationObservation | undefined, NotificationState]> = [];
     let restingCount = 0;
     for (const rawThread of threads) {
@@ -682,7 +684,7 @@ export function startThreadNotifications(
       reobserve,
     );
     const unsubscribeDelegated = registry.subscribe(
-      environmentThreadShells.delegatedUnderParentAtom,
+      environmentThreadShells.delegatedUnderListedParentAtom,
       reobserve,
     );
     entry.unsubscribe = () => {
