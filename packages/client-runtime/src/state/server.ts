@@ -669,6 +669,17 @@ export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
   }
 }
 
+/** Why the server refuses to install `targetVersion` until it restarts; null when it may install. */
+export function refusedUpdateReason(
+  config: Pick<ServerConfig, "refusedUpdates"> | null | undefined,
+  targetVersion: string,
+): string | null {
+  return (
+    config?.refusedUpdates?.find((refusal) => refusal.targetVersion === targetVersion)?.reason ??
+    null
+  );
+}
+
 function isRpcSocketError(error: unknown): boolean {
   if (!isRpcClientError(error)) {
     return false;
@@ -1222,11 +1233,21 @@ export function createServerEnvironmentAtoms<R, E>(
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
-      if (settings?.hideTaggedThreads !== true) return null;
+      // Only an unknown filter (undefined) may use a replacement cache. Null means hiding is off.
+      const previous = Option.getOrUndefined(get.self<ReadonlyArray<string> | null | undefined>());
+      if (settings === null) return previous;
+      if (previous !== undefined && get(options.initialConfigValueAtom(environmentId)) === null) {
+        const projection = get(configProjectionFamily(environmentId));
+        if (!AsyncResult.isSuccess(projection) || projection.value.source === "cache")
+          return previous;
+      }
+      if (!settings.hideTaggedThreads) return null;
       // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
       const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
       return tags.length > 0 ? tags : null;
     }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.map((tags) => tags ?? null),
       // Trimming makes a new array on every settings push; keep equal lists stable.
       Atom.withEquality(
         (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>
@@ -1299,6 +1320,17 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
+  // A server picks an instance's installer when it is watched. Only Codex on a ChatGPT connection,
+  // which runs a download of T3 Code's own, reports its folders.
+  const providerInstallerAtom = Atom.family((key: string) => {
+    const [environmentId, instanceId] = JSON.parse(key) as [EnvironmentId, string];
+    return Atom.make((get) => {
+      const provider = get(providersValueAtom(environmentId))?.find(
+        (candidate) => candidate.instanceId === instanceId,
+      );
+      return provider && provider.runtimePaths !== undefined;
+    });
+  });
   // Changes only when what `tools.list` reads does: MCP/skill settings or providers' skill scans.
   const toolsListInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1680,6 +1712,8 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:install-state",
       tag: WS_METHODS.providerInstallSubscribe,
       idleTtlMs: 0,
+      restartTrigger: ({ environmentId, input }) =>
+        providerInstallerAtom(JSON.stringify([environmentId, input.instanceId])),
     }),
     startProviderInstall: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:install-start",
@@ -1873,26 +1907,35 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input, _emit, saved) =>
         Option.isSome(saved) &&
         saved.value.fromThreads !== 1 &&
+        saved.value.namesRetired === 1 &&
+        saved.value.countsPaths === 1 &&
         saved.value.spend?.byDay !== undefined &&
         saved.value.spend.items.every(({ d }) => d !== undefined)
           ? Effect.succeed(saved.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
               Effect.catchCauseIf(
                 (cause) => isUnknownRequestTag(cause),
-                (cause) =>
-                  Option.isSome(saved)
-                    ? Effect.succeed(saved.value)
-                    : readWrappedThreadHistory().pipe(
-                        Effect.mapError((error) =>
-                          isEnvironmentRpcUnavailable(error)
-                            ? error
-                            : new WrappedReadError({ cause: error }),
-                        ),
-                        Effect.filterOrElse(
-                          (history) => history !== null,
-                          () => Effect.failCause(cause),
-                        ),
-                      ),
+                (cause) => {
+                  const rebuilt = readWrappedThreadHistory().pipe(
+                    Effect.mapError((error) =>
+                      isEnvironmentRpcUnavailable(error)
+                        ? error
+                        : new WrappedReadError({ cause: error }),
+                    ),
+                    Effect.filterOrElse(
+                      (history) => history !== null,
+                      () => Effect.failCause(cause),
+                    ),
+                  );
+                  if (Option.isNone(saved)) return rebuilt;
+                  const old = saved.value;
+                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
+                  // Threads that cannot be read now may have been when this year was saved.
+                  return rebuilt.pipe(
+                    Effect.map((history) => (history.namesRetired === 1 ? history : old)),
+                    Effect.catchCause(() => Effect.succeed(old)),
+                  );
+                },
               ),
               Effect.timeoutOrElse({
                 duration: "2 minutes",
@@ -1979,7 +2022,8 @@ export function createServerEnvironmentAtoms<R, E>(
           ...(subscription.providerCatalogsOnDemand === true
             ? { providerCatalogsOnDemand: true }
             : {}),
-          ...(options.omitRefreshedProviders === true ? { omitProviders: true } : {}),
+          // A caller that reads the reply can ask for the providers.
+          omitProviders: input.omitProviders ?? options.omitRefreshedProviders === true,
           // The held lists are stale or missing, so the cwd snapshot brings the current ones.
           ...(provider?.catalogDigest !== undefined &&
           provider.loadedCatalogDigest !== provider.catalogDigest
@@ -2009,6 +2053,7 @@ export function createServerEnvironmentAtoms<R, E>(
             input.refreshModels ?? false,
             input.modelCatalogOnly ?? false,
             input.limitsOnly ?? false,
+            input.omitProviders ?? options.omitRefreshedProviders === true,
           ]),
       },
     }),
@@ -2251,6 +2296,14 @@ export function createServerEnvironmentAtoms<R, E>(
     createGuestShare: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:guest-share:create",
       tag: WS_METHODS.guestShareCreate,
+    }),
+    // The host leaves out expired links by its own clock, so an open list only has to ask again.
+    guestShares: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:guest-share:list",
+      tag: WS_METHODS.guestShareList,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+      refreshIntervalMs: 30_000,
     }),
     // Off the config lane: answering a card must not queue behind settings
     // edits. One answer per card at a time.

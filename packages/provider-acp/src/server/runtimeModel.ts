@@ -276,12 +276,11 @@ const boundedContentUri = (value: string | null | undefined): string => {
   return uri.toLowerCase().startsWith("data:") ? "" : uri;
 };
 
-export function acpContentBlockDisplayText(
-  content: EffectAcpSchema.ContentBlock,
-): string | undefined {
+/** The agent's own words: a message or thought is shown whole, however it is chunked. */
+export function acpContentBlockFullText(content: EffectAcpSchema.ContentBlock): string | undefined {
   switch (content.type) {
     case "text":
-      return boundedContentText(content.text);
+      return content.text;
     case "resource_link": {
       const label =
         boundedContentMetadata(content.title, 512) ||
@@ -293,7 +292,7 @@ export function acpContentBlockDisplayText(
     }
     case "resource": {
       if ("text" in content.resource) {
-        return boundedContentText(content.resource.text);
+        return content.resource.text;
       }
       const mimeType = boundedContentMetadata(content.resource.mimeType, 256);
       const uri = boundedContentUri(content.resource.uri);
@@ -311,6 +310,13 @@ export function acpContentBlockDisplayText(
     case "_t3_unknown":
       return `[Unsupported ACP content: ${boundedContentMetadata(content.originalType, 128) || "unknown"}]`;
   }
+}
+
+export function acpContentBlockDisplayText(
+  content: EffectAcpSchema.ContentBlock,
+): string | undefined {
+  const text = acpContentBlockFullText(content);
+  return text === undefined ? undefined : boundedContentText(text);
 }
 
 function sanitizeAcpToolCallContent(
@@ -1567,6 +1573,8 @@ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotificatio
 
 export interface SessionLoadGate {
   readonly sessionId: string;
+  // Monotonic time of the loading session's last update; the load times out when none follows in time.
+  readonly lastActivityAtNanos: bigint;
   readonly candidateConfigOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
 }
 

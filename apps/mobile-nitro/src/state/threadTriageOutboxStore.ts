@@ -5,6 +5,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import { whenLaunchSettled } from "../platform/startupTrace.ts";
 
@@ -17,8 +18,8 @@ let stored: string | null | undefined;
 let settled: Promise<void> = Promise.resolve();
 
 /**
- * apps/mobile's mobileThreadTriageOutboxStore: its own file, so clearing an environment's cache
- * keeps unsynced settles and snoozes.
+ * apps/mobile's mobileThreadTriageOutboxStore: a documents file, so neither the OS purging the
+ * cache nor clearing an environment's cache loses unsynced settles and snoozes.
  */
 export const nitroThreadTriageOutboxStore = makeThreadTriageOutboxStore((next) =>
   Effect.tryPromise({
@@ -28,11 +29,11 @@ export const nitroThreadTriageOutboxStore = makeThreadTriageOutboxStore((next) =
           // The outbox reads on every shell status, the first ones during cold launch. The file
           // waits for the first Chats rows; the replay of what it holds waits on this read.
           await whenLaunchSettled();
-          stored = (await t3Platform().readCacheFile(OUTBOX_FILE)) ?? null;
+          stored = (await readDocumentFileMovedFromCache(t3Platform(), OUTBOX_FILE)) ?? null;
         }
         const value = next(stored);
         if (value === null) return;
-        await t3Platform().writeCacheFile(OUTBOX_FILE, value);
+        await t3Platform().writeDocumentFile(OUTBOX_FILE, value);
         stored = value;
       });
       settled = update.catch(() => undefined);

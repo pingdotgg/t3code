@@ -547,7 +547,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 authorizationUrl: null,
                 interaction: null,
                 expiresAt: null,
-                message: active
+                message: ["starting", "waiting", "verifying"].includes(current.state.phase)
                   ? "Sign-in is in progress in another client."
                   : current.state.message,
               },

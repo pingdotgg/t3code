@@ -82,6 +82,9 @@ it("keeps the newest reply playing when an older reply's math finishes loading",
   try {
     math.resolve((tex) => tex);
     await first;
+    const leaving = controller.start("1", "First formula: $x$.", settings);
+    controller.stopMatching((id) => id === "1");
+    await leaving;
     expect(controller.getSnapshot()).toMatchObject({ id: "2", status: "playing" });
     expect(heard).toEqual(["Second reply."]);
   } finally {

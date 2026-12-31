@@ -56,7 +56,7 @@ import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   ActionRow,
-  ChoiceRow,
+  ChoiceMenuRow,
   FieldRow,
   Note,
   SETTINGS_SECTION_GAP,
@@ -267,17 +267,17 @@ function GeneratorForm({ id, form }: { readonly id: number; readonly form: TextG
           />
         ) : null}
         {editing === null ? (
-          <GroupedSection key="service" title={m(msg("Service"))} separated>
-            {TEXT_GENERATOR_PRESETS.map((preset) => (
-              <ChoiceRow
-                key={preset.id}
-                leading={<TextGeneratorIcon config={preset} />}
-                title={preset.id === "custom" ? m(msg("Custom")) : m(preset.label)}
-                selected={form.preset === preset.id}
-                disabled={fixed}
-                onPress={() => change({ preset: preset.id })}
-              />
-            ))}
+          <GroupedSection key="service">
+            <ChoiceMenuRow
+              label={m(msg("Service"))}
+              options={TEXT_GENERATOR_PRESETS.map((preset) => ({
+                id: preset.id,
+                title: preset.id === "custom" ? msg("Custom") : preset.label,
+              }))}
+              selected={form.preset}
+              disabled={fixed}
+              onSelect={(preset) => change({ preset })}
+            />
           </GroupedSection>
         ) : null}
         <GroupedSection

@@ -279,6 +279,61 @@ it("keeps an active @ search open when text changes before selection catches up"
   act(() => root.unmount());
 });
 
+it.each(["openrouter kimi", "moonshotai kimi", "kimi openrouter"])(
+  "keeps offering a model for @%s, whose words match its name, ID and service",
+  async (query) => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    type MenuInput = Parameters<typeof useComposerCommandMenu>[0];
+    const modelProviders = [
+      {
+        instanceId: "opencode",
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+      },
+    ] as unknown as NonNullable<MenuInput["modelProviders"]>;
+    const modelOptions = [
+      {
+        key: "opencode:openrouter/moonshotai/kimi-k3",
+        slug: "openrouter/moonshotai/kimi-k3",
+        label: "Kimi K3",
+        subtitle: "OpenRouter",
+        providerLabel: "OpenCode",
+        providerDriver: "opencode",
+        selection: { instanceId: "opencode", model: "openrouter/moonshotai/kimi-k3" },
+      },
+    ] as unknown as NonNullable<MenuInput["modelOptions"]>;
+    let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+    function Probe({ text }: { text: string }) {
+      menu = useComposerCommandMenu({
+        draftMessage: text,
+        ownerKey: "draft",
+        environmentId: null,
+        projectCwd: null,
+        selectedProviderStatus: null,
+        modelOptions,
+        modelProviders,
+        hasThread: true,
+        hasCompactableConversation: false,
+        onChangeDraftMessage: vi.fn(),
+        onOpenModelPicker: vi.fn(),
+      });
+      return null;
+    }
+
+    const root = createRoot(document.createElement("div"));
+    const offeredModels = async (text: string) => {
+      await act(async () => root.render(<Probe text={text} />));
+      return menu?.items.filter((item) => item.type === "model").map((item) => item.label);
+    };
+    expect(await offeredModels(`@${query.split(" ")[0]}`)).toEqual(["Kimi K3"]);
+    for (let end = query.indexOf(" ") + 1; end <= query.length; end += 1) {
+      expect(await offeredModels(`@${query.slice(0, end)}`)).toEqual(["Kimi K3"]);
+    }
+    act(() => root.unmount());
+  },
+);
+
 it("gates visible thread shell subscriptions until @ is typed and reflects live opens.score ranking", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const environmentId = EnvironmentId.make("env-1");
@@ -362,8 +417,10 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
 it.each([
   ["an image", { attachments: [{ id: "image-1" }] }],
   ["context", { context: { version: 1, records: [] } }],
+  ["context still copying", { importing: true }],
 ])("/fork from the menu leaves a draft with %s alone, as sending /fork does", async (_, extra) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  appAtomRegistry.set(composerContextImportsAtom, { draft: "importing" in extra });
   vi.mocked(getComposerDraftSnapshot).mockReturnValue({
     text: "/fork",
     attachments: [],

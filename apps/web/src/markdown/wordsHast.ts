@@ -13,6 +13,7 @@ import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
+import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
@@ -33,6 +34,11 @@ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuatio
 import { createHeadingIds, rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
+import {
+  bareThreadLinkMatches,
+  bareThreadLinkUnderscores,
+  THREAD_LINK_PROTOCOL,
+} from "@t3tools/shared/threadLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import { CLOSES_PARAGRAPH, hastSize, type HtmlBlock, htmlBlocks, TAG, VOID } from "./htmlBlocks";
 
@@ -45,7 +51,10 @@ export interface MarkdownExtensions {
   readonly userMessage?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
   readonly leadingWhitespace?: boolean;
-  /** A saved file's Markdown, which must not load URLs or act: links, images and HTML are text. */
+  /**
+   * A saved file's Markdown, which must not load URLs or act: links, images and HTML are text.
+   * Pictures saved in the file (`attachment:name`) load no URL and stay images.
+   */
   readonly inert?: boolean;
   /**
    * The whole message flattened to one line of text and math, or `fallback` when empty.
@@ -511,14 +520,19 @@ interface MarkdownHtml {
 }
 
 function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
+  const text = options.texDelimiters ? markdownWithWholeDisplayMath(markdown, false) : markdown;
+  const escapes = bareThreadLinkUnderscores(text);
+  const source = escapes
+    ? text.replaceAll("_", (character, offset: number) => (escapes.has(offset) ? "\\_" : character))
+    : text;
   return {
     markdown,
     options,
-    offsetOf: utf16Offsets(markdown),
+    offsetOf: utf16Offsets(markdown, escapes),
     render: (respell, escapeHtml) =>
       decoder.decode(
         renderToHtml(
-          respell ? respell(markdown) : markdown,
+          respell ? respell(source) : source,
           { ...options, ...(escapeHtml && { escapeHtml }), sourcePositions: true },
           markdown,
         ),
@@ -761,11 +775,12 @@ interface Walk {
 const OFFSET_STEP = 256;
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
-function utf16Offsets(source: string): (byte: number) => number {
-  if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
+function utf16Offsets(source: string, escapes?: ReadonlySet<number>): (byte: number) => number {
+  if (!escapes && !/[^\x00-\x7f]/.test(source)) return (byte) => byte;
   const bytesAt = (index: number) => {
     const code = source.charCodeAt(index);
-    if (code < 0x80) return 1;
+    // An escaped underscore consumes two bytes in Words and one character in the source.
+    if (code < 0x80) return escapes?.has(index) ? 2 : 1;
     if (code < 0x800) return 2;
     return source.codePointAt(index)! >= 0x10000 ? 4 : 3;
   };
@@ -977,8 +992,29 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
-/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
 function linkText(value: string, walk: Walk): ElementContent[] | null {
+  if (!value.includes(`${THREAD_LINK_PROTOCOL}://`)) return linkFilesAndReferences(value, walk);
+  const parts: ElementContent[] = [];
+  let offset = 0;
+  const appendText = (end: number) => {
+    if (end === offset) return;
+    const text = value.slice(offset, end);
+    const linked = linkFilesAndReferences(text, walk);
+    if (linked) parts.push(...linked);
+    else parts.push({ type: "text", value: text });
+  };
+  for (const match of bareThreadLinkMatches(value)) {
+    appendText(match.index);
+    parts.push(link(match[0], match[0]));
+    offset = match.index + match[0].length;
+  }
+  if (offset === 0) return linkFilesAndReferences(value, walk);
+  appendText(value.length);
+  return parts;
+}
+
+/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
+function linkFilesAndReferences(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
   const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
@@ -1118,6 +1154,8 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
       const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
+      // Sanitizing drops the scheme from `src`.
+      if (walk.options.extensions.inert && src.startsWith("attachment:")) props.dataLocalSrc = src;
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {
         props.dataCodeMeta = props.dataMeta;
@@ -1396,7 +1434,7 @@ interface MathSearchTarget {
 }
 
 /** Search text normalized as ordinary Markdown without math, matching `threadFindText.ts`. */
-function populateMathSearchText(walk: Walk): void {
+function populateMathSearchText(walk: Walk, normalize = walk.options.mathSearch === true): void {
   const targets: MathSearchTarget[] = [];
   let needsParse = false;
   for (const entry of walk.mathEntries) {
@@ -1416,9 +1454,11 @@ function populateMathSearchText(walk: Walk): void {
     if (MATH_SEARCH_MARKDOWN_SYNTAX.test(raw)) needsParse = true;
     targets.push({ entry, start, end, raw });
   }
-  if (!needsParse || !walk.options.mathSearch) return;
+  if (!needsParse || !normalize) return;
   normalizeMathSearchText(targets, walk);
 }
+
+const SVG_POSITION = /<svg [^<>]*?data-sourcepos="(\d+)-(\d+)"/g;
 
 /** Search text for all of a file's math at once, by `positionKey`: it takes a parse of the file. */
 function documentMathSearchTexts(
@@ -1427,7 +1467,7 @@ function documentMathSearchTexts(
   offsetOf: (byte: number) => number,
 ): ReadonlyMap<string, string> {
   const targets = new Map<string, MathSearchTarget>();
-  for (const match of html.matchAll(/<svg [^>]*?data-sourcepos="(\d+)-(\d+)"/g)) {
+  for (const match of html.matchAll(SVG_POSITION)) {
     const start = offsetOf(Number(match[1]));
     const end = offsetOf(Number(match[2]));
     const raw = walk.source.slice(start, end);
@@ -1864,7 +1904,10 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   };
 }
 
-/** Links become their text, images their alt text, inline code plain text, Mermaid plain code. */
+/**
+ * Links become their text, images their alt text unless the file holds them, inline code plain
+ * text, Mermaid plain code.
+ */
 function makeInert(node: Root | Element) {
   const children = node.children as ElementContent[];
   let expanded: ReturnType<typeof expandChildren> | undefined;
@@ -1878,6 +1921,7 @@ function makeInert(node: Root | Element) {
       continue;
     }
     if (child.tagName === "img") {
+      if (String(child.properties.dataLocalSrc ?? "").startsWith("attachment:")) continue;
       children[index] = { type: "text", value: String(child.properties.alt ?? "") };
       continue;
     }
@@ -1887,7 +1931,9 @@ function makeInert(node: Root | Element) {
     }
     if (
       child.tagName === "code" &&
-      String(child.properties.className ?? "").includes("language-mermaid")
+      [child.properties.className]
+        .flat()
+        .some((name) => String(name).toLowerCase() === "language-mermaid")
     ) {
       child.properties.className = ["language-text"];
     }
@@ -2014,9 +2060,9 @@ function walks(
 }
 
 /** Words' hast with the chat's additions, sanitized. Its math waits for `restoreMath`. */
-function chatHast(tree: Root, walk: Walk): Root {
+function chatHast(tree: Root, walk: Walk, normalizeMath = walk.options.mathSearch === true): Root {
   transform(tree, walk, false, false);
-  if (walk.mathEntries.length > 0) populateMathSearchText(walk);
+  if (walk.mathEntries.length > 0) populateMathSearchText(walk, normalizeMath);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   return sanitizeChatHast(tree);
@@ -2100,12 +2146,14 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
       (html) => html,
     );
   const nextWalk = walks(markdown, options, source.options);
+  const searchOptions: WordsHastOptions = { ...options, mathSearch: true };
   let searchTexts: ReadonlyMap<string, string> | undefined;
   const contentOf = (first: number, last: number, mathSearch: boolean) => {
-    const walk = nextWalk();
-    const hast = chatHast(parseRange(first, last), walk);
+    const baseWalk = nextWalk();
+    const walk = mathSearch ? { ...baseWalk, options: searchOptions } : baseWalk;
+    const hast = chatHast(parseRange(first, last), walk, mathSearch && isWhole);
     if (walk.math.size === 0) return hast;
-    if (mathSearch) {
+    if (mathSearch && !isWhole && walk.mathEntries.length > 0) {
       searchTexts ??= documentMathSearchTexts(render().html, walk, source.offsetOf);
       for (const entry of walk.mathEntries) {
         entry.searchText = searchTexts.get(positionKey(entry.svg)) ?? entry.searchText;
@@ -2270,9 +2318,27 @@ export function markdownTree(
   });
 }
 
+// Raw HTML can hide a formula in an open quote or comment, or write its own `<svg>`.
+const RAW_HTML = /<[a-z/!?]/i;
+// `parseHtml` turns formulas in a file link's label back into text.
+const DOLLAR_LINK = /<a [^>]*?href="[^"]*(?:\$|%24)/;
+
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
-  if (!/[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/.test(text)) return [];
+  // Most drafts hold none of these, and one scan settles that.
+  if (!/[$\\`~]/.test(text)) return [];
+  // Words also reads a `$` formula across a line that ends in a backslash.
+  if (!mayContainMath(text) && !(text.includes("$") && /\\[\r\n]/.test(text))) return [];
+  const rendered = markdownHtml(text, { math: true, texDelimiters: true });
+  const html = rendered.render();
+  if (!html.includes("<svg")) return [];
+  // The composer asks on every key press, and most of the HTML is glyph paths.
+  if (!RAW_HTML.test(text) && !DOLLAR_LINK.test(html)) {
+    return Array.from(html.matchAll(SVG_POSITION), (match) => ({
+      start: rendered.offsetOf(Number(match[1])),
+      end: rendered.offsetOf(Number(match[2])),
+    }));
+  }
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
@@ -2286,7 +2352,16 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
       visit(child);
     }
   };
-  visit(parse(text, { math: true, texDelimiters: true }));
+  visit(
+    parseHtml(
+      {
+        ...rendered,
+        render: (respell, escapeHtml) =>
+          respell || escapeHtml ? rendered.render(respell, escapeHtml) : html,
+      },
+      (part) => part,
+    ),
+  );
   return ranges;
 }
 

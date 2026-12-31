@@ -162,8 +162,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           { key: "mod+shift+d+o", command: "terminal.new" },
           { key: "mod+x", command: "invalid.command" },
           { key: "mod+", command: "sidebar.toggle" },
-          { key: "mod+a+++", command: "sidebar.toggle" },
+          { key: "mod+a+++", command: "sidebar.toggle", when: "isMac" },
           { key: "mod+shift k", command: "commandPalette.toggle" },
+          { key: "mod+y", command: "terminal.new", when: "isMac &&" },
+          { key: 5, command: "terminal.new" },
         ]),
       );
 
@@ -178,27 +180,50 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         {
           kind: "keybindings.invalid-entry",
           index: 1,
-          message: configState.issues[0]?.message ?? "",
+          entry: { key: "mod+shift+d+o", command: "terminal.new" },
+          invalidField: "key",
+          message: 'Invalid key "mod+shift+d+o" for terminal.new.',
         },
         {
           kind: "keybindings.invalid-entry",
           index: 2,
-          message: configState.issues[1]?.message ?? "",
+          entry: { key: "mod+x", command: "invalid.command" },
+          invalidField: "command",
+          message: 'Unknown command "invalid.command".',
         },
         {
           kind: "keybindings.invalid-entry",
           index: 3,
-          message: configState.issues[2]?.message ?? "",
+          entry: { key: "mod+", command: "sidebar.toggle" },
+          invalidField: "key",
+          message: 'Invalid key "mod+" for sidebar.toggle.',
         },
         {
           kind: "keybindings.invalid-entry",
           index: 4,
-          message: configState.issues[3]?.message ?? "",
+          entry: { key: "mod+a+++", command: "sidebar.toggle", when: "isMac" },
+          invalidField: "key",
+          message: 'Invalid key "mod+a+++" for sidebar.toggle.',
         },
         {
           kind: "keybindings.invalid-entry",
           index: 5,
-          message: configState.issues[4]?.message ?? "",
+          entry: { key: "mod+shift k", command: "commandPalette.toggle" },
+          invalidField: "key",
+          message: 'Invalid key "mod+shift k" for commandPalette.toggle.',
+        },
+        {
+          kind: "keybindings.invalid-entry",
+          index: 6,
+          entry: { key: "mod+y", command: "terminal.new", when: "isMac &&" },
+          invalidField: "when",
+          message: 'Invalid "when" condition for terminal.new.',
+        },
+        {
+          kind: "keybindings.invalid-entry",
+          index: 7,
+          entry: { command: "terminal.new" },
+          message: "A keybinding needs a key and a command.",
         },
       ]);
       assert.deepEqual(
@@ -233,7 +258,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         const byCommand = new Map(persisted.map((entry) => [entry.command, entry]));
 
         const persistedToggle = byCommand.get("terminal.toggle");
-        assert.isNotNull(persistedToggle);
         assert.equal(persistedToggle?.key, "mod+shift+y");
         assert.isFalse(
           persisted.some((entry) => entry.command === "terminal.toggle" && entry.key === "mod+j"),
@@ -611,6 +635,38 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         issues.map((issue) => issue.kind === "keybindings.invalid-entry" && issue.index),
         [0, 1],
       );
+
+      // Reads like the valid rule once its unusable `when` is left out, but is a separate entry.
+      const badWhen = { key: "mod+shift+r", command: "script.run-tests.run", when: 5 };
+      yield* fs.writeFileString(
+        keybindingsConfigPath,
+        JSON.stringify([
+          futureCommand,
+          badShortcut,
+          badWhen,
+          { ...futureCommand, when: false },
+          { key: "mod+shift+r", command: "script.run-tests.run" },
+        ]),
+      );
+      yield* keybindings.removeKeybindingRule({
+        key: "mod+shift+r",
+        command: "script.run-tests.run",
+      });
+      assert.deepEqual(yield* persisted, [
+        futureCommand,
+        badShortcut,
+        badWhen,
+        { ...futureCommand, when: false },
+      ]);
+
+      const withoutFuture = yield* keybindings.removeKeybindingRule(futureCommand);
+      assert.deepEqual(
+        withoutFuture.issues.map(
+          (issue) => issue.kind === "keybindings.invalid-entry" && issue.invalidField,
+        ),
+        ["key", "when", "when"],
+      );
+      assert.deepEqual(yield* persisted, [badShortcut, badWhen, { ...futureCommand, when: false }]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 

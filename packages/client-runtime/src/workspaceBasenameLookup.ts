@@ -3,6 +3,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import * as DateTime from "effect/DateTime";
 import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
+  gitBashPathToWindows,
   isAbsolutePath,
   isNetworkPath,
   isWindowsAbsolutePath,
@@ -235,6 +236,11 @@ const CD_OPTION = /^-[LPe@]+$/;
 
 type CommandOperands = (words: ReadonlyArray<string>) => ReadonlyArray<string>;
 
+// A command without these letters cannot name a folder. Quotes stay in a word, so `c"d"` is not
+// read as `cd` either.
+const mayChangeDirectory = (script: string) => script.includes("cd");
+const mayNameGitDirectory = (script: string) => script.includes("-C") && script.includes("git");
+
 const cdOperands: CommandOperands = ([name, ...rest]) => {
   if (name !== "cd") return [];
   let index = 0;
@@ -300,18 +306,20 @@ function literalDirectory(operand: string, workspaceRoot: string): string | null
   // The shell keeps a quoted `~/` as written, so only a bare one means the home folder.
   const isHome =
     operand.startsWith("~/") || (isWindowsAbsolutePath(workspaceRoot) && operand.startsWith("~\\"));
-  const path = /^["']/.test(operand)
+  const written = /^["']/.test(operand)
     ? operand.slice(1, -1)
     : operand === "~"
       ? (expandHomePath("~/", workspaceRoot)?.slice(0, -1) ?? operand)
       : isHome
         ? (expandHomePath(operand, workspaceRoot) ?? operand)
         : operand;
+  const path = isWindowsAbsolutePath(workspaceRoot) ? gitBashPathToWindows(written) : written;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
   // Search roots are local directories; the server stats each one.
   if (isNetworkPath(path)) return null;
-  return path.includes("\\") && !isWindowsAbsolutePath(path) ? null : path;
+  // In a path written with `/`, Git Bash's `/c/` included, a backslash is a shell escape.
+  return path.includes("\\") && !isWindowsAbsolutePath(written) ? null : path;
 }
 
 interface TimelineItemSource {
@@ -327,6 +335,7 @@ function commandDirectories(
   items: CommandTimelineItems,
   reply: TimelineItemSource,
   workspaceRoot: string,
+  mayHaveOperands: (script: string) => boolean,
   operandsOf: CommandOperands,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
@@ -336,6 +345,7 @@ function commandDirectories(
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
+    if (!mayHaveOperands(item.input)) continue;
     for (const operand of commandOperands(item.input, operandsOf).reverse()) {
       const directory = literalDirectory(operand, workspaceRoot);
       if (directory !== null) directories.add(directory);
@@ -355,7 +365,7 @@ export function agentWorkingDirectories(
   reply: TimelineItemSource,
   workspaceRoot: string,
 ): ReadonlyArray<string> {
-  return commandDirectories(items, reply, workspaceRoot, cdOperands);
+  return commandDirectories(items, reply, workspaceRoot, mayChangeDirectory, cdOperands);
 }
 
 /**
@@ -370,9 +380,13 @@ export function agentGitDirectories(
   exclude: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
   const seen = new Set(exclude.map(directoryKey));
-  return commandDirectories(items, reply, workspaceRoot, gitDirectoryOperands).filter(
-    (directory) => !seen.has(directoryKey(directory)),
-  );
+  return commandDirectories(
+    items,
+    reply,
+    workspaceRoot,
+    mayNameGitDirectory,
+    gitDirectoryOperands,
+  ).filter((directory) => !seen.has(directoryKey(directory)));
 }
 
 // Separators past a folder name repeat the folder; a root keeps its own.

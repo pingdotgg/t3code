@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Activity from "effect/workflow/Activity";
 import * as DurableDeferred from "effect/workflow/DurableDeferred";
 
-import { checkOptions } from "./options.ts";
+import { checkOptions, durationOf } from "./options.ts";
 import { stepReferences } from "./runReferences.ts";
 import {
   claim,
@@ -224,6 +224,9 @@ const NOTHING_FITS = WorkflowStore.jsonText({ not: {} });
 // A result journaled when the wait for a turn still ran inside its activity, which kept the
 // engine from stopping, and every workflow call with it, until the turn ended.
 const Opened = Schema.Union([AgentResult, Schema.Struct({ ending: Schema.Literal("watching") })]);
+// "even" skips to the next even round. A resume journaled as void, before "even" existed, went on
+// to the round right after it, and its replay must too.
+const Resumed = Schema.Union([Schema.Literal("even"), Schema.Void]);
 const decodeTurnEnd = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnEnd));
 const encodeWatch = Schema.encodeEffect(Schema.toCodecJson(TurnWatch));
 
@@ -252,14 +255,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   const quiet =
     options.quiet === undefined || outputSchema === undefined
       ? undefined
-      : Duration.fromInputUnsafe(options.quiet);
+      : durationOf(`agent("${name}")'s quiet`, options.quiet);
   const outputCodec =
     options.returns === undefined ? undefined : Schema.toCodecJson(options.returns);
   const decodeOutput = outputCodec === undefined ? undefined : Schema.decodeEffect(outputCodec);
   const timeoutMs =
     options.timeout === undefined
       ? undefined
-      : Duration.toMillis(Duration.fromInputUnsafe(options.timeout));
+      : Duration.toMillis(durationOf(`agent("${name}")'s timeout`, options.timeout));
   const threadOf = (turn: AgentTurn): AgentThread => ({
     threadId: turn.threadId,
     ...(turn.environment === undefined ? {} : { environment: turn.environment }),
@@ -415,13 +418,13 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     let problem = turn.failed === undefined ? "" : `the agent could not be started: ${turn.failed}`;
     let stopped = false;
     let died = false;
-    let limited = false;
+    let conclusive = false;
     for (let correction = 0; turn.failed === undefined; correction++) {
       const result = yield* ended(turn, startedAt, round, correction);
       if (result.ending !== "completed") {
         stopped = result.ending === "stopped";
         died = result.ending === "failed";
-        limited = result.usageLimited === true;
+        conclusive = result.usageLimited === true || result.refused === true;
         problem = `the agent's turn was ${stopped ? "stopped" : "cut short"}: ${result.detail}`;
         break;
       }
@@ -497,8 +500,8 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     // A turn that died is not the job's fault the first time: once more, on a thread of its own,
     // or on the same thread for a step that continues one, since only that thread has its project.
     // Anything else is not tried again behind a person's back: one they stopped, one that never
-    // started, one a usage limit ended, or one that did its work and would not give its result.
-    if (round % 2 === 0 && died && !lingers && !limited) continue;
+    // started, one a usage limit or a refusal ended, or one that did its work but gave no result.
+    if (round % 2 === 0 && died && !lingers && !conclusive) continue;
     if (onFailure === "return") {
       yield* journaled(
         run,
@@ -518,19 +521,19 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     }
     // Fails the first time it is reached, which pauses the run here. Resuming the run reaches it
     // again, and the next round starts.
-    yield* journaled(
+    const resumed = yield* journaled(
       run,
       name,
       `agent/${name}/${round}/pause`,
-      Schema.Void,
+      Resumed,
       Effect.flatMap(run.store.mark(run.runId, `${name}/pause/${round}`), (arrivals) =>
-        arrivals > 1 ? Effect.void : Effect.fail(problem),
+        arrivals > 1 ? Effect.succeed("even" as const) : Effect.fail(problem),
       ),
       // Resuming starts the agent's job again from the top, which is a person's call.
       true,
     );
     // Odd rounds are retries. Skip the unused one so a manual resume gets its own retry.
-    if (limited && round % 2 === 0) round++;
+    if ((resumed === "even" || conclusive) && round % 2 === 0) round++;
   }
 });
 

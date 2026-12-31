@@ -1,3 +1,4 @@
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code/sdk";
 import type { NodeId, PlanId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -1030,19 +1031,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 }
               : {}),
           });
-          const base = baseItem(turn, `failure:${turn.nativeId}`, completedAt);
-          yield* emit({
-            type: "turn_item.updated",
-            driver: MUSE_PROVIDER,
-            turnItem: {
-              ...base,
-              type: "error",
-              status: "failed",
-              title: usageLimited ? "Usage limit reached" : null,
-              completedAt,
-              failure,
-            },
-          });
+          // The orchestrator stores the failure row from this event; an item here would show it twice.
           yield* emit({
             type: "turn.terminal",
             driver: MUSE_PROVIDER,
@@ -1051,7 +1040,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure,
-            failureItemOrdinal: base.ordinal,
+            failureItemOrdinal: baseItem(turn, `failure:${turn.nativeId}`, completedAt).ordinal,
             threadDisposition: disposition,
           });
         } else {
@@ -1063,6 +1052,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure: null,
+            // An earlier turn's work outlives this Stop, and only this run can store its end.
+            ...(status === "interrupted" && disposition === "reusable" && observedChildren.size > 0
+              ? { childTurnsContinue: true as const }
+              : {}),
             threadDisposition: disposition,
           });
         }
@@ -1243,18 +1236,26 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ...base,
                 type: "user_input_request",
                 requestId,
-                questions: native.value.questions.map((question) => ({
-                  id: question.id,
-                  header: question.header || "Question",
-                  question: question.question,
-                  options: question.options.map((option) => ({
-                    label: option.label,
-                    description: option.description || option.label,
-                  })),
-                  multiSelect: question.selection.mode === "multiple",
-                  allowCustomAnswer: true,
-                  required: true,
-                })),
+                questions: native.value.questions.map((question) => {
+                  const { mode, maxSelections = 0 } = question.selection;
+                  return {
+                    id: question.id,
+                    header: question.header || "Question",
+                    question: question.question,
+                    options: question.options.map((option) => ({
+                      label: option.label,
+                      description: option.description || option.label,
+                    })),
+                    multiSelect: mode === "multiple",
+                    ...(mode === "multiple" &&
+                    maxSelections > 0 &&
+                    maxSelections < question.options.length
+                      ? { maxSelections }
+                      : {}),
+                    allowCustomAnswer: true,
+                    required: true,
+                  };
+                }),
               };
         // Muse does not propagate allowAll to workflow children; T3 answers for them.
         const autoApprove = child && input.runtimePolicy.runtimeMode === "full-access";
@@ -1755,6 +1756,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             T3CODE_THREAD_ID: input.threadId,
+            [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
           },
           mcpSession,
         );
@@ -1981,6 +1983,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ...existing,
                 providerSessionId: input.providerSessionId,
                 nativeThreadRef: nativeRef(result.session.sessionId),
+                // Work ends with its host, and this one is new.
+                pendingBackgroundTasks: [],
                 status: "idle",
                 updatedAt: createdAt,
               }
@@ -2138,7 +2142,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           compact,
         };
         yield* Effect.gen(function* () {
-          thread = turnInput.providerThread;
+          // The caller's roster can list work whose end is still queued behind the last run's events.
+          thread = {
+            ...turnInput.providerThread,
+            pendingBackgroundTasks: thread?.pendingBackgroundTasks,
+          };
           active = turn;
           yield* emit({
             type: "provider_turn.updated",
@@ -2285,6 +2293,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         hasPendingBackgroundWork: Effect.sync(
           () => observedChildren.size > 0 || wake !== undefined,
         ),
+        // Muse's Stop ends the turn, not a workflow an earlier turn left running.
+        backgroundTaskProbeAfterStop: () =>
+          Effect.sync(() => {
+            const running = new Set<string>();
+            for (const [itemId, owner] of observedChildren) {
+              const item = owner.items.get(itemId);
+              running.add(item ? backgroundTaskId(item) : itemId);
+              for (const child of item?.children ?? [])
+                if (child.terminal === undefined) running.add(child.childId);
+            }
+            return (nativeTaskId) => running.has(nativeTaskId);
+          }),
         ensureThread: (args) =>
           register(args).pipe(
             commands.withPermits(1),
