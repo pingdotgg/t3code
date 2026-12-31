@@ -117,9 +117,9 @@ export class RemoteDelegation extends Context.Service<
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
      * Records a new task when a send, or an answer to a question (`answeredRequestId`), started
-     * or queued a run on the thread of one of this thread's finished tasks, as a follow-up to a
-     * child here does. Anything else is returned as it came. So is an answer to a question of a
-     * task that is still open, since that task waits for the answer's run too.
+     * or queued a run on the thread of one of this thread's tasks, as a follow-up to a child
+     * here does. Anything else is returned as it came. So is an answer to a question of a task
+     * that is still open, since that task waits for the answer's run too.
      */
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -499,9 +499,11 @@ const make = Effect.gen(function* () {
 
   const trackRun: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.trackRun")(
     function* (scope, environmentId, request, sent) {
-      // A steer joins a run that is already some task's, or no one's.
-      if (scope.thread === undefined || (sent.delivery !== "started" && sent.delivery !== "queued"))
-        return sent;
+      // A steer joins a run that is already some task's, or no one's. So does a restart, unless
+      // the agent there cannot restart its turn and runs the message as the next one.
+      const joins =
+        sent.delivery === "steered" || (sent.delivery === "restarted" && sent.status !== "queued");
+      if (scope.thread === undefined || joins) return sent;
       const parentThreadId = scope.thread.threadId;
       const { answeredRequestId } = request;
       const unrecorded = Effect.fnUntraced(function* (cause: unknown) {
@@ -552,12 +554,13 @@ const make = Effect.gen(function* () {
           return sent;
         }
       }
-      const finished = there.find((task) => task.result !== null);
+      // An open task waits only for its own run there, so another run needs a task of its own.
+      const known = there[0];
       // Bound as a follow-up here is: a background caller's foreground run may have ended.
       const parentRun = parent === undefined ? null : followUpOwnerRun(parent.runs);
       if (
-        finished?.remoteChild === undefined ||
-        finished.model === null ||
+        known?.remoteChild === undefined ||
+        known.model === null ||
         parentRun === null ||
         parentRun.rootNodeId === null
       )
@@ -576,17 +579,17 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
           task: request.message,
-          ...(finished.title === null ? {} : { title: finished.title }),
-          driver: finished.driver,
-          modelSelection: { instanceId: finished.providerInstanceId, model: finished.model },
+          ...(known.title === null ? {} : { title: known.title }),
+          driver: known.driver,
+          modelSelection: { instanceId: known.providerInstanceId, model: known.model },
           remoteChild: {
             environmentId,
             threadId: sent.threadId,
-            label: finished.remoteChild.label,
+            label: known.remoteChild.label,
             runId: sent.runId,
           },
           completionWake: "always",
-          ...(sent.delivery === "queued" ? { queued: true } : {}),
+          ...(sent.delivery === "started" ? {} : { queued: true }),
         })
         .pipe(Effect.catch(unrecorded));
       const taskEvent = recorded.storedEvents.find(
