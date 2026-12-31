@@ -1879,7 +1879,7 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
   --contrast-placeholder: color-mix(
     in oklab,
     color-mix(in oklab, var(--placeholder) var(--appearance-contrast-base), var(--background)),
-    var(--appearance-contrast-target) var(--appearance-contrast-boost)
+    var(--appearance-contrast-target) var(--appearance-contrast-border-boost)
   );
   --contrast-secondary-label: color-mix(
     in oklab,
