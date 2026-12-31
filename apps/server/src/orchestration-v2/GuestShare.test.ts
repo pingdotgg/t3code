@@ -8,15 +8,21 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as OrchestrationMilestones from "../milestones/OrchestrationMilestones.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -153,23 +159,75 @@ it.effect("redeems a guest link once and sends each guest message once, with its
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("reports a guest request sent after restart without announcing it again", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("redeem"),
+      threadId,
+      shareId,
+      guestName: "Sam",
+    });
+    const submit = (id: GuestMessageId) =>
+      orchestrator.dispatch({
+        type: "thread.guest-message.submit",
+        commandId: CommandId.make(`submit:${id}`),
+        threadId,
+        shareId,
+        guestMessageId: id,
+        text: "Please check the docs",
+      });
+    yield* submit(guestMessageId);
+    yield* TestClock.adjust("1 second");
+
+    // A fresh subscriber sees only the stored thread and events from now on.
+    const services = yield* Layer.build(
+      OrchestrationMilestones.layer.pipe(Layer.provideMerge(MilestoneHub.layer)),
+    );
+    const hub = Context.get(services, MilestoneHub.MilestoneHub);
+    const requests = yield* hub.subscribe({ types: ["thread.guest_request"] });
+    const activation = yield* Deferred.make<void>();
+    yield* Context.get(services, OrchestrationMilestones.OrchestrationMilestones)
+      .start()
+      .pipe(Effect.provideService(ServerActivation, Deferred.await(activation)));
+    // Answered before the listener runs, as by an owner who reconnects during startup.
+    yield* sendGuestMessage(orchestrator, "send-after-restart");
+    yield* Deferred.succeed(activation, undefined);
+    const next = GuestMessageId.make("guest-message:next");
+    yield* submit(next);
+    // Seeing the next request means the preceding send has been processed.
+    yield* Stream.runHead(requests);
+    const { events } = yield* hub.recent();
+    assert.deepEqual(
+      events.map((event) => event.id),
+      [`thread.guest_request_resolved:${guestMessageId}`, `thread.guest_request:${next}`],
+    );
+    assert.deepInclude(events[0], { resolution: "sent", shareId, threadId });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("lists a shared thread, used or not, until its link expires or is closed", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const { listGuestShares } = yield* ProjectionStore.ProjectionStoreV2;
-    const listed = { threadId, shareId, title: "Review me" };
+    const inADay = Effect.map(DateTime.now, (now) =>
+      DateTime.formatIso(DateTime.add(now, { hours: 24 })),
+    );
+    const listed = { threadId, shareId, title: "Review me", expiresAt: yield* inADay };
     assert.deepEqual(yield* listGuestShares(), [{ ...listed, guestName: null }]);
     yield* TestClock.adjust("24 hours");
     assert.deepEqual(yield* listGuestShares(), []);
 
     const reopened = GuestShareId.make("share:two");
+    const expiresAt = yield* inADay;
     yield* orchestrator.dispatch({
       type: "thread.guest-share.open",
       commandId: CommandId.make("reopen"),
       threadId,
       shareId: reopened,
       host: "env.t3.test",
-      expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 24 })),
+      expiresAt,
     });
     yield* orchestrator.dispatch({
       type: "thread.guest-share.redeem",
@@ -180,7 +238,7 @@ it.effect("lists a shared thread, used or not, until its link expires or is clos
     });
     yield* TestClock.adjust("23 hours");
     assert.deepEqual(yield* listGuestShares(), [
-      { ...listed, shareId: reopened, guestName: "Sam" },
+      { ...listed, shareId: reopened, guestName: "Sam", expiresAt },
     ]);
     yield* orchestrator.dispatch({
       type: "thread.guest-share.close",

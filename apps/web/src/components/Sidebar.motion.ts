@@ -24,6 +24,9 @@ function progress(animation: Animation) {
     : (animation.effect?.getComputedTiming().progress ?? 0);
 }
 
+const rowId = (row: HTMLElement) =>
+  row.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow;
+
 /** Position the list so all direct children's offsetTop share an origin. */
 export function createSidebarListMotion(parent: HTMLUListElement) {
   let positions: Map<HTMLElement, RowPosition> | null = null;
@@ -32,8 +35,11 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     "(prefers-reduced-motion: reduce)",
   );
   const running = new Map<HTMLElement, { animation: Animation; offset: number }>();
-  const entering = new Map<HTMLElement, { animation: Animation; travel: number }>();
-  const exiting = new Map<HTMLElement, Animation>();
+  const entering = new Map<HTMLElement, { animation: Animation; travel: number; from: number }>();
+  const exiting = new Map<
+    HTMLElement,
+    { animation: Animation; from: number; id: string | undefined }
+  >();
   let released: { tops: Map<HTMLElement, number>; scrollTop: number } | null = null;
   const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
   const originalPaddingBottom = parent.style.paddingBottom;
@@ -71,8 +77,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
   const clearFades = () => {
     for (const entry of entering.values()) entry.animation.cancel();
-    for (const animation of exiting.values()) animation.cancel();
-    for (const node of exiting.keys()) node.remove();
+    for (const [clone, exit] of exiting) {
+      exit.animation.cancel();
+      clone.remove();
+    }
     entering.clear();
     exiting.clear();
   };
@@ -108,15 +116,15 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     });
     parent.append(clone);
     const entry = entering.get(node);
-    const entryProgress = entry ? progress(entry.animation) : 1;
+    const from = entry ? entry.from + (1 - entry.from) * progress(entry.animation) : 1;
     const animation = clone.animate(
       [
-        { opacity: entryProgress, transform: "translateY(0px)" },
+        { opacity: from, transform: "translateY(0px)" },
         { opacity: 0, transform: `translateY(${travel}px)` },
       ],
       motionTiming,
     );
-    exiting.set(clone, animation);
+    exiting.set(clone, { animation, from, id: rowId(node) });
     animation.addEventListener(
       "finish",
       () => {
@@ -125,6 +133,22 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       },
       { once: true },
     );
+  };
+
+  // Reopening a group mounts new rows while the clones of the old ones still fade. Each returning
+  // row replaces its clone and continues from the clone's opacity.
+  const takeOverExits = (arriving: readonly HTMLElement[]) => {
+    const opacities = new Map<HTMLElement, number>();
+    const rows = new Map(arriving.map((node) => [rowId(node), node]));
+    for (const [clone, exit] of exiting) {
+      const row = exit.id === undefined ? undefined : rows.get(exit.id);
+      if (row === undefined) continue;
+      opacities.set(row, exit.from * (1 - progress(exit.animation)));
+      exit.animation.cancel();
+      clone.remove();
+      exiting.delete(clone);
+    }
+    return opacities;
   };
 
   const cancel = (node: HTMLElement) => {
@@ -241,8 +265,15 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         }
         return undefined;
       };
+      let resumed: ReadonlyMap<HTMLElement, number> = new Map();
       if (!shouldAnimate) clearFades();
       else {
+        // Before this update adds its own clones: a row that changes place still fades out and in.
+        if (exiting.size > 0) {
+          resumed = takeOverExits(
+            nextOrder.filter((node) => !positions!.has(node) || crossed.has(node)),
+          );
+        }
         for (const [node, position] of next) {
           const previousTop = crossed.has(node) ? undefined : positions!.get(node)?.top;
           if (previousTop === undefined || previousTop + shift === position.top) continue;
@@ -284,16 +315,18 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
                 index,
                 (n) => positions!.has(n) && !crossed.has(n),
               );
-              const travel = delta === undefined ? -rowTravel(position.height) : delta;
+              const from = resumed.get(node) ?? 0;
+              const travel =
+                (delta === undefined ? -rowTravel(position.height) : delta) * (1 - from);
               if (!passesViewport(position.top, travel, position.height)) continue;
               const animation = node.animate(
                 [
-                  { opacity: 0, transform: `translateY(${travel}px)` },
+                  { opacity: from, transform: `translateY(${travel}px)` },
                   { opacity: 1, transform: "translateY(0px)" },
                 ],
                 motionTiming,
               );
-              entering.set(node, { animation, travel });
+              entering.set(node, { animation, travel, from });
               animation.addEventListener(
                 "finish",
                 () => {
@@ -329,14 +362,17 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     release(labelHeight: number) {
       suspend();
       const offset = Math.min(labelHeight, scroller?.scrollTop ?? 0);
-      const origin = parent.getBoundingClientRect().top + offset;
       released = {
         tops: new Map(
           Array.from(parent.children)
             .filter(
               (node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node),
             )
-            .map((node) => [node, node.getBoundingClientRect().top - origin]),
+            // offsetTop units, as in update(): theme CSS can zoom the sidebar, which scales rects.
+            .map((node) => {
+              const { m42 } = new DOMMatrixReadOnly(getComputedStyle(node).transform);
+              return [node, node.offsetTop + m42 - offset];
+            }),
         ),
         scrollTop: (scroller?.scrollTop ?? 0) - offset,
       };

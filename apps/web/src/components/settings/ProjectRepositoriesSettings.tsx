@@ -14,7 +14,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
 import { FolderIcon, PlusIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { msg, Plural, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useId, useState } from "react";
 
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
@@ -379,7 +379,11 @@ function AddTrackedFolderDialog(props: {
               ) : hiddenCount > 0 ? (
                 <p className="px-2 py-1.5 text-xs text-muted-foreground">
                   <T>
-                    <Var>{hiddenCount}</Var> more. Keep typing to narrow the list.
+                    <Var>{hiddenCount}</Var>{" "}
+                    <Plural n={hiddenCount} one="more">
+                      more
+                    </Plural>
+                    . Keep typing to narrow the list.
                   </T>
                 </p>
               ) : !props.canBrowse ? (
