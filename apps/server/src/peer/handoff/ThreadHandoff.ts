@@ -41,6 +41,7 @@ import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { trimToCodeUnits } from "@t3tools/shared/String";
 
@@ -53,6 +54,7 @@ import { importableContext } from "../../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -65,6 +67,7 @@ import * as PeerLinks from "../PeerLinks.ts";
 import { fromLinkError, isPeerTransportFailure } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
+import * as HandoffMedia from "./HandoffMedia.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -266,6 +269,8 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
@@ -696,6 +701,8 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     packed: Pick<HandoffGit.HandoffPackage, "bundlePath" | "bundleBytes"> & {
       readonly snapshot?: string;
+      /** A file a reply embeds, instead of an archive. */
+      readonly media?: { readonly name: string; readonly mimeType: string };
     },
     beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
   ) {
@@ -718,8 +725,9 @@ const make = Effect.gen(function* () {
         message: "The bundle changed before it could be uploaded.",
       });
     }
-    const { bytes, name, mimeType } =
-      packed.snapshot === undefined
+    const { bytes, name, mimeType } = packed.media
+      ? { bytes: bundle, ...packed.media }
+      : packed.snapshot === undefined
         ? yield* HandoffScratch.forUpload(bundle, resolved.capabilities.scratchHandoffGzip === true)
         : {
             bytes: bundle,
@@ -761,6 +769,38 @@ const make = Effect.gen(function* () {
     return prepared.attachmentId;
   });
 
+  /** Uploads the files the replies embed. One that cannot be sent stays behind. */
+  const uploadReplyMedia = Effect.fn("ThreadHandoff.uploadReplyMedia")(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+    messages: ReadonlyArray<OrchestratorMcpImportedMessage>,
+    cwd: string | undefined,
+  ) {
+    const files = yield* HandoffMedia.collect(messages, cwd).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const sent = yield* Effect.forEach(
+      files,
+      ({ source, file, name, mimeType, bytes }) =>
+        upload(scope, environmentId, {
+          bundlePath: file,
+          bundleBytes: bytes,
+          media: { name, mimeType },
+        }).pipe(
+          Effect.map((attachmentId) => [{ source, attachmentId }]),
+          Effect.tapError((error) =>
+            Effect.logWarning("A file in a moved reply stayed behind.", { error: error.message }),
+          ),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: 4 },
+    );
+    return sent.flat();
+  });
+
   type Departing = Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>;
   // Subagent snapshot commits belong to a particular upload. Repacking can change their ids.
   interface Recovery {
@@ -770,6 +810,8 @@ const make = Effect.gen(function* () {
       readonly extras: ReadonlyArray<HandoffGit.HandoffExtra>;
       readonly lfs: boolean;
     };
+    /** Sent once: a move waiting for its answer would otherwise upload them on every retry. */
+    replyMedia?: OrchestratorMcpThreadImportInput["replyMedia"];
   }
   const recovering = new Map<ThreadId, Recovery>();
   /** The move itself, from `departing`: package, send, import, then mark departed. */
@@ -967,6 +1009,9 @@ const make = Effect.gen(function* () {
         handoff,
         subagentReports(subagents, extras),
       );
+      const messages = messagesToMove(true);
+      recovery.replyMedia ??= yield* uploadReplyMedia(scope, handoff.environmentId, messages, cwd);
+      const replyMedia = recovery.replyMedia;
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -978,12 +1023,16 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: messagesToMove(true),
+        messages,
         continuationPrompt: promptWith(lfsNotice),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const optional: Pick<OrchestratorMcpThreadImportInput, "group" | "pin" | "messageContext"> = {
+      const optional: Pick<
+        OrchestratorMcpThreadImportInput,
+        "group" | "pin" | "messageContext" | "replyMedia"
+      > = {
+        ...(replyMedia.length === 0 ? {} : { replyMedia }),
         ...(thread.group ? { group: thread.group } : {}),
         ...(thread.pinnedAt
           ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
@@ -1004,14 +1053,16 @@ const make = Effect.gen(function* () {
           (error) =>
             (refusesArgument(error, "group") ||
               refusesArgument(error, "pin") ||
-              refusesArgument(error, "messageContext")) &&
+              refusesArgument(error, "messageContext") ||
+              refusesArgument(error, "replyMedia")) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin, messageContext } = optional;
+            const { group, pin, messageContext, replyMedia } = optional;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
+              ...(replyMedia && !refusesArgument(error, "replyMedia") ? { replyMedia } : {}),
               ...(refusesArgument(error, "messageContext")
                 ? {
                     messages: messagesToMove(false),

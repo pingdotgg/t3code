@@ -930,6 +930,7 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
+export const MAX_HANDOFF_REPLY_MEDIA = 100;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
@@ -981,6 +982,15 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Set when a message has `context`, so an older receiver refuses instead of dropping it. */
   messageContext: Schema.optional(Schema.Boolean),
+  /** Files the agent's replies embed, each a pending upload, by the path the replies name. */
+  replyMedia: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        source: Schema.String.check(Schema.isMaxLength(8_192)),
+        attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      }),
+    ).check(Schema.isMaxLength(MAX_HANDOFF_REPLY_MEDIA)),
+  ),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
 });

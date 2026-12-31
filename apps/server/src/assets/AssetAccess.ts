@@ -325,7 +325,7 @@ const canonicalPath = Effect.fn("AssetAccess.canonicalPath")(function* (filePath
   );
 });
 
-const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(function* (
+export const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(function* (
   filePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;

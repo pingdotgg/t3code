@@ -1,8 +1,10 @@
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
 } from "@t3tools/contracts/orchestratorMcp";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -16,14 +18,17 @@ import { deletePendingAttachment } from "../../assets/AttachmentUpload.ts";
 import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
 import {
   parseThreadSegmentFromAttachmentId,
+  planAttachmentClaim,
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import type { ImportedHistoryMessage } from "../../orchestration-v2/importedHistory.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import * as HandoffMedia from "./HandoffMedia.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
 export const UPLOAD_OWNER_REFUSAL = "Only the caller that prepared a pending upload can import it.";
@@ -45,6 +50,12 @@ export class HandoffImport extends Context.Service<
       OrchestratorMcpFailure,
       ManagedProjectFolders.ManagedProjectFolders
     >;
+    /** An embed whose upload is gone keeps the path it had: it never fails the move. */
+    readonly storeReplyMedia: (
+      threadId: ThreadId,
+      input: Pick<OrchestratorMcpThreadImportInput, "messages" | "replyMedia">,
+      uploadOwner: string,
+    ) => Effect.Effect<ThreadImportService.ImportedReplyMedia>;
     readonly applyBundle: (input: {
       readonly projectId: ProjectId;
       readonly repoRoot: string;
@@ -98,6 +109,67 @@ const make = Effect.gen(function* () {
       Effect.andThen(uploadOwners.forget(attachmentId)),
     );
     return { bundlePath, cleanupPendingUpload };
+  });
+
+  const storeReplyMedia: HandoffImport["Service"]["storeReplyMedia"] = Effect.fn(
+    "HandoffImport.storeReplyMedia",
+  )(function* (threadId, input, uploadOwner) {
+    const messages: Array<ImportedHistoryMessage> = [...input.messages];
+    const stored: Array<string> = [];
+    const spent: Array<Effect.Effect<void>> = [];
+    const store = Effect.fn("HandoffImport.storeReplyFile")(function* (
+      source: string,
+      attachmentId: string,
+    ) {
+      const { cleanupPendingUpload } = yield* pendingUpload(attachmentId, uploadOwner);
+      spent.push(cleanupPendingUpload);
+      const claim = planAttachmentClaim({
+        attachmentsDir: config.attachmentsDir,
+        threadId,
+        attachmentId,
+      });
+      if (!claim.ok) return;
+      const relinked = messages.flatMap((message, index) => {
+        const text =
+          message.role === "assistant"
+            ? HandoffMedia.relink(message.text, source, claim.finalPath)
+            : undefined;
+        return text === undefined ? [] : [{ index, message, text }];
+      });
+      if (relinked.length === 0) return;
+      yield* fileSystem
+        .copyFile(claim.currentPath, claim.finalPath)
+        .pipe(
+          Effect.andThen(Effect.sync(() => stored.push(claim.finalPath))),
+          Effect.uninterruptible,
+        );
+      const file: ChatAttachment = {
+        type: "file",
+        id: ChatAttachmentId.make(claim.finalId),
+        name: path.basename(claim.finalPath),
+        mimeType:
+          hostPreviewMimeTypeFromExtension(path.extname(claim.finalPath)) ??
+          "application/octet-stream",
+        sizeBytes: Number((yield* fileSystem.stat(claim.finalPath)).size),
+      };
+      for (const { index, message, text } of relinked) {
+        messages[index] = { ...message, text, embedded: [...(message.embedded ?? []), file] };
+      }
+    });
+    const undo = Effect.suspend(() =>
+      Effect.forEach(
+        stored,
+        (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
+        { discard: true },
+      ),
+    );
+    yield* Effect.forEach(
+      input.replyMedia ?? [],
+      ({ source, attachmentId }) =>
+        store(source, attachmentId).pipe(Effect.ignoreCause({ log: true })),
+      { discard: true },
+    ).pipe(Effect.onInterrupt(() => undo));
+    return { messages, undo, commit: Effect.all(spent, { discard: true }) };
   });
 
   const destination: HandoffImport["Service"]["destination"] = Effect.fn(
@@ -226,7 +298,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
-  return HandoffImport.of({ applyBundle, destination });
+  return HandoffImport.of({ applyBundle, destination, storeReplyMedia });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

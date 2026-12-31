@@ -717,6 +717,30 @@ it.live.each([
             },
           })),
         });
+        // A reply shows a screenshot outside the checkout, and one that is already gone.
+        const screenshot = path.join(root, "shots", "login page.png");
+        const gone = path.join(root, "shots", "gone.png");
+        const pixels = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+        yield* fileSystem.makeDirectory(path.dirname(screenshot));
+        yield* fileSystem.writeFile(screenshot, pixels);
+        const answered = seeded.turnItems.find((item) => item.type === "assistant_message")!;
+        yield* a.sink.write({
+          events: [
+            {
+              type: "turn-item.updated",
+              id: EventId.make("event:screenshot"),
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...answered,
+                text: `SCREENSHOT ![now](<${screenshot}>) ![before](${gone})`,
+                id: TurnItemId.make("turn-item:screenshot"),
+                messageId: MessageId.make("message:screenshot"),
+                ordinal: lastOrdinal + 100,
+              },
+            },
+          ],
+        });
         const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
@@ -782,6 +806,18 @@ it.live.each([
           expect(oversized).toBeDefined();
           expect(oversized?.context).toBeUndefined();
         }
+        // The reply shows the box's own copy, which the thread owns.
+        const shown = there.messages.find(({ text }) => text.startsWith("SCREENSHOT "))!;
+        const copy = /!\[now\]\(<(.+?)>\)/.exec(shown.text)![1]!;
+        expect(copy).not.toBe(screenshot);
+        expect(new Uint8Array(yield* fileSystem.readFile(copy))).toEqual(pixels);
+        expect(shown.text).toContain(`![before](${gone})`);
+        expect(shown.attachments?.map(({ id }) => id)).toEqual([path.basename(copy, ".png")]);
+        expect(
+          (yield* fileSystem.readDirectory(path.dirname(copy))).filter((name) =>
+            name.startsWith("pending-"),
+          ),
+        ).toEqual([]);
         const [firstTurn] = yield* Ref.get(boxTurns);
         if (lost > 0) expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
         expect(firstTurn?.text).toContain("grandTotal73");

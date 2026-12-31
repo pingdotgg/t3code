@@ -861,6 +861,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
+            ...(input.replyMedia?.length
+              ? {
+                  storeReplyMedia: (threadId: ThreadId) =>
+                    handoffs.storeReplyMedia(threadId, input, uploadOwner),
+                }
+              : {}),
           })
           .pipe(
             Effect.mapError(
