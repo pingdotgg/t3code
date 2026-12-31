@@ -4533,6 +4533,36 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("keeps a reply that history marks as streamed complete after a reconnect", () =>
+    Effect.gen(function* () {
+      const id = "msg_assistant_gap";
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          time: { created: 2, streamed: 3 },
+          content: [{ type: "text", text: "All done." }],
+        }),
+        ...openRequests(),
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: id,
+          ordinal: 0,
+          delta: "done.",
+        }),
+        textEnded(id, "All done."),
+        textEnded("msg_next", "Next reply."),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const shown = harness
+        .eventsOf("message.updated")
+        .flatMap(({ message }) =>
+          message.role === "assistant" ? [`${message.text} ${message.streaming}`] : [],
+        );
+      assert.deepEqual([...new Set(shown)], ["All done. false", "Next reply. false"]);
+    }),
+  );
+
   it.effect("does not emit items again that settled before a reconnect", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
