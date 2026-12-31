@@ -6,7 +6,7 @@ Links **never** auto-send or change your permission mode, branch, or worktree. T
 
 ## Create a link
 
-- **From the composer**: Open the command palette and choose **Copy prompt link** (or **Copy prompt link with repo and model** in a project with a recognized source control host).
+- **From the composer**: Open the command palette and choose **Copy prompt link** (or **Copy prompt link with repo and model** in a project with a Git remote).
 - **From a sent message**: Click **Copy prompt link**.
 - **By hand** (URL-encode the prompt, e.g. with `encodeURIComponent`):
 

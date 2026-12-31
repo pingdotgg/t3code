@@ -456,10 +456,32 @@ describe("promptLinkRepositoryOf", () => {
     });
   });
 
-  it("names no fork on another host the server did not identify", () => {
+  it("copies a link that opens the same checkout on a server no login identified", () => {
+    const https = identity("git.example.com/acme/web");
+    const ssh = {
+      ...https,
+      locator: { ...https.locator, remoteUrl: "git@git.example.com:acme/web.git" },
+    };
+    const fork = identity("github.com/acme/web", "git.example.com/me/web");
+    for (const repositoryIdentity of [https, ssh, fork]) {
+      const project = { repositoryIdentity };
+      const repository = promptLinkRepositoryOf(repositoryIdentity);
+      expect(repository?.host).toBe("git.example.com");
+      const link = parseNewThreadLink(
+        new URL(buildNewThreadLink({ prompt: "Review", repository })).search,
+        undefined,
+        undefined,
+        [project],
+      );
+      expect(link).toMatchObject({ ok: true, value: { repository } });
+      expect(repository && findPromptLinkProjects([project], repository)).toEqual([project]);
+    }
+  });
+
+  it("names no repository by an SSH host when its pages are known to be on another", () => {
     expect(
       promptLinkRepositoryOf({
-        ...identity("git.example.com/acme/web", "code.example.com/me/web"),
+        ...identity("ssh.example.com/acme/web"),
         provider: SourceControlProviderKind.make("forgejo"),
         webUrl: "https://git.example.com/acme/web",
       }),

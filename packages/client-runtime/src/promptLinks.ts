@@ -187,30 +187,25 @@ function mountedRepositoryOf(identity: RepositoryIdentity) {
   return { host, authority: web.host.toLowerCase(), path, url: `${web.origin}/${path}` };
 }
 
-/** Whether the server found which forge serves the checkout's own repository, whatever its name. */
-function isOnIdentifiedHost(identity: RepositoryIdentity): boolean {
-  return (
-    identity.provider !== undefined &&
-    identity.provider !== "unknown" &&
-    parseUrl(identity.webUrl ?? "")?.hostname.toLowerCase() ===
-      repositoryGroupingKeyOf(identity).split("/")[0]
-  );
-}
-
 /** The repository a link to work in this checkout names, or null when no link can name it. */
 export function promptLinkRepositoryOf(
   identity: RepositoryIdentity | null | undefined,
 ): PromptLinkRepository | null {
   if (identity == null) return null;
+  const groupingKey = repositoryGroupingKeyOf(identity);
+  // The checkout vouches for its own server, unless the web URL, which is the primary remote's,
+  // says its pages are on another host than the SSH remote names.
+  const web = identity.origin === undefined ? parseUrl(identity.webUrl ?? "") : null;
+  const isWebHost = web === null || web.hostname.toLowerCase() === groupingKey.split("/")[0];
   const sourceControl = promptLinkSourceControl(
-    isOnIdentifiedHost(identity) ? [{ repositoryIdentity: identity }] : [],
+    isWebHost ? [{ repositoryIdentity: identity }] : [],
   );
   const mounted = mountedRepositoryOf(identity);
   if (mounted !== null) {
     const repository = sourceControl.repository(mounted.url);
     if (repository?.path === mounted.path) return repository;
   }
-  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  const key = sourceControlClients.canonicalRepositoryKey(groupingKey);
   return sourceControl.repository(`https://${key}`);
 }
 
