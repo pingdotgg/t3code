@@ -340,8 +340,11 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
-    /** The name `glab` saved the login for `host:port` under, which may leave out the port. */
-    readonly loginHost: (host: string) => Effect.Effect<string>;
+    /**
+     * The name `glab` saved the login for `host` under, which may leave out its port or be the SSH
+     * alias a remote of the checkout names.
+     */
+    readonly loginHost: (host: string, cwd: string) => Effect.Effect<string>;
 
     readonly listMergeRequests: (input: {
       readonly cwd: string;
@@ -618,32 +621,7 @@ export const make = Effect.gen(function* () {
         ]
   ).filter(isFullPath);
 
-  // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
-  // The file holds tokens, so its errors are dropped unread.
-  const loginHost = Effect.fnUntraced(
-    function* (host: string) {
-      const hostname = host.replace(/:\d+$/, "");
-      const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
-      if (hostname === host || usesEnvironmentToken || configDirectories.length === 0) return host;
-      const text = yield* Effect.firstSuccessOf(
-        configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
-      );
-      const { parse } = yield* Effect.promise(() => import("yaml"));
-      const saved = yield* Effect.try({
-        try: (): unknown => parse(text, { logLevel: "error" }),
-        catch: () => "unreadable config" as const,
-      });
-      const { hosts } = yield* decodeSavedLogins(saved);
-      const exact = yield* decodeSavedLogin(hosts[host]);
-      const login = yield* decodeSavedLogin(hosts[hostname]);
-      const reachesHost = typeof login?.api_host === "string" && hostOf(login.api_host) === host;
-      return !isLoggedIn(exact) && isLoggedIn(login) && reachesHost ? hostname : host;
-    },
-    (effect, host) => Effect.orElseSucceed(effect, () => host),
-  );
-
-  // With no host named, glab picks one from the checkout's remotes.
-  const checkoutHasOtherHost = (cwd: string) =>
+  const remoteHostnames = (cwd: string) =>
     process
       .run({
         operation: "GitLabCli.remotes",
@@ -654,13 +632,52 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.map((result) =>
-          result.stdout.split("\n").some((line) => {
-            const remote = parseGitRemoteHost(line.trim().split(/\s+/)[1] ?? "");
-            return remote !== null && remote.hostname !== defaultHostname;
-          }),
+          result.stdout
+            .split("\n")
+            .flatMap(
+              (line) => parseGitRemoteHost(line.trim().split(/\s+/)[1] ?? "")?.hostname ?? [],
+            ),
         ),
-        Effect.orElseSucceed(() => true),
       );
+
+  // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
+  // The file holds tokens, so its errors are dropped unread.
+  const loginHost = Effect.fnUntraced(
+    function* (host: string, cwd: string) {
+      const hostname = host.replace(/:\d+$/, "");
+      const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
+      if (usesEnvironmentToken || configDirectories.length === 0) return host;
+      const text = yield* Effect.firstSuccessOf(
+        configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
+      );
+      const { parse } = yield* Effect.promise(() => import("yaml"));
+      const saved = yield* Effect.try({
+        try: (): unknown => parse(text, { logLevel: "error" }),
+        catch: () => "unreadable config" as const,
+      });
+      const { hosts } = yield* decodeSavedLogins(saved);
+      if (isLoggedIn(yield* decodeSavedLogin(hosts[host]))) return host;
+      const apiHost = (login: typeof SavedLogin.Type) =>
+        isLoggedIn(login) && typeof login?.api_host === "string" ? hostOf(login.api_host) : null;
+      if (hostname !== host) {
+        return apiHost(yield* decodeSavedLogin(hosts[hostname])) === host ? hostname : host;
+      }
+      // An SSH remote names no HTTP port, so the login's own port is accepted.
+      for (const alias of new Set(yield* remoteHostnames(cwd))) {
+        const login = yield* decodeSavedLogin(hosts[alias]);
+        if (apiHost(login)?.replace(/:\d+$/, "") === host) return alias;
+      }
+      return host;
+    },
+    (effect, host) => Effect.orElseSucceed(effect, () => host),
+  );
+
+  // With no host named, glab picks one from the checkout's remotes.
+  const checkoutHasOtherHost = (cwd: string) =>
+    remoteHostnames(cwd).pipe(
+      Effect.map((hostnames) => hostnames.some((hostname) => hostname !== defaultHostname)),
+      Effect.orElseSucceed(() => true),
+    );
 
   // Untraced: every caller is a named `GitLabCli.*` span already.
   const run = Effect.fnUntraced(function* (

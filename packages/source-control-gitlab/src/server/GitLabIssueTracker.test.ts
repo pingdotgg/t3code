@@ -157,6 +157,7 @@ function tracker(
   return GitLabIssueTracker.make.pipe(
     Effect.provide(
       Layer.mock(GitLabCli.GitLabCli)({
+        loginHost: Effect.succeed,
         execute: (input) => {
           const output = onExecute(input.args, input);
           return Effect.succeed(
