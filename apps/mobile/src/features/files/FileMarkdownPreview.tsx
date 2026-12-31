@@ -244,12 +244,9 @@ export function FileMarkdownPreview(props: {
   const openMedia = (href: string, imageEmbed = false) => {
     const media = resolvePreview(href, imageEmbed);
     const fileLink = resolveMarkdownLinkPresentation(href);
-    // The iOS viewer draws an SVG from its thumbnail, which a link does not have.
+    // The iOS viewer draws an SVG from its thumbnail, which links and pictures in text lack.
     const opensSvgFile =
-      Platform.OS === "ios" &&
-      !imageEmbed &&
-      fileLink.kind === "file" &&
-      isSvgImagePreviewFile(fileLink.path);
+      Platform.OS === "ios" && fileLink.kind === "file" && isSvgImagePreviewFile(fileLink.path);
     if (!media || media.kind === "file" || opensSvgFile) {
       if (props.captured || fileLink.kind !== "file") return false;
       const target = resolveMarkdownFileLinkPath(

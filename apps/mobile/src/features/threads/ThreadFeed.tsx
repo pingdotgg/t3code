@@ -4119,10 +4119,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       imageEmbed,
     });
     const presentation = resolveMarkdownLinkPresentation(href);
-    // The iOS viewer draws an SVG from its thumbnail, which a link does not have.
+    // The iOS viewer draws an SVG from its thumbnail, which links and pictures in text lack.
     const opensSvgFile =
       Platform.OS === "ios" &&
-      !imageEmbed &&
       presentation.kind === "file" &&
       isSvgImagePreviewFile(presentation.path);
     if (media && media.kind !== "file" && !opensSvgFile) {
