@@ -518,11 +518,18 @@ export function chatMarkdownImages(markdown: string): Array<ChatMarkdownImage> {
   // Every image starts as `![` or raw HTML; no plugin in this pipeline synthesizes one.
   if (!markdown.includes("!") && !markdown.includes("<")) return [];
   const images: Array<ChatMarkdownImage> = [];
+  // The parser drops a byte order mark before it counts offsets.
+  const skipped = markdown.startsWith("\uFEFF") ? 1 : 0;
+  const offset = (at: number | undefined) => (at === undefined ? undefined : at + skipped);
   const visit = (node: ImageSourceNode, picture: ImageSourceNode | undefined) => {
     if (node.type === "element" && node.tagName === "img") {
       const properties = node.properties;
       const add = (source: string, at: ImageSourceNode) =>
-        images.push({ source, start: at.position?.start.offset, end: at.position?.end.offset });
+        images.push({
+          source,
+          start: offset(at.position?.start.offset),
+          end: offset(at.position?.end.offset),
+        });
       const fallback = chatMarkdownImageSource(properties);
       if (fallback) add(fallback.classifiedSrc, node);
       for (const [theme, variant] of [

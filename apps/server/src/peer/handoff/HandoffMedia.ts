@@ -23,6 +23,16 @@ import { MAX_HANDOFF_BUNDLE_BYTES } from "./HandoffGit.ts";
 
 const MAX_TOTAL_BYTES = 2 * MAX_HANDOFF_BUNDLE_BYTES;
 
+/** Nesting deep enough overflows the parser. Such a reply keeps its paths rather than the move failing. */
+const parsed = <A>(parse: () => Array<A>): Array<A> => {
+  try {
+    return parse();
+  } catch (error) {
+    if (error instanceof RangeError) return [];
+    throw error;
+  }
+};
+
 /**
  * The files the agent's replies embed by absolute path, newest reply first. Relative paths name
  * files in the checkout, which moves on its own. Only what clients could already load here
@@ -42,7 +52,7 @@ export const collect = Effect.fn("HandoffMedia.collect")(function* (
     () => import("@t3tools/shared/markdownPipeline"),
   );
   const sources = new Set(
-    embedding.toReversed().flatMap(({ text }) => chatMarkdownImageSources(text)),
+    embedding.toReversed().flatMap(({ text }) => parsed(() => chatMarkdownImageSources(text))),
   );
   const files = [];
   let room = MAX_TOTAL_BYTES;
@@ -99,7 +109,7 @@ export const read = (file: string) =>
 export const loadRelink = Effect.promise(() => import("@t3tools/shared/markdownPipeline")).pipe(
   Effect.map(({ chatMarkdownImages }) => (text: string, targets: ReadonlyMap<string, string>) => {
     const used = new Set<string>();
-    const images = chatMarkdownImages(text)
+    const images = parsed(() => chatMarkdownImages(text))
       .flatMap(({ source, start, end }) => {
         const file = targets.get(source);
         return file === undefined || start === undefined || end === undefined
@@ -109,11 +119,18 @@ export const loadRelink = Effect.promise(() => import("@t3tools/shared/markdownP
       // Back to front, so earlier offsets still hold.
       .toSorted((left, right) => right.start - left.start);
     let linked = text;
+    const grown: Array<{ readonly at: number; readonly by: number }> = [];
     for (const { source, file, start, end } of images) {
-      const written = linked.slice(start, end);
+      // A picture's span holds its image and every variant, each of which may have resized it.
+      const now = grown.reduce(
+        (sum, { at, by }) => (at >= start && at < end ? sum + by : sum),
+        end,
+      );
+      const written = linked.slice(start, now);
       const next = rewrite(written, source, viewedImageMarkdownSource(file.replaceAll("\\", "/")));
       if (next === written) continue;
-      linked = linked.slice(0, start) + next + linked.slice(end);
+      linked = linked.slice(0, start) + next + linked.slice(now);
+      grown.push({ at: start, by: next.length - written.length });
       used.add(source);
     }
     return { text: linked, used };
@@ -122,10 +139,20 @@ export const loadRelink = Effect.promise(() => import("@t3tools/shared/markdownP
 
 const ATTRIBUTE = /(\s(src|srcset)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi;
 
+/** The index after the `]` closing an image's alt text, which may hold balanced brackets. */
+const labelEnd = (image: string): number => {
+  let depth = 0;
+  for (let index = 1; index < image.length; index++) {
+    if (image[index] === "\\") index++;
+    else if (image[index] === "[") depth++;
+    else if (image[index] === "]" && --depth === 0) return index + 1;
+  }
+  return image.length;
+};
+
 const rewrite = (written: string, source: string, target: string): string => {
   // Markdown images are rewritten whole: escapes and reference definitions need no matching.
-  const markdown = /^!\[((?:\\.|[^\\\]])*)\]/.exec(written);
-  if (markdown) return `![${markdown[1]}](<${target}>)`;
+  if (written.startsWith("![")) return `${written.slice(0, labelEnd(written))}(<${target}>)`;
   const picture = /^<picture\b/i.test(written);
   return written.replace(ATTRIBUTE, (match, prefix: string, name: string, value: string) => {
     // An image's own tag has one source; a picture's variants are told apart by their paths.
