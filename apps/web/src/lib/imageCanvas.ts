@@ -207,6 +207,7 @@ export interface Canvas2D {
   context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
 }
 
+/** Kept off the GPU: with its memory full, Chromium can read an accelerated canvas back as blank. */
 export function createCanvas(
   width: number,
   height: number,
@@ -214,7 +215,7 @@ export function createCanvas(
 ): Canvas2D | null {
   if (typeof OffscreenCanvas === "function") {
     const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext("2d", { colorSpace });
+    const context = canvas.getContext("2d", { colorSpace, willReadFrequently: true });
     if (!context) return null;
     return { canvas, context };
   }
@@ -222,7 +223,7 @@ export function createCanvas(
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const context = canvas.getContext("2d", { colorSpace });
+  const context = canvas.getContext("2d", { colorSpace, willReadFrequently: true });
   if (!context) return null;
   return { canvas, context };
 }
