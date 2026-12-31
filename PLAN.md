@@ -101,14 +101,18 @@ a workflow file is not enough. Server paths below are relative to `apps/server/s
 
 ### 3.1 Supervised mode fix for Codex
 
-**Problem:** Supervised mode sends Codex `approvalPolicy: "untrusted"`
-(`orchestration-v2/Adapters/CodexAdapter.ts`). Codex's docs say that value is no longer supported and can stop
-Codex starting. Not reproduced. Fix it before the next Codex upgrade.
+**Status:** checked on 2026-12-31 with Codex 0.180.0. No fix needed.
 
-**How to build it:** try `on-request` with the read-only sandbox, which the docs suggest. Check that Supervised
-still asks before commands and edits.
+Codex 0.149.0 [retired `untrusted`](https://github.com/openai/codex/pull/39630) as a config and command line
+setting, which now stops Codex with an error. Dum-E sends it per thread and turn
+(`orchestration-v2/Adapters/CodexAdapter.ts`), which Codex still accepts. Run directly against
+`codex app-server`, not through Dum-E, a new thread and a resumed one started and asked.
 
-**Done when:** a Supervised Codex thread starts and asks, on the installed version and the newest one.
+Keep it. The `on-request` replacement in Codex's docs asks less: with the read-only sandbox, `ls` ran without
+asking.
+
+**Watch for:** Codex now calls `untrusted` internal, so it could be removed. Check that Supervised still starts
+and asks after each Codex upgrade.
 
 ### 3.2 Deny list and enforcement panel
 
