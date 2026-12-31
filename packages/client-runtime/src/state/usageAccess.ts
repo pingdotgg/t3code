@@ -64,11 +64,18 @@ export function resolveUsageAccess(
 
 type UsageAccessConfig = Pick<ServerConfig, "settings" | "providers" | "managedPolicy">;
 
-function canAskForUsageAccess(config: UsageAccessConfig, instanceId: ProviderInstanceId): boolean {
-  return (
-    config.settings.providerInstances[instanceId]?.usageAccess === undefined &&
-    !isManagedSettingPath(config.managedPolicy, `providerInstances.${instanceId}.usageAccess`)
-  );
+/**
+ * Whether an agent has a saved answer, can be asked for one, or is `locked`: unanswered, in settings
+ * a managed policy keeps anyone from changing.
+ */
+export function usageAccessAnswer(
+  { settings, managedPolicy }: Pick<UsageAccessConfig, "settings" | "managedPolicy">,
+  instanceId: ProviderInstanceId,
+): "answered" | "askable" | "locked" {
+  if (settings.providerInstances[instanceId]?.usageAccess !== undefined) return "answered";
+  return isManagedSettingPath(managedPolicy, `providerInstances.${instanceId}.usageAccess`)
+    ? "locked"
+    : "askable";
 }
 
 /**
@@ -86,7 +93,7 @@ export function unansweredUsageAccessRequests(input: {
   if (!input.canAnswer || config === null) return [];
   return (input.summary?.accessRequests ?? []).filter(
     (request) =>
-      canAskForUsageAccess(config, request.instanceId) &&
+      usageAccessAnswer(config, request.instanceId) === "askable" &&
       // An agent removed or turned off since the scan must not be saved back into settings.
       config.providers.some(
         (provider) => provider.instanceId === request.instanceId && provider.enabled,
@@ -103,7 +110,7 @@ export const mayAskForUsageAccess = (config: UsageAccessConfig | null): boolean 
     ({ driver, enabled, instanceId }) =>
       enabled &&
       usageAccessReadsSentence(driver) !== null &&
-      canAskForUsageAccess(config, instanceId),
+      usageAccessAnswer(config, instanceId) === "askable",
   ) ?? false;
 
 /** What usage access lets T3 Code read for an agent, as the short note beside its switch. */

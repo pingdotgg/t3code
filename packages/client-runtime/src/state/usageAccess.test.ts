@@ -87,21 +87,16 @@ describe("unansweredUsageAccessRequests", () => {
     ).toEqual([codex, custom]);
   });
 
-  it("asks only about instances whose usage access can be changed", () => {
-    const managed = {
-      ...config({ codex: { driver: "codex" } }, live),
-      managedPolicy: { organization: "Acme", lockedSettings: ["providerInstances.codex"] },
-    };
+  it("never asks about an agent locked by managed policy", () => {
+    const managedPolicy = { organization: "Acme", lockedSettings: ["providerInstances.codex"] };
+    const managed = { ...config({ codex: { driver: "codex" } }, live), managedPolicy };
     expect(unansweredUsageAccessRequests({ canAnswer: true, summary, config: managed })).toEqual([
       request(custom),
     ]);
     expect(mayAskForUsageAccess(managed)).toBe(true);
-    const locked = {
-      ...managed,
-      managedPolicy: { organization: "Acme", lockedSettings: ["providerInstances"] },
-    };
-    expect(unansweredUsageAccessRequests({ canAnswer: true, summary, config: locked })).toEqual([]);
-    expect(mayAskForUsageAccess(locked)).toBe(false);
+    expect(mayAskForUsageAccess({ ...managed, providers: managed.providers.slice(0, 1) })).toBe(
+      false,
+    );
   });
 
   it("drops an agent answered since the summary was scanned", () => {

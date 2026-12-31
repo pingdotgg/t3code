@@ -28,7 +28,11 @@ import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { type createServerEnvironmentAtoms, isUnknownRequestTag } from "./server.ts";
 import type { createEnvironmentSessionAtoms } from "./session.ts";
-import { type UsageAccessPrompt, unansweredUsageAccessRequests } from "./usageAccess.ts";
+import {
+  type UsageAccessPrompt,
+  unansweredUsageAccessRequests,
+  usageAccessAnswer,
+} from "./usageAccess.ts";
 
 export interface WrappedAtomOptions {
   readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
@@ -270,6 +274,8 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           ? wrappedSpendSince(sources.map(({ history }) => history))
           : null;
       const accessPrompts: UsageAccessPrompt[] = [];
+      // Nobody is asked about an agent a managed policy locks, but its spend is still missing.
+      const withLockedAgents = new Set<EnvironmentId>();
       const counting = new Set<EnvironmentId>();
       const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
         const { environmentId, label } = source;
@@ -291,12 +297,21 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         if (result._tag !== "Success") return null;
         const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
         if (isScanning) counting.add(environmentId);
+        const config = get(options.server.configValueAtom(environmentId));
+        if (
+          config !== null &&
+          result.value.accessRequests?.some(
+            ({ instanceId }) => usageAccessAnswer(config, instanceId) === "locked",
+          )
+        ) {
+          withLockedAgents.add(environmentId);
+        }
         for (const { instanceId, driver } of unansweredUsageAccessRequests({
           canAnswer:
             session._tag === "Success" &&
             sessionGrantsScope(session.value, AuthProvidersManageScope),
           summary: result.value,
-          config: get(options.server.configValueAtom(environmentId)),
+          config,
         })) {
           accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
         }
@@ -314,6 +329,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                 ...source,
                 usage,
                 hasUnreadAgents:
+                  withLockedAgents.has(environmentId) ||
                   accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
                   config?.providers.some(
                     ({ instanceId, enabled }) =>

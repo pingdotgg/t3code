@@ -34,6 +34,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { usageAccessAnswer } from "@t3tools/client-runtime/state/usage-access";
 import { Link, useBlocker } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -999,8 +1000,8 @@ function FindProjectsSection({
     const results = await Promise.all(
       (providers ?? []).flatMap((provider) => {
         if (!provider.enabled || !isImportSource(provider.driver)) return [];
+        if (usageAccessAnswer(serverConfig, provider.instanceId) !== "askable") return [];
         const instance = serverConfig.settings.providerInstances[provider.instanceId];
-        if (instance?.usageAccess !== undefined) return [];
         return [
           persistProviderInstance({
             operation: "upsert",
