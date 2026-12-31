@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -302,6 +303,44 @@ NodeV8.setFlagsFromString("--expose-gc");
 const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
 
 describe("Regressions: Provider turn startup", () => {
+  it.effect("a pull request wake tells the agent its thread stays snoozed with no end", () => {
+    const thread = Thread.ref("snoozed-wake");
+    const wake = Thread.queue(thread, "Pull request #7 has a conflict", {
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: {
+          kind: "monitor",
+          pullRequest: {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 7,
+            watchStartedAt: "2026-07-24T09:00:00.000Z",
+            headSha: null,
+          },
+        },
+        outcome: "failed",
+        summary: "#7: merge conflict",
+      },
+    });
+    return Story.make({ name: "snoozed-pr-wake" })(
+      Story.runningTurn(thread, "Watch the PR"),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      Story.when(Thread.snooze(thread, "2099-07-25T09:00:00.000Z")),
+      Story.when(wake),
+      Story.turnStarts(thread, /has a conflict$/),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      Story.when(Thread.snooze(thread, INDEFINITE_SNOOZE_UNTIL)),
+      Story.when(wake),
+      Story.turnStarts(thread, /has a conflict\n\nThis thread is snoozed[\s\S]*unsnooze/),
+      Story.projection(thread, (projection) => {
+        assert.isNotNull(projection.thread.snoozedUntil);
+      }),
+    );
+  });
+
   it.effect("a turn started after a provider switch lets go of earlier handoffs", () => {
     const thread = Thread.ref("switch-back-release");
     const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -553,6 +592,52 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect.each([
+    { answered: false, name: "hides the recovery row when no prompt reached the lost session" },
+    { answered: true, name: "shows the recovery row when the lost session held a conversation" },
+  ])("$name", ({ answered }) => {
+    const thread = Thread.ref(`stopped-start-lost-session-${answered}`);
+    return Story.make({
+      name: `stopped-start-lost-session-${answered}`,
+      providers: { codex: { driver: "claudeAgent", scriptResumeThread: true } },
+    })(
+      ...(answered
+        ? [
+            Story.runningTurn(thread, "Baseline"),
+            Story.emit(Provider.turnCompleted(thread)),
+            Story.emit(Provider.streamEnded(thread)),
+          ]
+        : [Story.when(Thread.create(thread))]),
+      Story.when(Thread.send(thread, "First stopped")),
+      ...(answered
+        ? [
+            Story.call(Provider.resumeThread, { threadId: thread }),
+            Story.succeed(Provider.resumeThread),
+          ]
+        : []),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.when(Thread.stop(thread)),
+      Story.when(Thread.send(thread, "Second message")),
+      Story.call(Provider.resumeThread, { threadId: thread }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerSessionId: ProviderSessionId.make("story-session"),
+            providerThreadId,
+          }),
+      ),
+      Story.turnStarts(thread, /First stopped[\s\S]*Second message$/),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.equal(
+          turnItems.some((item) => item.type === "handoff"),
+          answered,
+        );
+      }),
+    );
+  });
+
   // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
   it.effect.each([
     {
@@ -623,4 +708,35 @@ describe("Regressions: Provider turn startup", () => {
       ),
     );
   });
+
+  it.effect(
+    "delivers a deferred retry handoff after a bare /compact on a nearly full thread",
+    () => {
+      const thread = Thread.ref("compact-handoff-budget");
+      return Story.make({ name: "compact-handoff-budget" })(
+        Story.runningTurn(thread, "Fill the context window"),
+        Story.emit(Provider.turnRunning(thread, 195_000)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Interrupted work before compact")),
+        Story.turnStarts(thread, "Interrupted work before compact"),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        Story.advance("1 second"),
+        Story.when(Thread.send(thread, "/compact")),
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Continue after compact")),
+        Story.turnStarts(thread, /Interrupted work before compact[\s\S]*Continue after compact/),
+        Story.projection(thread, ({ providerThreads, contextHandoffs }) => {
+          assert.notMatch(
+            providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+            /:fresh-\d+$/,
+            "a freshly compacted session must not be discarded as full",
+          );
+          assert.equal(contextHandoffs.at(-1)?.strategy, "delta_since_target_last_seen");
+        }),
+      );
+    },
+  );
 });

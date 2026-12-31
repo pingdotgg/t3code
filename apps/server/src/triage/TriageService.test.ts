@@ -160,6 +160,7 @@ it.effect("opens triage without waiting to check or remove clones of earlier bui
 
     const { prompt } = yield* triage.prepare({ client: {} });
     yield* Deferred.succeed(staleCheckDone, undefined);
+    yield* triage.drain;
 
     assert.include(prompt, "triage-playbook.md");
   }).pipe(Effect.provide(TestLayer)),

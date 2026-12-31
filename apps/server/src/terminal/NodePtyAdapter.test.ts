@@ -108,15 +108,13 @@ it.effect("waits for the Windows PID without requiring output", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["exit"] as const)("fails Windows startup on %s and cleans up", (failure) =>
+it.effect("fails Windows startup on exit and cleans up", () =>
   Effect.gen(function* () {
     const { nativeProcess, subscribed } = preparePendingProcess();
     const adapter = yield* PtyAdapter.PtyAdapter;
     const fiber = yield* adapter.spawn(spawnInput).pipe(Effect.result, Effect.forkChild);
     yield* subscribed;
-    if (failure === "exit") nativeProcess.events.emit("exit", { exitCode: 1 });
-    else if (failure === "error") nativeProcess._socket.emit("error", new Error("pipe failed"));
-    else nativeProcess._socket.emit(failure === "close" ? "close" : "ready_datapipe");
+    nativeProcess.events.emit("exit", { exitCode: 1 });
     const result = yield* Fiber.join(fiber);
     assert.equal(result._tag, "Failure");
     if (result._tag === "Failure") assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);

@@ -1,6 +1,37 @@
 import { expect, it, vi } from "vite-plus/test";
 import { maskBroadcastText } from "./useBroadcastMode";
 
+it("keeps composer chip labels separate from the prompt when masking prices", async () => {
+  const editor = document.createElement("div");
+  editor.className = "composer-tiptap";
+  editor.contentEditable = "true";
+  editor.innerHTML = '<p><span contenteditable="false"><button>1:07</button></span> </p>';
+  document.body.append(editor);
+  using _editor = { [Symbol.dispose]: () => editor.remove() };
+  const stop = maskBroadcastText(document);
+  using _mask = { [Symbol.dispose]: () => stop?.() };
+  const paragraph = editor.querySelector("p")!;
+  const label = editor.querySelector("button")!;
+  const prompt = paragraph.lastChild as Text;
+  const masked = () =>
+    Array.from(CSS.highlights.get("broadcast")!, (range) =>
+      range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
+    );
+
+  prompt.appendData("$");
+  await Promise.resolve();
+  expect(masked()).toEqual([]);
+  paragraph.prepend("$");
+  prompt.data = "25";
+  await Promise.resolve();
+  expect(masked()).toEqual([]);
+
+  label.textContent = "demo@example.org";
+  prompt.data = " $25";
+  await Promise.resolve();
+  expect(masked().sort()).toEqual(["$25", "demo@example.org"]);
+});
+
 it("masks pasted and streamed credentials without editing the underlying message", async () => {
   const editor = document.createElement("p");
   editor.contentEditable = "true";
