@@ -219,7 +219,8 @@ export function appendTerminalOutput(
   return {
     text: oversized ? copyTail(text) : text,
     pending: oversized ? copyTail(folded.pending) : folded.pending,
-    linePen: folded.linePen,
+    // Truncating past the last newline leaves the open line starting with its own restored style.
+    linePen: truncated && !text.includes("\n") ? {} : folded.linePen,
     truncated: state.truncated || truncated,
   };
 }
@@ -308,6 +309,7 @@ export class TerminalOutputBuffer {
     this.line = text.slice(lineStart);
     this.style = this.recent = "";
     this.start = 0;
+    if (lineStart === 0) this.linePen = {};
   }
 }
 

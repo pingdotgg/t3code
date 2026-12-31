@@ -37,6 +37,77 @@ describe("resolveTimelineMinimapPreview", () => {
       "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py and math.ts cover this now?",
     );
   });
+  it("previews a known model mention as its slug only where the message shows a chip", () => {
+    const file = formatComposerContextReference({
+      kind: "file",
+      contextId: toComposerContextId("notes"),
+      label: "model:codex/notes.md",
+    });
+    const known = new Set(["codex/o1", "codex/o3", "codex/o4[1m]", "my_codex/gpt_5_4_mini"]);
+    let catalogReads = 0;
+    const catalog = () => {
+      catalogReads += 1;
+      return (instanceId: string, model: string) => known.has(`${instanceId}/${model}`);
+    };
+    const preview = resolveTimelineMinimapPreview(
+      {
+        id: "turn-1",
+        rowIndex: 0,
+        userText: `# Plan for model:codex/o1\n\nAsk model:my_codex/gpt_5_4_mini, not \`model:codex/o1\`, [model:codex/o1](https://example.org) or model:missing/custom, about ${file}\n\n- then **model:codex/o4[1m]**\n\n| Model |\n| --- |\n| model:codex/o3 |\n\n\`\`\`\nmodel:codex/o3\n\`\`\``,
+        assistantText: "Ran “model:codex/o1” and model:codex/o1-extra.",
+      },
+      catalog,
+    );
+    expect(preview?.userText).toBe(
+      "Plan for model:codex/o1 Ask gpt_5_4_mini, not model:codex/o1, model:codex/o1 or model:missing/custom, about model:codex/notes.md then o4[1m] Model o3 model:codex/o3",
+    );
+    expect(preview?.assistantText).toBe("Ran “o1” and model:codex/o1-extra.");
+    expect(catalogReads).toBe(2);
+
+    resolveTimelineMinimapPreview(
+      { id: "turn-2", rowIndex: 1, userText: "# model:codex/o1", assistantText: "No mention." },
+      catalog,
+    );
+    expect(catalogReads).toBe(2);
+  });
+  it("keeps mentions in the block a preview is cut in, where later text can change them", () => {
+    const catalog = () => (instanceId: string, model: string) =>
+      `${instanceId}/${model}` === "codex/o1";
+    const cutAfterO1 = `${"Ask model:codex/o1 [Details](https://example.org/".padEnd(1_483, "a")}) model\\:codex/o1`;
+    expect(cutAfterO1).toHaveLength(1_500);
+    const preview = resolveTimelineMinimapPreview(
+      {
+        id: "turn-1",
+        rowIndex: 0,
+        // The cut leaves `model:codex/o1` of an unknown model, and of a heading's text.
+        userText: `${cutAfterO1}-extra`,
+        assistantText: `Ask model:codex/o1 first.\n\nThen model:codex/o1 ${"a".repeat(1_500)}\n===`,
+      },
+      catalog,
+    );
+    expect(preview?.userText).toBe("Ask model:codex/o1 Details model:codex/o1");
+    expect(preview?.assistantText).toMatch(/^Ask o1 first\. Then model:codex\/o1 a+$/);
+
+    // A definition past the cut makes the bracketed text a link's label, which the message leaves as written.
+    const labelled = resolveTimelineMinimapPreview(
+      {
+        id: "turn-3",
+        rowIndex: 2,
+        userText: null,
+        assistantText: `Use model:codex/o1. See [model:codex/o1][docs] and [the *new* model:codex/o1].\n\nThen model:codex/o1 again.\n\n${"a".repeat(1_550)}\n\n[docs]: https://example.org`,
+      },
+      catalog,
+    );
+    expect(labelled?.assistantText).toMatch(
+      /^Use o1\. See \[model:codex\/o1\]\[docs\] and \[the new model:codex\/o1\]\. Then o1 again\. a+$/,
+    );
+
+    const whole = resolveTimelineMinimapPreview(
+      { id: "turn-2", rowIndex: 1, userText: cutAfterO1, assistantText: null },
+      catalog,
+    );
+    expect(whole?.userText).toBe("Ask o1 Details o1");
+  });
   it("keeps single tildes as the user message bubble shows them", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
