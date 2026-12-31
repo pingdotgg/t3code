@@ -1035,7 +1035,10 @@ function menuItemToPalette(
   parentDisabled: boolean,
 ): PaletteItem {
   const disabled = parentDisabled || item.disabled === true;
-  const command = THREAD_ACTION_SHORTCUTS[item.id];
+  // apps/web: toggling an unread thread marks it read, so Mark unread shows no shortcut then.
+  const shown = item.id === "mark-unread" ? findThread(input, thread) : undefined;
+  const unread = shown !== undefined && isUnreadThread(shown);
+  const command = unread ? undefined : THREAD_ACTION_SHORTCUTS[item.id];
   return {
     id: `thread-action:${item.id}`,
     label: item.label,

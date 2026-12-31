@@ -3,7 +3,7 @@ import * as Component from "effect/ui/Component";
 import * as Router from "effect/ui/Router";
 import * as UiAtom from "effect/ui/UiAtom";
 import { Toaster } from "../../ui/Toaster.ts";
-import { gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -16,7 +16,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 
-import { messagesFor } from "../../i18n/messages.ts";
+import { currentLocale, messagesFor } from "../../i18n/messages.ts";
 import { failureReason } from "../../lib/failureReason.ts";
 import { storedAtom, storedAtomSnapshot } from "../../lib/storage.ts";
 import { formatWorktreePathForDisplay } from "../../lib/worktreeCleanup.ts";
@@ -230,6 +230,7 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const withServer = yield* EnvironmentServices.makeWithServer;
+      const toaster = yield* Toaster;
       return ({ thread, action, reopenFrom }) => {
         const { threadId, environmentId } = thread;
         return withServer(environmentId, (server) => {
@@ -245,13 +246,33 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
             markUnread: () => server.markThreadUnread(threadId),
           }[action];
           return write().pipe(
-            Effect.match({
-              onSuccess: () =>
-                reopenFrom === undefined
-                  ? Component.noop
-                  : AppMessage.UnarchivedThread({ thread, fromRoute: reopenFrom }),
-              onFailure: (error) =>
-                AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),
+            Effect.matchEffect({
+              onSuccess: (): Effect.Effect<AppMessage | Component.Noop> =>
+                Effect.succeed(
+                  reopenFrom === undefined
+                    ? Component.noop
+                    : AppMessage.UnarchivedThread({ thread, fromRoute: reopenFrom }),
+                ),
+              onFailure: (error): Effect.Effect<AppMessage | Component.Noop> => {
+                if (action !== "settle") {
+                  return Effect.succeed(
+                    AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),
+                  );
+                }
+                // apps/web: a refused settle toasts its reason, which client-runtime localizes.
+                // The banner would clear at once, as the settle's rollback pushes the shells.
+                const m = messagesFor(currentLocale());
+                return toaster
+                  .add({
+                    id: `settle-failed:${environmentId}:${threadId}`,
+                    type: "error",
+                    title: m(msg("Failed to settle thread")),
+                    description:
+                      errorDisplayMessage(T3Server.t3ServerErrorCause(error), m) ??
+                      m(msg("An error occurred.")),
+                  })
+                  .pipe(Effect.as(Component.noop));
+              },
             }),
           );
         });

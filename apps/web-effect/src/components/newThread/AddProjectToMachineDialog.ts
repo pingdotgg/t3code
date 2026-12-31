@@ -4,6 +4,7 @@ import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
   getCloneDirectoryPath,
+  projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -433,19 +434,6 @@ export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function
   });
   return { _tag: "Copied" as const, failures: failed.flat() };
 });
-
-/**
- * A project can be rooted below its repository's top folder. The clone lands at the top, and the
- * copied files land in the project's own folder below it.
- */
-const projectSubdirectory = (repositoryRoot: string | undefined, workspaceRoot: string) => {
-  if (!repositoryRoot) return "";
-  const prefix = repositoryRoot.replace(/[\\/]+$/, "");
-  const rest = workspaceRoot.slice(prefix.length);
-  return workspaceRoot.startsWith(prefix) && /^[\\/]/.test(rest)
-    ? rest.slice(1).replaceAll("\\", "/")
-    : "";
-};
 
 const defaultSelection = (files: ReadonlyArray<ProjectIgnoredFile>) =>
   files.filter(

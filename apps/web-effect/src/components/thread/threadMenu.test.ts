@@ -48,4 +48,24 @@ describe("threadMenuEntries", () => {
       { pin: "⌘⇧P", settle: "⌘⇧S" },
     );
   });
+  it("shows the read toggle's shortcut on Mark unread only when it would mark unread, as apps/web (#61361)", () => {
+    const completed = { ...thread, latestRunCompletedAt: "2026-12-02T10:00:00.000Z" };
+    const markUnreadDetail = (lastVisitedAt: string, canOperate = true) =>
+      threadMenuEntries(
+        { ...completed, lastVisitedAt },
+        new Date("2026-12-02T12:00:00Z"),
+        mSource,
+        {
+          ...access,
+          canOperate,
+          shortcutLabel: (command) => (command === "thread.toggleRead" ? "⌘⇧U" : null),
+        },
+      ).find((item) => item.id === "mark-unread")?.detail;
+    // Seen since it finished: the shortcut marks it unread.
+    assert.strictEqual(markUnreadDetail("2026-12-02T11:00:00.000Z"), "⌘⇧U");
+    // Not seen yet: the shortcut would mark it read instead.
+    assert.isUndefined(markUnreadDetail("2026-12-02T09:00:00.000Z"));
+    // Read-only, the shortcut is refused.
+    assert.isUndefined(markUnreadDetail("2026-12-02T11:00:00.000Z", false));
+  });
 });

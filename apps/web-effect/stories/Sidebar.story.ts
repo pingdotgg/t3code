@@ -160,6 +160,52 @@ it.effect(
 );
 
 it.effect(
+  "a settle an older server refuses shows the reason in the UI language, without the thread's id, as apps/web (#61915)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(
+        Locator.inside(
+          row("Wire keybindings"),
+          HtmlLocator.role("button", { name: "Settle thread" }),
+        ),
+      );
+      yield* play.expect(Locator.text("Failed to settle thread")).toExist();
+      yield* play
+        .expect(
+          Locator.text("This thread is still running. Stop it before settling.", { exact: false }),
+        )
+        .toExist();
+      yield* play.expect(Locator.text("thread-3", { exact: false })).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/threads/thread-1",
+            primary: {
+              shell: { threads: threeThreads },
+              commands: {
+                // Older servers name the thread by its id before the reason.
+                decide: (command) =>
+                  command.type === "thread.settle"
+                    ? Effect.fail(
+                        refusal(
+                          command,
+                          `Thread ${command.threadId} is still running. Stop it before settling.`,
+                          "rejected",
+                        ),
+                      )
+                    : Effect.void,
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "the sidebar names its active project filter and clears it in one click, as apps/web (#63694)",
   () =>
     Effect.gen(function* () {

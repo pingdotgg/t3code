@@ -40,6 +40,17 @@ const props = {
   initialTargetId: buildBox,
 };
 
+/** Git for Windows reports the repository's top folder with forward slashes. */
+const windowsRepository = Schema.decodeSync(RepositoryIdentity)({
+  canonicalKey: "github.com/t3tools/app",
+  rootPath: "c:/users/DEV/Monorepo",
+  locator: {
+    source: "git-remote",
+    remoteName: "origin",
+    remoteUrl: "git@github.com:t3tools/app.git",
+  },
+});
+
 const listingConfig = serverConfig({
   environment: { capabilities: { ignoredFileListing: true, ignoredFileSearch: true } },
 });
@@ -52,6 +63,8 @@ const isClone = Schema.is(
     files: Schema.Array(Schema.String),
   }),
 );
+
+const subdirectoryOf = Schema.is(Schema.Struct({ subdirectory: Schema.String }));
 
 const waitsUntilReady = Schema.is(Schema.Struct({ waitUntilReady: Schema.Literal(true) }));
 
@@ -160,6 +173,35 @@ describe("AddProjectToMachineDialog", () => {
           AddProjectToMachineMessage.SucceededCloneReady({ projectId: ProjectId.make("cloned") }),
         ).emitted(
           AddProjectToMachineEvents.Ready({
+            project: { environmentId: buildBox, projectId: ProjectId.make("cloned") },
+          }),
+        );
+      }),
+  );
+  it.effect(
+    "a Windows project below its repository keeps its folder, as Git reports the top with forward slashes, as apps/web (#69446)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(AddProjectToMachineDialog, {
+          ...props,
+          project: {
+            ...props.project,
+            workspaceRoot: "C:\\Users\\dev\\monorepo\\Apps\\WebApp",
+            repositoryIdentity: windowsRepository,
+          },
+        });
+        s.shared(I18n, { locale: "en" })
+          .loaded("sourceConfig", serverConfig())
+          .loaded("targetConfig", serverConfig())
+          .send(AddProjectToMachineMessage.Submitted())
+          .expectExact(StartCloneToMachine);
+        const args = s.pending[0]?.command.args;
+        assert.strictEqual(subdirectoryOf(args) ? args.subdirectory : null, "Apps/WebApp");
+        s.resolve(
+          StartCloneToMachine,
+          AddProjectToMachineMessage.SucceededStartClone({ projectId: ProjectId.make("cloned") }),
+        ).emitted(
+          AddProjectToMachineEvents.StartedClone({
             project: { environmentId: buildBox, projectId: ProjectId.make("cloned") },
           }),
         );

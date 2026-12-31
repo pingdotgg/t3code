@@ -175,6 +175,10 @@ const isT3ServerRequestError = Schema.is(T3ServerRequestError);
 export const t3ServerErrorText = (error: { readonly _tag: string; readonly message: string }) =>
   isT3ServerRequestError(error) ? `${error.message}: ${String(error.cause)}` : error.message;
 
+/** What failed under a request error, else the error itself. */
+export const t3ServerErrorCause = (error: { readonly _tag: string; readonly message: string }) =>
+  isT3ServerRequestError(error) ? error.cause : error;
+
 /** An uploaded attachment as the wire's, keeping a source only of its own kind. */
 const chatAttachmentOf = (attachment: UploadedAttachment): UserInputAttachments[string][number] => {
   const fields = {

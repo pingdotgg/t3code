@@ -950,6 +950,30 @@ const openedDraftMenu = (draft: string, x: number, y: number) =>
     return $.evolve({ menu });
   });
 
+/** Some machine answered the typed query and another is still answering, before the order held. */
+const messageOrderSettling = (
+  model: Pick<SidebarModel, "search" | "messageOrder">,
+  queries: Parameters<typeof messageSearchOf>[0],
+) => {
+  const searched = model.search.trim();
+  const search = messageSearchOf(queries);
+  return (
+    searched.length > 0 &&
+    !(model.messageOrder?.query === searched && model.messageOrder.locked) &&
+    answered(search) !== null &&
+    messageSearchWaiting(search)
+  );
+};
+
+/** apps/web's `holdOrder`: the pointer touched the results while the order could still move. */
+const touchedSearchResults = (
+  model: Pick<SidebarModel, "search" | "messageOrder">,
+  queries: Parameters<typeof messageSearchOf>[0],
+) =>
+  messageOrderSettling(model, queries)
+    ? SidebarMessage.SettledMessageOrder({ query: model.search.trim() })
+    : undefined;
+
 const endedCollapsePreview = SidebarDef.update(($) =>
   $.model.collapsePreview
     ? $.evolve({ collapsePreview: false }).emit(
@@ -1652,12 +1676,7 @@ export const SidebarNoDeps = SidebarDef.make({
     // apps/web's settle window: once one machine answered, the order holds after a short wait
     // even while another is still answering.
     const searched = model.search.trim();
-    const search = messageSearchOf(queries);
-    const settling =
-      searched.length > 0 &&
-      !(model.messageOrder?.query === searched && model.messageOrder.locked) &&
-      answered(search) !== null &&
-      messageSearchWaiting(search);
+    const settling = messageOrderSettling(model, queries);
     const heldFileDrop = model.heldFileDrop;
     const advance = props.advanceRequest ?? null;
     const groupRequest = props.groupRequest ?? null;
@@ -2090,6 +2109,7 @@ export const SidebarNoDeps = SidebarDef.make({
     const highlighted = derived.searching
       ? derived.visibleThreads[searchHighlightIndex(derived.visibleThreads, model.searchHighlight)]
       : undefined;
+    const orderSettling = messageOrderSettling(model, h.queries);
     const searchRow = (
       thread: SidebarThread,
       match?: { readonly snippet: string; readonly source: "user" | "assistant" | undefined },
@@ -2098,6 +2118,7 @@ export const SidebarNoDeps = SidebarDef.make({
       return SearchResultRow(h, rows, thread, {
         highlighted: isHighlighted,
         keyboardHighlighted: isHighlighted && model.searchKeyboardHighlight,
+        holdsOrder: orderSettling,
         fileDragOver: model.searchFileDrop === threadKey(thread.ref),
         query: model.search,
         ...(match === undefined ? {} : { match: { ...match, query: model.search.trim() } }),
@@ -2744,6 +2765,10 @@ export const SidebarNoDeps = SidebarDef.make({
               h.ul
                 .attr("id", "sidebar-thread-list")
                 .onMount(MountSidebarList())
+                // apps/web: touching the results, even the highlighted row, holds their order.
+                .on("pointermove", () => touchedSearchResults(model, h.queries))
+                .on("pointerdown", () => touchedSearchResults(model, h.queries))
+                .on("scroll", () => touchedSearchResults(model, h.queries))
                 // Rows move without animating when the list changes shape, and not at all while
                 // a drag or search results hold it.
                 .attr(

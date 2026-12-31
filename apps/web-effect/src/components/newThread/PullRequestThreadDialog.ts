@@ -40,6 +40,9 @@ class ResolvePullRequest extends Query.Service<ResolvePullRequest>()(
   );
 }
 
+/** The field's validation message, which a screen reader reads again when the field regains focus. */
+const PULL_REQUEST_REFERENCE_VALIDATION_ID = "pull-request-reference-validation";
+
 export const PullRequestThreadDialogProps = Schema.Struct({
   environmentId: EnvironmentId,
   /** The draft's thread, which a worktree checkout is made for. */
@@ -449,6 +452,11 @@ export const PullRequestThreadDialogNoDeps = Html.component({
                         msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} URL, checkout command, or #42`,
                       ),
                     )
+                    .attr("aria-invalid", validation === null ? undefined : "true")
+                    .attr(
+                      "aria-describedby",
+                      validation === null ? undefined : PULL_REQUEST_REFERENCE_VALIDATION_ID,
+                    )
                     .class(inputClass())
                     .value(model.reference)
                     .on("input", ({ value }) => Msg.UpdatedReference({ value }))
@@ -466,6 +474,7 @@ export const PullRequestThreadDialogNoDeps = Html.component({
                     ),
                 ),
                 h.p
+                  .attr("id", PULL_REQUEST_REFERENCE_VALIDATION_ID)
                   .attr("aria-live", "polite")
                   .attr("aria-atomic", "true")
                   .class(validation === null ? "sr-only" : "mt-4 text-xs text-destructive")

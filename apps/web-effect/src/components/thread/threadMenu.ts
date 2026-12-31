@@ -32,7 +32,12 @@ import {
   Trash2,
 } from "lucide";
 
-import { isThreadActiveStatus, threadPath, type ThreadItem } from "../../model.ts";
+import {
+  hasUnseenCompletion,
+  isThreadActiveStatus,
+  threadPath,
+  type ThreadItem,
+} from "../../model.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import { LucideIcon, Menu } from "../../ui/index.ts";
@@ -147,6 +152,7 @@ export function threadMenuEntries(
       isRegeneratingTitle: thread.titleRegenerating === true,
       isRunning: isThreadActiveStatus(thread.status),
       hasCompletedRun: thread.latestRunCompletedAt != null && thread.latestRunQuiet !== true,
+      canToggleUnread: !hasUnseenCompletion(thread) && access.canOperate,
       canRename: true,
       snoozePresets: currentSnoozePresets(now, m),
       canMoveWorkspace: access.canMoveWorkspace,

@@ -82,6 +82,8 @@ export interface ThreadMenuState {
   readonly isRegeneratingTitle: boolean;
   readonly isRunning: boolean;
   readonly hasCompletedRun: boolean;
+  /** False when `thread.toggleRead` would mark read or refuse, so Mark unread shows no shortcut. */
+  readonly canToggleUnread?: boolean;
   readonly canRename: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own server setting, so the caller checks it. */
@@ -109,15 +111,18 @@ export const THREAD_ACTION_SHORTCUTS: Readonly<Record<string, KeybindingCommand>
   pin: "thread.pin",
   unpin: "thread.pin",
   "regenerate-title": "thread.regenerateTitle",
+  "mark-unread": "thread.toggleRead",
 };
 
 /** apps/web's withShortcutDetails: each action's shortcut as its detail. */
 function withShortcutDetails(
   items: ReadonlyArray<SidebarMenuItem>,
-  shortcutLabel: ThreadMenuState["shortcutLabel"],
+  state: Pick<ThreadMenuState, "shortcutLabel" | "canToggleUnread">,
 ): ReadonlyArray<SidebarMenuItem> {
+  const shortcutLabel = state.shortcutLabel;
   if (shortcutLabel === undefined) return items;
   return items.map((item) => {
+    if (item.id === "mark-unread" && state.canToggleUnread === false) return item;
     const command = THREAD_ACTION_SHORTCUTS[item.id];
     const label = command === undefined ? null : shortcutLabel(command);
     return label === null ? item : { ...item, detail: label };
@@ -304,7 +309,7 @@ export function buildThreadMenuItems(
   state: ThreadMenuState,
   resolve: M = mSource,
 ): ReadonlyArray<SidebarMenuItem> {
-  const items = withShortcutDetails(threadMenuItems(state, resolve), state.shortcutLabel);
+  const items = withShortcutDetails(threadMenuItems(state, resolve), state);
   return state.canOperate === false ? readOnly(items) : items;
 }
 
@@ -510,7 +515,7 @@ export function buildSidebarThreadMenuItems(
       },
     ],
   ]);
-  const items = withShortcutDetails(grouped, state.shortcutLabel);
+  const items = withShortcutDetails(grouped, state);
   return state.canOperate === false ? readOnly(items) : items;
 }
 

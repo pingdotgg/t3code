@@ -3,7 +3,9 @@ import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as Story from "effect/ui/testing/Story";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../ui/index.ts";
@@ -15,6 +17,7 @@ import {
 } from "./CommandPalette.ts";
 import { CommandPaletteEvents } from "./palette/commandPaletteSchema.ts";
 import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
+import { sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 
 const props = {
   open: true,
@@ -309,6 +312,63 @@ describe("CommandPalette", () => {
             environmentLabel: "Build box",
           },
         ]);
+      }),
+  );
+  it.effect(
+    "the pointer on the highlighted row holds message results while a slower machine answers, as apps/web (#63734)",
+    () =>
+      Effect.gen(function* () {
+        const remote = EnvironmentId.make("remote");
+        const row = (environmentId: EnvironmentId, id: string, title: string) =>
+          sidebarThreadOf({
+            id: ThreadId.make(id),
+            environmentId,
+            projectId: ProjectId.make("proj-1"),
+            title,
+            status: "idle",
+            provider: ProviderInstanceId.make("devReplay"),
+            model: "showcase",
+            interactionMode: "default",
+            runtimeMode: "full-access",
+            branch: "main",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+            latestMessagePreview: null,
+            hasPendingApproval: false,
+            lastError: null,
+          });
+        const own = row(LOCAL_ENVIRONMENT_ID, "own", "Try Effect UI");
+        const theirs = row(remote, "theirs", "Port the sidebar");
+        const s = yield* Story.make(CommandPaletteNoDeps, { ...props, threads: [own, theirs] });
+        s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
+        s.send(
+          CommandPaletteMessage.ReceivedEnvironments({
+            environments: [
+              { id: LOCAL_ENVIRONMENT_ID, label: "Studio", primary: true },
+              { id: remote, label: "Build box", primary: false },
+            ],
+            count: 2,
+          }),
+        )
+          .keepPending("configs")
+          .send(CommandPaletteMessage.Ticked({ now: NOW }))
+          .send(CommandPaletteMessage.UpdatedQuery({ value: "zebra" }))
+          .keepPending("messagesAcross");
+        const [ownArgs, theirArgs] = s.queryInfo.find((info) => info.name === "messagesAcross")!
+          .args as ReadonlyArray<unknown>;
+        s.loaded("messagesAcross", theirArgs as never, {
+          matches: [
+            { thread: theirs.ref, snippet: "zebras", source: "user" as const, quality: 0.3 },
+          ],
+          threads: [],
+        });
+        // The pointer moves on the row the search already highlighted.
+        s.send(CommandPaletteMessage.HoveredItem({ index: s.model.activeIndex }));
+        assert.isTrue(s.model.messageOrder?.locked);
+        s.loaded("messagesAcross", ownArgs as never, {
+          matches: [{ thread: own.ref, snippet: "a zebra", source: "user" as const, quality: 1 }],
+          threads: [],
+        });
+        assert.deepStrictEqual(s.model.messageOrder?.keys.slice(0, 1), [threadKey(theirs.ref)]);
       }),
   );
 });
