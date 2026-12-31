@@ -330,7 +330,11 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import {
+  explicitLimitResume,
+  limitRecoveryCommand,
+  MAX_OVERDUE_ARM_MS,
+} from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -6708,8 +6712,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
-        case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+        case "thread.unarchive": {
+          const recovery = thread.limitRecovery;
+          // Reopening a thread long after its resume was due must not start the agent. A snooze
+          // that outlasts the reset delays the resume until it ends.
+          const stale =
+            recovery?.autoResume === true &&
+            DateTime.toEpochMillis(now) -
+              Math.max(
+                Date.parse(recovery.resetAt),
+                thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil),
+              ) >
+              MAX_OVERDUE_ARM_MS;
+          return {
+            ...thread,
+            archivedAt: null,
+            ...(stale ? { limitRecovery: { ...recovery, autoResume: false } } : {}),
+            updatedAt: now,
+          };
+        }
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
