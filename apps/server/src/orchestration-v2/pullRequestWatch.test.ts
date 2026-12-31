@@ -887,6 +887,21 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
+  it("reports once that a blocking review from before the watch was dismissed", () => {
+    const blocking: PullRequestComment = {
+      ...remark("reviewer", "2026-10-02T11:00:00Z"),
+      kind: "review",
+      path: null,
+      reviewState: "CHANGES_REQUESTED",
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [blocking]);
+    assert.deepEqual(first.changes, []);
+    const dismissed = [{ ...blocking, reviewState: "DISMISSED" }];
+    const report = evaluatePullRequestWatch(first.next, detail(), dismissed);
+    assert.lengthOf(report.changes, 1);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), dismissed).changes, []);
+  });
+
   it("does not treat a failed check read as a rerun", () => {
     const failed = detail({ checks: [check("lint", "failure")] });
     const reported = evaluatePullRequestWatch(watch(), failed, noRemarks);
