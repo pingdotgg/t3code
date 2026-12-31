@@ -559,8 +559,13 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const path = yield* Path.Path;
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, outDir } = yield* repos;
-        const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"c".repeat(64)}\nsize 42\n`;
-        // More small files than one `git grep` takes, so the pointer is in a later batch.
+        const pointer = `version https://hawser.github.com/spec/v1\r\noid sha256:${"c".repeat(64)}\r\nsize 42`;
+        // Binary data and an empty blob must not shift the next pointer's byte boundaries.
+        yield* fileSystem.writeFile(
+          path.join(laptop, "binary"),
+          new Uint8Array([0xff, 0, 10, 0x80]),
+        );
+        yield* fileSystem.writeFileString(path.join(laptop, "empty"), "");
         yield* fileSystem.makeDirectory(path.join(laptop, "many"));
         for (let index = 0; index < 300; index++) {
           yield* fileSystem.writeFileString(
@@ -568,10 +573,10 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
             `export const n = ${index};\n`,
           );
         }
-        // A pointer is under 1024 bytes, so a larger file quoting one is not a pointer.
+        // A pointer is strictly under 1024 bytes.
         yield* fileSystem.writeFileString(
           path.join(laptop, "lfs-notes.md"),
-          `${pointer}${"padding\n".repeat(200)}`,
+          `${pointer}\n`.padEnd(1024, "x"),
         );
         yield* fileSystem.writeFileString(path.join(laptop, "zz-pointer.bin"), pointer);
 
@@ -583,6 +588,37 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.remove(path.join(laptop, "zz-pointer.bin"));
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "lfs-quoted", outDir });
         assert.isTrue(packed.bundleBytes > 0);
+      }),
+    ),
+  );
+
+  it.effect("refuses a move on incomplete or extra Git blob output", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { laptop, outDir } = yield* repos;
+        const processes = yield* VcsProcess.VcsProcess;
+        for (const fault of ["truncated", "trailing"]) {
+          const faultyGit = Layer.succeed(VcsProcess.VcsProcess, {
+            run: (input) => {
+              const { onStdoutChunk, ...command } = input;
+              if (!onStdoutChunk || !input.args.includes("--batch")) return processes.run(input);
+              return processes.run(command).pipe(
+                Effect.tap(({ stdout }) =>
+                  Effect.sync(() => {
+                    const data = fault === "truncated" ? stdout.slice(0, -1) : stdout + "\n";
+                    onStdoutChunk(Buffer.from(data));
+                  }),
+                ),
+              );
+            },
+          });
+          const error = yield* HandoffGit.HandoffGit.pipe(
+            Effect.flatMap((handoff) => handoff.pack({ cwd: laptop, handoffId: fault, outDir })),
+            Effect.provide(Layer.fresh(HandoffGit.layer.pipe(Layer.provide(faultyGit)))),
+            Effect.flip,
+          );
+          assert.match(error.message, /could not be checked for Git LFS files/);
+        }
       }),
     ),
   );
