@@ -692,6 +692,8 @@ const make = Effect.gen(function* () {
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
   >();
   const closedSessions = new Set<string>();
+  /** Crashed pages the desktop has yet to remove. A setup that connects to one never finishes. */
+  const crashedPages = new Map<string, PromiseWithResolvers<void>>();
   /** Who controlled a page that went away. The next page stays theirs until they reconnect. */
   const heldControl = new Map<
     string,
@@ -737,10 +739,13 @@ const make = Effect.gen(function* () {
 
   // Playwright cannot reload a crashed page, so a fresh page takes over its tab.
   const reopenCrashedTab = async (tab: ServerTab) => {
-    // The desktop mounts a fresh page for this session, which attaches again.
-    if (tab.desktop) return dropTab(tab, false);
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
+    if (tab.desktop) {
+      // The desktop mounts a fresh page for this session, which attaches again.
+      crashedPages.set(key, Promise.withResolvers());
+      return dropTab(tab, false);
+    }
     const crash = {
       url: ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048),
       code: -2,
@@ -1336,6 +1341,8 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
+    const crashed = crashedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
+    if (crashed) await crashed.promise;
     const desktop =
       adopted === undefined && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
@@ -4549,7 +4556,10 @@ const make = Effect.gen(function* () {
   yield* desktopChannel.detached.pipe(
     Stream.runForEach((key) =>
       Effect.sync(() => {
-        const tab = tabs.get(tabKey(key.threadId, key.tabId));
+        const id = tabKey(key.threadId, key.tabId);
+        crashedPages.get(id)?.resolve();
+        crashedPages.delete(id);
+        const tab = tabs.get(id);
         if (tab?.desktop) dropTab(tab, false);
       }),
     ),
