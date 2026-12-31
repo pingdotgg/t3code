@@ -701,15 +701,18 @@ const NO_DATA: Record<string, never> = {};
 // Another issue pushed from this one is its own screen, so the draft and older comments are keyed
 // by the route.
 function IssueDetailsInspectorPane(props: {
-  readonly detail: IssueDetail;
-  readonly access: IssueAccess | null;
   readonly params: IssueParams;
   readonly moveTo: (state: string) => void;
   readonly loadOlder: () => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const { detail } = props;
+  // The split navigator renders a pane again only when its signature changes, so a detail passed as
+  // a prop would go stale.
+  const detailResult = useAtomValue(issues.detail(issueTarget(props.params)));
+  const detail = AsyncResult.getOrElse(detailResult, () => null);
+  const access = useIssueAccess(props.params, detail);
+  if (detail === null) return null;
   return (
     <IssueContext.Provider
       value={{ params: props.params, moveTo: props.moveTo, loadOlder: props.loadOlder }}
@@ -722,7 +725,7 @@ function IssueDetailsInspectorPane(props: {
           }}
         />
         <ScrollPage gap={16} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
-          <Identity detail={detail} access={props.access} />
+          <Identity detail={detail} access={access} />
           {detail.linkedPullRequests.length > 0 ? <LinkedPullRequests detail={detail} /> : null}
           <LinkedThreads detail={detail} />
         </ScrollPage>
@@ -953,19 +956,13 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       ? null
       : {
           active: "details",
-          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}`,
+          revision: detail.url,
           panes: [
             {
               key: "details",
               title: m(msg("Issue details")),
               render: () => (
-                <IssueDetailsInspectorPane
-                  detail={detail}
-                  access={access}
-                  params={params}
-                  moveTo={moveTo}
-                  loadOlder={loadOlder}
-                />
+                <IssueDetailsInspectorPane params={params} moveTo={moveTo} loadOlder={loadOlder} />
               ),
             },
           ],
