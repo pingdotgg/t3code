@@ -274,15 +274,10 @@ export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSessio
   },
 );
 
-function isSessionWriteBusy(error: unknown): boolean {
-  const seen = new Set<Error>();
-  while (error instanceof Error && !seen.has(error)) {
-    if (SqlError.isSqlError(error)) return error.reason._tag === "LockTimeoutError";
-    seen.add(error);
-    error = error.cause;
-  }
-  return false;
-}
+const isSessionWriteBusy = (error: unknown): boolean =>
+  SqlError.isSqlError(error)
+    ? error.reason._tag === "LockTimeoutError"
+    : error instanceof Error && isSessionWriteBusy(error.cause);
 
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
