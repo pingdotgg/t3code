@@ -123,19 +123,22 @@ const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
 /**
- * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
- * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
- * T3's own address for a server differs per worktree, so its name counts there.
+ * agy reads rules and skills from its launch directory and every session's workspace roots.
+ * Connecting HTTP MCP servers blocks all sessions for up to 10 seconds, so keep different
+ * server lists apart. Compare T3-hosted servers by name because their addresses can differ.
  */
 const sharedProcessKey = (
   executable: AntigravityInstallation.AntigravityExecutable,
   { process, session }: ReturnType<typeof splitSessionEnvironment>,
+  { cwd, extraRoots = [] }: AntigravityAdapterRuntimeInput,
   mcpServers: ReadonlyArray<McpServer>,
 ) =>
   JSON.stringify([
     executable.executablePath,
     executable.version,
     process,
+    cwd,
+    extraRoots,
     mcpServers
       .map((server) => {
         const url = "url" in server ? String(server.url) : "";
@@ -873,11 +876,10 @@ export const AntigravityDriver: ProviderDriver<
               threadId: shared.session.T3CODE_THREAD_ID,
               connect: sharedProcesses
                 .connect({
-                  key: sharedProcessKey(executable, shared, mcpServers),
+                  key: sharedProcessKey(executable, shared, runtimeInput, mcpServers),
                   start: startSharedProcess(
                     spawnAcpAgent,
-                    // The process outlives this thread, so it must not hold on to its worktree.
-                    { ...spawn, cwd: profileDirectory, env: shared.process },
+                    { ...spawn, env: shared.process },
                     profileMcpLogFile,
                   ),
                   onSession: ({ shell }, sessionId) =>

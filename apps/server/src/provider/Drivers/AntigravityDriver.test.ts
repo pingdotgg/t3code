@@ -476,6 +476,40 @@ const layerTest = ProviderHostLive.layer.pipe(
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
   it.effect.skipIf(windowsHost)(
+    "shares an Antigravity process only between threads with the same workspace roots",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.controls.selected = yield* h.makeExecutable("1.6.7", { agentVersion: "1.6.7" });
+        const first = yield* h.fs.makeTempDirectoryScoped();
+        const second = yield* h.fs.makeTempDirectoryScoped();
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const workspaces = [[first], [second], [second, first], [second]] as const;
+        for (const [i, [cwd, ...extraRoots]] of workspaces.entries()) {
+          const threadId = ThreadId.make(`ag-workspace-${i}`);
+          const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            cwd,
+            workspace: { folders: [], extraRoots },
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          });
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`ag-workspace-session-${i}`),
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        }
+        expect(h.launches.filter((launch) => launch.agent).map((launch) => launch.cwd)).toEqual([
+          first,
+          second,
+          second,
+        ]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
