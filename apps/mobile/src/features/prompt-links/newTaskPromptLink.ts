@@ -390,7 +390,9 @@ async function resolveLink(linkSearch: string) {
   )
     return;
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
-  const parsed = parseNewThreadLink(linkSearch, m);
+  const parsed = parseNewThreadLink(linkSearch, m, {
+    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+  });
   if (!parsed.ok) {
     Dialog.alert(m(msg("Could not open link")), parsed.error);
     return;

@@ -1,5 +1,6 @@
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { buildNewThreadLink } from "@t3tools/shared/promptLinks";
 import { describe, expect, it } from "vite-plus/test";
@@ -208,6 +209,114 @@ describe("parseNewThreadLink", () => {
     for (const pr of ["a/b", "https://example.test/a/b/pull/1", "https://github.com/a/b/pull/0"]) {
       expect(parse({ pr }).ok).toBe(false);
     }
+  });
+
+  describe("on a self-hosted hostname that does not name its host", () => {
+    const url = "https://git.example.com/acme/web";
+    const repo = { prompt: "Review", repo: url };
+    const pr = { pr: `${url}/pulls/7` };
+    const forgejo = (canonicalKey: string, remoteUrl: string, webUrl: string) => ({
+      repositoryIdentity: {
+        canonicalKey,
+        locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+        provider: SourceControlProviderKind.make("forgejo"),
+        webUrl,
+      } satisfies RepositoryIdentity,
+    });
+    const https = forgejo("git.example.com/acme/web", `${url}.git`, url);
+    const read = (
+      params: Record<string, string>,
+      options: Parameters<typeof parseNewThreadLink>[2],
+    ) => {
+      const link = parseNewThreadLink(new URLSearchParams(params).toString(), undefined, options);
+      if (!link.ok) return null;
+      return link.value.kind === "new" ? link.value.repository : link.value.pullRequest.repository;
+    };
+
+    it("opens the project whose checkout vouches for the host, and refuses without one", () => {
+      const alias = forgejo("ssh.example.com/acme/web", "git@ssh.example.com:acme/web.git", url);
+      const repository = { host: "git.example.com", path: "acme/web", url };
+      for (const project of [https, alias]) {
+        for (const params of [repo, pr, { ...repo, repo: `${url}/src/branch/main` }]) {
+          expect(read(params, { projects: [project] })).toEqual(repository);
+        }
+        expect(findPromptLinkProjects([project], repository)).toEqual([project]);
+        expect(promptLinkRepositoryOf(project.repositoryIdentity)).toEqual(repository);
+      }
+      expect(read({ ...repo, repo: `${url}/issues/7` }, { projects: [https] })).toBeNull();
+      const elsewhere = forgejo("git.example.org/acme/web", "https://git.example.org/acme/web", "");
+      for (const params of [repo, pr]) {
+        expect(read(params, { projects: [elsewhere] })).toBeNull();
+        expect(read(params, { anyHost: true })).toEqual(repository);
+      }
+    });
+
+    it("copies the web port, and opens only a checkout of the server on it", () => {
+      const ported = "https://git.example.com:3000/acme/web";
+      const key = "git.example.com/acme/web";
+      const ssh = "git@git.example.com:acme/web.git";
+      const standard = [https, forgejo(key, ssh, url)];
+      for (const project of [forgejo(key, `${ported}.git`, ported), forgejo(key, ssh, ported)]) {
+        const copied = promptLinkRepositoryOf(project.repositoryIdentity);
+        expect(copied?.url).toBe(ported);
+        expect(findPromptLinkProjects([...standard, project], copied!)).toEqual([project]);
+      }
+      const upstream = "https://git.example.com:4000/team/web";
+      const base = forgejo("git.example.com/team/web", `${upstream}.git`, upstream);
+      const origin = { canonicalKey: key, remoteUrl: ssh };
+      const fork = { repositoryIdentity: { ...base.repositoryIdentity, origin } };
+      const linked = { host: "git.example.com", path: "acme/web", url: ported };
+      expect(findPromptLinkProjects([fork], linked)).toEqual([fork]);
+    });
+
+    it("takes the host's kind from the server on the link's port", () => {
+      const key = "git.example.com/acme/web";
+      const other = "https://git.example.com:3000/acme/web";
+      const ported = forgejo(key, `${other}.git`, other);
+      for (const origin of ["https://git.example.com:4000", "https://git.example.com"]) {
+        const app = `${origin}/group/app`;
+        const gitlab = {
+          repositoryIdentity: {
+            canonicalKey: "git.example.com/group/app",
+            locator: { source: "git-remote", remoteName: "origin", remoteUrl: `${app}.git` },
+            provider: SourceControlProviderKind.make("gitlab"),
+          } satisfies RepositoryIdentity,
+        };
+        const page = { ...repo, repo: `${app}/-/tree/main` };
+        expect(read(page, { projects: [ported, gitlab] })?.url).toBe(app);
+      }
+      const unused = { ...repo, repo: "https://git.example.com:4000/acme/web" };
+      expect(read(unused, { projects: [ported] })).toBeNull();
+    });
+
+    it("opens an SSH checkout of a server mounted below a path that another project vouches for", () => {
+      const mounted = "https://git.example.com/git/acme";
+      const other = forgejo("git.example.com/git/acme/api", `${mounted}/api.git`, `${mounted}/api`);
+      const remoteUrl = "git@git.example.com:acme/web.git";
+      const ssh = {
+        repositoryIdentity: {
+          canonicalKey: "git.example.com/acme/web",
+          locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+        } satisfies RepositoryIdentity,
+      };
+      const provider = SourceControlProviderKind.make("gitlab");
+      const gitlab = { repositoryIdentity: { ...ssh.repositoryIdentity, provider } };
+      const fork = {
+        repositoryIdentity: {
+          canonicalKey: "github.com/upstream/web",
+          locator: {
+            source: "git-remote",
+            remoteName: "upstream",
+            remoteUrl: "https://github.com/upstream/web.git",
+          },
+          provider: SourceControlProviderKind.make("github"),
+          origin: { canonicalKey: "git.example.com/acme/web", remoteUrl },
+        } satisfies RepositoryIdentity,
+      };
+      const projects = [other, gitlab, ssh, fork];
+      const repository = read({ ...repo, repo: `${mounted}/web` }, { projects });
+      expect(findPromptLinkProjects(projects, repository!)).toEqual([ssh, fork]);
+    });
   });
 });
 
