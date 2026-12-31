@@ -10,6 +10,8 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   collectProviderUsageLimits,
+  cursorUsageWindowDetails,
+  displayLimitWindows,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectHttpQuotaSources,
@@ -1064,6 +1066,62 @@ describe("pooled account columns", () => {
     expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 70]);
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
+  });
+
+  it("hides duplicate Cursor totals while showing credit grants and keeping plan labels", () => {
+    const planReset = "2026-09-10T12:00:00.000Z";
+    const planWindows = [
+      {
+        id: "totalPercentUsed",
+        kind: "monthly" as const,
+        label: "Overall",
+        usedPercent: 54,
+        resetsAt: planReset,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: "autoPercentUsed",
+        kind: "monthly" as const,
+        label: "Cursor Models",
+        usedPercent: 54,
+        resetsAt: planReset,
+        windowDurationMins: 10_080,
+      },
+    ];
+    const creditGrant = {
+      id: "creditGrant:third-party-model-credits",
+      kind: "other" as const,
+      label: "Third-Party Model Credits",
+      usedPercent: 2,
+      resetsAt: "2027-01-01T00:00:00.000Z",
+    };
+    const cursorAccount = (windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
+      ...account("cursor", windows),
+      driver: ProviderDriverKind.make("cursor"),
+    });
+
+    const [withoutGrant] = collectLimitPools([cursorAccount(planWindows)], now);
+    expect(displayLimitWindows(withoutGrant!).map((row) => row.id)).toEqual(["autoPercentUsed"]);
+    expect(cursorUsageWindowDetails("autoPercentUsed", withoutGrant!)?.label).toBeNull();
+
+    const [withGrant] = collectLimitPools([cursorAccount([...planWindows, creditGrant])], now);
+    expect(displayLimitWindows(withGrant!).map((row) => [row.id, row.label])).toEqual([
+      ["autoPercentUsed", "Cursor Models"],
+      ["creditGrant:third-party-model-credits", "Third-Party Model Credits"],
+    ]);
+    expect(cursorUsageWindowDetails("autoPercentUsed", withGrant!)?.label).toBe("Cursor Models");
+    expect(
+      cursorUsageWindowDetails("creditGrant:third-party-model-credits", withGrant!),
+    ).toBeUndefined();
+
+    const exhaustedGrantProvider = provider({
+      driver: ProviderDriverKind.make("cursor"),
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [...planWindows, { ...creditGrant, usedPercent: 100 }],
+      },
+    });
+    expect(exhaustedUsageWindow(exhaustedGrantProvider, now)).toBeUndefined();
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {

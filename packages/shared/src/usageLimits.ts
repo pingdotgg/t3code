@@ -27,12 +27,20 @@ import { isMachineLocalUrlHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+export const CURSOR_CREDIT_GRANT_WINDOW_PREFIX = "creditGrant:";
+
 // Seat-based Codex plans spend credits only after their plan windows. An empty
 // credit balance is a hard limit only on plans without those windows.
 export function planUsageWindows(
   driver: string | undefined,
   windows: ReadonlyArray<ServerProviderUsageWindow>,
 ) {
+  if (driver === "cursor") {
+    const planWindows = windows.filter(
+      ({ id }) => !id.startsWith(CURSOR_CREDIT_GRANT_WINDOW_PREFIX),
+    );
+    return planWindows.length > 0 ? planWindows : windows;
+  }
   return driver === "codex" && windows.some(({ id }) => id === "primary" || id === "secondary")
     ? windows.filter(({ id }) => id !== "individual")
     : windows;
@@ -226,7 +234,8 @@ export const CURSOR_USAGE_WINDOWS = [
 export function cursorUsageWindowDetails(id: string, pool: LimitPool) {
   const details = CURSOR_USAGE_WINDOWS.find((window) => window.id === id);
   return details &&
-    ((pool.windows.length === 1 && id === "totalPercentUsed") || hasDuplicateCursorTotal(pool))
+    ((pool.windows.length === 1 && id === "totalPercentUsed") ||
+      (pool.windows.length === 2 && hasDuplicateCursorTotal(pool)))
     ? { ...details, label: null, description: undefined }
     : details;
 }
@@ -629,7 +638,7 @@ export interface LimitPool {
 }
 
 function hasDuplicateCursorTotal(pool: LimitPool): boolean {
-  if (pool.windows.length !== 2) return false;
+  if (pool.windows.some((window) => window.id === "apiPercentUsed")) return false;
   const total = pool.windows.find((window) => window.id === "totalPercentUsed");
   const auto = pool.windows.find((window) => window.id === "autoPercentUsed");
   return (
