@@ -16,6 +16,7 @@ import {
   type IssueListSort,
 } from "@t3tools/contracts/issue";
 import {
+  isDotSegment,
   IssueTrackerError,
   issueSetChange,
   type IssueInvolvementFilter,
@@ -540,7 +541,18 @@ export const make = Effect.gen(function* () {
       ),
 
     update: Effect.fn("GitHubIssueTracker.update")(function* (input) {
-      const { path } = yield* verifiedIssue(input, "update");
+      const { path, id, owner, name } = yield* verifiedIssue(input, "update");
+      const removeLabelById = Effect.fn("GitHubIssueTracker.removeLabelById")(function* (
+        label: string,
+      ) {
+        const { repository } = yield* client
+          .IssueLabelId({ owner, name, label })
+          .pipe(graphql(input.host, "update"));
+        if (repository?.label == null) return;
+        yield* client
+          .RemoveIssueLabel({ issueId: id, labelId: repository.label.id })
+          .pipe(graphql(input.host, "update"));
+      });
       const send = (method: "PATCH" | "POST" | "DELETE", route: string, body?: unknown) =>
         api
           .rest({ host: input.host, operation: "update", method, path: `${path}${route}`, body })
@@ -577,13 +589,15 @@ export const make = Effect.gen(function* () {
         yield* Effect.forEach(
           labels.remove,
           (label) =>
-            send("DELETE", `/labels/${encodeURIComponent(label)}`).pipe(
-              // Someone else took it off already.
-              Effect.catchIf(
-                (error) => error.reason === "not-found",
-                () => Effect.void,
-              ),
-            ),
+            isDotSegment(label)
+              ? removeLabelById(label)
+              : send("DELETE", `/labels/${encodeURIComponent(label)}`).pipe(
+                  // Someone else took it off already.
+                  Effect.catchIf(
+                    (error) => error.reason === "not-found",
+                    () => Effect.void,
+                  ),
+                ),
           { discard: true },
         );
         if (labels.add.length > 0) yield* send("POST", "/labels", { labels: labels.add });

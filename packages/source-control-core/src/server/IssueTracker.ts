@@ -242,6 +242,9 @@ export function issueSetChange(
   };
 }
 
+/** A URL drops a `.` or `..` path segment, even an encoded one, so no route can end in that label. */
+export const isDotSegment = (name: string) => name === "." || name === "..";
+
 /** The set to write on a tracker that only takes a whole one, from what it holds right now. */
 export function applyIssueSetChange(
   current: ReadonlyArray<string>,

@@ -320,9 +320,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       input: { readonly cwd: string; readonly host: string },
       operation: string,
       assignees: ReadonlyArray<string>,
+      // An agent or an older client names an id by bare digits; beside a base those are a username.
+      bareIds = true,
     ): Effect.Effect<ReadonlyArray<number>, IssueTrackerError> =>
       Effect.forEach(assignees, (assignee) => {
-        const picked = parseGitLabAssigneeId(assignee);
+        const picked =
+          bareIds && /^[1-9]\d*$/.test(assignee)
+            ? Number(assignee)
+            : parseGitLabAssigneeId(assignee);
         return picked !== null
           ? Effect.succeed(picked)
           : read({
@@ -348,7 +353,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       base: ReadonlyArray<string>,
     ) {
       const { add, remove } = issueSetChange(target, base);
-      const added = yield* assigneeIds(input, "update", add);
+      const added = yield* assigneeIds(input, "update", add, false);
       const current = yield* read({
         cwd: input.cwd,
         host: input.host,

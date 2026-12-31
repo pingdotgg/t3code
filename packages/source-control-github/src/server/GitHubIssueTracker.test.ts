@@ -282,8 +282,14 @@ describe("GitHubIssueTracker", () => {
         let status = 200;
         let response: unknown = [];
         if (request.url === "https://api.github.com/graphql") {
+          const { query, variables } = decodeVariables(text);
+          if (query.includes("RemoveIssueLabel")) writes.push(variables);
           response = {
-            data: { repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } } },
+            data: query.includes("RemoveIssueLabel")
+              ? { removeLabelsFromLabelable: { clientMutationId: null } }
+              : query.includes("IssueLabelId")
+                ? { repository: { label: { id: `LA_${String(variables["label"])}` } } }
+                : { repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } } },
           };
         } else {
           writes.push([request.method, route, decodeBody(text)]);
@@ -321,6 +327,13 @@ describe("GitHubIssueTracker", () => {
         ["POST", "/labels", { labels: ["area:web"] }],
         ["DELETE", "/assignees", { assignees: ["julius"] }],
         ["POST", "/assignees", { assignees: ["theo"] }],
+      ]);
+      writes.length = 0;
+      // A URL drops these names as path segments, so they go by id.
+      yield* api.update({ ...target, labels: ["bug"], labelsBase: ["bug", "..", "."] });
+      expect(writes).toEqual([
+        { issueId: "I_42", labelId: "LA_.." },
+        { issueId: "I_42", labelId: "LA_." },
       ]);
       ignoresAssignees = true;
       expect(

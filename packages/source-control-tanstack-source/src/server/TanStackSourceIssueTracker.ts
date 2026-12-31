@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/issue";
 import {
   applyIssueSetChange,
+  isDotSegment,
   issueSetChange,
   IssueTrackerError,
   type IssueScopeTarget,
@@ -382,8 +383,10 @@ export const make = Effect.gen(function* () {
             ...(input.body === undefined ? {} : { body: input.body }),
           },
         });
-      if (input.labels !== undefined && input.labelsBase !== undefined) {
-        const { add, remove } = issueSetChange(input.labels, input.labelsBase);
+      const change =
+        input.labels && input.labelsBase && issueSetChange(input.labels, input.labelsBase);
+      if (change && !change.remove.some(isDotSegment)) {
+        const { add, remove } = change;
         yield* Effect.forEach(
           remove,
           (label) =>
@@ -405,12 +408,16 @@ export const make = Effect.gen(function* () {
             path: `${path}/labels`,
             body: { labels: add },
           });
-      } else if (input.labels !== undefined)
+      } else if (input.labels !== undefined) {
+        const labels = change
+          ? applyIssueSetChange((yield* readDetail("update", input)).labels ?? [], change)
+          : input.labels;
         yield* send("update", input, {
           method: "PUT",
           path: `${path}/labels`,
-          body: { labels: input.labels },
+          body: { labels },
         });
+      }
       if (input.assignees !== undefined) {
         // Source only takes the whole set of assignees, so a change goes on top of a fresh read.
         const assignees =

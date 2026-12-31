@@ -609,3 +609,17 @@ mutation SetIssueStatus($issueId: ID!, $statusId: ID!) {
     clientMutationId
   }
 }
+
+query IssueLabelId($owner: String!, $name: String!, $label: String!) {
+  repository(owner: $owner, name: $name) {
+    label(name: $label) {
+      id
+    }
+  }
+}
+
+mutation RemoveIssueLabel($issueId: ID!, $labelId: ID!) {
+  removeLabelsFromLabelable(input: { labelableId: $issueId, labelIds: [$labelId] }) {
+    clientMutationId
+  }
+}

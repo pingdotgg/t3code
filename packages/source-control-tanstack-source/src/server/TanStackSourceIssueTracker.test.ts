@@ -169,6 +169,7 @@ describe("TanStackSourceIssueTracker", () => {
         body: "",
         state: "open",
         author: "alice",
+        labels: ["..", "remote"],
         assignees: ["alice", "remote"],
         createdAt: 1000,
         timeline: [],
@@ -189,6 +190,13 @@ describe("TanStackSourceIssueTracker", () => {
         ["DELETE", "/repos/TanStack/ai/issues/7/labels/needs%20triage", undefined],
         ["POST", "/repos/TanStack/ai/issues/7/labels", { labels: ["area/web"] }],
         ["PUT", "/repos/TanStack/ai/issues/7/assignees", { assignees: ["remote", "bob"] }],
+      ]);
+      // No route can name this label, so the set is written from a fresh read.
+      yield* issues.update!({ ...target, key: "7", labels: ["bug"], labelsBase: [".."] });
+      assert.deepStrictEqual(writes.at(-1), [
+        "PUT",
+        "/repos/TanStack/ai/issues/7/labels",
+        { labels: ["remote", "bug"] },
       ]);
     });
   });
