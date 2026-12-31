@@ -1914,11 +1914,13 @@ export function createServerEnvironmentAtoms<R, E>(
             spend?.byDay !== undefined &&
             spend.items.every(({ d }) => d !== undefined),
         );
-        return Option.isSome(complete) && complete.value.spend?.byQuarterHour !== undefined
+        return Option.isSome(complete) &&
+          complete.value.providerFamilies === 1 &&
+          complete.value.spend?.byQuarterHour !== undefined
           ? Effect.succeed(complete.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
               // A server that cannot load prices now answers without spend. A year that only lacks
-              // quarter hours has nothing else to gain from that answer.
+              // quarter hours or its prompts' providers keeps the spend it has.
               Effect.map((history) =>
                 history.spend === undefined ? Option.getOrElse(complete, () => history) : history,
               ),
@@ -1938,7 +1940,8 @@ export function createServerEnvironmentAtoms<R, E>(
                   );
                   if (Option.isNone(saved)) return rebuilt;
                   const old = saved.value;
-                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
+                  const isCurrent = old.namesRetired === 1 && old.providerFamilies === 1;
+                  if (old.fromThreads !== 1 || isCurrent) return Effect.succeed(old);
                   // Threads that cannot be read now may have been when this year was saved.
                   return rebuilt.pipe(
                     Effect.map((history) => (history.namesRetired === 1 ? history : old)),

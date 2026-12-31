@@ -15,6 +15,7 @@ import {
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
+  wrappedPromptFamilyOf,
 } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -68,7 +69,7 @@ const readShells = Effect.fnUntraced(function* () {
 const readThread = (threadId: OrchestrationV2ThreadShell["id"]) =>
   request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
     threadId,
-    fields: ["runs", "subagents"],
+    fields: ["runs", "subagents", "providerThreads"],
   }).pipe(
     Effect.retry({ times: 1 }),
     Effect.catchTags({ OrchestrationV2GetThreadProjectionError: () => Effect.succeed(null) }),
@@ -158,6 +159,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     // A server that does not know `fields` sends the thread itself, which is far too much to read.
     if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) return false;
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
+    const ranDrivers = new Map(projection.providerThreads.map(({ id, driver }) => [id, driver]));
     for (const run of projection.runs) {
       addTurn(id, run.startedAt, run.completedAt);
       const at = DateTime.toEpochMillis(run.requestedAt);
@@ -167,7 +169,11 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: familyOf(driver, run.modelSelection.model),
+        f: wrappedPromptFamilyOf(
+          run.providerThreadId === null ? undefined : ranDrivers.get(run.providerThreadId),
+          run.providerInstanceId,
+          familyOf(driver, run.modelSelection.model),
+        ),
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -198,6 +204,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
-    ...(isComplete ? { namesRetired: 1 } : {}),
+    ...(isComplete ? { namesRetired: 1, providerFamilies: 1 } : {}),
   } satisfies WrappedHistory;
 });

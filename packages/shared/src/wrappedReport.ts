@@ -44,13 +44,30 @@ export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
 export const retiredVendorName = (driver: string | null) =>
   driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
+const driverFamilyOf = (driver: string | null | undefined) =>
+  driver != null && Object.hasOwn(DRIVER_FAMILY, driver) ? DRIVER_FAMILY[driver] : undefined;
+
+/** Who made a model, for model rankings, handoffs and spend. */
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
   if (/gemini/i.test(model)) return "gemini";
   if (/gpt|codex/i.test(model)) return "codex";
   if (/grok/i.test(model)) return "cursor";
   if (/muse/i.test(model)) return "muse";
-  return (driver !== null && DRIVER_FAMILY[driver]) || "other";
+  return driverFamilyOf(driver) ?? "other";
+}
+
+/**
+ * The provider that ran a prompt, whoever made its model. `ranDriver` is the driver stored when the
+ * provider ran. Without one this knows, only a default instance tells, as its id is its driver's
+ * name. A custom id can be another provider's by now, so its prompt keeps the model's family.
+ */
+export function wrappedPromptFamilyOf(
+  ranDriver: string | null | undefined,
+  instanceId: string | null,
+  modelFamily: WrappedFamily,
+): WrappedFamily {
+  return driverFamilyOf(ranDriver) ?? driverFamilyOf(instanceId) ?? modelFamily;
 }
 
 /**
@@ -787,7 +804,8 @@ function spendReport(
   // Only compare prompt leader vs spend leader inside the priced window.
   const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
   const [topPromptFamily] = Array.from(
-    Map.groupBy(windowPrompts, (prompt) => prompt.family),
+    // Spend goes by who made the model, so the prompts beside it do too.
+    Map.groupBy(windowPrompts, (prompt) => prompt.model?.family ?? prompt.family),
     ([family, list]) => ({ family, count: list.length }),
   ).sort((a, b) => b.count - a.count);
   const [topSpendFamily] = Array.from(byFamily, ([family, usd]) => ({ family, usd })).sort(

@@ -6,7 +6,11 @@ import {
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
-import { QUARTER_HOUR_MS, wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
+import {
+  QUARTER_HOUR_MS,
+  wrappedFamilyOf,
+  wrappedPromptFamilyOf,
+} from "@t3tools/shared/wrappedReport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -42,7 +46,10 @@ interface PromptRow {
   readonly source: string | null;
   readonly opening: string | null;
   readonly runId: string | null;
+  /** The provider instance, which a default one names after its driver. */
   readonly driver: string | null;
+  /** The driver stored when the provider ran. Null without a run, or one that reached no provider. */
+  readonly ranDriver: string | null;
   readonly model: string | null;
 }
 
@@ -89,11 +96,14 @@ const make = Effect.gen(function* () {
       substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 300) AS "opening",
       run.run_id AS "runId",
       COALESCE(run.provider, thread.default_provider) AS "driver",
+      ran.driver AS "ranDriver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
         AS "model"
     FROM orchestration_v2_projection_messages AS message
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
     LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+    LEFT JOIN orchestration_v2_projection_provider_threads AS ran
+      ON ran.provider_thread_id = run.provider_thread_id
     WHERE message.role = 'user'
       AND message.created_at >= ${WRAPPED_FROM}
       AND message.created_at < ${WRAPPED_UNTIL}
@@ -305,10 +315,13 @@ const make = Effect.gen(function* () {
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f:
+          f: wrappedPromptFamilyOf(
+            row.ranDriver,
+            row.driver,
             named === undefined
               ? wrappedFamilyOf(row.driver, row.model ?? "")
               : models[named]!.family,
+          ),
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
@@ -335,6 +348,7 @@ const make = Effect.gen(function* () {
       threads: Array.from(threads.keys()),
       models,
       namesRetired: 1,
+      providerFamilies: 1,
       countsPaths: 1,
     } satisfies WrappedHistory;
   });
