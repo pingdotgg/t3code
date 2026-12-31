@@ -167,6 +167,12 @@ export const editorValue = Effect.map(TestHost.TestHost, (test) => {
   return (editor?.mount.args as { readonly value: string } | undefined)?.value ?? "";
 });
 
+/** Whether the composer last handed its prompt editor a read-only draft. */
+export const editorDisabled = Effect.map(TestHost.TestHost, (test) => {
+  const editor = test.host.mounts().find((entry) => entry.mount.name === "t3/ComposerPromptEditor");
+  return (editor?.mount.args as { readonly disabled: boolean } | undefined)?.disabled ?? false;
+});
+
 /** The number of the last edit report the composer took, which it hands its prompt editor. */
 export const editorEditSeq = Effect.map(TestHost.TestHost, (test) => {
   const editor = test.host.mounts().find((entry) => entry.mount.name === "t3/ComposerPromptEditor");
