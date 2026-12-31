@@ -21,6 +21,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import * as BitbucketSourceControlProvider from "./BitbucketSourceControlProvider.ts";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -1123,3 +1124,37 @@ it.effect("pauses background reads after an authenticated 429 until retry-after 
     yield* lookup;
   }).pipe(Effect.provide(layer));
 });
+
+it.effect.each(["listChangeRequests", "createChangeRequest"] as const)(
+  "%s errors tell a rejected token, a refused permission, a rate limit and a server error apart",
+  (operation) =>
+    Effect.gen(function* () {
+      const statuses = [401, 403, 429, 500];
+      const messages = yield* Effect.forEach(statuses, (status) =>
+        Effect.gen(function* () {
+          const provider = yield* BitbucketSourceControlProvider.make;
+          if (operation === "listChangeRequests") {
+            return yield* Effect.flip(
+              provider.listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open" }),
+            );
+          }
+          const fileSystem = yield* FileSystem.FileSystem;
+          const bodyFile = yield* fileSystem.makeTempFileScoped({ prefix: "bitbucket-pr-body-" });
+          return yield* Effect.flip(
+            provider.createChangeRequest({
+              cwd: "/repo",
+              baseRefName: "main",
+              headSelector: "feature",
+              title: "Title",
+              bodyFile,
+            }),
+          );
+        }).pipe(
+          Effect.map((error) => error.message),
+          Effect.provide(makeLayer({ response: () => new Response(null, { status }) }).layer),
+        ),
+      );
+
+      assert.strictEqual(new Set(messages).size, statuses.length, messages.join("\n"));
+    }),
+);
