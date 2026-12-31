@@ -6349,7 +6349,8 @@ function providerFailureFromResult(
     quotedFrom:
       text === listedError || text === message.result ? claudeQuoteSource(text) : undefined,
     code:
-      apiErrorStatus === null
+      // Automatic messages wait on this code; the HTTP status alone reads like any rejected request.
+      apiErrorStatus === null || structuredError === CONTEXT_WINDOW_FULL_ERROR
         ? message.stop_reason === "refusal"
           ? "refusal"
           : (message.terminal_reason ?? "sdk_result_error")

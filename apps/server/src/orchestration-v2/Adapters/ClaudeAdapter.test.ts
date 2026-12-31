@@ -7859,7 +7859,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       expected:
         "Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread.",
       expectedClass: "provider_error" as const,
-      expectedCode: "api_error_400",
+      expectedCode: "prompt_too_long",
     },
     {
       name: "model version error rewritten by custom endpoint",

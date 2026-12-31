@@ -1496,6 +1496,19 @@ function instanceDisabledForProject(
   return machineInstance !== undefined && !resolveProviderInstanceEnabled(machineInstance);
 }
 
+/** The latest run failed because its session is full, so the next turn in that session fails too. */
+function contextFullRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+): OrchestrationV2Run | null {
+  const executed = latestExecutedRun(projection.runs);
+  const failure = latestRootProviderFailure(executed, projection.turnItems);
+  // A usage limit can carry the same code.
+  return failure?.class === "provider_error" &&
+    (failure.code === "blocking_limit" || failure.code === "prompt_too_long")
+    ? executed
+    : null;
+}
+
 /**
  * The provider's latest run stopped on its usage limit and nothing ran after it.
  * With `now` (automatic starts), a run on another provider since does not lift
@@ -9742,6 +9755,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )))
         ? limited
         : undefined;
+    const full =
+      (command.delegatedCompletion !== undefined ||
+        (command.notification !== undefined &&
+          command.restartContinuationOfRunId === undefined &&
+          !isBufferedProviderNotification(command))) &&
+      command.freshContext !== true &&
+      pendingMergeBackTransfersForThread(projection).length === 0
+        ? contextFullRun(projection)
+        : null;
+    // Another model or session may still have room.
+    const fullRun =
+      full &&
+      modelSelectionsEqual(
+        full.modelSelection,
+        command.modelSelection ?? projection.thread.modelSelection,
+      ) &&
+      dispatchProviderThread(projection, command, false)?.id === full.providerThreadId
+        ? full
+        : undefined;
     // Idle compaction gives the agent no turn in which to keep its thread open again.
     if (
       projection.thread.settledOverride !== null &&
@@ -10436,7 +10468,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const queueBehindRun =
-      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
+      activeRun ??
+      worktreeMissingRun ??
+      steerFollowUpSource ??
+      deferredRun ??
+      limitedRun ??
+      fullRun;
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
@@ -10667,6 +10704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(worktreeMissingRun !== undefined ||
         // Released once a later run completes or the user sends a message.
         queueBehindRun === limitedRun ||
+        queueBehindRun === fullRun ||
         stoppedFollowUp ||
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
