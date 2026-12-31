@@ -880,6 +880,81 @@ describe("composerDraftStore context persistence", () => {
     });
   });
 
+  // regression: #69749 text typed while storage was full disappeared on reload without a word
+  it("warns when a full storage refuses a text draft", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { toastManager } = await import("./components/ui/toast");
+      const notify = vi.spyOn(toastManager, "add");
+      const store = (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      store.setPrompt(threadRef, "saved");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.prompt).toBe("saved");
+      expect(notify).not.toHaveBeenCalled();
+
+      vi.spyOn(sharedStorage, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage is full", "QuotaExceededError");
+      });
+      store.setPrompt(threadRef, "saved, then edited");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.prompt).toBe("saved");
+      expect(notify).toHaveBeenCalled();
+
+      vi.mocked(sharedStorage.setItem).mockRestore();
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.prompt).toBe(
+        "saved, then edited",
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("saves the text beside a picture that does not fit", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { toastManager } = await import("./components/ui/toast");
+      const notify = vi.spyOn(toastManager, "add");
+      const store = (await import("./composerDraftStore")).useComposerDraftStore;
+      const image = makeImage({ id: "img-large", previewUrl: "blob:img-large" });
+      const dataUrl = "data:image/png;base64,AA==";
+      const save = sharedStorage.setItem;
+      vi.spyOn(sharedStorage, "setItem").mockImplementation((name, value) => {
+        if (value === dataUrl) throw new DOMException("Storage is full", "QuotaExceededError");
+        save(name, value);
+      });
+      const { id, name, mimeType, sizeBytes } = image;
+      store.getState().setPrompt(threadRef, "text beside it");
+      store.getState().addImage(threadRef, image);
+      await store
+        .getState()
+        .syncPersistedAttachments(threadRef, [{ id, name, mimeType, sizeBytes, dataUrl }]);
+      await vi.advanceTimersByTimeAsync(300);
+
+      const key = scopedThreadKey(threadRef);
+      expect(readSavedDrafts(sharedStorage)[key]).toMatchObject({
+        prompt: expect.stringContaining("text beside it"),
+        attachments: [],
+      });
+      expect(store.getState().draftsByThreadKey[key]?.nonPersistedImageIds).toEqual([id]);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("keeps a new image saved when its verification flush cannot read storage", async () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
@@ -1318,45 +1393,38 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
   });
 
-  it.each(["setProjectDraftThreadId"] as const)(
-    "clears stale upload metadata when retargeting a draft to another environment via %s",
-    (method) => {
-      const store = useComposerDraftStore.getState();
-      const hydratedFile: ComposerFileAttachment = {
-        ...makeFile("file-cross-environment"),
-        file: null,
-        uploadedAttachmentId: "local-environment-upload",
-        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-      };
-      const retarget = (target: typeof projectRef) => {
-        if (method === "setProjectDraftThreadId") {
-          store.setProjectDraftThreadId(target, draftId, { threadId });
-        } else {
-          store.setDraftThreadContext(draftId, { projectRef: target });
-        }
-      };
+  it("clears stale upload metadata when retargeting a draft to another environment via setProjectDraftThreadId", () => {
+    const store = useComposerDraftStore.getState();
+    const hydratedFile: ComposerFileAttachment = {
+      ...makeFile("file-cross-environment"),
+      file: null,
+      uploadedAttachmentId: "local-environment-upload",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+    };
+    const retarget = (target: typeof projectRef) => {
+      store.setProjectDraftThreadId(target, draftId, { threadId });
+    };
 
-      store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-      store.addFiles(draftId, [hydratedFile]);
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.addFiles(draftId, [hydratedFile]);
 
-      retarget(otherProjectRef);
-      expect(store.getComposerDraft(draftId)?.files[0]).toMatchObject({
-        uploadedAttachmentId: "local-environment-upload",
-        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-      });
+    retarget(otherProjectRef);
+    expect(store.getComposerDraft(draftId)?.files[0]).toMatchObject({
+      uploadedAttachmentId: "local-environment-upload",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+    });
 
-      retarget(remoteProjectRef);
+    retarget(remoteProjectRef);
 
-      const file = store.getComposerDraft(draftId)?.files[0];
-      expect(file).toMatchObject({
-        id: hydratedFile.id,
-        file: null,
-      });
-      expect(file?.uploadedAttachmentId).toBeUndefined();
-      expect(file?.uploadEnvironmentId).toBeUndefined();
-      expect(file && composerFileNeedsReattach(file)).toBe(true);
-    },
-  );
+    const file = store.getComposerDraft(draftId)?.files[0];
+    expect(file).toMatchObject({
+      id: hydratedFile.id,
+      file: null,
+    });
+    expect(file?.uploadedAttachmentId).toBeUndefined();
+    expect(file?.uploadEnvironmentId).toBeUndefined();
+    expect(file && composerFileNeedsReattach(file)).toBe(true);
+  });
 });
 
 function modelReconciliationHarness(

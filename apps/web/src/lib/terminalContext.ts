@@ -1,3 +1,4 @@
+import { draftPromptPreview } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-react";
 import {
@@ -91,6 +92,23 @@ export function terminalContextDisplayLabels(
       toKindScopedComposerContextId("terminal", context.id),
       terminalContextDisplayLabel(context, resolve),
     ]),
+  );
+}
+
+/** An unsent draft's row text, its terminal chips named in the user's language. */
+export function composerDraftPreview(
+  draft: {
+    readonly prompt: string;
+    readonly terminalContexts: ReadonlyArray<TerminalContextReferenceSource>;
+  },
+  resolve: MessageResolver,
+): string {
+  const terminalLabels = terminalContextDisplayLabels(draft.terminalContexts, resolve);
+  return draftPromptPreview(
+    draft.prompt,
+    (reference) =>
+      (reference.kind === "terminal" ? terminalLabels.get(reference.contextId) : undefined) ??
+      reference.label,
   );
 }
 
