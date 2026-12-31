@@ -41,6 +41,7 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
       const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
+      let expectsId = false;
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
@@ -55,8 +56,12 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
         const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
-        target = number ?? url;
-        if (target !== undefined) break;
+        if (number !== undefined && (expectsId || word.startsWith("--"))) {
+          target = number;
+          break;
+        }
+        expectsId = word === "--pull-request-id" || word === "--id";
+        target ??= number ?? url;
       }
       if (target === undefined) return "any";
       named.add(Number(target));

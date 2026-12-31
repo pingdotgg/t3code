@@ -102,11 +102,12 @@ export const make = Effect.gen(function* () {
     getChangeRequest: Effect.fn("CodeCommit.getChangeRequest")(function* (input) {
       return change(yield* read(input));
     }, handle("getChangeRequest")),
-    headBranchProbe: ({ headSelectors }) => ({
+    headBranchProbe: ({ headSelectors, state }) => ({
       headSelectors: [
         ...new Set(headSelectors.map((headSelector) => sourceBranch({ headSelector }))),
       ],
-      limit: 1,
+      limit: state === "all" ? 10 : 1,
+      scanLimit: 10,
     }),
     listChangeRequests: Effect.fn("CodeCommit.listChangeRequests")(function* (input) {
       const target = yield* targetOf(input);
@@ -117,10 +118,11 @@ export const make = Effect.gen(function* () {
       let token: string | undefined;
       const seen = new Set<string>();
       do {
-        const page = yield* pulls.list(target, input.state, 10, token);
+        // --max-items bounds the IDs before the CLI results trigger individual detail reads.
+        const page = yield* pulls.list(target, input.state, input.scanLimit ?? 10, token);
         matches.push(...page.items.filter((p) => p.headBranch === branch));
         token = page.next;
-        if (!token || matches.length >= wanted) break;
+        if (input.scanLimit !== undefined || !token || matches.length >= wanted) break;
         if (seen.has(token))
           return yield* invalid(input.cwd, "Repeated CodeCommit pagination token.");
         seen.add(token);

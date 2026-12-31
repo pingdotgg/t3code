@@ -2760,6 +2760,7 @@ export const make = Effect.gen(function* () {
         headSelector,
         state: "all",
         limit: probe.limit,
+        ...(probe.scanLimit === undefined ? {} : { scanLimit: probe.scanLimit }),
       });
       const pullRequests = yield* probe.batches ? read : withBackgroundPermit(read);
       pageWasFull ||= pullRequests.length >= probe.limit;
@@ -2778,7 +2779,7 @@ export const make = Effect.gen(function* () {
       return latestOpenPr;
     }
     // Forks reusing the head name can fill the page before the branch's own open PR.
-    if (pageWasFull) {
+    if (pageWasFull && probe.scanLimit === undefined) {
       const read = findOpenPr(
         cwd,
         headContext,

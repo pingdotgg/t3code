@@ -94,10 +94,10 @@ export const make = Effect.gen(function* () {
         const items = page.items.filter(
           (p) =>
             input.involvement === "all" ||
-            (input.involvement === "authored" && p.authorArn === input.viewer),
+            (input.involvement === "authored" && p.author.login === input.viewer),
         );
         return {
-          items: items.map(({ authorArn: _, ...item }) => item),
+          items,
           truncated: !!page.next,
           continues: !!page.next,
           ...(page.next ? { resumeAfter: "cc:" + page.next, thinned: items.length < limit } : {}),
@@ -107,10 +107,7 @@ export const make = Effect.gen(function* () {
     ),
     getChangeRequest: Effect.fn("CodeCommit.getPull")(
       function* (input) {
-        const { authorArn: _, ...pull } = yield* pulls.read(
-          yield* targetOf(input),
-          String(input.number),
-        );
+        const pull = yield* pulls.read(yield* targetOf(input), String(input.number));
         return {
           ...pull,
           changedFiles: 0,

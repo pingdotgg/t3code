@@ -153,6 +153,9 @@ it.effect(
           ?.headSelectors,
       ).toEqual(["feature"]);
       expect(
+        sourceControl.headBranchProbe?.({ headSelectors: ["feature"], state: "all" })?.scanLimit,
+      ).toBe(10);
+      expect(
         yield* sourceControl.listChangeRequests({
           cwd,
           context,
@@ -175,6 +178,7 @@ it.effect(
       const page = yield* pullRequests.listChangeRequests(input);
       expect(calls[4]?.slice(-2)).toEqual(["--max-items", "1"]);
       expect(page.items[0]).toMatchObject({
+        author: { login: input.viewer, name: "dev" },
         createdAt: "2024-01-01T00:00:00.000Z",
         updatedAt: "2024-01-01T01:00:00.000Z",
         state: "open",
@@ -192,6 +196,19 @@ it.effect(
       });
       expect(next.items).toEqual([]);
       expect(calls[6]).toContain("--starting-token=" + token);
+      calls.length = 0;
+      expect(
+        yield* sourceControl.listChangeRequests({
+          cwd,
+          context,
+          headSelector: "other",
+          state: "all",
+          limit: 1,
+          scanLimit: 1,
+        }),
+      ).toEqual([]);
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.slice(-2)).toEqual(["--max-items", "1"]);
     }),
 );
 it.effect(

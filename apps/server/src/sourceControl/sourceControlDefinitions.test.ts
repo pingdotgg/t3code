@@ -42,6 +42,14 @@ it.each([
     "aws codecommit update-pull-request-status --pull-request-id 19 --pull-request-status CLOSED",
     [19],
   ],
+  [
+    "aws --cli-read-timeout 60 codecommit merge-pull-request-by-three-way --pull-request-id 19",
+    [19],
+  ],
+  [
+    'aws --cli-connect-timeout 60 codecommit merge-pull-request-by-squash --pull-request-id="19"',
+    [19],
+  ],
   ["gh pr merge 19 --squash", [19]],
   ['/bin/zsh -lc "gh pr merge 19"', [19]],
   ["gh pr close https://github.com/o/r/pull/19 && gh pr merge 20", [19, 20]],
