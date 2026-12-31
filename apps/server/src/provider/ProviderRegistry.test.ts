@@ -90,6 +90,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
 import { runUnlessUpdating } from "./providerMaintenanceCommandCoordinator.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
@@ -579,6 +580,7 @@ const layerDefaultCodexAndSecrets = Layer.mergeAll(
   ServerSecretStore.layer,
   CodexInstallation.CodexInstallation.layer.pipe(
     Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+    Layer.provide(ServerSettingsModule.layerTest()),
   ),
 ).pipe(
   Layer.provide(
@@ -2024,6 +2026,104 @@ it.layer(
           merged,
         );
       });
+
+      it.effect.each([
+        { name: "after boot", duringBoot: false },
+        { name: "while the registry boots", duringBoot: true },
+      ])("keeps the saved account and models when secrets arrive $name", ({ duringBoot }) =>
+        Effect.gen(function* () {
+          const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
+          const { instanceId, driver } = signedIn;
+          const filePath = yield* resolveProviderStatusCachePath({
+            cacheDir: providerStatusCacheDir,
+            instanceId,
+          });
+          yield* writeProviderStatusCache({ filePath, provider: signedIn });
+
+          const instance = {
+            instanceId,
+            driverKind: driver,
+            continuationIdentity: { driverKind: driver, continuationKey: "antigravity" },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Effect.succeed(restartProbe),
+              refresh: Effect.succeed(restartProbe),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+          const readingSecrets = yield* buildUnavailableProviderSnapshot({
+            driverKind: driver,
+            instanceId,
+            reason: "Reading secrets…",
+          });
+          const live = yield* Ref.make(false);
+          const instanceChanges = yield* PubSub.unbounded<void>();
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            if (!duringBoot) {
+              assert.strictEqual((yield* registry.getProviders)[0]?.availability, "unavailable");
+
+              const probed = yield* awaitPersistedProvider(registry, restartProbe.checkedAt);
+              yield* Effect.yieldNow;
+              yield* Ref.set(live, true);
+              yield* PubSub.publish(instanceChanges, undefined);
+              yield* Fiber.join(probed);
+            }
+
+            const saved = { auth: signedIn.auth, models: signedIn.models };
+            const pick = (provider: ServerProvider | undefined) => ({
+              auth: provider?.auth,
+              models: provider?.models,
+            });
+            assert.deepStrictEqual(pick((yield* registry.getProviders)[0]), saved);
+            assert.deepStrictEqual(pick(yield* readProviderStatusCache(filePath)), saved);
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                    getInstance: (id) =>
+                      Ref.get(live).pipe(
+                        Effect.map((isLive) =>
+                          isLive && id === instanceId ? instance : undefined,
+                        ),
+                      ),
+                    listInstances: Ref.get(live).pipe(
+                      Effect.map((isLive) => (isLive ? [instance] : [])),
+                      Effect.tap(() => (duringBoot ? Ref.set(live, true) : Effect.void)),
+                    ),
+                    listUnavailable: Ref.get(live).pipe(
+                      Effect.map((isLive) => (isLive ? [] : [readingSecrets])),
+                    ),
+                    streamChanges: Stream.fromPubSub(instanceChanges),
+                    subscribeChanges: PubSub.subscribe(instanceChanges),
+                  }),
+                ),
+                Layer.provide(layerUnusedMutator),
+              ),
+            ),
+            Effect.scoped,
+          );
+        }).pipe(
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "t3-antigravity-deferred-secrets-",
+            }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+          ),
+        ),
+      );
     });
 
     it("fills missing capabilities from the previous provider snapshot", () => {

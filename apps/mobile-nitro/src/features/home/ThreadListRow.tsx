@@ -83,6 +83,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -106,6 +107,7 @@ import {
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
+  HISTORY_ICON_LAYOUT,
   HighlightedTitle,
   renderThreadRowToken,
   searchTitleParts,
@@ -276,7 +278,6 @@ const SUB_ROW_FLUSH_LAYOUT = {
 };
 const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
@@ -639,7 +640,13 @@ function Duration(props: {
   );
   if (!active) return null;
   return (
-    <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
+    <Text
+      font={TABULAR_FONT}
+      fontSize={13}
+      fontWeight="bold"
+      color={props.color}
+      style={props.style}
+    >
       {formatWorkingDurationLabel(shownMs, m)}
     </Text>
   );

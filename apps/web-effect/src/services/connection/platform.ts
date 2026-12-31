@@ -3,6 +3,7 @@ import {
   PlatformConnectionSource,
   Persistence,
   ClientCapabilities,
+  markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
   lastConnectedRoutesFromCatalog,
   registerConnectionInCatalog,
@@ -205,6 +206,10 @@ export const layerStorage = Layer.effectContext(
           ),
         ),
       put: (token) => catalog.update((document) => putRemoteDpopTokenInCatalog(document, token)),
+      markTunnelFailed: (environmentId, tunnelUrl) =>
+        catalog.update((document) =>
+          markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl),
+        ),
       remove: (environmentId) =>
         catalog.update((document) => ({
           ...document,

@@ -342,6 +342,7 @@ export const RepositoryRow = Html.component({
       const commitStatus = commitDialogStatus(h.queries.commitFiles, status);
       const access = accessOf(h.queries.access);
       const summary = repositorySectionSummary(status);
+      const workingTree = status?.workingTree ?? { insertions: 0, deletions: 0 };
       const bodyId = `thread-repository-${props.sectionKey}`;
       // With no git actions and nothing to remove, the row has no body to open.
       const expandable = props.showActions || props.removable;
@@ -426,8 +427,8 @@ export const RepositoryRow = Html.component({
                             .attr(
                               "aria-label",
                               diffCountsLabel(m, {
-                                additions: summary.insertions,
-                                deletions: summary.deletions,
+                                additions: workingTree.insertions,
+                                deletions: workingTree.deletions,
                               }),
                             )
                             .class("flex items-baseline gap-2")
@@ -435,11 +436,11 @@ export const RepositoryRow = Html.component({
                               h.span
                                 .attr("aria-hidden", "true")
                                 .class("text-diff-addition-foreground")
-                                .children(`+${diffTotal(summary.insertions, localeOf(m))}`),
+                                .children(`+${diffTotal(workingTree.insertions, localeOf(m))}`),
                               h.span
                                 .attr("aria-hidden", "true")
                                 .class("text-diff-deletion-foreground")
-                                .children(`-${diffTotal(summary.deletions, localeOf(m))}`),
+                                .children(`-${diffTotal(workingTree.deletions, localeOf(m))}`),
                             ),
                       ),
                 ),

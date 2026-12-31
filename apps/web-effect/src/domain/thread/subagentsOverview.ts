@@ -319,7 +319,6 @@ export function deriveSubagentsSummary(input: {
         currentThreadId: threadId,
         projection: input.projection,
         shells: children,
-        childShellsComplete: input.childShellsComplete === true,
       }),
     tab: request ?? (active ? "running" : null),
     key: keys.key,
@@ -571,7 +570,6 @@ export function deriveSubagentsPanel(input: {
     shells: input.descendants,
     reopenedRemoteTaskIds: input.reopenedRemoteTaskIds,
     isThreadHidden: hidden === null ? undefined : (threadId) => hidden.has(threadId),
-    childShellsComplete: input.childShellsComplete === true,
     resolve: input.m,
   });
   const parent = input.projection.thread;

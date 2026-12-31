@@ -16,6 +16,10 @@ import {
   skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
 import {
+  readDraftSelection,
+  saveDraftSelection,
+} from "@t3tools/client-runtime/composer-editor/selection";
+import {
   atomCommandFailureMessage,
   executeAtomQuery,
   runAtomCommand,
@@ -864,6 +868,7 @@ export const Composer = memo(function Composer(props: {
 
   const track = (text: string, range: Selection | null) => {
     selection.current = range;
+    if (range) saveDraftSelection(draftKey, text, range);
     const previous =
       trackedTrigger.current?.draftKey === draftKey ? trackedTrigger.current.snapshot : null;
     const next = triggerAt(text, range, previous);
@@ -910,12 +915,14 @@ export const Composer = memo(function Composer(props: {
     replaceDraft(readComposerDraft(draftKey).text);
   };
 
+  const loadingPasteRef = useRef(false);
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
   useLayoutEffect(() => {
     latestMenuEdit.current = (menuTrigger, replacement, expectedDraftKey) => {
       if (
         expectedDraftKey !== undefined &&
         (draftKey !== expectedDraftKey ||
+          loadingPasteRef.current ||
           !navigation.isFocused() ||
           menuTrigger !== trigger ||
           !sameComposerTrigger(
@@ -987,7 +994,6 @@ export const Composer = memo(function Composer(props: {
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
-  const loadingPasteRef = useRef(false);
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
@@ -1251,6 +1257,7 @@ export const Composer = memo(function Composer(props: {
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
     uploadStatuses,
+    m,
   );
   const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
     props.run === undefined ? 0 : comments.length,
@@ -2209,6 +2216,7 @@ export const Composer = memo(function Composer(props: {
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
+                  selection.current ??= readDraftSelection(draftKey, text);
                   handle.setDocument(
                     {
                       text,
@@ -2228,10 +2236,7 @@ export const Composer = memo(function Composer(props: {
                     offeredPromptSuggestion !== null &&
                     (state.text === " " || state.text === "\u3000")
                   ) {
-                    const end = offeredPromptSuggestion.length;
                     replaceDraft(offeredPromptSuggestion);
-                    // UIKit places its caret after the typed space once this edit returns.
-                    requestAnimationFrame(() => editor.current?.setSelection(end, end));
                     return;
                   }
                   const previous = draftRef.current;

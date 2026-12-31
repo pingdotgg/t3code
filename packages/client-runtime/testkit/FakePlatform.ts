@@ -33,7 +33,11 @@ import {
 } from "../src/connection/model.ts";
 import * as ConnectionProfileStore from "../src/connection/profileStore.ts";
 import { connectionRouteId } from "../src/connection/routes.ts";
-import { routesWithoutConnect } from "../src/platform/storageDocument.ts";
+import {
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  markDpopTunnelFailedInCatalog,
+  routesWithoutConnect,
+} from "../src/platform/storageDocument.ts";
 import {
   makePullRequestRoutingPermissions,
   PullRequestRoutingPermissions,
@@ -413,6 +417,17 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           put: (token) =>
             Effect.sync(() => {
               dpopTokens.set(token.environmentId, token);
+            }),
+          markTunnelFailed: (environmentId, tunnelUrl) =>
+            Effect.sync(() => {
+              const document = {
+                ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+                remoteDpopTokens: [...dpopTokens.values()],
+              };
+              for (const token of markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl)
+                .remoteDpopTokens) {
+                dpopTokens.set(token.environmentId, token);
+              }
             }),
           remove: (environmentId) =>
             Effect.sync(() => {

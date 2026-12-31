@@ -3,6 +3,7 @@ import {
   isThreadPullRequestDismissed,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
+  threadPullRequestCountLabel,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { referencesNameLink } from "@t3tools/shared/paletteSearch";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -55,6 +56,10 @@ export function pullRequestStatePresentation(
   if (snapshot === null) return null;
   return STATE[snapshot.state === "open" && snapshot.isDraft ? "draft" : snapshot.state];
 }
+
+// Linked items whose states differ show neutral, with a count label.
+const NEUTRAL = { icon: "pull-request", tone: "text-muted-foreground" } as const;
+const presentationOf = (state: BadgeState | null) => (state === null ? NEUTRAL : STATE[state]);
 
 const termOf = (url: string | undefined): TermKind => {
   const host = url === undefined ? null : sourceControlClients.findByChangeRequestUrl(url);
@@ -144,9 +149,12 @@ export function pullRequestBadge(
   if (badge?.kind === "stack") {
     return {
       icon: "stack",
-      tone: STATE[badge.state].tone,
+      tone: presentationOf(badge.state).tone,
       text: String(badge.layers),
-      label: stackLabel(badge.state, badge.layers, termOf(current?.url), m),
+      label:
+        badge.state === null
+          ? m(threadPullRequestCountLabel(badge, termOf(current?.url)))
+          : stackLabel(badge.state, badge.layers, termOf(current?.url), m),
       opensList: true,
       url: null,
       state: badge.state,
@@ -179,10 +187,13 @@ export function pullRequestBadge(
         );
   if (badge !== null && badge.others > 0) {
     return {
-      icon: STATE[badge.state].icon,
-      tone: STATE[badge.state].tone,
+      icon: presentationOf(badge.state).icon,
+      tone: presentationOf(badge.state).tone,
       text: `+${badge.others + 1}`,
-      label: moreLinkedLabel(badge.state, tooltip, badge.others, m),
+      label:
+        badge.state === null
+          ? m(threadPullRequestCountLabel(badge, term))
+          : moreLinkedLabel(badge.state, tooltip, badge.others, m),
       opensList: true,
       url: target.url,
       state: badge.state,
@@ -256,7 +267,10 @@ export function searchPullRequestBadge(
     : references.find((reference) => /^https?:\/\//.test(reference));
   const term = termOf(shownUrl);
   if (badge?.kind === "stack") {
-    const label = stackLabel(badge.state, badge.layers, term, m);
+    const label =
+      badge.state === null
+        ? m(threadPullRequestCountLabel(badge, term))
+        : stackLabel(badge.state, badge.layers, term, m);
     const more = badge.layers - 1;
     const state = more > 0 ? badge.state : matchesCurrent ? stateOf(snapshot) : null;
     return {
@@ -283,11 +297,14 @@ export function searchPullRequestBadge(
     return {
       number,
       more: badge.others,
-      icon: STATE[badge.state].icon,
+      icon: presentationOf(badge.state).icon,
       text: `+${badge.others + 1}`,
-      label: moreLinkedLabel(badge.state, tooltip, badge.others, m),
+      label:
+        badge.state === null
+          ? m(threadPullRequestCountLabel(badge, term))
+          : moreLinkedLabel(badge.state, tooltip, badge.others, m),
       state: badge.state,
-      tone: STATE[badge.state].tone,
+      tone: presentationOf(badge.state).tone,
     };
   }
   return {
