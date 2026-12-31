@@ -184,7 +184,7 @@ const diffCacheEvictions = (entries: Iterable<readonly [string, PullRequestDiffR
 };
 const FILES_VIEWED_CACHE_CAPACITY = 128;
 const VIEWER_CACHE_CAPACITY = 32;
-const REPOSITORY_ACCESS_CACHE_CAPACITY = 256;
+const PUBLIC_READ_ONLY_CACHE_CAPACITY = 256;
 
 export type PullRequestError = PullRequestUnavailableError | PullRequestOperationError;
 
@@ -442,7 +442,7 @@ export interface SupportedProject {
    * provider with one account per host. Repositories with one share a viewer and batched reads.
    */
   readonly credentialScope: string;
-  /** Reached only through a clone found inside a project folder, which nobody added. */
+  /** Reached only through folders recorded as found, one of which someone may also have added. */
   readonly foundOnly: boolean;
 }
 
@@ -735,9 +735,9 @@ function withRateLimitBackoff(
       : {
           listChangeRequestsAcross: wrap("listChangeRequestsAcross", api.listChangeRequestsAcross),
         }),
-    ...(api.canWriteRepository === undefined
+    ...(api.isPublicReadOnly === undefined
       ? {}
-      : { canWriteRepository: wrap("canWriteRepository", api.canWriteRepository) }),
+      : { isPublicReadOnly: wrap("isPublicReadOnly", api.isPublicReadOnly) }),
     ...(api.forgetListedChangeRequests === undefined
       ? {}
       : { forgetListedChangeRequests: api.forgetListedChangeRequests }),
@@ -1786,7 +1786,7 @@ const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_CONCURRENCY },
     );
 
-  const repositoryAccess = yield* Cache.makeWith(
+  const publicReadOnly = yield* Cache.makeWith(
     (key: string): Effect.Effect<boolean, PullRequestProviderError> => {
       const [kind, host, , repository, cwd] = JSON.parse(key) as [
         SourceControlProviderKind,
@@ -1798,36 +1798,35 @@ const make = Effect.gen(function* () {
       return registry.get(kind).pipe(
         Effect.flatMap((api) =>
           api === null
-            ? Effect.succeed(true)
-            : (withRateLimitBackoff(api, host, rateLimits).canWriteRepository?.({
+            ? Effect.succeed(false)
+            : (withRateLimitBackoff(api, host, rateLimits).isPublicReadOnly?.({
                 cwd,
                 host,
                 repository,
-              }) ?? Effect.succeed(true)),
+              }) ?? Effect.succeed(false)),
         ),
       );
     },
     {
-      capacity: REPOSITORY_ACCESS_CACHE_CAPACITY,
+      capacity: PUBLIC_READ_ONLY_CACHE_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? VIEWER_CACHE_TTL : Duration.zero),
     },
   );
 
   /**
-   * Cursor keys of the found clones the viewer cannot push to, such as a vendored dependency. An
-   * active one would fill every page with strangers' pull requests. Unknown access hides nothing.
+   * Cursor keys of the found public clones the viewer can only read, such as a vendored dependency.
+   * An active one would fill every page with strangers' pull requests. Unknown access hides nothing.
    */
-  const othersClones = Effect.fnUntraced(function* (projects: ReadonlyArray<SupportedProject>) {
+  const publicReadOnlyClones = Effect.fnUntraced(function* (
+    projects: ReadonlyArray<SupportedProject>,
+  ) {
     const found = yield* Effect.filter(
       projects.filter((project) => project.foundOnly),
       ({ kind, host, credentialScope, repository, project }) =>
         Cache.get(
-          repositoryAccess,
+          publicReadOnly,
           JSON.stringify([kind, host, credentialScope, repository, project.workspaceRoot]),
-        ).pipe(
-          Effect.map((canWrite) => !canWrite),
-          Effect.orElseSucceed(() => false),
-        ),
+        ).pipe(Effect.orElseSucceed(() => false)),
       // The host answers concurrent reads in shared requests.
       { concurrency: "unbounded" },
     );
@@ -1931,7 +1930,7 @@ const make = Effect.gen(function* () {
     const requested = input.involvement ?? "all";
     const authoredOnly =
       requested === "all" && input.everyAuthor !== true
-        ? yield* othersClones(selected)
+        ? yield* publicReadOnlyClones(selected)
         : new Set<string>();
     const involvementIn = (project: SupportedProject) =>
       authoredOnly.has(project.cursorKey) ? "authored" : requested;
@@ -3429,11 +3428,14 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const { supported } = yield* listWorkspaceProjects(input);
     // The composer names what it refers to, so only the list's own filters leave clones out.
-    const others = input.kind === "references" ? new Set<string>() : yield* othersClones(supported);
+    const leftOut =
+      input.kind === "references" || input.everyAuthor === true
+        ? new Set<string>()
+        : yield* publicReadOnlyClones(supported);
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
       ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
-    ].filter((project) => !others.has(project.cursorKey));
+    ].filter((project) => !leftOut.has(project.cursorKey));
     const refOf = (project: SupportedProject) => ({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
@@ -4977,7 +4979,7 @@ const make = Effect.gen(function* () {
     clearFullWorkspaceRepoIndex();
     viewersByHost = new Map();
     yield* Cache.invalidateAll(viewerFlights);
-    yield* Cache.invalidateAll(repositoryAccess);
+    yield* Cache.invalidateAll(publicReadOnly);
     if (options?.notifyReaders) {
       yield* emitRefresh(undefined, "invalidate");
     }

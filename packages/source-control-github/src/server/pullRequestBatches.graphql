@@ -169,6 +169,7 @@ query PullRequestStats($owner: String!, $name: String!, $number: Int!) {
 
 query RepositoryAccess($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
+    isPrivate
     viewerPermission
   }
 }

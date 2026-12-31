@@ -16,7 +16,6 @@ import {
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestDiffResult,
-  type PullRequestListInput,
   type PullRequestRef,
   type PullRequestSubmitReviewInput,
   type PullRequestSummary,
@@ -1248,7 +1247,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           ...reviewThread(id, false),
           comments: [comment("x".repeat(20_000))],
         });
-        const listed: Array<PullRequestListInput> = [];
+        const listed: Array<
+          Parameters<PullRequestService.PullRequestService["Service"]["list"]>[0]
+        > = [];
         let firstResolved = false;
         const harness = yield* makeHarness({
           thread: branchThread,
@@ -1307,9 +1308,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
         const page = yield* harness.call("pull_request_list", {});
         yield* harness.call("pull_request_list", { cursor: page.nextCursor! });
-        expect(listed.map((input) => input.cursors)).toEqual([
-          undefined,
-          { "t3tools/t3code": "page-2" },
+        expect(listed.map(({ cursors, everyAuthor }) => ({ cursors, everyAuthor }))).toEqual([
+          { cursors: undefined, everyAuthor: true },
+          { cursors: { "t3tools/t3code": "page-2" }, everyAuthor: true },
         ]);
         const invalid = yield* harness
           .call("pull_request_read", { cursor: "not-a-cursor" })

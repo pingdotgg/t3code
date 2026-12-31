@@ -333,13 +333,14 @@ it.effect(
     }),
 );
 
-it.effect("lists only the viewer's pull requests from a found clone they cannot write to", () =>
+it.effect("lists only the viewer's pull requests from a found public clone they only read", () =>
   Effect.gen(function* () {
     const identityOf = (repository: string) =>
       project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
     const identities: Record<string, ReturnType<typeof identityOf>> = {
       "/app/vendor/engine": identityOf("upstream/engine"),
       "/app/api": identityOf("acme/api"),
+      "/app/handbook": identityOf("acme/handbook"),
       "/docs": identityOf("upstream/docs"),
     };
     const searches: Array<string> = [];
@@ -352,6 +353,8 @@ it.effect("lists only the viewer's pull requests from a found clone they cannot 
           trackedFolders: [
             { name: "engine", path: "/app/vendor/engine", discovered: true },
             { name: "api", path: "/app/api", discovered: true },
+            // Private, so listed whole although the viewer can only read it.
+            { name: "handbook", path: "/app/handbook", discovered: true },
             // Added by hand, so listed whole whatever the viewer may do there.
             { name: "docs", path: "/docs" },
           ],
@@ -359,12 +362,12 @@ it.effect("lists only the viewer's pull requests from a found clone they cannot 
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          canWriteRepository: ({ repository }) =>
+          isPublicReadOnly: ({ repository }) =>
             Effect.suspend(() => {
               accessReads += 1;
               return accessFails
                 ? Effect.fail(requestFailed)
-                : Effect.succeed(!repository.startsWith("upstream/"));
+                : Effect.succeed(repository.startsWith("upstream/"));
             }),
           listChangeRequestsAcross: ({ involvement, repositories }) =>
             Effect.sync(() => {
@@ -387,32 +390,45 @@ it.effect("lists only the viewer's pull requests from a found clone they cannot 
       });
 
     assert.deepStrictEqual(yield* searchesOf({ state: "open" }), [
-      "all acme/api,acme/app,upstream/docs",
+      "all acme/api,acme/app,acme/handbook,upstream/docs",
       "authored upstream/engine",
     ]);
-    // Only found repositories are asked about, and the answer is held for the next listing.
-    assert.strictEqual(accessReads, 2);
+    // Only found repositories are asked about.
+    assert.strictEqual(accessReads, 3);
     assert.deepStrictEqual(yield* searchesOf({ state: "open", involvement: "reviewing" }), [
-      "reviewing acme/api,acme/app,upstream/docs,upstream/engine",
+      "reviewing acme/api,acme/app,acme/handbook,upstream/docs,upstream/engine",
     ]);
-    assert.strictEqual(accessReads, 2);
+    const authorsOf = (input: { readonly everyAuthor?: boolean }) =>
+      service
+        .filterOptions({ kind: "authors", ...input })
+        .pipe(Effect.map(({ authors }) => authors.map(({ login }) => login).toSorted()));
     // Nobody the viewer does not work with is offered as an author to filter by.
-    const { authors } = yield* service.filterOptions({ kind: "authors" });
-    assert.deepStrictEqual(authors.map(({ login }) => login).toSorted(), [
+    assert.deepStrictEqual(yield* authorsOf({}), [
       "acme/api-author",
       "acme/app-author",
+      "acme/handbook-author",
       "upstream/docs-author",
+    ]);
+    // The filters read the answers the listing already got.
+    assert.strictEqual(accessReads, 3);
+    // A comment written in the clone can still mention its people.
+    assert.deepStrictEqual(yield* authorsOf({ everyAuthor: true }), [
+      "acme/api-author",
+      "acme/app-author",
+      "acme/handbook-author",
+      "upstream/docs-author",
+      "upstream/engine-author",
     ]);
     // An agent working in the clone still reads all of it.
     assert.deepStrictEqual(
       yield* searchesOf({ state: "open", projectId: "p1" as ProjectId, everyAuthor: true }),
-      ["all acme/api,acme/app,upstream/docs,upstream/engine"],
+      ["all acme/api,acme/app,acme/handbook,upstream/docs,upstream/engine"],
     );
     // Unknown access hides nothing.
     accessFails = true;
     yield* service.invalidate({});
     assert.deepStrictEqual(yield* searchesOf({ state: "open" }), [
-      "all acme/api,acme/app,upstream/docs,upstream/engine",
+      "all acme/api,acme/app,acme/handbook,upstream/docs,upstream/engine",
     ]);
   }),
 );

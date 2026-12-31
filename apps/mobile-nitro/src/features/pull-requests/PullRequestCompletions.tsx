@@ -71,7 +71,12 @@ export function usePullRequestCompletions(input: {
           environmentId: input.environmentId,
           input:
             trigger.kind === "mention"
-              ? { kind: "authors", projectId: input.projectId, ...(sent ? { query: sent } : {}) }
+              ? {
+                  kind: "authors",
+                  projectId: input.projectId,
+                  everyAuthor: true,
+                  ...(sent ? { query: sent } : {}),
+                }
               : {
                   kind: "references",
                   projectId: input.projectId,

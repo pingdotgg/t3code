@@ -574,8 +574,8 @@ export const make = Effect.gen(function* () {
           ),
         ),
 
-    canWriteRepository: (input) =>
-      cli.canWriteRepository(input).pipe(Effect.mapError(fail("canWriteRepository"))),
+    isPublicReadOnly: (input) =>
+      cli.isPublicReadOnly(input).pipe(Effect.mapError(fail("isPublicReadOnly"))),
 
     forgetListedChangeRequests: cli.forgetPullRequestLists,
 
@@ -964,7 +964,7 @@ export const make = Effect.gen(function* () {
       provider.listChangeRequestsAcross,
       (input) => input.repositories[0],
     ),
-    canWriteRepository: inRepository(provider.canWriteRepository),
+    isPublicReadOnly: inRepository(provider.isPublicReadOnly),
     listChangeRequestStats: owned(
       provider.listChangeRequestStats,
       (input) => input.changeRequests[0]?.repository,

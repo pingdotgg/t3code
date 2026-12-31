@@ -1862,11 +1862,18 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("reads the viewer's access to several repositories in one request", () =>
     Effect.gen(function* () {
-      const permissions: Record<string, string | null> = {
-        app: "WRITE",
-        engine: "READ",
+      const repositories: Record<
+        string,
+        { isPrivate: boolean; viewerPermission: string | null } | null
+      > = {
+        engine: { isPrivate: false, viewerPermission: "READ" },
+        handbook: { isPrivate: true, viewerPermission: "READ" },
+        triaged: { isPrivate: false, viewerPermission: "TRIAGE" },
+        app: { isPrivate: false, viewerPermission: "WRITE" },
         // What GitHub answers a GitHub App installation, whose access it does not say.
-        installed: null,
+        installed: { isPrivate: false, viewerPermission: null },
+        // A repository GitHub answers nothing for, without an error.
+        missing: null,
       };
       mockedExecute.mockImplementation((call) =>
         Effect.succeed(
@@ -1877,7 +1884,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   .filter(([name]) => name.endsWith("_name"))
                   .map(([name, repository]) => [
                     name.replace(/name$/, "repository"),
-                    { viewerPermission: permissions[String(repository)] },
+                    repositories[String(repository)],
                   ]),
               ),
             }),
@@ -1887,13 +1894,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
       const access = yield* Effect.forEach(
-        Object.keys(permissions),
+        Object.keys(repositories),
         (name) =>
-          cli.canWriteRepository({ cwd: "/w", host: "github.com", repository: `acme/${name}` }),
+          cli.isPublicReadOnly({ cwd: "/w", host: "github.com", repository: `acme/${name}` }),
         { concurrency: "unbounded" },
       );
 
-      assert.deepStrictEqual(access, [true, false, true]);
+      assert.deepStrictEqual(access, [true, false, false, false, false, false]);
       assert.strictEqual(mockedExecute.mock.calls.length, 1);
     }),
   );

@@ -470,10 +470,10 @@ export interface PullRequestProviderApi {
   ) => Effect.Effect<ProviderChangeRequestPage, PullRequestProviderError>;
 
   /**
-   * Whether the viewer may push to the repository, which tells their own repositories from clones
+   * Whether the repository is public and the viewer has no role in it beyond reading, as in a clone
    * of somebody else's. Absent means the host does not say. Concurrent reads may share a request.
    */
-  readonly canWriteRepository?: (
+  readonly isPublicReadOnly?: (
     input: ProviderRepositoryRef,
   ) => Effect.Effect<boolean, PullRequestProviderError>;
 

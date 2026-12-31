@@ -77,7 +77,12 @@ function useCompletions(
             environmentId: scope.environmentId,
             input:
               trigger.kind === "mention"
-                ? { kind: "authors", projectId: scope.projectId, ...(sent ? { query: sent } : {}) }
+                ? {
+                    kind: "authors",
+                    projectId: scope.projectId,
+                    everyAuthor: true,
+                    ...(sent ? { query: sent } : {}),
+                  }
                 : {
                     kind: "references",
                     projectId: scope.projectId,

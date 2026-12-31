@@ -117,7 +117,6 @@ import {
   pageRows,
   pullRequestLookup,
   toLabelCandidates,
-  toCanWrite,
   toRepositoryAuthors,
   toRepositoryReferences,
   referenceSearchQuery,
@@ -707,7 +706,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly brief?: boolean | undefined;
     }) => Effect.Effect<GitHubPullRequestSearchBatch, GitHubPullRequestApiError>;
 
-    readonly canWriteRepository: (input: {
+    readonly isPublicReadOnly: (input: {
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
@@ -3002,14 +3001,17 @@ export const make = Effect.gen(function* () {
       };
     }),
 
-    canWriteRepository: Effect.fn("GitHubPullRequestApi.canWriteRepository")(
+    isPublicReadOnly: Effect.fn("GitHubPullRequestApi.isPublicReadOnly")(
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
         return GraphQLResolver.request({ owner, name }, repositoryAccessResolver).pipe(
-          Effect.map(({ repository }) => toCanWrite(repository?.viewerPermission)),
+          Effect.map(
+            ({ repository }) =>
+              repository?.isPrivate === false && repository.viewerPermission === "READ",
+          ),
         );
       },
-      (effect, input) => batchedRead({ ...input, operation: "canWriteRepository" }, effect),
+      (effect, input) => batchedRead({ ...input, operation: "isPublicReadOnly" }, effect),
     ),
 
     forgetPullRequestLists: lists.forget,

@@ -659,6 +659,8 @@ export const PullRequestFilterOptionsInput = Schema.Struct({
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
   /** For `references`, the sigil typed, so a host can search only what it links. */
   sigil: Schema.optional(PullRequestReferenceSigil),
+  /** Reads found clones of other people's repositories too, which a list's filters leave out. */
+  everyAuthor: Schema.optional(Schema.Boolean),
 });
 export type PullRequestFilterOptionsInput = typeof PullRequestFilterOptionsInput.Type;
 

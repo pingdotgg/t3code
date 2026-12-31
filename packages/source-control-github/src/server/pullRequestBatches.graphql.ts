@@ -679,6 +679,8 @@ export declare namespace PullRequestStats {
 
 /** A repository contains the content for a project. */
 export const RepositoryAccessRepositoryRepository = Schema.Struct({
+  /** Identifies if the repository is private or internal. */
+  isPrivate: Schema.Boolean,
   /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
   viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals))
 })
@@ -692,7 +694,7 @@ export const RepositoryAccess = GraphQL.query("RepositoryAccess", {
       { name: "name", body: "String!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){viewerPermission}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){isPrivate viewerPermission}"] }
     ],
     fragments: []
   },
