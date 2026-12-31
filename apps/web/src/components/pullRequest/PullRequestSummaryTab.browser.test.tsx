@@ -296,6 +296,26 @@ it("resolves a conversation once on a double-click or a held Enter, and keeps a 
     await userEvent.keyboard("{Enter>3/}");
     expect(state.update).toHaveBeenCalledTimes(2);
   }
+
+  // Resolved while a save is on its way: that save must not drop what is typed after it.
+  setup();
+  const saving = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
+  state.update.mockReturnValueOnce(saving.promise);
+  await using screen = await renderUi(<div style={{ height: 600 }}>{timeline()}</div>);
+  const remount = async () => {
+    for (const resolved of [true, false])
+      await screen.rerender(<div style={{ height: 600 }}>{timeline(resolved)}</div>);
+  };
+  const editor = screen.getByRole("textbox", { name: "Edit comment" });
+  await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
+  await userEvent.fill(editor, "First");
+  await screen.getByRole("button", { name: "Save", exact: true }).click();
+  await remount();
+  await userEvent.fill(editor, "Second");
+  await act(() => saving.resolve({ _tag: "Success", value: undefined }));
+  await remount();
+  await expect.element(editor).toHaveValue("Second");
+  await screen.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {
