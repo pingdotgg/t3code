@@ -678,7 +678,7 @@ export function IssuesScreen() {
     setPulledKey(listKey);
     setPagesState((current) => ({
       map: new Map([...current.map].filter(([id]) => !connectedIds.has(id))),
-      loading: new Map(),
+      loading: new Map([...current.loading].filter(([id]) => !connectedIds.has(id))),
     }));
     mergedIssueLists.refresh(appAtomRegistry, connectedTargets, "manual");
   };
