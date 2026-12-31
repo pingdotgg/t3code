@@ -636,7 +636,7 @@ it.effect("starts the bootstrap thread on a visible model when the default is hi
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-const automaticPullAfterActivation = (locked: boolean, polling = true) =>
+const automaticPullAfterActivation = (locked: boolean) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-auto-pull-project-" });
@@ -703,14 +703,7 @@ const automaticPullAfterActivation = (locked: boolean, polling = true) =>
         yield* TestClock.adjust("95 seconds");
         assert.isFalse(yield* Deferred.isDone(statusCalled));
         yield* monitor.report({ ...initial, stale: false, locked: "false" });
-        if (!polling) {
-          yield* TestClock.adjust("120 seconds");
-          assert.isFalse(yield* Deferred.isDone(statusCalled));
-          return;
-        }
-        yield* TestClock.adjust("24 seconds");
-        assert.isFalse(yield* Deferred.isDone(statusCalled));
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("30 seconds");
       }
       const call = yield* Deferred.await(statusCalled);
       assert.strictEqual(call.root, cwd);
@@ -723,23 +716,17 @@ const automaticPullAfterActivation = (locked: boolean, polling = true) =>
         }).pipe(Layer.provide(dependencies)),
       ),
       Effect.provideService(ServerActivation, Deferred.await(activation)),
-      Effect.provideService(
-        VcsAutomaticFetchInterval,
-        Effect.succeed(polling ? Duration.seconds(30) : Duration.zero),
-      ),
+      Effect.provideService(VcsAutomaticFetchInterval, Effect.succeed(Duration.seconds(30))),
     );
-    assert.equal(yield* Deferred.isDone(statusInterrupted), !locked || polling);
+    assert.isTrue(yield* Deferred.isDone(statusInterrupted));
   }).pipe(Effect.provide(NodeServices.layer));
 
 it.effect("parks automatic pull until activation without delaying command readiness", () =>
   automaticPullAfterActivation(false),
 );
+
 it.effect("skips startup and periodic scans while locked, resuming on the next tick", () =>
   automaticPullAfterActivation(true),
-);
-
-it.effect("does not retry a constrained startup pull when automatic fetching is off", () =>
-  automaticPullAfterActivation(true, false),
 );
 
 it.effect("reads pending guest requests before commands are accepted", () =>

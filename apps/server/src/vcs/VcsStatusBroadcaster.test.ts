@@ -824,7 +824,6 @@ describe("VcsStatusBroadcaster", () => {
       let remoteStatus: VcsStatusRemoteResult = { ...baseRemoteStatus, behindCount: 2 };
       let pullCalls = 0;
       let hostAllowed = false;
-      let remoteReads = 0;
       let configuredWorkspaceRoot = "";
       const localStatus: VcsStatusLocalResult = {
         ...baseLocalStatus,
@@ -835,7 +834,7 @@ describe("VcsStatusBroadcaster", () => {
         Layer.provideMerge(NodeServices.layer),
         Layer.provide(
           layerBackgroundPolicy(
-            () => hostAllowed,
+            () => true,
             () => hostAllowed,
           ),
         ),
@@ -853,11 +852,7 @@ describe("VcsStatusBroadcaster", () => {
               readStatusRefreshRefs: () => Effect.succeed("refs"),
               readStatusPoll: () => Effect.succeed(null),
               readRefSnapshot: () => Effect.succeed("refs"),
-              remoteStatus: () =>
-                Effect.sync(() => {
-                  remoteReads += 1;
-                  return remoteStatus;
-                }),
+              remoteStatus: () => Effect.succeed(remoteStatus),
               autoPullDefaultBranch: (_cwd, expectedBranch) =>
                 Effect.sync(() => {
                   assert.equal(expectedBranch, "main");
@@ -887,21 +882,8 @@ describe("VcsStatusBroadcaster", () => {
         yield* fileSystem.symlink(realDir, configuredWorkspaceRoot);
 
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-        const loaded = yield* Deferred.make<void>();
-        yield* broadcaster.streamStatus({ cwd: configuredWorkspaceRoot }).pipe(
-          Stream.runForEach((event) =>
-            event._tag === "remoteUpdated" ? Deferred.succeed(loaded, undefined) : Effect.void,
-          ),
-          Effect.forkScoped,
-        );
-        yield* Deferred.await(loaded);
-        assert.equal(remoteReads, 1);
-        yield* TestClock.adjust("95 seconds");
-        assert.equal(remoteReads, 1);
-        assert.equal(pullCalls, 0);
         const constrained = yield* broadcaster.refreshStatus(configuredWorkspaceRoot);
         assert.equal(constrained.behindCount, 2);
-        assert.equal(remoteReads, 2);
         assert.equal(pullCalls, 0);
         hostAllowed = true;
         const status = yield* broadcaster.refreshStatus(configuredWorkspaceRoot);

@@ -120,16 +120,13 @@ export const layer = Layer.effect(
   }),
 );
 
-export const layerForHost = (desktopTelemetryFd: number | undefined, read?: MacHostPower.Reader) =>
+export const layerForHost = (desktopTelemetryFd: number | undefined) =>
   Layer.unwrap(
     Effect.gen(function* () {
       if (desktopTelemetryFd !== undefined || (yield* HostProcess.Platform) !== "darwin")
         return layer;
       const monitor = yield* make();
-      const sample = yield* MacHostPower.makeSampler(
-        read ?? (yield* MacHostPower.makeReader),
-        monitor.report,
-      );
+      const sample = yield* MacHostPower.makeSampler(monitor.report);
       return Layer.succeed(HostPowerMonitor, HostPowerMonitor.of({ ...monitor, sample }));
     }),
   );

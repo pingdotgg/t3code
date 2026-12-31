@@ -5,9 +5,8 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Stream from "effect/Stream";
+
+import * as ProcessRunner from "../processRunner.ts";
 
 type Signal = "onBattery" | "locked" | "lowPowerMode";
 const probes = {
@@ -16,81 +15,70 @@ const probes = {
   locked: ["/usr/sbin/ioreg", "-r", "-n", "Root", "-d", "1"],
 } as const;
 
-export type Reader = (signal: Signal) => Effect.Effect<string, "command">;
-
-export const makeReader = Effect.gen(function* () {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  return (signal: Signal) =>
-    Effect.gen(function* () {
-      const [path, ...args] = probes[signal];
-      const child = yield* spawner.spawn(
-        ChildProcess.make(path, args, {
-          stdin: "ignore",
-          stderr: "ignore",
-          killSignal: "SIGKILL",
-        }),
-      );
-      const output = yield* child.stdout.pipe(
-        Stream.mapError(() => "read"),
-        Stream.limitBytes(512 * 1024, () => Stream.fail("overflow")),
-        Stream.decodeText(),
-        Stream.mkString,
-      );
-      if ((yield* child.exitCode) !== 0) return yield* Effect.fail("exit");
-      return output;
-    }).pipe(
-      Effect.scoped,
-      Effect.mapError(() => "command" as const),
-    );
-});
-
 function parse(signal: Signal, output: string): HostPowerSnapshot["locked"] {
   switch (signal) {
     case "onBattery": {
-      const source = /^Now drawing from '(AC|Battery) Power'[ \t]*(?:\r?\n|$)/.exec(output)?.[1];
+      const source = /^Now drawing from '(AC|Battery) Power'/.exec(output)?.[1];
       return source === "Battery" ? "true" : source === "AC" ? "false" : "unknown";
     }
     case "lowPowerMode": {
-      const mode = /^[ \t]*lowpowermode[ \t]+([01])[ \t]*$/m.exec(output)?.[1];
-      return mode === "1" ? "true" : mode === "0" ? "false" : "unknown";
+      if (!output.includes("Currently in use:")) return "unknown";
+      // Macs with High Power Mode print `powermode` (1 is low, 2 is high) instead of
+      // `lowpowermode`. Macs without Low Power Mode print neither.
+      return /^\s*(?:low)?powermode\s+1\s*$/m.test(output) ? "true" : "false";
     }
     case "locked": {
-      const locked = /^[ \t]*"IOConsoleLocked" = (Yes|No)[ \t]*$/m.exec(output)?.[1];
-      return locked === "Yes" ? "true" : locked === "No" ? "false" : "unknown";
+      const consoleLocked = /^\s*"IOConsoleLocked" = (Yes|No)\s*$/m.exec(output)?.[1];
+      if (consoleLocked === undefined) return "unknown";
+      // IOConsoleLocked is also Yes when nobody is logged in at the console, and can stay No
+      // for a locked session after hibernation, so the console session decides.
+      const session = /^\s*"IOConsoleUsers" = (.*)$/m
+        .exec(output)?.[1]
+        ?.split("},{")
+        .find(
+          (user) =>
+            user.includes('"kCGSSessionOnConsoleKey"=Yes') &&
+            user.includes('"kCGSessionLoginDoneKey"=Yes'),
+        );
+      if (session === undefined) return "false";
+      return consoleLocked === "Yes" || session.includes('"CGSSessionScreenIsLocked"=Yes')
+        ? "true"
+        : "false";
     }
   }
 }
 
 export const makeSampler = Effect.fn("MacHostPower.makeSampler")(function* (
-  read: Reader,
   report: (power: HostPowerSnapshot, sequence: number) => Effect.Effect<void>,
 ) {
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const mutex = yield* Semaphore.make(1);
   let previous: { key: string; power: HostPowerSnapshot } | undefined;
   // Order local samples independently of the wall clock, just like desktop frames.
   let sequence = 0;
-  const lastWarning = new Map<Signal, number>();
+  const unavailable = new Set<Signal>();
 
-  const probe = (signal: Signal, enabled: boolean, now: number) => {
-    if (!enabled) return Effect.succeed("unknown" as const);
-    return read(signal).pipe(
-      Effect.timeout("1500 millis"),
-      Effect.flatMap((output) => {
-        const value = parse(signal, output);
-        return value === "unknown" ? Effect.fail("format" as const) : Effect.succeed(value);
-      }),
-      Effect.catch((error) => {
-        const last = lastWarning.get(signal);
-        if (last !== undefined && now >= last && now - last < 300_000)
-          return Effect.succeed("unknown" as const);
-        lastWarning.set(signal, now);
-        return Effect.logWarning("Host power signal unavailable", {
-          signal,
-          reason: typeof error === "string" ? error : "timeout",
-        }).pipe(Effect.as("unknown" as const));
-      }),
-    );
-  };
+  const probe = Effect.fn("MacHostPower.probe")(function* (signal: Signal, enabled: boolean) {
+    if (!enabled) return "unknown";
+    const [command, ...args] = probes[signal];
+    const { value, reason } = yield* processRunner
+      .run({ command, args, timeout: "1500 millis", maxOutputBytes: 512 * 1024 })
+      .pipe(
+        Effect.map(({ code, stdout }) =>
+          code === 0
+            ? { value: parse(signal, stdout), reason: "format" }
+            : { value: "unknown" as const, reason: "exit" },
+        ),
+        Effect.catch((error) => Effect.succeed({ value: "unknown" as const, reason: error._tag })),
+      );
+    if (value !== "unknown") {
+      unavailable.delete(signal);
+    } else if (!unavailable.has(signal)) {
+      unavailable.add(signal);
+      yield* Effect.logWarning("Host power signal unavailable", { signal, reason });
+    }
+    return value;
+  });
 
   return (settings: ResolvedBackgroundActivitySettings, active: boolean) =>
     mutex.withPermit(
@@ -107,9 +95,9 @@ export const makeSampler = Effect.fn("MacHostPower.makeSampler")(function* (
         }
         const signals = yield* Effect.all(
           {
-            onBattery: probe("onBattery", pauseWhenOnBattery, now),
-            locked: probe("locked", pauseWhenHostLocked, now),
-            lowPowerMode: probe("lowPowerMode", pauseWhenHostLowPower, now),
+            onBattery: probe("onBattery", pauseWhenOnBattery),
+            locked: probe("locked", pauseWhenHostLocked),
+            lowPowerMode: probe("lowPowerMode", pauseWhenHostLowPower),
           },
           { concurrency: "unbounded" },
         );

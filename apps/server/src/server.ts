@@ -358,7 +358,7 @@ const layerHostPowerMonitor = Layer.unwrap(
   Effect.map(ServerConfig.ServerConfig, (config) =>
     HostPowerMonitor.layerForHost(config.desktopTelemetryFd),
   ),
-).pipe(Layer.provide(layerDesktopTelemetryReceiver));
+).pipe(Layer.provide(layerDesktopTelemetryReceiver), Layer.provide(ProcessRunner.layer));
 
 // A fresh receiver layer would open a second reader on the desktop telemetry fd.
 const layerDesktopAppUpdate = DesktopAppUpdate.layer.pipe(
