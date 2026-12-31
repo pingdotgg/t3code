@@ -68,10 +68,12 @@ export function resolveMarkdownMediaPreview(
     const name = reference && mediaReferenceFileName(reference);
     const extension = name?.slice(name.lastIndexOf(".")).toLowerCase() ?? "";
     const isFile = classified._tag === "WorkspaceFile" || /^\.[a-z0-9]+$/i.test(extension);
+    const isSvgLink = !input.imageEmbed && extension === ".svg";
     if (
       name &&
       isFile &&
-      mediaMimeTypeFromExtension(extension) === null &&
+      (mediaMimeTypeFromExtension(extension) === null ||
+        (isSvgLink && classified._tag === "WorkspaceFile")) &&
       (classified._tag !== "Direct" ||
         Object.hasOwn(DOCUMENT_MIME_TYPES, extension) ||
         audioMimeTypeFromExtension(extension) !== null)
@@ -86,7 +88,11 @@ export function resolveMarkdownMediaPreview(
             : "document";
       const mimeType =
         audioMimeType ??
-        (kind === "file" ? "text/plain" : DOCUMENT_MIME_TYPES[extension]) ??
+        (isSvgLink
+          ? "image/svg+xml"
+          : kind === "file"
+            ? "text/plain"
+            : DOCUMENT_MIME_TYPES[extension]) ??
         "application/octet-stream";
       const common = {
         kind: kind === "pdf" ? ("pdf" as const) : ("document" as const),
@@ -139,6 +145,8 @@ export function resolveMarkdownMediaPreview(
   const media = resolveMobileMarkdownMediaSource(href, input);
   if (media === null || media.access === "unavailable") return null;
   if (input.captured && media.access !== "direct") return null;
+  // T3NativeImageViewer only renders SVGs by snapshotting an inline thumbnail; plain links have none.
+  if (!input.imageEmbed && media.mimeType === "image/svg+xml") return null;
   const { kind, name, mimeType, reference, srcFragment } = media;
 
   const target =

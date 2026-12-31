@@ -119,4 +119,36 @@ describe("resolveMarkdownMediaPreview", () => {
       "video",
     );
   });
+
+  it("routes workspace SVG links to the file screen and keeps SVG embeds as images", () => {
+    for (const href of [
+      "docs/diagram.svg",
+      "./docs/diagram.svg",
+      "/repo/docs/diagram.svg",
+      "/tmp/diagram.svg",
+      "file:///tmp/diagram.svg",
+      "docs/DIAGRAM.SVG#layer",
+    ]) {
+      expect(resolveMarkdownMediaPreview(href, input)).toMatchObject({
+        kind: "file",
+        source: { mimeType: "image/svg+xml" },
+      });
+      expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
+      expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })?.kind).toBe("image");
+    }
+    expect(
+      resolveMarkdownMediaPreview("./docs/diagram.svg", { ...input, captured: true }),
+    ).toBeNull();
+  });
+
+  it("keeps direct SVG links out of the thumbnail-only image viewer while preserving SVG embeds", () => {
+    for (const href of [
+      "https://cdn.example.com/diagram.svg",
+      "https://cdn.example.com/diagram.svg?v=1#top",
+      "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E",
+    ]) {
+      expect(resolveMarkdownMediaPreview(href, input)).toBeNull();
+      expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })?.kind).toBe("image");
+    }
+  });
 });
