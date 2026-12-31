@@ -22,6 +22,15 @@ export const AccessProbe = Context.Reference<typeof NodeFSP.access>(
   { defaultValue: () => NodeFSP.access },
 );
 
+/**
+ * Lets an uninterruptible spawn be interrupted during its path checks, and only there: once the
+ * native launch begins, its caller must get the pid to signal the process.
+ */
+export const InterruptiblePathChecks = Context.Reference<boolean>(
+  "t3/process/NonBlockingSpawner/InterruptiblePathChecks",
+  { defaultValue: () => false },
+);
+
 interface PendingCheck {
   readonly directory: string;
   readonly run: () => Promise<NodeJS.ErrnoException | undefined>;
@@ -293,7 +302,10 @@ const make = Effect.gen(function* () {
 
   return ChildProcessSpawner.make(
     Effect.fn("NonBlockingSpawner.spawn")(function* (command) {
-      return yield* native.spawn(yield* prepare(command));
+      const prepared = prepare(command);
+      return yield* native.spawn(
+        yield* (yield* InterruptiblePathChecks) ? Effect.interruptible(prepared) : prepared,
+      );
     }),
   );
 });
