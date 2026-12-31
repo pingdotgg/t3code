@@ -3416,7 +3416,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ]
               : []),
           ],
-          delivery === "pending" ? { version: "2.2.5" } : undefined,
+          // Only a server that kept running starts on a pending steer.
+          delivery === "pending" ? { version: "2.2.5", processExit: Effect.never } : undefined,
         );
         const turn = yield* thread.startTurn("hi");
         yield* turn.steer("steered");

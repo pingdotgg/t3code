@@ -241,6 +241,8 @@ interface ActiveTurn {
   goalShowStarts: number | undefined;
   readonly steers: Map<string, SteerAdmission>;
   readonly settledInbox: Set<string>;
+  /** Set from a server's exit until a new run: the steers it had. The next server never starts on them. */
+  exitedSteers: ReadonlySet<SteerAdmission> | undefined;
   steerReconciliation: Fiber.Fiber<void> | undefined;
   // Reconnects replay finished tools, so each nested html_render / send_to_user takes its record only once.
   readonly takenPages: Set<string>;
@@ -2186,6 +2188,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       goalShowStarts: undefined,
       steers: new Map(),
       settledInbox: new Set(),
+      exitedSteers: undefined,
       steerReconciliation: undefined,
       takenPages: new Set(),
       takenSentMessages: new Map(),
@@ -3087,6 +3090,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const clearHeldEnd = (turn: ActiveTurn) =>
       Effect.suspend(() => {
         turn.heldEnd = undefined;
+        turn.exitedSteers = undefined;
         return stopSteerReconciliation(turn);
       });
 
@@ -4393,7 +4397,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const inbox = yield* client.session.inbox.list({ sessionID });
       const admittedIds = inbox.flatMap((item) => (steers.has(item.id) ? [item.id] : []));
-      if (admittedIds.length > 0) return { status: "pending", admittedIds } as const;
+      if (admittedIds.length > 0) return { status: "pending", admittedIds, unread: true } as const;
       const delivered = new Set<string>();
       const settled: string[] = [];
       const unknown = new Set<string>();
@@ -4429,7 +4433,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (!foundIdle) return { status: "unconfirmed" } as const;
       // A lost submission may never have arrived, so its absence proves nothing worth waiting for.
       return Array.from(unknown).some((id) => !stranded.has(id))
-        ? ({ status: "pending", admittedIds: settled } as const)
+        ? ({ status: "pending", admittedIds: settled, unread: false } as const)
         : ({ status: "confirmed", settled, delivered } as const);
     });
 
@@ -4485,15 +4489,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           while: (error) =>
             error._tag !== "SessionNotFoundError" && !isPermanentRecoveryError(error),
         }),
-        Effect.tap((result) =>
-          result.status !== "pending"
-            ? Effect.void
-            : lock.withPermit(
-                Effect.gen(function* () {
-                  if (!current()) return;
-                  for (const id of result.admittedIds) yield* acceptSteer(state, turn, id);
-                }),
-              ),
+        Effect.flatMap((result) =>
+          Effect.gen(function* () {
+            if (result.status !== "pending" || !current()) return result;
+            for (const id of result.admittedIds) yield* acceptSteer(state, turn, id);
+            const exited = turn.exitedSteers;
+            // A steer sent to the new server starts a run that reads the older ones too.
+            if (
+              !result.unread ||
+              exited === undefined ||
+              [...turn.steers.values()].some((steer) => !exited.has(steer))
+            ) {
+              return result;
+            }
+            // finishTurn interrupts the reconciliation it finds, which is this fiber.
+            turn.steerReconciliation = undefined;
+            yield* finishTurn(state, { status: "interrupted" });
+            return { status: "unconfirmed" } as const;
+          }).pipe(lock.withPermit),
         ),
         Effect.repeat({
           schedule: RECOVERY_BACKOFF,
@@ -5155,7 +5168,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* backgroundForSteers(state, turn);
           return idle === undefined
             ? undefined
-            : { outcome: idle.outcome, idleID: idle.id, error: idle.error };
+            : {
+                outcome: idle.outcome,
+                idleID: idle.id,
+                error: idle.error,
+                // Messages newer than the idle entry belong to a later run that has not ended.
+                unfinished: recent
+                  .slice(0, recent.indexOf(idle))
+                  .some((message) => message.type === "user" || message.type === "assistant"),
+              };
         }),
       );
     });
@@ -5311,8 +5332,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               yield* finishTurn(state, { status: "interrupted" }, "broken");
               return yield* emitLost(state);
             }
+            const cutOff = turn.exitedSteers !== undefined && ended?.unfinished === true;
             const terminal: TurnTerminal =
-              ended?.outcome === "succeeded"
+              ended?.outcome === "succeeded" && !cutOff
                 ? { status: turn.interrupted ? "interrupted" : "completed" }
                 : ended?.outcome === "failed"
                   ? {
@@ -5411,6 +5433,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // The new process discovers its models again.
         listedDirectories.clear();
         discoveryEnds.clear();
+        // Kept on the turn because a retried reconnect no longer sees the exit.
+        for (const { active } of threads.values()) {
+          if (active === undefined) continue;
+          active.exitedSteers = new Set(
+            [...active.steers.values()].filter((steer) => steer.status !== "preparing"),
+          );
+        }
       }
       nativeGoalSupport = supportsNativeGoals();
       session = {
