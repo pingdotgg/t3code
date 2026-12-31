@@ -157,8 +157,88 @@ const isUsageLimitMessage = (message: string) =>
   );
 
 // OpenCode may run in a different time zone, so only accept an explicit offset or UTC.
-const explicitResetAt = (message: string) =>
-  /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))\.?\s*$/iu.exec(message)?.[1] ?? null;
+const explicitResetAt = (message: string): DateTime.Utc | null => {
+  const match = /\bresets at\s+(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))(?:\s*\([^)]*\))?\.?\s*$/iu.exec(message);
+  return match !== null ? DateTime.makeUnsafe(match[1]) : null;
+};
+
+// Derive the earliest usable reset time from an OpenCode APIError's structured payload.
+// Sources, in priority order:
+//  1. responseHeaders: x-quota-reset / retry-after / x-ratelimit-reset
+//  2. responseBody JSON: error.reset_at / reset_at / retry_after_s
+//  3. message: "Resets at <ISO>" with optional trailing text
+// Returns null when no valid future reset time can be determined.
+function resetAtFromOpenCodeError(errorData: unknown, nowMs: number): DateTime.Utc | null {
+  const candidates: number[] = [];
+
+  // 1. Structured headers
+  const headers = recordValue(errorData, "responseHeaders");
+  if (typeof headers === "object" && headers !== null) {
+    const headerObj = headers as Record<string, unknown>;
+    for (const key of Object.keys(headerObj)) {
+      const lower = key.toLowerCase();
+      const value = recordString(headerObj, key);
+      if (value === undefined) continue;
+      let resetMs: number | null = null;
+      if (lower === "retry-after") {
+        const delta = Number(value.trim());
+        if (Number.isFinite(delta) && delta >= 0) {
+          resetMs = nowMs + delta * 1000;
+        } else {
+          resetMs = Date.parse(value.trim());
+          if (Number.isNaN(resetMs)) resetMs = null;
+        }
+      } else if (lower === "x-quota-reset" || lower === "x-ratelimit-reset") {
+        resetMs = Date.parse(value.trim());
+        if (Number.isNaN(resetMs)) resetMs = null;
+      }
+      if (resetMs !== null && resetMs > nowMs) {
+        candidates.push(resetMs);
+      }
+    }
+  }
+
+  // 2. Structured body JSON
+  const body = recordString(errorData, "responseBody");
+  if (body !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      parsed = null;
+    }
+    if (parsed !== null && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      const errorObj = recordValue(obj, "error");
+      const sources: Array<unknown> = [];
+      if (typeof errorObj === "object" && errorObj !== null) {
+        sources.push(recordValue(errorObj, "reset_at"), recordValue(errorObj, "retry_after_s"));
+      }
+      sources.push(recordValue(obj, "reset_at"), recordValue(obj, "retry_after_s"));
+
+      for (const src of sources) {
+        if (typeof src === "number" && Number.isFinite(src) && src >= 0) {
+          candidates.push(nowMs + src * 1000);
+        } else if (typeof src === "string") {
+          const ms = Date.parse(src.trim());
+          if (!Number.isNaN(ms) && ms > nowMs) {
+            candidates.push(ms);
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Message fallback
+  const messageReset = explicitResetAt(recordString(errorData, "message") ?? "");
+  if (messageReset !== null) {
+    candidates.push(DateTime.toEpochMillis(messageReset));
+  }
+
+  if (candidates.length === 0) return null;
+  const earliestMs = Math.min(...candidates);
+  return DateTime.makeUnsafe(earliestMs);
+}
 
 const withRetryResetAt = (
   failure: OrchestrationV2ProviderFailure,
@@ -188,7 +268,10 @@ const openCodeRetryFailure = (
       code: reason ?? null,
       class: usageLimit ? "usage_limit" : "provider_error",
       retryable: true,
-      resetAt: usageLimit ? explicitResetAt(message ?? "") : null,
+      resetAt: usageLimit
+        ? explicitResetAt(message ?? "") ??
+          (Number.isFinite(status.next) ? DateTime.makeUnsafe(status.next) : null)
+        : null,
     }),
     retryDelayMs: Math.max(0, Math.trunc(next - nowMs)),
   };
@@ -3827,9 +3910,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   ? error.data.statusCode === 429 ||
                     (error.data.statusCode !== 402 && isUsageLimitMessage(message))
                   : error?.name === "UnknownError" && isUsageLimitMessage(message);
+              const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
               const failure = makeProviderFailure({
                 message,
-                resetAt: usageLimit ? explicitResetAt(message) : null,
+                resetAt:
+                  usageLimit
+                    ? resetAtFromOpenCodeError(error?.data ?? null, nowMs) ??
+                      explicitResetAt(message)
+                    : null,
                 code: error?.name ?? null,
                 class: usageLimit ? "usage_limit" : "provider_error",
               });
