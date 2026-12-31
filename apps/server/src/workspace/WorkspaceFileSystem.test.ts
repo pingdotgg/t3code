@@ -2,6 +2,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -10,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -69,6 +71,102 @@ const writeTextFile = Effect.fn("writeTextFile")(function* (
     .pipe(Effect.orDie);
   yield* fileSystem.writeFileString(absolutePath, contents).pipe(Effect.orDie);
 });
+
+// A started OS call keeps its libuv thread after the caller gives up, and the default pool has four.
+it.effect("keeps a pool thread free while chip lookups and file reads stall on a mount", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.realPath(yield* makeTempDir);
+    yield* writeTextFile(cwd, "file.txt", "hello");
+    const file = path.join(cwd, "file.txt");
+    const mount = path.join(cwd, "mount");
+    yield* writeTextFile(mount, "a.txt", "text");
+    yield* writeTextFile(mount, "b.txt", "text");
+
+    const lookups = { started: 0, second: yield* Deferred.make<void>() };
+    const lookupsAnswer = yield* Deferred.make<void>();
+    yield* Effect.addFinalizer(() => Deferred.succeed(lookupsAnswer, undefined));
+    const service = yield* WorkspaceFileSystem.make.pipe(
+      Effect.provideService(
+        FileSystem.FileSystem,
+        FileSystem.FileSystem.of({
+          ...fs,
+          stat: (requestedPath) =>
+            requestedPath.startsWith(path.join(mount, "chip"))
+              ? Effect.gen(function* () {
+                  if (++lookups.started === 2) yield* Deferred.succeed(lookups.second, undefined);
+                  yield* Deferred.await(lookupsAnswer);
+                  return yield* fs.stat(file);
+                })
+              : fs.stat(requestedPath),
+        }),
+      ),
+      Effect.provide(layerKnownWorkspacesTest),
+    );
+
+    // The service opens through node:fs/promises, whose ESM exports follow this object.
+    const fsPromises: {
+      open: (target: string, ...rest: Array<never>) => Promise<unknown>;
+    } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
+    const { open } = fsPromises;
+    const reads = { started: 0, first: Promise.withResolvers<void>() };
+    const readsAnswer = Promise.withResolvers<void>();
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        fsPromises.open = async (target, ...rest) => {
+          if (target.startsWith(mount)) {
+            reads.started++;
+            reads.first.resolve();
+            await readsAnswer.promise;
+          }
+          return open(target, ...rest);
+        };
+        NodeModule.syncBuiltinESMExports();
+      }),
+      () =>
+        Effect.sync(() => {
+          readsAnswer.resolve();
+          fsPromises.open = open;
+          NodeModule.syncBuiltinESMExports();
+        }),
+    );
+
+    const chips = yield* Effect.forEach(
+      [0, 1],
+      (request) =>
+        service.getMetadata({
+          paths: Array.from({ length: 8 }, (_, index) =>
+            path.join(mount, `chip-${request}-${index}`),
+          ),
+        }),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild);
+    yield* Deferred.await(lookups.second);
+    expect((yield* service.readFile({ cwd, relativePath: "file.txt" })).contents).toBe("hello");
+
+    const previews = yield* Effect.forEach(
+      ["a.txt", "b.txt"],
+      (name) => service.readFile({ cwd, relativePath: path.join("mount", name) }).pipe(Effect.flip),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild);
+    yield* Effect.promise(() => reads.first.promise);
+    yield* TestClock.adjust("10 seconds");
+    expect((yield* Fiber.join(previews)).map((error) => error._tag)).toEqual([
+      "WorkspaceFileSystemOperationError",
+      "WorkspaceFileSystemOperationError",
+    ]);
+    expect([lookups.started, reads.started]).toEqual([2, 1]);
+    // A lookup that has no answer stays unanswered: "missing" would send clients looking elsewhere.
+    expect(chips.pollUnsafe()).toBe(undefined);
+
+    readsAnswer.resolve();
+    yield* Deferred.succeed(lookupsAnswer, undefined);
+    const found = { entries: Array.from({ length: 8 }, () => ({ kind: "file", byteLength: 5 })) };
+    expect(yield* Fiber.join(chips)).toEqual([found, found]);
+    expect(lookups.started).toBe(16);
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
   describe("getMetadata", () => {
