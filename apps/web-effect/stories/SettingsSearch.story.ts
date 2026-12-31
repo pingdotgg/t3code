@@ -220,8 +220,9 @@ it.effect(
         settings.keybindingRemovals.map(({ key, command, when }) => ({ key, command, when })),
         [{ key: "mod+shift+y", command: "chat.nope", when: undefined }],
       );
-      yield* play.expect(Locator.text("chat.nope")).toBeAbsent();
-      yield* play.expect(Locator.text("Entry 2")).toExist();
+      // The warning toast lists them too; the section is what removing changes.
+      yield* play.expect(Locator.inside(section, Locator.text("chat.nope"))).toBeAbsent();
+      yield* play.expect(Locator.inside(section, Locator.text("Entry 2"))).toExist();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
