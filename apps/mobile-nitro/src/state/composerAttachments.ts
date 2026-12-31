@@ -1062,9 +1062,15 @@ async function importPickedAttachments(
     return;
   }
   picker ??= new T3UIKit();
+  // Android cuts a copy off at this limit, and the route can allow more by the time the copy is
+  // judged below. Only the camera stops recording at the current one.
+  const copyLimit =
+    source === "camera" || !maxUploadBytes
+      ? maxUploadBytes
+      : PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES;
   // Android truncates document URIs before size validation. Keep the draft's import limit so
   // an oversized file doesn't hide a later valid pick.
-  const options = pickerOptions(source === "files" ? draftSlots : remaining, maxUploadBytes ?? 0);
+  const options = pickerOptions(source === "files" ? draftSlots : remaining, copyLimit);
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
