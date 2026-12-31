@@ -123,6 +123,7 @@ import {
   extractMcpToolCallIdentity,
   type AcpMcpToolCallIdentity,
   findModelConfigOption,
+  foreignMcpServer,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
   parsePermissionRequest,
@@ -7241,7 +7242,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ),
           });
           // `tool_call` alone is T3's proxy before the call says which tool it runs.
-          if (reportedIdentity !== undefined && reportedIdentity.tool !== "tool_call") {
+          if (foreignMcpServer(toolCall) !== undefined) {
+            context.mcpIdentities.delete(toolCall.toolCallId);
+          } else if (reportedIdentity !== undefined && reportedIdentity.tool !== "tool_call") {
             context.mcpIdentities.set(toolCall.toolCallId, reportedIdentity);
           }
           const mcpIdentity = context.mcpIdentities.get(toolCall.toolCallId) ?? reportedIdentity;

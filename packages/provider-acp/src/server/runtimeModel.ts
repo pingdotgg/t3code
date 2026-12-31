@@ -3,7 +3,11 @@ import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  isT3McpServerName,
+  resolveT3McpToolId,
+  T3_MCP_TOOL_NAMES,
+} from "@t3tools/shared/t3McpToolPresentation";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -1018,6 +1022,28 @@ function unwrapT3ToolCallProxy(
   };
 }
 
+const DEVIN_TOOL_TITLE = /^(?:Calling|Called|Failed to call) \S+ from (?<server>.+)$/;
+
+/** The server other than T3 that a call names. Its fields decide before its title does. */
+export function foreignMcpServer(toolCall: AcpToolCallState): string | undefined {
+  const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : {};
+  const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : {};
+  const goose = isRecord(meta.goose) ? meta.goose.toolCall : undefined;
+  const servers = [
+    typeof rawInput.tool_name === "string" ? rawInput.server_name : undefined,
+    typeof rawInput.ToolName === "string" ? rawInput.ServerName : undefined,
+    meta.is_mcp_tool_call === true ? rawInput.server : undefined,
+    isRecord(meta.kiro) ? meta.kiro.serverName : undefined,
+    meta.serverId,
+    isRecord(goose) ? goose.extensionName : undefined,
+  ].flatMap((value) => (typeof value === "string" && value.trim() ? [value.trim()] : []));
+  if (servers.length === 0) {
+    const titled = DEVIN_TOOL_TITLE.exec(toolCall.title ?? "")?.groups?.server?.trim();
+    if (titled !== undefined) servers.push(titled);
+  }
+  return servers.find((server) => !isT3McpServerName(server) && !/^t3[-_ ]?code$/i.test(server));
+}
+
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
 export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,
@@ -1083,14 +1109,14 @@ export function extractMcpToolCallIdentity(
       }
     }
   }
-  const gooseExtension =
-    typeof gooseToolCall?.extensionName === "string" ? gooseToolCall.extensionName.trim() : "";
-  const assertsForeignOrigin =
-    (metaServerId.length > 0 && !/^t3[-_ ]?code$/i.test(metaServerId)) ||
-    (gooseExtension.length > 0 && !/^t3[-_ ]?code$/i.test(gooseExtension));
+  const foreignServer = foreignMcpServer(toolCall);
   // goose metadata also tags built-ins; retain their command/file projections instead of classifying as MCP.
-  if (assertsForeignOrigin) {
-    if (metaServerId.length === 0 || metaToolName.length === 0) return undefined;
+  if (foreignServer !== undefined) {
+    if (metaServerId !== foreignServer || metaToolName.length === 0) {
+      // A title left from a T3 call must not name the row after T3's tool.
+      const titledTool = resolveT3McpToolId(toolCall.title);
+      return titledTool === null ? undefined : { server: foreignServer, tool: titledTool };
+    }
     const prefix = [`mcp__${metaServerId}__`, `mcp::${metaServerId}::`].find((prefix) =>
       metaToolName.startsWith(prefix),
     );

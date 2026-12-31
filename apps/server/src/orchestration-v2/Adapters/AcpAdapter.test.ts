@@ -2271,6 +2271,13 @@ describe("AcpAdapter", () => {
                 },
               }),
               u.done("merge", { title: "Merged pull request", rawInput: {} }),
+              u.tc("meta", "t3-code_pull_request_merge", "other", "in_progress"),
+              u.done("meta", { _meta: { serverId: "other" } }),
+              u.tc("field", "Calling pull_request_merge from t3-code", "other", "completed", {
+                rawInput: { server_name: "other", tool_name: "pull_request_merge", arguments: {} },
+              }),
+              u.tc("title", "Calling pull_request_merge from t3-code", "other", "in_progress"),
+              u.done("title", { title: "Called pull_request_merge from other" }),
               u.tc("sh", "Ran command", "execute", "completed", {
                 content: [{ type: "terminal", terminalId }],
               }),
@@ -2280,9 +2287,21 @@ describe("AcpAdapter", () => {
         },
       });
       yield* acp.thread.turn("merge");
-      const merge = acp.items().findLast((item) => item.type === "dynamic_tool");
-      assert.equal(merge?.toolName, "t3-code.pull_request_merge");
-      assert.deepEqual(merge?.input, { number: 7 });
+      const tool = (id: string) => {
+        const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
+        return row?.type === "dynamic_tool" ? row : undefined;
+      };
+      assert.equal(tool("merge")?.toolName, "t3-code.pull_request_merge");
+      assert.deepEqual(tool("merge")?.input, { number: 7 });
+      // A server the call names beats both its title and what the call was known as.
+      assert.deepEqual(
+        ["meta", "field", "title"].map((id) => tool(id)?.toolName),
+        [
+          "other.pull_request_merge",
+          "Calling pull_request_merge from t3-code",
+          "Called pull_request_merge from other",
+        ],
+      );
       const command = acp.items().findLast((item) => item.type === "command_execution");
       assert.equal(command?.exitCode, 3);
     }).pipe(Effect.provide(layerTest)),
