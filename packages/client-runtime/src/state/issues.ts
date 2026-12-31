@@ -276,6 +276,19 @@ export const issueTextKey = (
   field: "title" | "body",
 ) => `${commentDraftEnvironmentPrefix(environmentId)}${issueUrl} ${field}`;
 
+export function setRefusedIssueText(
+  registry: AtomRegistry.AtomRegistry,
+  key: string,
+  text: string | null,
+) {
+  registry.update(refusedIssueTextsAtom, (current) => {
+    const next = new Map(current);
+    if (text === null) next.delete(key);
+    else next.set(key, text);
+    return next;
+  });
+}
+
 type IssueCommentDraftAtom = ReturnType<typeof issueCommentDraftAtom>;
 
 export function editIssueCommentDraft(

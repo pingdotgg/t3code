@@ -1,9 +1,10 @@
-import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import {
   createIssueCommentPager,
   issueTextKey,
   refusedIssueTextsAtom,
+  setRefusedIssueText,
 } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
@@ -508,7 +509,7 @@ export function IssueDetailPanel({
   const openLink = useOpenLink(threadRef);
   const [editing, setEditing] = useState<{ readonly field: "title" | "body" } | null>(null);
   const [typedTitle, setTypedTitle] = useState<string | null>(null);
-  const [refusedTexts, setRefusedTexts] = useAtom(refusedIssueTextsAtom);
+  const refusedTexts = useAtomValue(refusedIssueTextsAtom);
   const [saving, setSaving] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
@@ -636,13 +637,7 @@ export function IssueDetailPanel({
     editing?.field ??
     (refusedTitle !== undefined ? "title" : refusedBody !== undefined ? "body" : null);
   const setRefusedText = (field: "title" | "body", text: string | null) =>
-    setRefusedTexts((current) => {
-      const next = new Map(current);
-      const key = issueTextKey(environmentId, detail.url, field);
-      if (text === null) next.delete(key);
-      else next.set(key, text);
-      return next;
-    });
+    setRefusedIssueText(registry, issueTextKey(environmentId, detail.url, field), text);
 
   const cancelEditing = (target: "title" | "body") => {
     flushSync(() => {

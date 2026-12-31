@@ -70,7 +70,6 @@ type Rows = {
   identity: {
     readonly detail: IssueDetail;
     readonly access: IssueAccess | null;
-    readonly busy: boolean;
   };
   error: { readonly message: string };
   loading: Record<string, never>;
@@ -147,14 +146,13 @@ function SmallChip(props: {
 function StateControl(props: {
   readonly state: IssueState;
   readonly states: ReadonlyArray<IssueState>;
-  readonly busy: boolean;
 }) {
   const m = useMessages();
   const theme = useTheme();
   const { moveTo } = useIssueContext();
   const status = issueStatus(props.state);
   const color = toneColor(theme, status.tone);
-  const moves = props.busy ? [] : props.states;
+  const moves = props.states;
   return (
     <View
       layout={{
@@ -195,7 +193,7 @@ function Identity(props: Rows["identity"]) {
   const { detail, access } = props;
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
-      <StateControl state={detail.state} states={access?.states ?? []} busy={props.busy} />
+      <StateControl state={detail.state} states={access?.states ?? []} />
       <Text
         fontSize={20}
         fontWeight="bold"
@@ -679,9 +677,7 @@ function EventRow(props: Rows["event"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
-  identity: ({ item }) => (
-    <Identity detail={item.data.detail} access={item.data.access} busy={item.data.busy} />
-  ),
+  identity: ({ item }) => <Identity detail={item.data.detail} access={item.data.access} />,
   error: ({ item }) => <ErrorRow message={item.data.message} />,
   loading: () => <IssueSkeleton />,
   description: ({ item }) => (
@@ -707,7 +703,6 @@ const NO_DATA: Record<string, never> = {};
 function IssueDetailsInspectorPane(props: {
   readonly detail: IssueDetail;
   readonly access: IssueAccess | null;
-  readonly busy: boolean;
   readonly params: IssueParams;
   readonly moveTo: (state: string) => void;
   readonly loadOlder: () => void;
@@ -727,7 +722,7 @@ function IssueDetailsInspectorPane(props: {
           }}
         />
         <ScrollPage gap={16} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
-          <Identity detail={detail} access={props.access} busy={props.busy} />
+          <Identity detail={detail} access={props.access} />
           {detail.linkedPullRequests.length > 0 ? <LinkedPullRequests detail={detail} /> : null}
           <LinkedThreads detail={detail} />
         </ScrollPage>
@@ -758,14 +753,11 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const access = useIssueAccess(params, detail);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
-  const [busy, setBusy] = useState<"comment" | "state" | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const moveTo = (state: string) => {
-    if (busy !== null) return;
-    setBusy("state");
     setMutationError(null);
     void runAtomCommand(
       appAtomRegistry,
@@ -774,13 +766,11 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       { reportFailure: false },
     ).then((result) => {
       const failure = commandError(result);
-      setBusy(null);
-      setMutationError(failure);
+      if (failure !== null) setMutationError(failure);
       refreshIssueLists(target.environmentId);
     });
   };
   const loadOlder = () => {
-    if (busy !== null) return;
     void pager
       .loadOlder(appAtomRegistry, (cursor) => {
         setOlderCommentsError(null);
@@ -823,7 +813,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       {
         type: "identity",
         key: "identity",
-        data: { detail, access, busy: busy === "state" },
+        data: { detail, access },
       },
       ...(shownError === null
         ? []
@@ -852,7 +842,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
             {
               type: "older" as const,
               key: "older",
-              data: { loading: loadingOlder, disabled: busy !== null || !canLoadOlder },
+              data: { loading: loadingOlder, disabled: !canLoadOlder },
             },
           ]),
       ...(timeline.length === 0 ? [{ type: "empty" as const, key: "empty", data: NO_DATA }] : []),
@@ -872,7 +862,6 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     ]);
   }, [
     access,
-    busy,
     canLoadOlder,
     canReact,
     comments,
@@ -903,7 +892,6 @@ function IssueRoute(props: { readonly params: IssueParams }) {
 
   const sendComment = async (body: string) => {
     if (access?.comment !== true) return access?.blocked ?? mNow(msg("You cannot comment here."));
-    setBusy("comment");
     const failure = commandError(
       await runAtomCommand(
         appAtomRegistry,
@@ -912,7 +900,6 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         { reportFailure: false },
       ),
     );
-    setBusy(null);
     if (failure === null) refreshIssueLists(target.environmentId);
     return failure;
   };
@@ -966,7 +953,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       ? null
       : {
           active: "details",
-          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}:${busy === "state" ? 1 : 0}`,
+          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}`,
           panes: [
             {
               key: "details",
@@ -975,7 +962,6 @@ function IssueRoute(props: { readonly params: IssueParams }) {
                 <IssueDetailsInspectorPane
                   detail={detail}
                   access={access}
-                  busy={busy === "state"}
                   params={params}
                   moveTo={moveTo}
                   loadOlder={loadOlder}
