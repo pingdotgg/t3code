@@ -351,6 +351,7 @@ export function ThreadMcpApp(props: {
   // Each keyed WebView owns its document host and reads changing context through `latest`.
   const attachWebView = useStableCallback((view: WebView<object> | null) => {
     if (view === null) return;
+    const pinned = latest.current.props.widget;
     const requireCurrentDocument = () => {
       if (currentHost.current?.host !== documentHost) {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
@@ -520,7 +521,8 @@ export function ThreadMcpApp(props: {
         copy: tryCopyTextWithHaptic,
         newId: uuidv4,
         emit: (name, value) => documentHost.notify(T3_HOST_EVENT, { name, value }),
-        widget: latest.current.props.widget,
+        running: () => currentHost.current?.host === documentHost,
+        widget: pinned,
       }),
       updateModelContext: async (context) => {
         requireOpen();
@@ -637,6 +639,7 @@ export function ThreadMcpApp(props: {
       void documentHost.teardown();
       documentHost.dispose();
       setHost((current) => (current === documentHost ? null : current));
+      pinned?.onStop();
     };
   });
 

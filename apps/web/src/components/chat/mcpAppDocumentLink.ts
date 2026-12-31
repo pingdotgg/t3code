@@ -1,8 +1,4 @@
-import {
-  MCP_APP_DOCUMENT_MESSAGE,
-  MCP_APP_DOCUMENT_TIMEOUT_MS,
-  MCP_APP_INPUT_MESSAGE,
-} from "@t3tools/shared/mcpApp";
+import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t3tools/shared/mcpApp";
 
 const MAX_UNCONFIRMED_MESSAGES = 256;
 
@@ -11,8 +7,8 @@ export function attachMcpAppDocumentLink(
   proof: string,
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
-  /** `activated` only when the browser confirms that the user just acted in this very frame. */
-  onInput: (input: { readonly activated: boolean; readonly escape: boolean }) => void,
+  /** The user clicked or typed in the app, or pressed an Escape it left unused. */
+  onInput: (input: "input" | "escape") => void,
 ) {
   // The app posts to the window it is drawn in, which is a thread pop-out's own.
   const view = frame.ownerDocument.defaultView ?? window;
@@ -55,11 +51,16 @@ export function attachMcpAppDocumentLink(
       }
       clearTimeout(handshakeTimeout);
       port = candidate;
+      const key: unknown = event.data.key;
       port.onmessage = (reply: MessageEvent) => {
         if (disposed) return;
         if (reply.data?.closed === true) {
           stop("navigated");
           return;
+        }
+        if (typeof key === "string") {
+          if (reply.data?.input === key) onInput("input");
+          if (reply.data?.escape === key) onInput("escape");
         }
         const probe: unknown = reply.data?.alive;
         if (typeof probe !== "number" || !unconfirmed.has(probe)) return;
@@ -67,15 +68,6 @@ export function attachMcpAppDocumentLink(
         unconfirmed.delete(probe);
         deliver(data);
       };
-      return;
-    }
-    if (event.data?.t3 === MCP_APP_INPUT_MESSAGE) {
-      // Chromium only, and not in the DOM types yet.
-      const { userActivation } = event as { readonly userActivation?: UserActivation | null };
-      onInput({
-        activated: userActivation?.isActive === true,
-        escape: event.data.escape === true,
-      });
       return;
     }
     if (unconfirmed.size >= MAX_UNCONFIRMED_MESSAGES) return;

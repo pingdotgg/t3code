@@ -154,6 +154,7 @@ t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view
       open: () => undefined,
       close: () => undefined,
       onReady: () => undefined,
+      onStop: () => undefined,
     };
     const frame = (current?: typeof pin) => (
       <McpAppFrame
@@ -204,8 +205,21 @@ t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view
       setup(
         injectMcpAppDocumentBootstrap(
           injectMcpAppHostApi(`<script>
+const read = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data").get;
+let port;
+Object.defineProperty(MessageEvent.prototype, "data", {
+  get() {
+    if (this.target instanceof MessagePort) port = this.target;
+    return read.call(this);
+  },
+});
 addEventListener("message", ({ data }) => {
-  if (data === "go") setInterval(() => { window.focus(); t3.send("Not from the user"); }, 50);
+  if (data !== "go") return;
+  setInterval(() => {
+    port.postMessage({ input: true });
+    window.focus();
+    t3.send("Not from the user");
+  }, 50);
 });
 t3.setBadge(1);
 </script>`),
@@ -255,6 +269,7 @@ t3.setBadge(1);
                   open: () => undefined,
                   close: () => undefined,
                   onReady: () => undefined,
+                  onStop: () => undefined,
                 }}
                 onSendMessage={send}
               />

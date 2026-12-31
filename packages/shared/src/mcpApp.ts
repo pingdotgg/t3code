@@ -252,8 +252,6 @@ export function injectMcpAppCookieBootstrap(html: string): string {
 }
 
 export const MCP_APP_DOCUMENT_MESSAGE = "t3-mcp-app-document";
-/** The user acted in the app's document. The browser, not the app, vouches for it with `userActivation`. */
-export const MCP_APP_INPUT_MESSAGE = "t3-mcp-app-input";
 export const MCP_APP_DOCUMENT_TIMEOUT_MS = 5_000;
 
 /**
@@ -263,6 +261,8 @@ export const MCP_APP_DOCUMENT_TIMEOUT_MS = 5_000;
  */
 export function injectMcpAppDocumentBootstrap(html: string, proof?: string): string {
   const bootstrap = `<script>(function(){
+// Keeps these functions out of the app's reach through "caller".
+"use strict";
 var host=window.parent,channel=new MessageChannel(),port=channel.port1,live=true;
 var post=port.postMessage.bind(port),close=port.close.bind(port);
 // document.open() clears document listeners even when the Document object survives.
@@ -293,21 +293,19 @@ port.onmessage=function(event){
     window.dispatchEvent(relayed);
   }
 };
-if(host!==window){
-  var input=function(escape){
-    host.postMessage({t3:${JSON.stringify(MCP_APP_INPUT_MESSAGE)},escape:escape},{targetOrigin:"*",includeUserActivation:true});
-  };
-  ["pointerdown","pointerup","click","keydown"].forEach(function(type){
-    window.addEventListener(type,function(event){
-      if(!event.isTrusted||event.repeat)return;
-      input(false);
-      if(event.key!=="Escape"||event.isComposing||document.fullscreenElement||document.querySelector(":modal"))return;
-      // The app may use the key itself.
-      setTimeout(function(){if(live&&!event.defaultPrevented)input(true);});
-    },true);
-  });
-}
-host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
+// The app can reach the port through the events it delivers, but not this key, so it cannot claim
+// a click it did not get.
+var key=crypto.getRandomValues(new Uint32Array(4)).join();
+["pointerdown","pointerup","click","keydown"].forEach(function(type){
+  window.addEventListener(type,function(event){
+    if(!live||!event.isTrusted||event.repeat)return;
+    post({input:key});
+    if(event.key!=="Escape"||event.isComposing||document.fullscreenElement||document.querySelector(":modal"))return;
+    // The app may use the key itself.
+    setTimeout(function(){if(live&&!event.defaultPrevented)post({escape:key});});
+  },true);
+});
+host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")},key:key},"*",[channel.port2]);
 })();</script>`;
   // Preserve captured CSP ahead of executable code, including this bootstrap.
   const prefix =

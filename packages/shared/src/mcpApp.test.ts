@@ -61,6 +61,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
     };
     NodeVM.runInNewContext(script, {
       Event,
+      crypto,
       MessageEvent: class {
         readonly data: unknown;
         constructor(_type: string, init: { data: unknown }) {
@@ -115,6 +116,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
     };
     NodeVM.runInNewContext(script, {
       Event,
+      crypto,
       // Firefox: the sandboxed frame's parent is a cross-origin WindowProxy, which this init rejects.
       MessageEvent: class {
         readonly data: unknown;

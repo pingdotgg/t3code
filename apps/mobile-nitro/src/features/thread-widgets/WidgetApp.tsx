@@ -37,10 +37,7 @@ export function WidgetApp(props: {
   });
   const emitter = useRef<WidgetEmit | undefined>(undefined);
   const detach = useRef<(() => void) | undefined>(undefined);
-  // A page can still answer just after it is gone.
-  const running = useRef(false);
   const attach = (emit: WidgetEmit, onScreen: boolean) => {
-    if (!running.current) return;
     emitter.current = emit;
     detach.current?.();
     detach.current = attachWidgetApp(key, emit, onScreen);
@@ -49,16 +46,13 @@ export function WidgetApp(props: {
     if (emitter.current) attach(emitter.current, onScreen);
   });
   useEffect(() => cover(props.onScreen), [props.onScreen]);
-  useEffect(() => {
-    running.current = true;
-    return () => {
-      running.current = false;
-      detach.current?.();
-      setWidgetLive(key, "status", undefined);
-      setWidgetLive(key, "commands", undefined);
-      setWidgetLive(key, "context", undefined);
-    };
-  }, [key]);
+  const stop = () => {
+    emitter.current = undefined;
+    detach.current?.();
+    setWidgetLive(key, "status", undefined);
+    setWidgetLive(key, "commands", undefined);
+    setWidgetLive(key, "context", undefined);
+  };
   return (
     <McpAppFrame
       environmentId={threadRef.environmentId}
@@ -85,6 +79,7 @@ export function WidgetApp(props: {
           return result._tag === "Success" ? result.value.version : undefined;
         },
         onReady: (emit) => attach(emit, handlers.current.onScreen),
+        onStop: stop,
         send: (text) => threadWidgets.send(threadRef, pin, text, m),
       }}
     />

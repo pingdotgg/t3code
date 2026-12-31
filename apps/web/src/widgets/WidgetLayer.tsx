@@ -252,18 +252,6 @@ function WidgetSurface(props: {
     useRightPanelStore.getState().renameWidget(threadRef, pin.id, pin.name);
   }, [threadRef, pin.id, pin.name]);
   const detach = useRef<(() => void) | undefined>(undefined);
-  // A page can still answer just after it is gone.
-  const running = useRef(false);
-  const attachRunning = () => {
-    running.current = true;
-    return () => {
-      running.current = false;
-      detach.current?.();
-      setWidgetLive(key, "status", undefined);
-      setWidgetLive(key, "commands", undefined);
-      setWidgetLive(key, "context", undefined);
-    };
-  };
 
   if (!mounted) return null;
   const peekHeight = pin.peekHeight;
@@ -295,7 +283,6 @@ function WidgetSurface(props: {
       <div
         // A new page starts without the last one's status, commands and selection.
         key={pin.app.attachmentId}
-        ref={attachRunning}
         className={cn("min-h-0", inPanel && "flex-1")}
         style={inPanel ? undefined : { height: peekHeight ?? 0 }}
       >
@@ -326,9 +313,13 @@ function WidgetSurface(props: {
               return result._tag === "Success" ? result.value.version : undefined;
             },
             onReady: (emit) => {
-              if (!running.current) return;
-              detach.current?.();
               detach.current = attachWidgetApp(key, emit);
+            },
+            onStop: () => {
+              detach.current?.();
+              setWidgetLive(key, "status", undefined);
+              setWidgetLive(key, "commands", undefined);
+              setWidgetLive(key, "context", undefined);
             },
           }}
           onEscape={shown === "peek" ? closePeekOnEscape : undefined}

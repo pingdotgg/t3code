@@ -327,6 +327,7 @@ export function McpAppFrame(props: {
 
   // Each keyed WebView owns its document host; per-render values are read through `latest`.
   const attach = (_post: PostToPage, runScript: RunScript) => {
+    const pinned = latest.current.props.widget;
     const requireCurrentDocument = () => {
       if (currentHost.current?.host !== documentHost) {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
@@ -506,7 +507,8 @@ export function McpAppFrame(props: {
         },
         newId: randomUUID,
         emit: (name, value) => documentHost.notify(T3_HOST_EVENT, { name, value }),
-        widget: latest.current.props.widget,
+        running: () => currentHost.current?.host === documentHost,
+        widget: pinned,
       }),
       updateModelContext: async (context) => {
         requireOpen();
@@ -618,6 +620,7 @@ export function McpAppFrame(props: {
       void documentHost.teardown();
       documentHost.dispose();
       setHost((current) => (current === documentHost ? null : current));
+      pinned?.onStop();
     };
   };
 

@@ -23,7 +23,6 @@ import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
   MCP_APP_DEFAULT_HEIGHT,
-  MCP_APP_INPUT_MESSAGE,
   MCP_APP_MAX_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
@@ -281,6 +280,7 @@ export function McpAppFrame(props: {
     if (appDocument === null) return;
     frameRef.current = frame;
     trackPageInput(view);
+    const pinned = props.widget;
     const hostContext = (): McpAppHostContext => {
       const current = readLive();
       return {
@@ -342,29 +342,13 @@ export function McpAppFrame(props: {
       view.document.activeElement === frameRef.current &&
       view.navigator.userActivation?.isActive === true;
     const pageInputIsRecent = () => performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS;
-    const pointerIsOver = () => frame.matches(":hover");
-    let activatedAt = Number.NEGATIVE_INFINITY;
-    // A later click or key in T3 is the user moving on.
-    const activatedHere = () =>
-      activatedAt >= lastPageInputAt && performance.now() - activatedAt < PAGE_ACTIVATION_MS;
-    // Other apps report their input too, and one can be gone by the time this app asks.
-    let otherAppInputAt = Number.NEGATIVE_INFINITY;
-    const onOtherAppInput = (event: MessageEvent) => {
-      if (event.data?.t3 === MCP_APP_INPUT_MESSAGE && event.source !== frame.contentWindow) {
-        otherAppInputAt = performance.now();
-      }
-    };
-    view.addEventListener("message", onOtherAppInput);
-    // Input in another frame activates the page too and is never seen here. A browser that cannot
-    // tell which frame it was in counts it as this app's while no other frame is on screen.
+    let appInputAt = Number.NEGATIVE_INFINITY;
+    // Focus and activation can both be left by input elsewhere. A later click or key in T3 is the
+    // user moving on.
     const clickWasInThisApp = () =>
-      activatedHere() ||
-      (!("userActivation" in MessageEvent.prototype) &&
-        !pageInputIsRecent() &&
-        performance.now() - otherAppInputAt >= PAGE_ACTIVATION_MS &&
-        Array.from(view.document.querySelectorAll("iframe")).every(
-          (other) => other === frame || !other.checkVisibility({ visibilityProperty: true }),
-        ));
+      clicked() &&
+      appInputAt >= lastPageInputAt &&
+      performance.now() - appInputAt < PAGE_ACTIVATION_MS;
     const sendMessage = async (text: string) => {
       const { onSendMessage: send, widget } = readLive().props;
       if (send === undefined)
@@ -399,13 +383,9 @@ export function McpAppFrame(props: {
         else setNavigatedAway(true);
         setDisplayMode("inline");
       },
-      ({ activated, escape }) => {
-        // The browser says so for some seconds after a click, so if T3 got input since, this may
-        // still be about the click before it.
-        const old =
-          activatedAt < lastPageInputAt && performance.now() - activatedAt < PAGE_ACTIVATION_MS;
-        if (activated && !old) activatedAt = performance.now();
-        if (escape) readLive().props.onEscape?.();
+      (input) => {
+        if (input === "input") appInputAt = performance.now();
+        else readLive().props.onEscape?.();
       },
     );
     const host = makeMcpAppHost({
@@ -468,14 +448,14 @@ export function McpAppFrame(props: {
         view: () => readLive().widgetView,
         watched: () => isWindowWatched(view) && !readLive().hiddenThread,
         thread: () => readLive().thread,
-        // The pointer tells a click made here right after typing in T3 from one made in T3.
-        clicked: () => clicked() && (activatedHere() || pointerIsOver() || !pageInputIsRecent()),
+        clicked: clickWasInThisApp,
         send: sendMessage,
         confirm: (question) => ask(m(msg`${{ server: app.server }} asks: ${{ question }}`)),
         copy: async (copied) => (await writeTextToClipboard(copied)) !== false,
         newId: randomUUID,
         emit,
-        widget: props.widget,
+        running: () => hostRef.current === host,
+        widget: pinned,
       }),
       updateModelContext: async (context) => {
         requireOpen();
@@ -557,10 +537,10 @@ export function McpAppFrame(props: {
     return () => {
       hostRef.current = null;
       frameRef.current = null;
-      view.removeEventListener("message", onOtherAppInput);
       void host.teardown();
       host.dispose();
       documentLink.dispose();
+      pinned?.onStop();
     };
   });
 

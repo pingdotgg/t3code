@@ -43,6 +43,8 @@ export interface WidgetFeatureHost {
   readonly copy: (text: string) => Promise<boolean>;
   readonly newId: () => string;
   readonly emit: WidgetEmit;
+  /** False once another page has replaced this one, or it stopped. */
+  readonly running: () => boolean;
   /** Absent for an app that is only shown in the conversation. */
   readonly widget?: WidgetHost | undefined;
 }
@@ -58,6 +60,8 @@ export interface WidgetHost {
   readonly close: (view: T3View) => void;
   readonly draft: (text: string) => boolean;
   readonly onReady: (emit: WidgetEmit) => void;
+  /** The page is gone, and its status, commands and selection with it. */
+  readonly onStop: () => void;
 }
 
 type Params = Readonly<Record<PropertyKey, unknown>>;
@@ -228,7 +232,7 @@ export function makeWidgetExtensions(host: WidgetFeatureHost) {
   extensions.set(`${T3_HOST_API_PREFIX}hello`, async () => {
     // Its answer must arrive before anything that was waiting for the app.
     // oxlint-disable-next-line effecttsgo/global-timers -- The bridge calls this outside an Effect runtime.
-    if (widget) setTimeout(() => widget.onReady(host.emit));
+    if (widget) setTimeout(() => host.running() && widget.onReady(host.emit));
     const pin = widget?.pin();
     return {
       version: T3_HOST_API_VERSION,
