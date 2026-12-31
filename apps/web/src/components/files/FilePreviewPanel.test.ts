@@ -565,7 +565,6 @@ describe("document preview contents", () => {
                 { data: { "text/html": [""] } },
                 { data: { "text/html": [], "text/plain": "array fallback" } },
                 { data: { "text/html": "", "text/plain": "\u001b[1mstring fallback\u001b[0m" } },
-                { data: { "text/html": "  ", "text/plain": "space fallback" } },
                 {
                   output_type: "display_data",
                   data: {
@@ -573,6 +572,7 @@ describe("document preview contents", () => {
                     "text/plain": ["<IPython.core.display.HTML object>"],
                   },
                 },
+                { data: { "text/html": "  ", "text/plain": "space fallback" } },
                 {
                   output_type: "display_data",
                   data: {
