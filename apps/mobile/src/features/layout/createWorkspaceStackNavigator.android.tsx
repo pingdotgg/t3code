@@ -50,6 +50,15 @@ function WorkspaceStackView(props: ViewProps) {
   if (!visibleRoute) return <NativeStackView {...props} />;
 
   const visibleDescriptor = props.descriptors[visibleRoute.key]!;
+  const coveredByFullScreenOverlay = projection.overlays.some((route) => {
+    const descriptor = props.descriptors[route.key] ?? props.describe(route, true);
+    const presentation = descriptor.options.presentation;
+    return (
+      presentation === "fullScreenModal" ||
+      presentation === "modal" ||
+      presentation === "containedModal"
+    );
+  });
   // Home is the sidebar beside the pages, and under them the page shown when none is selected.
   const home = workspaceRoutes.find((route) => route.name === "Home");
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
@@ -69,6 +78,7 @@ function WorkspaceStackView(props: ViewProps) {
             }}
           />,
           home ? props.descriptors[home.key]?.render() : null,
+          coveredByFullScreenOverlay,
         )}
       </WorkspaceVisibleRouteContext>
     ),

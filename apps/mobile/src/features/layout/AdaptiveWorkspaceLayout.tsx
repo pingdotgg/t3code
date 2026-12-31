@@ -1028,7 +1028,7 @@ function AdaptiveWorkspaceLayoutContent(
       </HomeListOptionsProvider>
     );
   }
-  const renderColumns = (children: ReactNode, sidebar?: ReactNode) => (
+  const renderColumns = (children: ReactNode, sidebar?: ReactNode, coveredByOverlay = false) => (
     <View
       testID="adaptive-workspace-layout"
       className={Platform.OS === "android" ? "flex-1 flex-row bg-header" : "flex-1 flex-row"}
@@ -1060,7 +1060,9 @@ function AdaptiveWorkspaceLayoutContent(
         >
           <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
             <PaneContext value="sidebar">
-              <PaneVisibilityContext value={!workspacePage && panes.primarySidebarVisible}>
+              <PaneVisibilityContext
+                value={!workspacePage && panes.primarySidebarVisible && !coveredByOverlay}
+              >
                 <RenderErrorBoundary
                   renderFallback={(fallback) => (
                     <RenderFailureView
@@ -1174,6 +1176,7 @@ function AdaptiveWorkspaceLayoutContent(
         <WorkspaceInspectorPane
           renderedInspectorWidth={renderedInspectorWidth}
           active={workspaceInspector?.active ?? false}
+          coveredByOverlay={coveredByOverlay}
           panes={panes}
           content={workspaceInspector?.content}
           setAuxiliaryPaneWidth={setInspectorWidth}

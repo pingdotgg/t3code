@@ -35,6 +35,7 @@ function PaneContent(props: {
 /** The inspector's panes, stacked in place: Android draws no native chrome a hidden pane could leave. */
 export function InspectorPanes(props: {
   readonly content: InspectorContent | undefined;
+  readonly visible?: boolean;
   readonly onClose: () => void;
 }) {
   const panes = useMountedInspectorPanes(props.content);
@@ -59,7 +60,7 @@ export function InspectorPanes(props: {
                   zIndex: visible ? 0 : 1,
                 }}
               >
-                <PaneVisibilityContext value={visible}>
+                <PaneVisibilityContext value={visible && (props.visible ?? true)}>
                   <PaneContent pane={pane} resetKeys={props.content?.resetKeys} />
                 </PaneVisibilityContext>
               </View>

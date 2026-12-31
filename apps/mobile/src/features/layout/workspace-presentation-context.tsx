@@ -4,7 +4,7 @@ import { createContext, type ReactElement, type ReactNode } from "react";
 export const WorkspacePresentationHostContext = createContext(false);
 /** Lays out the workspace columns around the navigator's content and its sidebar route. */
 export const WorkspaceColumnsRendererContext = createContext<
-  ((content: ReactNode, sidebar: ReactNode) => ReactElement) | null
+  ((content: ReactNode, sidebar?: ReactNode, coveredByOverlay?: boolean) => ReactElement) | null
 >(null);
 /**
  * The workspace route on top, under any presented overlays. A screen blurred by an overlay is still

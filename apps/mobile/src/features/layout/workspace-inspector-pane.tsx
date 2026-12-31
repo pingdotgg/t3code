@@ -23,6 +23,7 @@ const PANE_EASING = cubicBezier(0.65, 0, 0.35, 1);
 export function WorkspaceInspectorPane(props: {
   readonly renderedInspectorWidth: SharedValue<number>;
   readonly active?: boolean;
+  readonly coveredByOverlay?: boolean;
   readonly onClose: () => void;
   readonly onClosed?: () => void;
   readonly panes: WorkspacePaneLayout;
@@ -114,7 +115,11 @@ export function WorkspaceInspectorPane(props: {
           style={inspectorStyle}
         >
           <Animated.View className="flex-1" style={inspectorContentStyle}>
-            <InspectorPanes content={props.content} onClose={props.onClose} />
+            <InspectorPanes
+              content={props.content}
+              visible={inspectorVisible && !props.coveredByOverlay}
+              onClose={props.onClose}
+            />
           </Animated.View>
         </Animated.View>
       ) : null}
