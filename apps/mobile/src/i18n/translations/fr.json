@@ -6972,6 +6972,7 @@
   "19884bc2089327b0": "Ce projet est un sous-répertoire du dépôt. Choisissez une autre branche ou ajoutez la racine du dépôt comme projet pour réutiliser ce worktree.",
   "3d99040e64e890ed": "Affiche le statut complet de Pi",
   "fb9c21fffbf9a7a4": ["Ouvrir les agents, ", ["agents"]],
+  "da53e8b2e6b0f117": "Ouvre les sous-agents de ce tour",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Ouvrir la file d’attente, ", ["count"], " message"], "other": ["Ouvrir la file d’attente, ", ["count"], " messages"] }]],
   "ae8b77333f48483d": "Ouvre les messages en file d’attente pour les envoyer maintenant, les modifier ou les supprimer",
   "17b875b68b15c9d7": "Faire défiler jusqu’à la fin",

@@ -104,8 +104,35 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
 }
 
+/** The agents inside each workflow, by the workflow's subagent id. */
+export type WorkflowAgentCounts = ReadonlyMap<
+  string,
+  { readonly live: number; readonly total: number }
+>;
+
+/** `live` applies while the workflow runs; between phases the workflow itself is the one agent. */
+export function countWorkflowAgents(workflow: OrchestrationV2SubagentWorkflow) {
+  const unfinished = workflow.agents.filter(
+    (agent) => agent.state === "queued" || (agent.state === "running" && agent.stopped !== true),
+  );
+  return { live: Math.max(1, unfinished.length), total: Math.max(1, workflow.agents.length) };
+}
+
+export function deriveWorkflowAgentCounts(
+  subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "id" | "workflow">>,
+): WorkflowAgentCounts {
+  const counts = new Map<string, ReturnType<typeof countWorkflowAgents>>();
+  for (const { id, workflow } of subagents) {
+    if (workflow !== undefined) counts.set(id, countWorkflowAgents(workflow));
+  }
+  return counts;
+}
+
 /** Follow-ups queued to one linked-environment thread are separate items but one subagent. */
-export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnItem>): number {
+export function countLiveSubagentTurnItems(
+  items: Iterable<OrchestrationV2TurnItem>,
+  workflowAgents?: WorkflowAgentCounts,
+): number {
   let count = 0;
   const remoteThreads = new Set<string>();
   for (const item of items) {
@@ -115,7 +142,7 @@ export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnIt
       if (remoteThreads.has(key)) continue;
       remoteThreads.add(key);
     }
-    count += 1;
+    count += workflowAgents?.get(item.subagentId)?.live ?? 1;
   }
   return count;
 }
@@ -153,16 +180,6 @@ export function createSubagentWakeMatcher() {
 /** A pull request or monitor update. It names no launching turn, so it continues the one above. */
 export function isMonitorWake(item: OrchestrationV2TurnItem | undefined): boolean {
   return item?.type === "notification" && item.source.kind === "monitor";
-}
-
-export function subagentCountLabel(count: number, resolve: M, active = false): string {
-  return active
-    ? resolve(
-        msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
-      )
-    : resolve(
-        msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
-      );
 }
 
 export function waitingOnSubagentsLabel(count: number, resolve: M = mSource): string {
@@ -350,17 +367,6 @@ export function projectedSubagentsToRuntime(
   });
 }
 
-/** Unfinished members in launch order, then finished ones with the latest first. */
-function compareWorkflowMembers(left: RuntimeSubagent, right: RuntimeSubagent): number {
-  const leftSettled = isTerminalSubagentStatus(left.status);
-  const rightSettled = isTerminalSubagentStatus(right.status);
-  if (leftSettled !== rightSettled) return leftSettled ? 1 : -1;
-  return (
-    (leftSettled ? right.updatedAt.localeCompare(left.updatedAt) : 0) ||
-    (left.agentIndex ?? 0) - (right.agentIndex ?? 0)
-  );
-}
-
 export function deriveWorkflowGroups(
   agents: ReadonlyArray<RuntimeSubagent>,
   resolve: M = mSource,
@@ -396,7 +402,7 @@ export function deriveWorkflowGroups(
     const phases = knownPhases.map((phase) => {
       const phaseMembers = workflowMembers
         .filter((member) => member.phaseIndex === phase.index)
-        .sort(compareWorkflowMembers);
+        .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
       const hasActiveMember = phaseMembers.some(
         // Idle members count as active for phase-liveness: a resumable Codex
         // member has not finished the phase.
@@ -418,7 +424,7 @@ export function deriveWorkflowGroups(
 
     const unphasedMembers = workflowMembers
       .filter((member) => member.phaseIndex === null)
-      .sort(compareWorkflowMembers);
+      .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
 
     return { workflow, phases, unphasedMembers };
   });

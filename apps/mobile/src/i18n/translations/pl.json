@@ -7415,6 +7415,7 @@
   "19884bc2089327b0": "Ten projekt jest podkatalogiem repozytorium. Wybierz inną gałąź albo dodaj katalog główny repozytorium jako projekt, aby użyć tego worktree ponownie.",
   "3d99040e64e890ed": "Pokazuje pełny status Pi",
   "fb9c21fffbf9a7a4": ["Otwórz agentów, ", ["agents"]],
+  "da53e8b2e6b0f117": "Otwiera subagentów tej wymiany",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Otwórz kolejkę, ", ["count"], " wiadomość"], "other": ["Otwórz kolejkę, ", ["count"], " wiadomości"] }]],
   "ae8b77333f48483d": "Otwiera wiadomości w kolejce do wysłania teraz, edycji lub usunięcia",
   "17b875b68b15c9d7": "Przewiń na koniec",

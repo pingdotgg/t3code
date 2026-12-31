@@ -1,4 +1,3 @@
-import type { SubagentPillSegment } from "../state/threadSubagents.ts";
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
@@ -20,8 +19,8 @@ import {
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
-  subagentCountLabel,
   waitingOnSubagentsLabel,
+  type WorkflowAgentCounts,
 } from "../state/subagentRuntime.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
@@ -321,13 +320,10 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
-      readonly agents?: {
-        readonly runId: RunId | null;
-        readonly active: number;
-        readonly total: number;
-      };
+      readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
-      readonly agentsPill?: ThreadFeedDisplay["agentsPill"];
+      /** Every agent running in the thread, on the latest fold only. */
+      readonly threadActiveAgents?: number;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -2182,7 +2178,7 @@ function presentationRestart(
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
     previous.display.hasSubagents !== display.hasSubagents ||
-    (previous.display.agentsPill == null) !== (display.agentsPill == null) ||
+    previous.display.workflowAgents !== display.workflowAgents ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -2444,7 +2440,9 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
-  readonly agentsPill?: SubagentPillSegment | null | undefined;
+  /** Every agent running in the thread; without it the latest fold counts only its own turn's. */
+  readonly activeAgentCount?: number | undefined;
+  readonly workflowAgents?: WorkflowAgentCounts | undefined;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -2491,10 +2489,15 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
-  const active = countLiveSubagentTurnItems(agents.map(({ projectedItem }) => projectedItem.item));
+  let total = 0;
+  const active = countLiveSubagentTurnItems(
+    agents.map(({ projectedItem }) => projectedItem.item),
+    display.workflowAgents,
+  );
   for (const activity of agents) {
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
+    total += display.workflowAgents?.get(item.subagentId)?.total ?? 1;
     const live = isLiveSubagentTurnItem(item);
     if (
       item.status === "failed" ||
@@ -2527,9 +2530,7 @@ function mobileAgentRows(
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));
-  // A steer gives the fold its own ID, but its agents still belong to the original run.
-  const runId = agents[0]!.projectedItem.item.runId;
-  return { counts: { runId, active, total: agents.length }, visible, toggle, last };
+  return { counts: { active, total }, visible, toggle, last };
 }
 
 export function deriveThreadFeedPresentation(
@@ -2818,7 +2819,6 @@ export function deriveThreadFeedPresentation(
         row.createdAt !== fold.createdAt ||
         row.historyEndOrdinal !== historyEndOrdinal ||
         row.label !== fold.label ||
-        row.agents?.runId !== agents?.counts.runId ||
         row.agents?.active !== agents?.counts.active ||
         row.agents?.total !== agents?.counts.total ||
         row.expanded !== expanded ||
@@ -2952,7 +2952,8 @@ export function deriveThreadFeedPresentation(
           row.activities[0]?.projectedItem.item.status === "running"),
     )
   ) {
-    const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
+    const waitingItems = activeRunId === null ? [] : subagentsAtRunTail(feed, activeRunId);
+    const waitingOn = countLiveSubagentTurnItems(waitingItems, display.workflowAgents);
     const providerStartingLabel =
       latestRun?.providerStartingLabelMsg === undefined
         ? latestRun?.providerStartingLabel
@@ -2963,7 +2964,7 @@ export function deriveThreadFeedPresentation(
       lastContentRow.runId === activeRunId &&
       lastContentRow.activities.filter(({ projectedItem }) =>
         isLiveSubagentTurnItem(projectedItem.item),
-      ).length === waitingOn;
+      ).length === countLiveSubagentTurnItems(waitingItems);
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
       const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
       result.push(
@@ -2980,11 +2981,7 @@ export function deriveThreadFeedPresentation(
     }
   }
   // Zen and pruned histories can have an agent family without a visible work fold.
-  if (
-    display.hasSubagents &&
-    display.agentsPill == null &&
-    !result.some((row) => row.type === "run-fold" && row.agents)
-  ) {
+  if (display.hasSubagents && !result.some((row) => row.type === "run-fold" && row.agents)) {
     const last = result.at(-1);
     const runId = RunId.make("runless:agents");
     result.push({
@@ -3045,50 +3042,60 @@ export function deriveThreadFeedPresentation(
       failedRunIds,
     };
   }
-  return display.agentsPill ? withAgentsPill(result, display.agentsPill) : result;
+  return display.hasSubagents && display.activeAgentCount !== undefined
+    ? withThreadActiveAgents(result, display.activeAgentCount)
+    : result;
 }
 
 type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
 
-const pillRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
+const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
 
-/** Live work belongs on the latest fold. A finished workflow belongs to its own turn. */
-function withAgentsPill(rows: ThreadFeedEntry[], pill: SubagentPillSegment): ThreadFeedEntry[] {
-  const live = pill.liveCount > 0;
-  const index = rows.findLastIndex(
-    (row) =>
-      row.type === "run-fold" &&
-      (live || (pill.settledRunId != null && row.agents?.runId === pill.settledRunId)),
-  );
+/** Leaves `rows` alone: the next build reuses them, and by then another fold can be the latest. */
+function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadFeedEntry[] {
+  const index = rows.findLastIndex((row) => row.type === "run-fold");
   const fold = rows[index];
-  if (fold?.type !== "run-fold" || (live && fold.agents?.active === pill.liveCount)) return rows;
-  let counted = pillRows.get(fold);
-  if (
-    counted?.agentsPill?.liveCount !== pill.liveCount ||
-    counted.agentsPill.label !== pill.label
-  ) {
-    counted = { ...fold, agentsPill: pill };
-    pillRows.set(fold, counted);
+  if (fold?.type !== "run-fold") return rows;
+  let counted = threadActiveAgentRows.get(fold);
+  if (counted?.threadActiveAgents !== count) {
+    counted = { ...fold, threadActiveAgents: count };
+    threadActiveAgentRows.set(fold, counted);
   }
   const next = rows.slice();
   next[index] = counted;
   return next;
 }
 
-/** Keep the link on an open fold when its entries don't cover the live count, including workflow members. */
+/** A fold's agents link. An open fold lists its own agents, so it only counts ones running elsewhere. */
 export function runFoldAgentsLink(
   fold: ThreadFeedRunFoldRow,
   resolve: M,
 ): { readonly label: string; readonly active: boolean } | null {
   const own = fold.agents?.active ?? 0;
-  const running = fold.agentsPill?.liveCount ?? own;
+  const running = fold.threadActiveAgents ?? own;
   if (running > (fold.expanded ? own : 0)) {
-    return { label: subagentCountLabel(running, resolve, true), active: true };
+    return {
+      label: resolve(
+        msg`${plural(
+          { count: running },
+          {
+            one: part`${{ count: running }} active agent`,
+            other: part`${{ count: running }} active agents`,
+          },
+        )}`,
+      ),
+      active: true,
+    };
   }
   if (fold.agentsOnly) return { label: fold.label, active: false };
   const count = fold.agents?.total ?? 0;
   if (fold.expanded || count === 0) return null;
-  return { label: fold.agentsPill?.label ?? subagentCountLabel(count, resolve), active: false };
+  return {
+    label: resolve(
+      msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+    ),
+    active: false,
+  };
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();
@@ -3113,7 +3120,7 @@ function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
 export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
 /** Reads the feed before tool visibility filters it, so hidden newer parent work still counts. */
-function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: RunId): number {
+function subagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: RunId) {
   const subagents: OrchestrationV2TurnItem[] = [];
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
@@ -3131,7 +3138,7 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
     if (items.some((item) => item.type !== "subagent")) break;
     subagents.push(...items);
   }
-  return countLiveSubagentTurnItems(subagents);
+  return subagents;
 }
 
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;

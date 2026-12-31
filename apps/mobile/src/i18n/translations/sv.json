@@ -6720,6 +6720,7 @@
   "19884bc2089327b0": "Projektet är en underkatalog i ett repo. Välj en annan gren eller lägg till repots rot som projekt för att återanvända den här worktree.",
   "3d99040e64e890ed": "Visar hela Pi-statusen",
   "fb9c21fffbf9a7a4": ["Öppna agenter, ", ["agents"]],
+  "da53e8b2e6b0f117": "Öppnar omgångens subagenter",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Öppna kön, ", ["count"], " meddelande"], "other": ["Öppna kön, ", ["count"], " meddelanden"] }]],
   "ae8b77333f48483d": "Öppnar köade meddelanden för att skicka nu, redigera eller ta bort",
   "17b875b68b15c9d7": "Rulla till slutet",

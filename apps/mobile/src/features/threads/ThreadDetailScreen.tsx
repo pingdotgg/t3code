@@ -469,6 +469,7 @@ const threadVisitTracker = createThreadVisitTracker({
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
 // Android's default long-press timeout, when a TextView starts its selection.
 const ANDROID_LONG_PRESS_MS = 400;
+const NO_WORKFLOW_AGENTS_ATOM = Atom.make(undefined);
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -692,6 +693,11 @@ function ThreadDetailBody(
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(props.selectedThreadDetailRef));
+  const workflowAgents = useAtomValue(
+    props.selectedThreadDetailRef === null
+      ? NO_WORKFLOW_AGENTS_ATOM
+      : environmentThreadDetails.workflowAgentCountsAtom(props.selectedThreadDetailRef),
+  );
   const agentsSegment = hasSubagents
     ? resolveThreadSubagentsPillSegment(activeAgentCount, turnSubagents, messages)
     : null;
@@ -1830,17 +1836,6 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
-  const openAgents = () => {
-    Keyboard.dismiss();
-    if (props.onOpenAgentsInspector) {
-      props.onOpenAgentsInspector();
-      return;
-    }
-    navigation.navigate("ThreadAgents", {
-      environmentId: props.environmentId,
-      threadId: props.selectedThread.id,
-    });
-  };
   const feedProps = {
     toolCallVisibility,
     foldBackgroundUpdates,
@@ -1850,8 +1845,21 @@ function ThreadDetailBody(
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
     childThreadInputs,
-    agentsPill: agentsSegment,
-    onOpenAgents: hasSubagents ? openAgents : undefined,
+    activeAgentCount,
+    workflowAgents,
+    onOpenAgents: hasSubagents
+      ? () => {
+          Keyboard.dismiss();
+          if (props.onOpenAgentsInspector) {
+            props.onOpenAgentsInspector();
+            return;
+          }
+          navigation.navigate("ThreadAgents", {
+            environmentId: props.environmentId,
+            threadId: props.selectedThread.id,
+          });
+        }
+      : undefined,
     statusLines,
     footer: props.missingWorkspace ? (
       <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
@@ -2062,7 +2070,17 @@ function ThreadDetailBody(
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
                     agents={agentsSegment}
-                    onOpenAgents={openAgents}
+                    onOpenAgents={() => {
+                      Keyboard.dismiss();
+                      if (props.onOpenAgentsInspector) {
+                        props.onOpenAgentsInspector();
+                        return;
+                      }
+                      navigation.navigate("ThreadAgents", {
+                        environmentId: props.environmentId,
+                        threadId: props.selectedThread.id,
+                      });
+                    }}
                     queuedCount={queuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();

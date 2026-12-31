@@ -18,6 +18,7 @@ import {
   createSubagentWakeMatcher,
   isMonitorWake,
   waitingOnSubagentsLabel,
+  type WorkflowAgentCounts,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
@@ -1915,7 +1916,11 @@ export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string
 }
 
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */
-function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId: RunId): number {
+function runningSubagentsAtRunTail(
+  entries: ReadonlyArray<TimelineEntry>,
+  runId: RunId,
+  workflowAgents: WorkflowAgentCounts | undefined,
+): number {
   const items: Array<OrchestrationV2ProjectedTurnItem["item"]> = [];
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
@@ -1933,7 +1938,7 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
     if (item.type !== "subagent" || item.runId !== runId) break;
     items.push(item);
   }
-  return countLiveSubagentTurnItems(items);
+  return countLiveSubagentTurnItems(items, workflowAgents);
 }
 
 function timelineRowEntries(
@@ -2038,6 +2043,7 @@ export function deriveMessagesTimelineRows(
     runningRunId?: RunId | null;
     expandedRunIds?: ReadonlySet<RunId>;
     subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
+    workflowAgents?: WorkflowAgentCounts | undefined;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     isWorking: boolean;
@@ -2243,7 +2249,7 @@ export function deriveMessagesTimelineRows(
     if (agentIds.length === 0) continue;
     const groupId = `collapsed-work:${runId}`;
     const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
-    const agents = { running: countLiveSubagentTurnItems(items) };
+    const agents = { running: countLiveSubagentTurnItems(items, input.workflowAgents) };
     if (active) workingAgents = { ...agents, groupId, expanded: !collapsed };
     else agentsByRun.set(runId, agents);
     const count = running.length + settled.length - INLINE_AGENT_LIMIT;
@@ -3076,6 +3082,7 @@ export function deriveMessagesTimelineRows(
           : runningSubagentsAtRunTail(
               withoutSubagentDelegationRows(input.timelineEntries),
               unsettledRunId,
+              input.workflowAgents,
             );
       nextRows.push({
         kind: "thinking",

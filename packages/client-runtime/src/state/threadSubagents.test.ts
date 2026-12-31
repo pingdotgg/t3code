@@ -75,13 +75,6 @@ describe("deriveThreadTurnSubagents", () => {
         subagent({
           id: "recent",
           runId: RunId.make("run-2"),
-          workflow: {
-            phases: [],
-            agents: [
-              { index: 1, label: "one", state: "running" },
-              { index: 2, label: "two", state: "queued" },
-            ],
-          },
           status,
           updatedAt: at("2026-06-20T00:00:09.000Z"),
         }),
@@ -89,7 +82,7 @@ describe("deriveThreadTurnSubagents", () => {
     });
 
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["recent", "workflow"]);
-    expect(resolveSubagentPillSegment(turn)?.accessibilityLabel).toBe("2 of 2 agents working");
+    expect(resolveSubagentPillSegment(turn)).not.toBeNull();
   });
 
   it("scopes the roster to the active run and orders it by start time", () => {
@@ -140,7 +133,7 @@ describe("deriveThreadTurnSubagents", () => {
     });
 
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["bg-103", "bg-105", "bg-107"]);
-    expect(resolveSubagentPillSegment(turn)?.label).toBe("3 agents");
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("3/3");
   });
 
   it("keeps the active turn's roster and adds a live agent from an earlier turn", () => {
@@ -161,7 +154,7 @@ describe("deriveThreadTurnSubagents", () => {
     expect(turn?.runId).toBe("run-1");
     expect(turn?.turnActive).toBe(true);
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["background", "working", "done"]);
-    expect(resolveSubagentPillSegment(turn)?.label).toBe("2 agents");
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("2/3");
   });
 
   it("lists a workflow coordinator's members, which carry no run", () => {
@@ -179,7 +172,7 @@ describe("deriveThreadTurnSubagents", () => {
     });
 
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["member-0", "member-1"]);
-    expect(resolveSubagentPillSegment(turn)?.label).toBe("1 agent");
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("1/2");
   });
 
   const pillWithNextTask = (child: string) => {
@@ -201,15 +194,15 @@ describe("deriveThreadTurnSubagents", () => {
         }),
       ],
     };
-    return resolveSubagentPillSegment(deriveThreadTurnSubagents(projection))?.accessibilityLabel;
+    return resolveSubagentPillSegment(deriveThreadTurnSubagents(projection))?.label;
   };
 
   it("counts a second delegated thread as another agent", () => {
-    expect(pillWithNextTask("writer")).toBe("1 of 2 agents working");
+    expect(pillWithNextTask("writer")).toBe("1/2");
   });
 
   it("counts a follow-up in the same delegated thread as one agent", () => {
-    expect(pillWithNextTask("reviewer")).toBe("1 of 1 agent working");
+    expect(pillWithNextTask("reviewer")).toBe("1/1");
   });
 
   it("keeps the finished agents reachable while their turn is the latest", () => {
@@ -218,16 +211,48 @@ describe("deriveThreadTurnSubagents", () => {
       subagents: [
         subagent({ id: "a", status: "completed" }),
         subagent({ id: "b", status: "failed" }),
-        subagent({ id: "parked", status: "idle" }),
       ],
     });
 
-    expect(resolveSubagentPillSegment(turn)?.label).toBe("2 agents");
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("2 done");
   });
 
-  it.each(["running", "completed"] as const)("hides past agents on a new %s turn", (status) => {
+  it.each([
+    ["running", "2 active agents"],
+    ["completed", "3 done"],
+  ] as const)("counts a %s workflow as its agents", (status, label) => {
+    const projection = {
+      runs: [run("run-1", status), run("run-2", "running")],
+      subagents: [
+        subagent({
+          id: "workflow",
+          status,
+          workflow: {
+            phases: [],
+            agents: [
+              { index: 1, label: "one", state: "completed" },
+              { index: 2, label: "two", state: "running" },
+              { index: 3, label: "three", state: "queued" },
+            ],
+          },
+        }),
+      ],
+    };
+    const { liveCount } = deriveThreadSubagentsOverview({
+      currentThreadId: ThreadId.make("thread-parent"),
+      projection,
+      shells: [],
+    });
+    const pill = resolveThreadSubagentsPillSegment(
+      liveCount,
+      deriveThreadTurnSubagents(projection),
+    );
+    expect(pill?.label).toBe(label);
+  });
+
+  it("drops finished agents from the pill once a later turn ran without any", () => {
     const turn = deriveThreadTurnSubagents({
-      runs: [finishedRun, run("run-2", status)],
+      runs: [finishedRun, run("run-2", "completed")],
       subagents: [subagent({ id: "a", status: "completed" })],
     });
 
@@ -249,7 +274,7 @@ describe("deriveThreadTurnSubagents", () => {
     });
 
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["latest"]);
-    expect(resolveSubagentPillSegment(turn)?.label).toBe("1 agent");
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("1 done");
   });
 
   it("counts only agents the Agents sheet lists once the latest turn's child is archived", () => {
@@ -514,12 +539,7 @@ describe("deriveThreadSubagentsOverview", () => {
         workflow: {
           phases: [],
           agents: [
-            {
-              index: 1,
-              childThreadId: workflowMemberId,
-              label: "Phase worker",
-              state: "running",
-            },
+            { index: 1, childThreadId: workflowMemberId, label: "Phase worker", state: "running" },
             { index: 2, label: "Stale worker", state: "queued" },
           ],
         },
@@ -568,18 +588,16 @@ describe("deriveThreadSubagentsOverview", () => {
       projection: { runs, subagents },
       shells,
     });
-    expect(overview.totalCount).toBe(4);
-    expect(overview.settledCount).toBe(3);
+    expect(overview.totalCount).toBe(5);
+    expect(overview.settledCount).toBe(4);
 
-    // Only the resumed member and current worker count, even with stale queued progress.
+    // A finished workflow can keep stale queued progress; only its resumed member runs again.
     const resumed = { ...shells[0]!, id: workflowMemberId, activityRunStatus: "running" as const };
-    const family = {
+    const { liveCount } = deriveThreadSubagentsOverview({
       currentThreadId: parentId,
       projection: { runs, subagents },
       shells: [...shells, resumed],
-    };
-    const { liveCount } = deriveThreadSubagentsOverview(family);
-    const turn = deriveThreadTurnSubagents(family.projection, family);
-    expect(resolveThreadSubagentsPillSegment(liveCount, turn)?.label).toBe("2 agents");
+    });
+    expect(liveCount).toBe(2);
   });
 });

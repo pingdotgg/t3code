@@ -169,6 +169,18 @@ export function FloatingWorkingControl(props: {
     hasAgents ||
     hasQueue ||
     (props.devicePreview !== null && props.browserPreview !== null);
+  const agentsShareCapsule =
+    hasStatus || extensionStatus !== null || actions.length > 0 || hasPreview || hasQueue;
+  const agentsText =
+    agents !== null && agents.liveCount > 0 && agentsShareCapsule
+      ? gt({ context: "number of agents working" })`${plural(
+          { count: agents.liveCount },
+          {
+            one: part`${{ count: agents.liveCount }} active`,
+            other: part`${{ count: agents.liveCount }} active`,
+          },
+        )}`
+      : agents?.label;
   const statusInteractive =
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
@@ -267,6 +279,7 @@ export function FloatingWorkingControl(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Open agents, ${{ agents: agents.accessibilityLabel }}`}
+          accessibilityHint={gt`Opens this turn's subagents`}
           onPress={props.onOpenAgents}
           onLayout={(event) => setAgentsWidth(settleWidth(event.nativeEvent.layout.width))}
           className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
@@ -278,7 +291,7 @@ export function FloatingWorkingControl(props: {
             <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
           )}
           <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {agents.label}
+            {agentsText}
           </Text>
         </Pressable>
       ) : null}

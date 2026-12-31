@@ -491,7 +491,8 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
-  readonly agentsPill?: ThreadFeedDisplay["agentsPill"];
+  readonly activeAgentCount?: number;
+  readonly workflowAgents?: ThreadFeedDisplay["workflowAgents"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -2458,6 +2459,7 @@ function renderFeedEntry(
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={m(msg`Open agents, ${{ agents: agentsLink.label }}`)}
+            accessibilityHint={m(msg("Opens this turn's subagents"))}
             onPress={props.onOpenAgents}
             className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
           >
@@ -3562,7 +3564,8 @@ function useThreadFeedPresentation(
       feedCache,
       {
         hasSubagents: props.onOpenAgents !== undefined,
-        agentsPill: props.agentsPill,
+        activeAgentCount: props.activeAgentCount,
+        workflowAgents: props.workflowAgents,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
@@ -5295,7 +5298,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         if (
           entry.agents ||
           entry.agentsOnly ||
-          entry.agentsPill ||
+          entry.threadActiveAgents ||
           entry.deferredWorkItemIds?.length
         ) {
           return undefined;

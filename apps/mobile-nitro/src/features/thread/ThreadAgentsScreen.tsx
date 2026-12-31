@@ -7,16 +7,17 @@ import {
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   resolveThreadSubagentsPillSegment,
-  type SubagentPillSegment,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
+  type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -73,6 +74,14 @@ import { useSubagentStop } from "./useSubagentStop.ts";
 type Subagent = OrchestrationV2Subagent;
 
 const NO_LINK_NAMES = Atom.make(AsyncResult.initial<{ readonly links: [] }>());
+const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
+  OrchestrationV2ThreadProjection,
+  "runs" | "subagents"
+> | null>(null);
+const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
+const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
+const NO_EXCLUDED_CHILDREN = Atom.make(null);
+const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
 );
@@ -81,42 +90,63 @@ function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolea
   return (shell?.runningSubagentCount ?? 0) > 0;
 }
 
-export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
-  useAtomMount(threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, "badge"));
-  const m = useMessages();
-  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
-  const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
-  const shells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
-  const running = useAtomValue(
-    environmentThreadShells.quietThreadShellAtom(threadRef),
+function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" | "sheet"): void {
+  useAtomMount(
+    threadRef === null
+      ? NO_FAMILY_MOUNT_ATOM
+      : threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, scope),
+  );
+}
+
+export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
+  useMountThreadFamily(threadRef, "badge");
+  const excludedChildIds = useAtomValue(
+    threadRef === null
+      ? NO_EXCLUDED_CHILDREN
+      : environmentThreadShells.excludedSubagentIdsAtom(threadRef),
+  );
+  const subagentsSource = useAtomValue(
+    threadRef === null
+      ? EMPTY_SUBAGENTS_SOURCE_ATOM
+      : environmentThreadDetails.subagentsSourceAtom(threadRef),
+  );
+  const descendantShells = useAtomValue(
+    threadRef === null
+      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(threadRef),
+  );
+  const hasRunningSubagent = useAtomValue(
+    threadRef === null
+      ? EMPTY_THREAD_SHELL_ATOM
+      : environmentThreadShells.quietThreadShellAtom(threadRef),
     selectHasRunningSubagents,
   );
-  const count = useAtomValue(threadActiveAgentCountAtom(threadRef));
-  const { hasSubagents, agentsSegment } = useMemo(() => {
-    const family = {
+  return useMemo(() => {
+    if (threadRef === null) return false;
+    if (hasRunningSubagent) return true;
+    return hasAnyThreadSubagents({
       currentThreadId: threadRef.threadId,
-      projection,
-      shells,
+      projection: subagentsSource,
+      shells: descendantShells,
       excludedChildIds,
-    };
-    const hasSubagents = running || hasAnyThreadSubagents(family);
-    const turn = hasSubagents && projection ? deriveThreadTurnSubagents(projection, family) : null;
-    return {
-      hasSubagents,
-      agentsSegment: hasSubagents ? resolveThreadSubagentsPillSegment(count, turn, m) : null,
-    };
-  }, [count, excludedChildIds, running, m, projection, shells, threadRef.threadId]);
-  // Progress updates with the same pill text must not invalidate the composer accessory.
-  const { label, accessibilityLabel, liveCount, settledRunId } = agentsSegment ?? {};
+    });
+  }, [descendantShells, excludedChildIds, hasRunningSubagent, subagentsSource, threadRef]);
+}
+
+/** This turn's agents, without the archived children the agents screen leaves out. */
+function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents | null {
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
+  const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
+  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
   return useMemo(
-    () => ({
-      hasSubagents,
-      agentsSegment:
-        label !== undefined && accessibilityLabel !== undefined && liveCount !== undefined
-          ? { label, accessibilityLabel, liveCount, settledRunId }
-          : null,
-    }),
-    [hasSubagents, label, accessibilityLabel, liveCount, settledRunId],
+    () =>
+      subagentsSource === null
+        ? null
+        : deriveThreadTurnSubagents(subagentsSource, {
+            shells: descendantShells,
+            excludedChildIds,
+          }),
+    [descendantShells, excludedChildIds, subagentsSource],
   );
 }
 
@@ -425,7 +455,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     threadId,
   }));
 
-  useAtomMount(threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, "sheet"));
+  useMountThreadFamily(threadRef, "sheet");
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
@@ -626,18 +656,46 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   );
 }
 
+/**
+ * apps/mobile's floating status pills above the composer: the agents running in the thread, or this
+ * turn's finished ones, opening the agents screen, beside the queue.
+ */
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
-  readonly agents: SubagentPillSegment | null;
-  readonly onOpenAgents: () => void;
+  readonly hasSubagents: boolean;
+  readonly onOpenAgents?: (() => void) | undefined;
 }) {
   const theme = useTheme();
-  const { agents } = props;
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const turn = useThreadTurnSubagents(props.threadRef);
+  const activeCount = useAtomValue(threadActiveAgentCountAtom(props.threadRef));
+  const agents = props.hasSubagents
+    ? resolveThreadSubagentsPillSegment(activeCount, turn, m)
+    : null;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
+  const label =
+    agents.liveCount > 0 && props.queuedCount > 0
+      ? m(
+          msg({ context: "number of agents working" })`${plural(
+            { count: agents.liveCount },
+            {
+              one: part`${{ count: agents.liveCount }} active`,
+              other: part`${{ count: agents.liveCount }} active`,
+            },
+          )}`,
+        )
+      : agents.label;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
-      <Pressable accessibilityTitle={agents.accessibilityLabel} onPress={props.onOpenAgents}>
+      <Pressable
+        onPress={() =>
+          props.onOpenAgents !== undefined
+            ? props.onOpenAgents()
+            : navigation.push("ThreadAgents", props.threadRef)
+        }
+      >
         <GlassSurface
           cornerRadius={22}
           interactive
@@ -656,7 +714,7 @@ export function ThreadStatusPills(props: {
             <Icon name="person.2" size={13} color={theme.foreground} />
           )}
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {agents.label}
+            {label}
           </Text>
         </GlassSurface>
       </Pressable>

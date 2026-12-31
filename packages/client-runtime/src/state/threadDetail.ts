@@ -20,6 +20,7 @@ import {
   runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
+import { deriveWorkflowAgentCounts, type WorkflowAgentCounts } from "./subagentRuntime.ts";
 import {
   deriveUsageLimitNoticeRows,
   presentRunStop,
@@ -693,6 +694,33 @@ export function makeSubagentsSourceSelector() {
   };
 }
 
+const NO_WORKFLOW_AGENTS: WorkflowAgentCounts = new Map();
+
+/** Holds its value until a count changes, so a workflow's progress does not rebuild timelines. */
+function makeWorkflowAgentCountsSelector() {
+  let subagents: SubagentsSource["subagents"] | null = null;
+  let value = NO_WORKFLOW_AGENTS;
+  return (source: SubagentsSource | null): WorkflowAgentCounts => {
+    if (source === null) {
+      subagents = null;
+      value = NO_WORKFLOW_AGENTS;
+    } else if (source.subagents !== subagents) {
+      subagents = source.subagents;
+      const next = deriveWorkflowAgentCounts(subagents);
+      if (
+        next.size !== value.size ||
+        [...next].some(([id, { live, total }]) => {
+          const previous = value.get(id);
+          return previous?.live !== live || previous.total !== total;
+        })
+      ) {
+        value = next;
+      }
+    }
+    return value;
+  };
+}
+
 /** @public */
 export function makeCheckpointSummariesSelector() {
   let previous: Pick<ThreadStructure, "checkpoints" | "checkpointScopes" | "messages"> | null =
@@ -1027,6 +1055,13 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-subagents-source",
     makeSubagentsSourceSelector,
   );
+  const workflowAgentCountsAtomFamily = Atom.family((key: string) => {
+    const select = makeWorkflowAgentCountsSelector();
+    return Atom.make((get) => select(get(subagentsSourceAtomFamily(key)))).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-workflow-agent-counts:${key}`),
+    );
+  });
   const checkpointSummariesAtomFamily = structureFamily(
     "environment-thread-checkpoint-summaries",
     makeCheckpointSummariesSelector,
@@ -1106,6 +1141,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
     subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
+    workflowAgentCountsAtom: (ref: ScopedThreadRef) =>
+      workflowAgentCountsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),
