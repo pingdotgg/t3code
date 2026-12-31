@@ -2321,7 +2321,8 @@ function ComposerPromptEditorTiptapInner(
     // A new class can lower the height limit and leave a caret that was in view below the box.
     const restyled = appliedClassNameRef.current !== className;
     appliedClassNameRef.current = className;
-    const caretWasInView = restyled && caretOverflowInEditor(editor) === 0;
+    // Arrow keys and Ctrl+End rest the caret flush with the box edge, inside its padding.
+    const caretWasInView = restyled && Math.abs(caretOverflowInEditor(editor, false)) < 1;
     editor.view.setProps({ attributes: editorAttributes });
     if (caretWasInView) revealCaretInEditor(editor);
   }, [editor, editorAttributes, className]);
@@ -2963,14 +2964,14 @@ function scrollTiptapCaretIntoView(editor: TiptapEditor): void {
 }
 
 /** How far the caret sits past the editor's visible box: positive below it, negative above, 0 in view. */
-function caretOverflowInEditor(editor: TiptapEditor): number {
+function caretOverflowInEditor(editor: TiptapEditor, insidePadding = true): number {
   const scroller = editor.view.dom;
   const caret = editor.view.coordsAtPos(editor.state.selection.head);
   const box = scroller.getBoundingClientRect();
   // Padding can be reserved for controls drawn over the box, such as mobile pending-answer actions.
-  const style = getComputedStyle(scroller);
-  const bottom = box.bottom - parseFloat(style.paddingBottom);
-  const top = box.top + parseFloat(style.paddingTop);
+  const style = insidePadding ? getComputedStyle(scroller) : null;
+  const bottom = box.bottom - (style ? parseFloat(style.paddingBottom) : 0);
+  const top = box.top + (style ? parseFloat(style.paddingTop) : 0);
   return caret.bottom > bottom ? caret.bottom - bottom : caret.top < top ? caret.top - top : 0;
 }
 
