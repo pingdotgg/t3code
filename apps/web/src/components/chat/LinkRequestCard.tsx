@@ -241,6 +241,11 @@ function LinkRequestDialog(props: {
   const machine = machines.find((candidate) => candidate.environmentId === targetId);
   const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
+  const selectTarget = (next: string) => {
+    if (next !== selected) setAddress("");
+    setChoice(next);
+    setError(null);
+  };
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
     machine,
@@ -392,10 +397,7 @@ function LinkRequestDialog(props: {
                     machines={machines}
                     value={selected}
                     disabled={busy}
-                    onChange={(next) => {
-                      setChoice(next);
-                      setError(null);
-                    }}
+                    onChange={selectTarget}
                   />
                 ) : null}
                 {asksAddress ? (

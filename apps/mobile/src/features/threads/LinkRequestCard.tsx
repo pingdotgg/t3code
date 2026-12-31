@@ -254,6 +254,11 @@ function LinkRequestSheet(props: {
   const machine = machines.find((candidate) => candidate.environmentId === targetId);
   const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
+  const selectTarget = (next: string) => {
+    if (next !== selected) setAddress("");
+    setChoice(next);
+    setError(null);
+  };
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
     machine,
@@ -381,10 +386,7 @@ function LinkRequestSheet(props: {
                 selected={selected === machine.environmentId}
                 separated={index > 0}
                 disabled={busy}
-                onPress={() => {
-                  setChoice(machine.environmentId);
-                  setError(null);
-                }}
+                onPress={() => selectTarget(machine.environmentId)}
               />
             ))}
             <SettingsChoiceRow
@@ -393,10 +395,7 @@ function LinkRequestSheet(props: {
               selected={selected === ANOTHER_ADDRESS}
               separated={machines.length > 0}
               disabled={busy}
-              onPress={() => {
-                setChoice(ANOTHER_ADDRESS);
-                setError(null);
-              }}
+              onPress={() => selectTarget(ANOTHER_ADDRESS)}
             />
           </SettingsSection>
         ) : null}
