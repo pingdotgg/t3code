@@ -2,6 +2,7 @@ import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -160,6 +161,8 @@ vi.mock("../lib/composerImages", async (importOriginal) => ({
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
+const showDialog = vi.hoisted(() => vi.fn());
+vi.mock("../components/ui/Dialog", () => ({ alert: showDialog }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
 vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
@@ -226,6 +229,7 @@ import {
   resetComposerDraftsLoadState,
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
+  setComposerContextImporting,
   setComposerDraftText,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
@@ -1477,6 +1481,15 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+
+    // Only the machine that saved a secret has its file, also while the save is still running.
+    setComposerContextImporting(key, true);
+    expect(retargetNewTaskDraft(key, from)).toBe(false);
+    setComposerContextImporting(key, false);
+    const secret = pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`);
+    setComposerDraftText(key, `use ${secret}`);
+    expect(retargetNewTaskDraft(key, from)).toBe(false);
+    expect(getComposerDraftSnapshot(key).project).toEqual({ ...to, createdAt });
   });
 
   it("keeps a new worktree's base when a new-task draft switches machine", () => {
@@ -1863,6 +1876,22 @@ describe("mobile composer drafts", () => {
     expect(JSON.parse(composerDraftFileMocks.getDocument())).toMatchObject({
       drafts: { [draftKey]: { text: "typed right before the restart" } },
     });
+  });
+
+  // regression: #69749 text typed while storage was full was lost without a word
+  it("warns once while drafts cannot be saved", async () => {
+    composerDraftFileMocks.setWriteError(new Error("disk full"));
+    try {
+      setComposerDraftText("environment-1:thread-1", "typed while full");
+      await expect(flushComposerDrafts()).rejects.toThrow();
+      await expect(flushComposerDrafts()).rejects.toThrow();
+      await vi.waitFor(() => expect(showDialog).toHaveBeenCalledOnce());
+    } finally {
+      composerDraftFileMocks.setWriteError(null);
+    }
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getDocument()).toContain("typed while full");
+    expect(showDialog).toHaveBeenCalledOnce();
   });
 
   it("restores the pre-merge snapshot when the draft is untouched since the merge", () => {
