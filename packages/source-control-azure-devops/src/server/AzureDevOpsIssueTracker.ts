@@ -114,6 +114,11 @@ const decodeTypes = Schema.decodeUnknownResult(
 const decodeTags = Schema.decodeUnknownResult(
   Schema.Struct({ value: Schema.Array(Schema.Struct({ name: Schema.String })) }),
 );
+const decodeQueryFolders = Schema.decodeUnknownResult(
+  Schema.Struct({
+    value: Schema.Array(Schema.Struct({ id: Schema.String, isPublic: Schema.Boolean })),
+  }),
+);
 const decodeTeams = Schema.decodeUnknownResult(Schema.Array(Schema.Struct({ id: Schema.String })));
 const decodeMembers = Schema.decodeUnknownResult(
   Schema.Array(
@@ -655,6 +660,20 @@ export const make: Effect.Effect<
     // Listing filters with WIQL's `@Me`, so nothing compares against a name. Looking one up
     // needs a profile host that a PAT saved for one organization cannot reach.
     getViewer: () => Effect.succeed("@Me"),
+
+    // `az account show` misses token sign-ins and `az devops invoke` cannot reach the endpoint that
+    // names the user. Every account has its own private query folder in a project, though.
+    getReader: Effect.fn("AzureDevOpsIssueTracker.getReader")(function* (input) {
+      const scope = yield* scoped("getReader", input);
+      const folders = yield* read({
+        cwd: input.cwd,
+        operation: "getReader",
+        args: invokeArgs({ ...scope, resource: "queries" }),
+        decode: decodeAs(decodeQueryFolders),
+      });
+      const own = folders.value.find((folder) => !folder.isPublic);
+      return own?.id ?? (yield* refused("getReader", "Azure DevOps did not say who is signed in."));
+    }),
 
     listIssues: Effect.fn("AzureDevOpsIssueTracker.listIssues")(function* (input) {
       const cursor = input.cursor === undefined ? undefined : parseCursor(input.cursor);

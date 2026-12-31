@@ -530,7 +530,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   );
   const [composerFocused, setComposerFocused] = useState(false);
   const connected = usePullRequestConnected(params.environmentId);
-  const detailAtom = issueEnvironment.detail(target);
+  const detailAtom = issueEnvironment.openDetail(target);
   const detailQuery = useEnvironmentQuery(detailAtom);
   const pullRefresh = usePullToRefresh(detailAtom);
   const registry = useContext(RegistryContext);

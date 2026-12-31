@@ -7,7 +7,6 @@ import {
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
 import type { SelectionDraft } from "@t3tools/client-runtime/pull-request-selection";
-import { answeredIssue } from "@t3tools/client-runtime/state/issues";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -33,9 +32,7 @@ export function useIssuePicker<T>(input: {
   readonly failureTitle: string;
 }) {
   const target = issueTarget(input.params);
-  const detail = answeredIssue(
-    AsyncResult.getOrElse(useAtomValue(issues.detail(target)), () => null),
-  );
+  const detail = AsyncResult.getOrElse(useAtomValue(issues.detail(target)), () => null);
   const access = useIssueAccess(input.params, detail);
   const candidatesAtom = issues.candidates(target);
   const candidates = useAtomValue(candidatesAtom);

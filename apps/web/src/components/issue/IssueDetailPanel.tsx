@@ -484,7 +484,7 @@ export function IssueDetailPanel({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
+  const detailAtom = issueEnvironment.openDetail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));

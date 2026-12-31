@@ -24,7 +24,6 @@ import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import {
-  answeredIssue,
   createIssueCommentPager,
   createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
@@ -239,10 +238,11 @@ describe("issueListPersistence", () => {
   });
 });
 
-it.effect("opens an issue from the copy this device saved, held until the tracker answers", () =>
+it.effect("opens an issue from a saved copy only for the account that read it", () =>
   Effect.gen(function* () {
     const environmentId = EnvironmentId.make("issues");
     const saved = new Map<string, string>();
+    let viewer = "ada";
     const { projectId, tracker, host, scope, key, ...row } = entry({ key: "1" });
     const input = { projectId, tracker, host, scope, key };
     let answer: Effect.Effect<IssueDetail, IssueOperationError> = Effect.succeed({
@@ -270,7 +270,7 @@ it.effect("opens an issue from the copy this device saved, held until the tracke
         comment: true,
       },
       writable: true,
-      viewer: null,
+      viewer,
       comments: [],
       commentsCursor: null,
       events: [],
@@ -281,8 +281,12 @@ it.effect("opens an issue from the copy this device saved, held until the tracke
       state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
       session: yield* SubscriptionRef.make(
         Option.some({
-          client: { [WS_METHODS.issuesDetail]: () => answer },
+          client: {
+            [WS_METHODS.issuesDetail]: () => answer,
+            [WS_METHODS.issuesReader]: () => Effect.succeed({ viewer }),
+          },
           closed: Effect.never,
+          initialConfig: Effect.succeed({ environment: { capabilities: { issueReader: true } } }),
         }),
       ),
     } as unknown as EnvironmentSupervisor["Service"];
@@ -307,39 +311,37 @@ it.effect("opens an issue from the copy this device saved, held until the tracke
           }),
         ),
       );
-      const atom = createIssueEnvironmentAtoms(runtime).detail({ environmentId, input });
+      const atom = createIssueEnvironmentAtoms(runtime).openDetail({ environmentId, input });
       registry.mount(atom);
       return { registry, atom };
     });
-    const answered = ({ registry, atom }: Effect.Success<typeof open>) =>
-      AtomRegistry.toStreamResult(registry, atom).pipe(
-        Stream.filter((detail) => answeredIssue(detail) !== null),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
+    const idle = Effect.repeat(Effect.yieldNow, { times: 50 });
+    const shown = ({ registry, atom }: Effect.Success<typeof open>) =>
+      Effect.as(idle, registry).pipe(
+        Effect.map((opened) => AsyncResult.getOrElse(opened.get(atom), () => null)),
       );
 
-    const first = yield* answered(yield* open);
-    const trackerAnswers = yield* Deferred.make<void>();
-    answer = Effect.as(Deferred.await(trackerAnswers), { ...first, title: "Renamed" });
+    const first = yield* shown(yield* open);
+    expect(first).toMatchObject({ title: "Issue 1", viewer: "ada" });
+    expect(first).not.toHaveProperty("held");
+
+    const answers = yield* Deferred.make<IssueDetail, IssueOperationError>();
+    answer = Deferred.await(answers);
     const reopened = yield* open;
-    const copy = yield* AtomRegistry.getResult(reopened.registry, reopened.atom);
-    expect(copy).toEqual({ ...first, held: true });
-    expect(answeredIssue(copy)).toBeNull();
+    expect(yield* shown(reopened)).toEqual({ ...first, held: true });
 
-    yield* Deferred.succeed(trackerAnswers, undefined);
-    const fresh = yield* answered(reopened);
-    expect(fresh).toEqual({ ...first, title: "Renamed" });
+    viewer = "bob";
+    const other = yield* open;
+    expect(yield* shown(other)).toBeNull();
 
-    answer = Effect.fail(
+    viewer = "ada";
+    yield* Deferred.fail(
+      answers,
       new IssueOperationError({ operation: "detail", detail: "Gone", reason: "not-found" }),
     );
-    const refused = yield* open;
-    yield* AtomRegistry.toStreamResult(refused.registry, refused.atom).pipe(
-      Stream.runDrain,
-      Effect.flip,
-    );
-    const again = yield* open;
-    const error = yield* AtomRegistry.getResult(again.registry, again.atom).pipe(Effect.flip);
-    expect(error).toMatchObject({ reason: "not-found" });
+    expect(yield* shown(reopened)).toBeNull();
+    expect(reopened.registry.get(reopened.atom)._tag).toBe("Failure");
+    answer = Effect.never;
+    expect(yield* shown(yield* open)).toBeNull();
   }).pipe(Effect.scoped),
 );

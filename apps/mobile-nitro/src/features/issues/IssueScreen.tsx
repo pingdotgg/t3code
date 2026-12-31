@@ -767,7 +767,7 @@ function IssueRoute(props: {
   const { params, initialSummary } = props;
   const target = useMemo(() => issueTarget(params), [params]);
   const connected = useIssueConnected(params.environmentId);
-  const detailAtom = issues.detail(target);
+  const detailAtom = issues.openDetail(target);
   const detailResult = useAtomValue(detailAtom);
   const detail = AsyncResult.getOrElse(detailResult, () => null);
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;

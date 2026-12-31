@@ -33,6 +33,7 @@ import {
   type IssueListResult,
   type IssueReactionInput,
   type IssueRef,
+  type IssueReader,
   type IssueScopeRef,
   type IssueSetStateInput,
   type IssueSummariesInput,
@@ -254,6 +255,8 @@ export class IssueService extends Context.Service<
     readonly comments: (
       input: IssueCommentsPageInput,
     ) => Effect.Effect<IssueCommentsPage, IssueError>;
+    /** The account an issue in this scope is read as right now, asked of the tracker each time. */
+    readonly reader: (input: IssueScopeRef) => Effect.Effect<IssueReader, IssueError>;
     readonly templates: (input: IssueScopeRef) => Effect.Effect<IssueTemplateList, IssueError>;
     readonly candidates: (
       input: IssueCandidatesInput,
@@ -802,6 +805,19 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const reader: IssueService["Service"]["reader"] = Effect.fn("IssueService.reader")(
+    function* (input) {
+      const project = yield* requireProject(input);
+      const read = project.api.getReader ?? project.api.getViewer;
+      const viewer = yield* read({
+        cwd: project.project.workspaceRoot,
+        host: project.requestHost,
+        scope: project.scope,
+      }).pipe(Effect.mapError(toIssueError("reader")));
+      return { ...(project.accountId === null ? {} : { accountId: project.accountId }), viewer };
+    },
+  );
+
   const templates: IssueService["Service"]["templates"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project) =>
@@ -1161,6 +1177,7 @@ const make = Effect.gen(function* () {
     detail: traced("detail", detail),
     linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),
+    reader,
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),
     create: interactive(traced("create", create)),

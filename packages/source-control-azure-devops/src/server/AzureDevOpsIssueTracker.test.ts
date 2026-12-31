@@ -224,6 +224,21 @@ describe("AzureDevOpsIssueTracker", () => {
     }),
   );
 
+  it.effect("tells accounts apart by the query folder only they have", () =>
+    Effect.gen(function* () {
+      const api = yield* tracker(() =>
+        JSON.stringify({
+          value: [
+            { id: "shared", isPublic: true },
+            { id: "own", isPublic: false },
+          ],
+        }),
+      );
+      const scope = { cwd: "/w", host: "dev.azure.com", scope: "acme/Web App" };
+      expect(yield* api.getReader!(scope)).toBe("own");
+    }),
+  );
+
   it.effect("reads a project's workflow once for details that load together", () =>
     Effect.gen(function* () {
       const typesArrive = yield* Deferred.make<void>();

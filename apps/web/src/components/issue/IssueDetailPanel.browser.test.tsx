@@ -138,7 +138,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     ...actual,
     issueEnvironment: {
       ...actual.issueEnvironment,
-      detail: (({ input }: { input: { key: string } }) =>
+      openDetail: (({ input }: { input: { key: string } }) =>
         input.key === "SUP-12"
           ? serviceDeskAtom
           : input.key === "SUP-13"
