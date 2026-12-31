@@ -80,7 +80,7 @@ export const ForgetFileReveal = Command.make(
  * apps/web's useFileLineReveal scroll memory: `scroller` goes back to where `key`'s file was
  * read, unless a line reveal is pending, which owns the position. A reveal the user scrolled away
  * from stays handled when the file comes back. `restored` is whether it goes back; `revealed`
- * tells it the view was asked for another line.
+ * tells it the view was asked for another line, and `drawn` that it rendered.
  */
 export const keepFileScroll = Effect.fn("keepFileScroll")(function* (
   scroller: HTMLElement,
@@ -166,7 +166,7 @@ export const keepFileScroll = Effect.fn("keepFileScroll")(function* (
       scroller.scrollTop === 0 ? { line: null, offset: 0 } : readingPosition(scroller, rows);
     remember(key, { scrollTop: scroller.scrollTop, ...position, revealed: tookOver ? line : 0 });
   };
-  const onScroll = () => {
+  const queueSave = () => {
     if (restoring || key === undefined || saveFrame !== undefined) return;
     saveFrame = requestAnimationFrame(save);
   };
@@ -176,13 +176,13 @@ export const keepFileScroll = Effect.fn("keepFileScroll")(function* (
   const inputs = ["wheel", "touchstart", "pointerdown", "keydown"];
   yield* Effect.acquireRelease(
     Effect.sync(() => {
-      scroller.addEventListener("scroll", onScroll, { passive: true });
+      scroller.addEventListener("scroll", queueSave, { passive: true });
       for (const type of inputs) scroller.addEventListener(type, onInput, { passive: true });
       if (restoring) restore(0);
     }),
     () =>
       Effect.sync(() => {
-        scroller.removeEventListener("scroll", onScroll);
+        scroller.removeEventListener("scroll", queueSave);
         for (const type of inputs) scroller.removeEventListener(type, onInput);
         if (frame !== undefined) cancelAnimationFrame(frame);
         if (saveFrame !== undefined) cancelAnimationFrame(saveFrame);
@@ -192,6 +192,11 @@ export const keepFileScroll = Effect.fn("keepFileScroll")(function* (
   );
   return {
     restored,
+    /**
+     * The view placed its rows. It goes on placing rows it measured after a scroll without
+     * scrolling, so the place is read again; a dialog's hidden view can't read it at release.
+     */
+    drawn: queueSave,
     revealed: (next: number) => {
       line = next;
       tookOver = false;

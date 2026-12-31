@@ -1457,6 +1457,7 @@ export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends P
   let drawnTheme = "";
   let version = 0;
   let rows = fileRows(initial.contents);
+  let drawn: (() => void) | undefined;
   const currentRows = () =>
     rows.text === current.contents ? rows : (rows = fileRows(current.contents));
   yield* Effect.acquireRelease(
@@ -1484,6 +1485,7 @@ export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends P
         if (phase !== "unmount" && fileNode.shadowRoot) {
           selection.render(fileNode.shadowRoot, currentRows());
           markLongLineNotes(fileNode);
+          drawn?.();
         }
         const max = current.maxHeight;
         if (max === undefined) return;
@@ -1522,6 +1524,7 @@ export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends P
     scrollToLine: (lineNumber) =>
       view.scrollTo({ type: "line", id: "source", lineNumber, align: "start" }),
   });
+  drawn = scroll.drawn;
   if (!scroll.restored) reveal(initial.revealLine);
   const redraw = () => {
     view.setOptions(optionsOf(current));

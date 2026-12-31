@@ -85,8 +85,15 @@ const readTo = (top: number) =>
       list.scrollTop = Math.min(top, list.scrollTop + 2000);
       return list.scrollTop;
     }).toBe(top);
-    // The place is saved as the scroll is reported, which the frame after it has done.
-    await new Promise(requestAnimationFrame);
+    // The view goes on placing the rows it measured for a few frames, without scrolling.
+    let last: string | undefined;
+    for (let frame = 0; frame < 60; frame++) {
+      await new Promise(requestAnimationFrame);
+      const now = JSON.stringify(reading());
+      if (now === last) break;
+      last = now;
+    }
+    // The place is saved the frame after the view draws.
     await new Promise(requestAnimationFrame);
   });
 
