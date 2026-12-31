@@ -9677,6 +9677,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               unansweredLoadIds.set(threadId, sent.loadId);
               // MCP startup is reported before the resume is answered.
               beginStartup();
+              // Its answer can be lost, also when a later resume is answered. A refusal undoes this.
+              record();
             }),
             () =>
               client.raw.request("thread/resume", {
@@ -9689,26 +9691,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return applyDeferredThreadNames;
               }),
           );
+          // Nobody waits for a lost one any more, so it sends nothing further.
+          const resend = (cause: CodexErrors.CodexAppServerRequestError) =>
+            Effect.suspend(() => (sent.lost === undefined ? resume : Effect.fail(cause)));
           const loading = resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
-                // Nobody waits for a lost one any more, so it sends nothing further.
-                const resend = Effect.suspend(() =>
-                  sent.lost === undefined ? resume : Effect.fail(cause),
-                );
-                if (sent.lost !== undefined) {
-                  // Codex refuses an archived thread before loading it, and never sees a request its
-                  // transport refuses, so this one loaded nothing.
-                  if (isCodexArchivedError(cause) || isCodexOverloadedError(cause)) {
-                    threadLoads.get(threadId)?.delete(sent);
-                  }
-                  return resend;
+                // Codex refuses an archived thread before loading it, and never sees a request its
+                // transport refuses, so this one loaded nothing.
+                if (
+                  sent.lost === undefined ||
+                  isCodexArchivedError(cause) ||
+                  isCodexOverloadedError(cause)
+                ) {
+                  threadLoads.get(threadId)?.delete(sent);
                 }
+                if (sent.lost !== undefined) return Effect.fail(cause);
                 if (isCodexArchivedError(cause)) {
                   return client.raw.request("thread/unarchive", { threadId }).pipe(
                     // The retried resume can still fail, and the thread is unarchived either way.
                     Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
-                    Effect.andThen(resend),
+                    Effect.andThen(resend(cause)),
                   );
                 }
                 if (/\bthread \S+ is closing\b/i.test(cause.errorMessage)) {
@@ -9717,7 +9720,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     closing === undefined
                       ? Effect.void
                       : Deferred.await(closing).pipe(Effect.timeoutOption("10 seconds"))
-                  ).pipe(Effect.andThen(resend));
+                  ).pipe(Effect.andThen(resend(cause)));
                 }
                 return Effect.fail(cause);
               },
@@ -9734,6 +9737,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : [sent, ...others().filter(({ order }) => order < sent.order)];
                 const loads = ending.flatMap(({ startedLoad }) => startedLoad ?? []);
                 for (const load of loads) load.ended = true;
+                // It also shows that the ones still waiting loaded nothing, unless the thread is
+                // archived: Codex refuses that one loaded or not.
+                if (!overloaded && !isCodexArchivedError(cause)) {
+                  for (const other of ending) {
+                    if (other.lost === undefined) threadLoads.get(threadId)?.delete(other);
+                  }
+                }
                 // A later one can still load the thread and report its own servers.
                 const later = others().find((other) => other.inFlight && other.order > sent.order);
                 const next =
@@ -9779,7 +9789,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             withLoadDeadline("thread/resume", threadId, (fiber) => {
               if (!nativeResumes.has(sent)) return Fiber.interrupt(fiber);
               // Unanswered, it may have loaded the thread, so a later resume keeps its settings.
-              // The thread may have closed since it was sent, which ended its MCP startup.
+              // The thread may have closed since it was sent, which ended its MCP startup and record.
               if (sent.inFlight) {
                 beginStartup();
                 record();
