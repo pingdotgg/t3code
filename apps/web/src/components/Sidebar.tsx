@@ -1190,6 +1190,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
+  // Drops a repeated settle, not one after an un-settle that is still being sent.
+  const isRepeatedSettle = (threadRef: ScopedThreadRef) =>
+    settlingThreadKeysRef.current.has(scopedThreadKey(threadRef)) &&
+    readThreadShell(threadRef)?.settledOverride === "settled";
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
@@ -2025,7 +2029,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
-      if (settlingThreadKeysRef.current.has(threadKey)) return;
+      if (isRepeatedSettle(threadRef)) return;
       settlingThreadKeysRef.current.add(threadKey);
       const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
       if (navigateAfterSettle) departRouteThread(threadKey);
@@ -2868,7 +2872,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const { plan, target, thread: activeThread, group } = planned;
     const activeKey = threadShellKey(activeThread);
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;
+    if (plan.kind === "settle" && isRepeatedSettle(threadRef)) return;
     const assignments =
       plan.kind === "pin"
         ? [
@@ -3023,7 +3027,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
   ) => {
     const threadKey = scopedThreadKey(threadRef);
-    if (snoozingThreadKeysRef.current.has(threadKey)) {
+    const shell = readThreadShell(threadRef);
+    // As for settle: a snooze after a wake that is still being sent is not a repeat.
+    if (
+      snoozingThreadKeysRef.current.has(threadKey) &&
+      shell !== null &&
+      effectiveSnoozed(shell, { now: new Date().toISOString() })
+    ) {
       return { status: "skipped" } as const;
     }
     snoozingThreadKeysRef.current.add(threadKey);
