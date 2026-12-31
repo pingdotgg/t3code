@@ -676,6 +676,11 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       include?: (worktree: string) => boolean,
     ) => Effect.Effect<string[], GitCommandError>;
+    /** The checkout holding this local branch, "" when free, null when Git cannot tell. */
+    readonly readBranchWorktree: (
+      cwd: string,
+      branch: string,
+    ) => Effect.Effect<string | null, GitCommandError>;
     /** The path Git registered for the repository's worktree at `worktree`, or null. */
     readonly findWorktreePath: (
       cwd: string,
