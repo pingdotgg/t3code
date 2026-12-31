@@ -234,12 +234,8 @@ interface AutoBootstrapWelcomeTargets {
   readonly bootstrapThreadCreated?: boolean;
 }
 
-// Wait briefly after activation so startup and initial client reconnects do not compete with
-// background project polling.
+// Let activation and initial reconnects settle before background project polling.
 export const AUTO_PULL_STARTUP_DELAY = Duration.seconds(15);
-// Cap background auto-pull below the 4-permit statusFetchProcesses lane so interactive fetches
-// always keep permits free.
-const AUTO_PULL_CONCURRENCY = 2;
 // A slow scan that succeeds (e.g. a dirty checkout that stays behind) waits this many times its own
 // duration, so a huge checkout cannot keep Git busy around the clock.
 const AUTO_PULL_DURATION_PACING_FACTOR = 4;
@@ -279,9 +275,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   if (pacing) {
     const activeRoots = new Set(workspaceRoots);
     for (const cwd of pacing.roots.keys()) {
-      if (!activeRoots.has(cwd)) {
-        pacing.roots.delete(cwd);
-      }
+      if (!activeRoots.has(cwd)) pacing.roots.delete(cwd);
     }
   }
   const passStartedAtMs = yield* Clock.currentTimeMillis;
@@ -298,7 +292,6 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         // so it backs off like a failure without being logged as one.
         let notARepository = false;
         let pulled = false;
-        let autoPullSkipped = false;
         let stateKey: string | null = null;
         const failure = yield* Effect.gen(function* () {
           // Startup checks once, so it waits for the fetch rather than reading the old references.
@@ -321,11 +314,8 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 
           const result = yield* workflow.autoPullDefaultBranch(cwd, remote.branch);
           if (typeof result === "string") {
-            // A behind checkout skipped for local state (e.g. working-tree-changes) can become
-            // eligible without any remote change; keep retrying on the normal interval while
-            // duration pacing still bounds slow scans.
-            autoPullSkipped = true;
-            stateKey = `${stateKey}\u0000${result}`;
+            // Local skips (e.g. dirty tree) can clear without remote changes; stay on normal cadence.
+            stateKey = null;
             return yield* skip(result);
           }
           pulled = true;
@@ -348,18 +338,20 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         const previous = pacing.roots.get(cwd);
         const backOff = failure !== undefined || notARepository;
         const consecutiveFailures = backOff ? (previous?.consecutiveFailures ?? 0) + 1 : 0;
-        const stateChanged =
-          !backOff &&
-          (pulled || (previous?.lastStateKey !== undefined && previous.lastStateKey !== stateKey));
         const consecutiveIdlePasses =
-          backOff || stateChanged || autoPullSkipped
+          backOff ||
+          pulled ||
+          stateKey === null ||
+          (previous?.lastStateKey !== undefined && previous.lastStateKey !== stateKey)
             ? 0
             : Math.min((previous?.consecutiveIdlePasses ?? 0) + 1, 30);
         const intervalMs = Math.max(1, Duration.toMillis(pacing.interval));
-        const maxIdleDelayMs = Math.max(Duration.toMillis(AUTO_PULL_IDLE_MAX_DELAY), intervalMs);
         const idleDelayMs =
           consecutiveIdlePasses > 0
-            ? Math.min(intervalMs * 2 ** consecutiveIdlePasses, maxIdleDelayMs)
+            ? Math.min(
+                intervalMs * 2 ** consecutiveIdlePasses,
+                Math.max(Duration.toMillis(AUTO_PULL_IDLE_MAX_DELAY), intervalMs),
+              )
             : 0;
         const nextDelayMs = Math.max(
           Math.min(
@@ -386,7 +378,8 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           });
         }
       }),
-    { concurrency: AUTO_PULL_CONCURRENCY, discard: true },
+    // Cap below the 4-permit statusFetchProcesses lane so interactive fetches keep permits.
+    { concurrency: 2, discard: true },
   ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true));
 });
 
@@ -750,21 +743,16 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     const autoPullRoots: AutoPullPacing["roots"] = new Map();
-    let lastAutoPullIntervalMs: number | null = null;
+    let lastAutoPullIntervalMs = Infinity;
     const autoPullEnabledProjects = Effect.gen(function* () {
       const interval = yield* automaticFetchInterval;
       if (Duration.isZero(interval) || !(yield* backgroundPolicy.shouldRunHostWork)) return;
       const intervalMs = Duration.toMillis(interval);
-      if (lastAutoPullIntervalMs !== null && intervalMs < lastAutoPullIntervalMs) {
-        autoPullRoots.clear();
-      }
+      if (intervalMs < lastAutoPullIntervalMs) autoPullRoots.clear();
       lastAutoPullIntervalMs = intervalMs;
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
-      yield* autoPullProjects(projects, settings, {
-        interval,
-        roots: autoPullRoots,
-      });
+      yield* autoPullProjects(projects, settings, { interval, roots: autoPullRoots });
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),
@@ -778,9 +766,9 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       );
       yield* autoPullEnabledProjects;
     }).pipe(Effect.forever);
-    yield* Effect.sleep(AUTO_PULL_STARTUP_DELAY).pipe(
-      Effect.andThen(runStartupPhase("projects.auto-pull", autoPullEnabledProjects)),
+    yield* runStartupPhase("projects.auto-pull", autoPullEnabledProjects).pipe(
       Effect.andThen(autoPullOnFetchInterval),
+      Effect.delay(AUTO_PULL_STARTUP_DELAY),
       forkParked,
     );
 

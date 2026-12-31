@@ -129,8 +129,7 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 const DAY_MS = 86_400_000;
 const formatNames = (names: Iterable<string>) => new Intl.ListFormat("en").format(names);
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
-// Delay the first scheduled sweep after boot so post-restart reconnects and initial workspace
-// reads do not compete with a full worktree and orphan scan.
+// Delay the first boot sweep so reconnects and initial workspace reads are not starved.
 export const STORAGE_CLEANUP_STARTUP_DELAY = Duration.minutes(2);
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
@@ -3481,10 +3480,10 @@ const make = Effect.gen(function* () {
     const events = engine.streamReactorEvents("lifecycle");
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     yield* forkParked(
-      Effect.sleep(STORAGE_CLEANUP_STARTUP_DELAY).pipe(
-        Effect.andThen(
-          requestSweep.pipe(Effect.andThen(worker.drain), Effect.repeat(Schedule.spaced("1 hour"))),
-        ),
+      requestSweep.pipe(
+        Effect.andThen(worker.drain),
+        Effect.repeat(Schedule.spaced("1 hour")),
+        Effect.delay(STORAGE_CLEANUP_STARTUP_DELAY),
         Effect.asVoid,
       ),
     );
