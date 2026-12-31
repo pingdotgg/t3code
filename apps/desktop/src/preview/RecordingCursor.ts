@@ -2,6 +2,7 @@ import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewRecordingInput,
 } from "@t3tools/contracts/ipc";
+import { webFrame } from "electron";
 
 import {
   DEFAULT_RECORDING_INPUT_OPTIONS,
@@ -24,10 +25,10 @@ export function installRecordingCursor(
   options: RecordingInputOptions = DEFAULT_RECORDING_INPUT_OPTIONS,
   emit: (input: DesktopPreviewRecordingInput) => void = () => {},
 ) {
-  // Constructed sheets are exempt from the page's CSP style-src; <style> elements are not.
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(
-    "html, html * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }",
+  // The page's CSP can block a <style> element, and the page can overwrite adoptedStyleSheets.
+  // insertCSS sorts before the page's sheets, so :root outranks its `button { cursor: … !important }`.
+  const cssKey = webFrame.insertCSS(
+    ":root, :root * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }",
   );
   const cursor = document.createElement("div");
   cursor.setAttribute("aria-hidden", "true");
@@ -84,7 +85,6 @@ export function installRecordingCursor(
   ]);
   agentArrow.style.transform = "translate(-2px,-2px)";
   agentCursor.appendChild(agentArrow);
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   document.documentElement.append(cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {
@@ -267,7 +267,7 @@ export function installRecordingCursor(
       window.clearTimeout(agentTimer);
       cursor.remove();
       agentCursor.remove();
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((value) => value !== sheet);
+      webFrame.removeInsertedCSS(cssKey);
     },
   };
 }
