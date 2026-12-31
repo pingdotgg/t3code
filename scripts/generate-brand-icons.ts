@@ -15,6 +15,7 @@ const WHITE = "#FFFFFF";
 const YOLK = "#FFD23F";
 const MIST = "#E4EFEA";
 
+// oxlint-disable-next-line dume/no-global-process-runtime -- a standalone script with no Effect runtime.
 if (process.platform !== "darwin") {
   throw new Error("Brand icons are drawn with `sips`, which only macOS has. Run this on a Mac.");
 }
