@@ -1608,12 +1608,19 @@ function markdownForAndroid(markdown: string, definitions: string, block: string
     if (node.type === "image") {
       edits.push({ start, end, content: source.slice(start, end).replace(/\\&/g, "&") });
     } else if (node.type === "link" && source[start] === "[") {
+      // An image whose definition is in another part of the reply stays as written.
+      const isUnresolvedImage = (child: MarkdownNode) =>
+        child.type === "text" &&
+        /!\[[^\]]*\]/.test(
+          source.slice(child.position?.start.offset ?? 0, child.position?.end.offset ?? 0),
+        );
+      if (node.children.some(isUnresolvedImage)) return;
       const words = plainText(node).replace(/\s+/g, " ").trim();
       // An image without a name leaves the address, and a link with nothing in it goes.
-      // A pair of brackets stays as written: escaped, `\[two\]` is a formula.
+      // The renderer takes a bare "[" in a label, and `\[1\]` would be a formula.
       const label = (words || (holdsImage(node) ? node.url : "")).replace(
-        /(\[[^[\]\\`|]*\])|[\\[\]`|]/g,
-        (match, pair) => pair ?? `\\${match}`,
+        /[\\\]`|]|!(?=\[)/g,
+        "\\$&",
       );
       // The parsed label ends before the indent or quote marker of a "]" on its own line.
       const labelEnd = node.children.at(-1)?.position?.end.offset ?? start + 1;
@@ -1622,7 +1629,8 @@ function markdownForAndroid(markdown: string, definitions: string, block: string
       edits.push({ start, end, content });
     } else if ("children" in node) node.children.forEach(visit);
   };
-  visit(parseMarkdownSource(source + definitions));
+  // Only an image needs them: with `[1]` defined, `[[1]](address)` would be no link.
+  visit(parseMarkdownSource(source.includes("![") ? source + definitions : source));
   return applyMarkdownEdits(source, edits).replace(
     new RegExp(`${marker}(\\d+)${marker}`, "g"),
     (_, index) => formulas[index]!.source,

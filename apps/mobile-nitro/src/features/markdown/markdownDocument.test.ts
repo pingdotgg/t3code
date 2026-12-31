@@ -765,8 +765,9 @@ it.each([
   ["[one<br>two](https://x.dev)", "[one two](https://x.dev)"],
   [
     '<a href="https://x.dev">[1]</a> [a [b]](https://x.dev)',
-    "[[1]](<https://x.dev>) [a [b]](https://x.dev)",
+    "[[1\\]](<https://x.dev>) [a [b\\]](https://x.dev)",
   ],
+  ['<a href="https://x.dev">[1]</a>\n\n[1]: b.md', "[[1\\]](<https://x.dev>)\n\n[1]: b.md"],
   ['> <a href="https://x.dev">\n>   Docs\n>   </a>', "> [Docs](<https://x.dev>)"],
   ['<a href="https://x.dev">`a]b` &amp; c</a>', "[a\\]b & c](<https://x.dev>)"],
   ['<a href="https://x.dev"><img src="a.png" alt="Build"></a>', "[Build](<https://x.dev>)"],
@@ -781,8 +782,9 @@ it.each([
     "[![CI][a]](https://x.dev) <kbd>x</kbd>\n\n- [a]:\n  a.png",
     "[CI](https://x.dev) x\n\n- [a]:\n  a.png",
   ],
+  ["[![CI][a]](https://x.dev) <kbd>x</kbd>", "[![CI][a]](https://x.dev) x"],
   ["<kbd>x</kbd> <https://x.dev/?a=![&b=](1>", "x <https://x.dev/?a=![&b=](1>"],
-  ["<kbd>x</kbd> [`![`](https://x.dev)", "x [!\\[](https://x.dev)"],
+  ["<kbd>x</kbd> [`![`](https://x.dev)", "x [\\![](https://x.dev)"],
   ["<kbd>x</kbd> [foo](<https://x.dev/?q=](1>)", "x [foo](<https://x.dev/?q=](1>)"],
   ['<a href="https://x.dev/a\\">one</a> two', "[one](<https://x.dev/a%5C>) two"],
 ])("writes the HTML in %j for Android's line-based renderer", (markdown, expected) => {
