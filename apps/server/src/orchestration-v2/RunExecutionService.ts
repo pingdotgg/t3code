@@ -29,6 +29,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  RUN_STOPPED_BY_PROVIDER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
@@ -79,12 +80,25 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
 
+interface ChildCall {
+  readonly id: NodeId;
+  /** Null for a call made by a child, which belongs to the run that owns that child. */
+  readonly runId: OrchestrationV2Run["id"] | null;
+  readonly startedAt: OrchestrationV2Subagent["startedAt"];
+  readonly active: boolean;
+}
+
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
+  /** The latest call to each child, by any run. While it is active, its run takes in what the child starts. */
+  readonly latestCalls: ReadonlyMap<ThreadId, ChildCall>;
   // After root settlement, new children belong to the live run unless their coordinator still holds this run open.
   readonly rootTurnEnded: boolean;
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
-  readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
+  /** Each with the child it was reported for, when known. */
+  readonly ownedProviderThreadIds: ReadonlyMap<ProviderThreadId, ThreadId | null>;
+  /** Provider threads of children handed to another run, which this run's older calls still name. */
+  readonly releasedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
   readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, InheritedBackgroundTurnItemRoute>;
   readonly rootProviderTurnId: ProviderTurnId | null;
@@ -459,12 +473,16 @@ export function makeProviderEventRoutingState(input: {
 }): ProviderEventRoutingState {
   return {
     ownedThreadIds: new Set([input.identity.threadId, ...(input.relatedThreadIds ?? [])]),
+    latestCalls: new Map(),
     rootTurnEnded: false,
     workflowMemberParents: new Map(),
-    ownedProviderThreadIds: new Set([
-      input.identity.providerThreadId,
-      ...(input.relatedProviderThreadIds ?? []),
-    ]),
+    ownedProviderThreadIds: new Map(
+      [input.identity.providerThreadId, ...(input.relatedProviderThreadIds ?? [])].map((id) => [
+        id,
+        null,
+      ]),
+    ),
+    releasedProviderThreadIds: new Set(),
     ownedProviderTurns:
       input.providerTurnId === null
         ? new Map()
@@ -523,6 +541,85 @@ export function makeProviderSnapshotFilter(
   };
 }
 
+function releaseChildThread(
+  state: ProviderEventRoutingState,
+  childThreadId: ThreadId,
+  providerThreadId: ProviderThreadId | null,
+): ProviderEventRoutingState {
+  const ownedThreadIds = new Set(state.ownedThreadIds);
+  ownedThreadIds.delete(childThreadId);
+  const ownedProviderThreadIds = new Map(state.ownedProviderThreadIds);
+  const releasedProviderThreadIds = new Set(state.releasedProviderThreadIds);
+  const ownedProviderTurns = new Map(state.ownedProviderTurns);
+  // Claude reports a child's provider thread without naming it on the child or its call.
+  const childProviderThreadIds = new Set(
+    [...ownedProviderThreadIds].flatMap(([id, threadId]) =>
+      threadId === childThreadId ? [id] : [],
+    ),
+  );
+  if (providerThreadId !== null) childProviderThreadIds.add(providerThreadId);
+  for (const id of childProviderThreadIds) {
+    ownedProviderThreadIds.delete(id);
+    releasedProviderThreadIds.add(id);
+  }
+  for (const [turnId, id] of ownedProviderTurns) {
+    if (childProviderThreadIds.has(id)) ownedProviderTurns.delete(turnId);
+  }
+  return {
+    ...state,
+    ownedThreadIds,
+    ownedProviderThreadIds,
+    releasedProviderThreadIds,
+    ownedProviderTurns,
+  };
+}
+
+/** Whether `call` was made before the latest known call to the same child. */
+function isOlderCall(
+  call: OrchestrationV2Subagent,
+  latest: ChildCall | undefined,
+  runId: OrchestrationV2Run["id"],
+): boolean {
+  // One record that changes runs is a resume, never an older call.
+  if (latest === undefined || latest.id === call.id) return false;
+  if (call.startedAt === null || latest.startedAt === null) {
+    return latest.runId === runId && call.runId !== runId;
+  }
+  return DateTime.isLessThan(call.startedAt, latest.startedAt);
+}
+
+function withLatestCall(
+  state: ProviderEventRoutingState,
+  call: OrchestrationV2Subagent,
+  runId: OrchestrationV2Run["id"],
+): ProviderEventRoutingState {
+  // A workflow's coordinator lists its members, so they are taken in by that list instead.
+  if (
+    call.origin !== "provider_native" ||
+    call.childThreadId === null ||
+    call.workflow !== undefined
+  ) {
+    return state;
+  }
+  const latest = state.latestCalls.get(call.childThreadId);
+  const active = isOrchestrationV2WorkActive(call.status);
+  if (
+    isOlderCall(call, latest, runId) ||
+    (latest?.id === call.id && latest.runId === call.runId && latest.active === active)
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    latestCalls: new Map(state.latestCalls).set(call.childThreadId, {
+      id: call.id,
+      runId: call.runId,
+      startedAt: call.startedAt,
+      active,
+    }),
+  };
+}
+
 export function routeProviderEvent(
   event: ProviderAdapter.ProviderAdapterEvent,
   input: ProviderEventRouteIdentity,
@@ -536,9 +633,12 @@ export function routeProviderEvent(
   // thread reported. Only an active root turn adopts those rows, never a lingering run.
   const adoptsEarlierPlan = (threadId: ThreadId): boolean =>
     threadId === input.threadId && !state.rootTurnEnded;
-  const addProviderThread = (providerThreadId: ProviderThreadId): ProviderEventRoutingState => ({
+  const addProviderThread = (
+    providerThreadId: ProviderThreadId,
+    threadId = state.ownedProviderThreadIds.get(providerThreadId) ?? null,
+  ): ProviderEventRoutingState => ({
     ...state,
-    ownedProviderThreadIds: new Set([...state.ownedProviderThreadIds, providerThreadId]),
+    ownedProviderThreadIds: new Map(state.ownedProviderThreadIds).set(providerThreadId, threadId),
   });
   const addProviderTurn = (
     providerTurnId: ProviderTurnId,
@@ -557,16 +657,32 @@ export function routeProviderEvent(
       if (event.appThread.id === input.threadId) {
         return [true, state];
       }
+      const parentThreadId = event.appThread.lineage.parentThreadId;
+      const parentCall =
+        parentThreadId === null ? undefined : state.latestCalls.get(parentThreadId);
       const isOwnedSubagent =
         event.appThread.lineage.relationshipToParent === "subagent" &&
-        event.appThread.lineage.parentThreadId !== null &&
-        ownsThread(event.appThread.lineage.parentThreadId) &&
+        parentThreadId !== null &&
+        ownsThread(parentThreadId) &&
         (!state.rootTurnEnded ||
           event.runId === input.runId ||
-          state.workflowMemberParents.get(event.appThread.id) ===
-            event.appThread.lineage.parentThreadId);
+          // Not every provider names the run, and no newer run owns a parent this run still calls.
+          (event.runId === undefined &&
+            parentCall?.active === true &&
+            (parentCall.runId === null || ownsRun(parentCall.runId))) ||
+          state.workflowMemberParents.get(event.appThread.id) === parentThreadId);
       if (!isOwnedSubagent) {
-        return [false, state];
+        // The run whose active call has the parent takes this child in with this event.
+        // Without such a call no other run may know the child, so it stays here.
+        return parentThreadId !== null &&
+          !ownsThread(parentThreadId) &&
+          parentCall?.active === true &&
+          ownsChildThread(event.appThread.id)
+          ? [
+              false,
+              releaseChildThread(state, event.appThread.id, event.appThread.activeProviderThreadId),
+            ]
+          : [false, state];
       }
       return [
         true,
@@ -582,7 +698,15 @@ export function routeProviderEvent(
       const belongs =
         state.ownedProviderThreadIds.has(event.providerThread.id) ||
         (event.providerThread.appThreadId !== null && ownsThread(event.providerThread.appThreadId));
-      return belongs ? [true, addProviderThread(event.providerThread.id)] : [false, state];
+      return belongs
+        ? [
+            true,
+            addProviderThread(
+              event.providerThread.id,
+              event.providerThread.appThreadId ?? undefined,
+            ),
+          ]
+        : [false, state];
     }
     case "provider_turn.updated": {
       const isRoot = event.providerTurn.runAttemptId === input.attemptId;
@@ -610,30 +734,28 @@ export function routeProviderEvent(
           state.inheritedBackgroundTurnItems
             .values()
             .some((item) => item.nodeId === event.node.id && item.runId === event.node.runId));
-      if (!belongs || event.node.providerThreadId === null) {
+      if (
+        !belongs ||
+        event.node.providerThreadId === null ||
+        state.releasedProviderThreadIds.has(event.node.providerThreadId)
+      ) {
         return [belongs, state];
       }
       return [true, addProviderThread(event.node.providerThreadId)];
     }
     case "subagent.updated": {
       const moved = event.subagent;
+      const called = withLatestCall(state, moved, input.runId);
       if (
         moved.origin === "provider_native" &&
         moved.threadId === input.threadId &&
         moved.runId !== null &&
         !ownsRun(moved.runId) &&
         moved.childThreadId !== null &&
-        ownsChildThread(moved.childThreadId)
+        ownsChildThread(moved.childThreadId) &&
+        !isOlderCall(moved, state.latestCalls.get(moved.childThreadId), input.runId)
       ) {
-        const ownedThreadIds = new Set(state.ownedThreadIds);
-        ownedThreadIds.delete(moved.childThreadId);
-        const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
-        if (moved.providerThreadId !== null) ownedProviderThreadIds.delete(moved.providerThreadId);
-        const ownedProviderTurns = new Map(state.ownedProviderTurns);
-        for (const [turnId, threadId] of ownedProviderTurns) {
-          if (threadId === moved.providerThreadId) ownedProviderTurns.delete(turnId);
-        }
-        return [false, { ...state, ownedThreadIds, ownedProviderThreadIds, ownedProviderTurns }];
+        return [false, releaseChildThread(called, moved.childThreadId, moved.providerThreadId)];
       }
       const belongs = ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);
       const coordinator = event.subagent;
@@ -646,10 +768,10 @@ export function routeProviderEvent(
         coordinator.childThreadId !== null &&
         !ownsThread(coordinator.childThreadId)
           ? {
-              ...state,
+              ...called,
               ownedThreadIds: new Set([...state.ownedThreadIds, coordinator.childThreadId]),
             }
-          : state;
+          : called;
       if (
         !ownsRun(coordinator.runId) ||
         coordinator.workflow === undefined ||
@@ -815,6 +937,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
+  /** Whether this provider turn asked for something and no acceptance or answer is stored. */
+  readonly hasUnacceptedRequest?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
   readonly loadWorktreeHandoffTool?: (
     providerTurnId: ProviderTurnId,
@@ -956,6 +1080,7 @@ export const layer: Layer.Layer<
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
         readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
         readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
+        readonly hasUnacceptedRequest?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
         readonly openRunOwnedSubagents?: OpenRunOwnedSubagentProjection;
         readonly openRunOwnedSubagentsTerminal?: ProviderTerminalEvent;
         // Root turn snapshot written with the run when T3 ends the run itself.
@@ -1054,6 +1179,20 @@ export const layer: Layer.Layer<
                 ? undefined
                 : yield* input.loadRunInterruptReason()) ?? input.terminal.reason)
             : undefined;
+        // Codex reports a hook that stops the turn as completed. A cancel nobody here asked for
+        // would otherwise end the run in silence; "broken" means the session itself closed.
+        const providerStopReason =
+          input.terminal.status === "completed"
+            ? input.terminal.reason
+            : input.terminal.status === "cancelled" &&
+                input.terminal.threadDisposition === "reusable" &&
+                !(yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false)) &&
+                !(yield* (
+                  input.hasUnacceptedRequest?.(input.terminal.providerTurnId) ??
+                  Effect.succeed(true)
+                ))
+              ? (input.terminal.reason ?? RUN_STOPPED_BY_PROVIDER_REASON)
+              : undefined;
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
         const hasOpenSubagentProjection =
           open.subagents.size > 0 ||
@@ -1211,8 +1350,7 @@ export const layer: Layer.Layer<
                   },
                 ]
               : []),
-            // Codex reports a hook that stops the turn as completed; keep its reason visible.
-            ...(input.terminal.status === "completed" && input.terminal.reason !== undefined
+            ...(providerStopReason !== undefined
               ? [
                   {
                     id: yield* allocateEventId(),
@@ -1225,7 +1363,11 @@ export const layer: Layer.Layer<
                     payload: {
                       id: idAllocator.derive.runSignalTurnItem({
                         runId: input.run.id,
-                        signal: PROVIDER_STOP_REASON_SIGNAL,
+                        // A Stop stored later replaces this row when the checkpoint settles it.
+                        signal:
+                          input.terminal.status === "cancelled"
+                            ? "interrupt-result"
+                            : PROVIDER_STOP_REASON_SIGNAL,
                       }),
                       threadId: input.run.threadId,
                       runId: input.run.id,
@@ -1242,7 +1384,7 @@ export const layer: Layer.Layer<
                       updatedAt: completedAt,
                       type: "system_notice" as const,
                       level: "warning" as const,
-                      message: input.terminal.reason,
+                      message: providerStopReason,
                     },
                   },
                 ]
@@ -1697,6 +1839,9 @@ export const layer: Layer.Layer<
                 ...(input.loadRunInterruptReason === undefined
                   ? {}
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
+                ...(input.hasUnacceptedRequest === undefined
+                  ? {}
+                  : { hasUnacceptedRequest: input.hasUnacceptedRequest }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(handoffTool === undefined ? {} : { handoffTool }),
@@ -2128,15 +2273,20 @@ export const layer: Layer.Layer<
           const previous = yield* Ref.get(eventRouting);
           const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
           yield* Ref.set(eventRouting, routing);
+          const moved =
+            event.type === "subagent.updated"
+              ? { id: event.subagent.id, childThreadId: event.subagent.childThreadId }
+              : event.type === "app_thread.created"
+                ? { id: null, childThreadId: event.appThread.id }
+                : null;
           if (
-            event.type === "subagent.updated" &&
-            event.subagent.childThreadId !== null &&
-            previous.ownedThreadIds.has(event.subagent.childThreadId) &&
-            !routing.ownedThreadIds.has(event.subagent.childThreadId)
+            moved !== null &&
+            moved.childThreadId !== null &&
+            previous.ownedThreadIds.has(moved.childThreadId) &&
+            !routing.ownedThreadIds.has(moved.childThreadId)
           ) {
-            const moved = event.subagent;
             const detached = yield* Ref.modify(openRunOwnedSubagents, (current) => {
-              const subagentIds = new Set([moved.id]);
+              const subagentIds = new Set(moved.id === null ? [] : [moved.id]);
               for (const subagent of current.subagents.values()) {
                 if (subagent.threadId === moved.childThreadId) subagentIds.add(subagent.id);
               }
@@ -2146,11 +2296,13 @@ export const layer: Layer.Layer<
                 ),
               );
               const turnItems = new Map(current.turnItems);
-              turnItems.delete(moved.id);
+              if (moved.id !== null) turnItems.delete(moved.id);
               const detachedItems = new Set(
                 [...current.childTurnItems.values(), ...current.turnItems.values()]
                   .filter(
-                    (item) => item.threadId === moved.childThreadId || item.nodeId === moved.id,
+                    (item) =>
+                      item.threadId === moved.childThreadId ||
+                      (moved.id !== null && item.nodeId === moved.id),
                   )
                   .map((item) => item.id),
               );
@@ -2312,6 +2464,8 @@ export const layer: Layer.Layer<
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
+                  cwd: input.runtimePolicy.cwd,
+                  isUsageReportCurrent: input.session.usageLoginForEvent?.(event),
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:
                     (event.type === "turn_item.updated" && event.retryModel) ||
@@ -2422,6 +2576,34 @@ export const layer: Layer.Layer<
             yield* trackChildLifecycle(event, true);
           }
           yield* scheduleIdleFlush;
+        });
+        // Untraced: DelegateLaunches.finish already has a span.
+        const finishLaunch = Effect.fnUntraced(function* (succeeded: boolean) {
+          const { isUsageLoginCurrent } = input.session;
+          // A command the adapter answers itself has no native turn, so its
+          // success says nothing about the account's quota.
+          const rootTurn = yield* Ref.get(latestRootProviderTurn);
+          const usage = rootTurn?.turnTokenUsage;
+          const startedAt = rootTurn?.startedAt ?? input.attempt.startedAt;
+          yield* launches.finish(
+            input.attempt.id,
+            succeeded,
+            startedAt &&
+              isUsageLoginCurrent &&
+              rootTurn?.nativeTurnRef != null &&
+              rootTurn.model &&
+              !rootTurn.promptDropped &&
+              usage?.usageStatus === "complete" &&
+              !usage.localCommand &&
+              ((usage.inputTokens ?? 0) > 0 || (usage.outputTokens ?? 0) > 0)
+              ? {
+                  instanceId: input.run.providerInstanceId,
+                  model: rootTurn.model,
+                  startedAt,
+                  isUsageLoginCurrent,
+                }
+              : undefined,
+          );
         });
         const ingestEvent = Effect.fnUntraced(function* ({
           event,
@@ -2589,7 +2771,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* finishLaunch(event.status === "completed");
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
@@ -2689,7 +2871,7 @@ export const layer: Layer.Layer<
               (cause) =>
                 Effect.gen(function* () {
                   const terminal = yield* Ref.get(terminalEvent);
-                  yield* launches.finish(input.attempt.id, terminal?.status === "completed");
+                  yield* finishLaunch(terminal?.status === "completed");
                   const failureObservedAt = yield* DateTime.now;
                   const completedAt = (yield* Ref.get(terminalObservedAt)) ?? failureObservedAt;
                   const routing = yield* Ref.get(eventRouting);
