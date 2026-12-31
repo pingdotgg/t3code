@@ -40,7 +40,12 @@
       !insertmacro createMenuDirectory
       CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
       ClearErrors
-      WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+    ${EndIf}
+    # The template keeps existing shortcuts as they are. Without the app ID, the taskbar shows the
+    # running window apart from its pin. A pin is a copy, so repairing the Start Menu does not reach it.
+    WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+    ${If} ${FileExists} "$QUICKLAUNCH\User Pinned\TaskBar\${SHORTCUT_NAME}.lnk"
+      WinShell::SetLnkAUMI "$QUICKLAUNCH\User Pinned\TaskBar\${SHORTCUT_NAME}.lnk" "${APP_ID}"
     ${EndIf}
   !endif
 

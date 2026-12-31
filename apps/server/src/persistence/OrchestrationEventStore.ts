@@ -15,6 +15,7 @@ import {
 import {
   isKnownOrchestrationV2EventType,
   OrchestrationV2DomainEventJson,
+  OrchestrationV2DynamicToolInput,
   OrchestrationV2StoredEvent,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
@@ -56,6 +57,17 @@ export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Even
     : never
   : never;
 
+export interface PreparedAppend {
+  readonly inserts: ReadonlyArray<{
+    readonly statement: Statement.Statement<{ readonly sequence: number }>;
+    readonly payloadJson: string;
+  }>;
+  /** Builds the stored events from the rows each insert returned, in order. */
+  readonly stored: (
+    rows: ReadonlyArray<ReadonlyArray<unknown>>,
+  ) => ReadonlyArray<OrchestrationV2StoredEvent>;
+}
+
 export class OrchestrationEventStore extends Context.Service<
   OrchestrationEventStore,
   {
@@ -79,6 +91,16 @@ export class OrchestrationEventStore extends Context.Service<
       },
       OrchestrationEventStoreError
     >;
+    /**
+     * The inserts of `appendAgentEvents`, for a caller that sends them with its own statements.
+     * Undefined when one insert needs the sequence of another; such events must be appended.
+     */
+    readonly prepareAppend: (input: {
+      readonly commandId?: CommandId;
+      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+      /** Replaces the ordinal of the event at the same index. */
+      readonly ordinals?: ReadonlyArray<Statement.Fragment | undefined>;
+    }) => Effect.Effect<PreparedAppend | undefined, OrchestrationEventStoreError>;
     readonly appendAgentEvents: (input: {
       readonly commandId?: CommandId;
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -235,10 +257,10 @@ const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-// Trimming is idempotent and a UTC DateTime's toJSON writes the codec's ISO string, so these
-// encodings leave a freshly decoded value's JSON unchanged.
+// Trimming is idempotent, a UTC DateTime's toJSON writes the codec's ISO string, and a tool input's
+// default only applies on decode, so these encodings leave a freshly decoded value's JSON unchanged.
 const decodedJsonTransformations = new Set(
-  [TrimmedString, Schema.DateTimeUtcFromString].flatMap(
+  [TrimmedString, Schema.DateTimeUtcFromString, OrchestrationV2DynamicToolInput].flatMap(
     ({ ast }) => ast.encoding?.map(({ transformation }) => transformation) ?? [],
   ),
 );
@@ -724,6 +746,59 @@ const makeEventStore = Effect.gen(function* () {
     return { statement, promptKey, hint, event, payloadJson };
   });
 
+  const rememberPrompt = (
+    {
+      promptKey,
+      hint,
+    }: { readonly promptKey: string | undefined; readonly hint: number | undefined },
+    row: { readonly sequence: number; readonly stores_full_prompt?: number } | undefined,
+  ) => {
+    if (promptKey === undefined || row === undefined) return;
+    promptHints.delete(promptKey);
+    promptHints.set(
+      promptKey,
+      hint === undefined || row.stores_full_prompt === 1 ? row.sequence : hint,
+    );
+    if (promptHints.size > 4096) {
+      const oldest = promptHints.keys().next().value;
+      if (oldest !== undefined) promptHints.delete(oldest);
+    }
+  };
+
+  const prepareAppend: OrchestrationEventStore["Service"]["prepareAppend"] = Effect.fnUntraced(
+    function* ({ commandId, events, ordinals }) {
+      const prompts = new Set<string>();
+      const inserts: Array<NonNullable<Effect.Success<ReturnType<typeof prepareInsert>>>> = [];
+      for (const [i, event] of events.entries()) {
+        const insert = yield* prepareInsert(event, commandId, prompts, ordinals?.[i]);
+        if (insert === undefined) return undefined;
+        inserts.push(insert);
+      }
+      return {
+        inserts,
+        stored: (rows: ReadonlyArray<ReadonlyArray<unknown>>) =>
+          inserts.map((insert, i) => {
+            const row = rows[i]![0] as {
+              readonly sequence: number;
+              readonly stores_full_prompt?: number;
+              readonly ordinal?: number;
+            };
+            rememberPrompt(insert, row);
+            const { event } = insert;
+            return {
+              sequence: row.sequence,
+              commandId: commandId ?? null,
+              event:
+                event.type === "turn-item.updated" && row.ordinal !== undefined
+                  ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
+                  : event,
+            };
+          }),
+      };
+    },
+    Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareAppend")),
+  );
+
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] =
     /* Each append runs under the EventStoreV2.append span. */
     Effect.fnUntraced(
@@ -743,24 +818,14 @@ const makeEventStore = Effect.gen(function* () {
             group.length === 1
               ? [yield* group[0]!.statement]
               : yield* sql.batch(group.map(({ statement }) => statement));
-          for (const [i, { event, promptKey, hint }] of group.entries()) {
+          for (const [i, insert] of group.entries()) {
             const row = results[i]?.[0];
-            if (promptKey !== undefined && row !== undefined) {
-              promptHints.delete(promptKey);
-              promptHints.set(
-                promptKey,
-                hint === undefined || row.stores_full_prompt === 1 ? row.sequence : hint,
-              );
-              if (promptHints.size > 4096) {
-                const oldest = promptHints.keys().next().value;
-                if (oldest !== undefined) promptHints.delete(oldest);
-              }
-            }
+            rememberPrompt(insert, row);
             const { sequence, commandId } = yield* decodeV2StoredEventHeader({
               sequence: row?.sequence,
               commandId: input.commandId ?? null,
             });
-            stored.push({ sequence, commandId, event });
+            stored.push({ sequence, commandId, event: insert.event });
           }
         }
         return stored;
@@ -1011,6 +1076,7 @@ const makeEventStore = Effect.gen(function* () {
       },
       Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareProgressInsert")),
     ),
+    prepareAppend,
     appendAgentEvents,
     readAgentEvents,
     getAgentReplayStats,

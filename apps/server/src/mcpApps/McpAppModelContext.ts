@@ -109,8 +109,8 @@ export const layer = Layer.effect(
               AND json_extract(b.payload_json, '$.startedAt') IS NULL
               AND json_extract(b.payload_json, '$.restartContinuationOfRunId') IS NULL
             )
-            -- Mirrors isScheduledFreshRun: the run's first prompt, else its userMessageId's row. Older SQLite
-            -- (Node 22 ships 3.51) rejects an outer column in a subquery's ORDER BY, so the lookups are separate.
+            -- Mirrors isScheduledFreshRun: the run's first prompt, else its userMessageId's row. The lookups
+            -- are separate so each reads its own index.
             AND (
               CASE
                 WHEN EXISTS (
