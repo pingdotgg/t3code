@@ -169,7 +169,7 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
                     // a paste included.
                     paused = true;
                     typing.clear();
-                    inbox.applied(waiting.drop_from(0));
+                    inbox.applied(waiting.drop_all());
                     held.input.release_all(&mut held.desktop);
                     held.desktop.pause();
                 }
@@ -178,20 +178,20 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
                     owed = true;
                 }
                 Command::ReleaseControl => {
-                    // The keys and clicks the viewer sent before it let go are no longer
-                    // wanted. The text ahead of them is, and goes on being typed.
+                    // What the viewer sent the host to do before it let go is no longer
+                    // wanted. Its text is, up to the first click, and goes on being typed.
                     inbox.applied(waiting.let_go());
                     held.input.release_all(&mut held.desktop);
                 }
                 _ if paused && !matches!(command, Command::FrameCap { .. }) => {}
                 command if in_turn => apply(command, &mut held, &mut typing, &mut cap, &mut owed),
                 command => {
-                    if waiting.eases(&command) {
-                        // A release lets go now and takes its turn later, where it finds
-                        // nothing left to do.
-                        held.input.release_early(&command, &mut held.desktop);
-                    }
                     waiting.push(command, bytes);
+                    // A key-up lets go now and takes its turn later, where it finds nothing
+                    // left to do.
+                    for command in waiting.ease() {
+                        held.input.release_early(command, &mut held.desktop);
+                    }
                     continue;
                 }
             }
@@ -211,7 +211,7 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
             apply(command, &mut held, &mut typing, &mut cap, &mut owed);
             inbox.applied(bytes);
             if text {
-                // What was let go of while this text waited is not held through it either.
+                // A key let go of while this text waited is not held through it either.
                 for command in waiting.ease() {
                     held.input.release_early(command, &mut held.desktop);
                 }
@@ -266,85 +266,88 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
     }
 }
 
-/// Whether a command does something on the host, where a key-up or a button-up only lets go.
-fn acts(command: &Command) -> bool {
+/// Whether a command presses something on the host: a key, a button or the wheel.
+fn presses(command: &Command) -> bool {
     match command {
         Command::Key { action, .. } => *action == KeyAction::Down,
-        Command::Mouse { action, .. } => *action != MouseAction::Up,
+        Command::Mouse { action, .. } => *action == MouseAction::Down,
         Command::Wheel { .. } => true,
         _ => false,
     }
 }
 
 /// Commands that arrived behind text being typed, each with the bytes it came as. They keep
-/// their order and take their turn once the text is out, with one exception: a release lets
-/// go ahead of its turn when only text is in front of it. Behind a press or a click it waits,
-/// or the Ctrl of a queued Ctrl+S would be up before the S.
+/// their order and take their turn once the text is out, with one exception: a key-up lets go
+/// ahead of its turn, so that text is not typed with a key down that the viewer let go of.
+/// Behind a press it waits, or the Ctrl of a queued Ctrl+S would be up before the S.
 #[derive(Default)]
 struct Waiting {
     commands: VecDeque<(Command, usize)>,
-    /// Where the first command that acts is.
-    first_act: Option<usize>,
-    /// How many commands, from the front, have done their letting go.
+    /// How many commands, from the front, `ease` has been over.
     eased: usize,
+    /// How many commands, from the front, a viewer that let go has left to be done.
+    kept: usize,
 }
 
 impl Waiting {
-    /// Whether `command`, about to be pushed, lets go ahead of its turn.
-    fn eases(&self, command: &Command) -> bool {
-        self.first_act.is_none() && !acts(command)
-    }
-
     fn push(&mut self, command: Command, bytes: usize) {
-        if self.eases(&command) && self.eased == self.commands.len() {
-            self.eased += 1;
-        } else if self.first_act.is_none() && acts(&command) {
-            self.first_act = Some(self.commands.len());
-        }
         self.commands.push_back((command, bytes));
     }
 
     fn pop(&mut self) -> Option<(Command, usize)> {
         let popped = self.commands.pop_front()?;
         self.eased = self.eased.saturating_sub(1);
-        self.first_act = match self.first_act {
-            Some(0) => self.commands.iter().position(|(command, _)| acts(command)),
-            first_act => first_act.map(|at| at - 1),
-        };
+        self.kept = self.kept.saturating_sub(1);
         Some(popped)
     }
 
-    /// The commands that can let go by now and have not: those up to the first that acts.
+    /// The commands in front of the first press, each returned once: the key-ups among them
+    /// can let go by now.
     fn ease(&mut self) -> impl Iterator<Item = &Command> {
-        let upto = self.first_act.unwrap_or(self.commands.len());
-        let from = self.eased.min(upto);
-        self.eased = self.eased.max(upto);
-        self.commands.range(from..upto).map(|(command, _)| command)
+        let from = self.eased;
+        self.eased += self
+            .commands
+            .range(from..)
+            .take_while(|(command, _)| !presses(command))
+            .count();
+        self.commands
+            .range(from..self.eased)
+            .map(|(command, _)| command)
     }
 
-    /// The viewer let go of the host. What it sent from its first press or click on is
-    /// dropped, text included: without the click before it, that text would be typed into
-    /// whatever the earlier text went to. Returns the bytes dropped.
+    /// The viewer let go of the host: what it sent the host to do is dropped. Its text stays,
+    /// up to the first press. Past one, the text was meant for whatever that click would have
+    /// picked. Returns the bytes dropped.
     fn let_go(&mut self) -> usize {
-        let dropped = self.first_act.map_or(0, |at| self.drop_from(at));
-        // Nothing is held any more, so no release has anything left to let go of.
-        self.eased = self.commands.len();
-        dropped
+        self.drop_from(self.kept, false)
     }
 
-    /// Drops the commands from `at` on and returns their bytes. A frame cap is kept: it is
-    /// about what the viewer sees, not what it did.
-    fn drop_from(&mut self, at: usize) -> usize {
+    /// Drops what the viewer sent the host to do, text included. Returns the bytes dropped.
+    fn drop_all(&mut self) -> usize {
+        self.drop_from(0, true)
+    }
+
+    /// The last frame cap is kept: it is about what the viewer sees, not what it did.
+    fn drop_from(&mut self, from: usize, text_too: bool) -> usize {
         let mut bytes = 0;
-        for (command, size) in self.commands.split_off(at) {
-            if matches!(command, Command::FrameCap { .. }) {
-                self.commands.push_back((command, size));
-            } else {
-                bytes += size;
+        let mut cap = None;
+        let mut pressed = false;
+        for (command, size) in self.commands.split_off(from) {
+            pressed |= presses(&command);
+            match command {
+                Command::Text { .. } if !text_too && !pressed => {
+                    self.commands.push_back((command, size));
+                }
+                Command::FrameCap { .. } => {
+                    bytes += cap.replace((command, size)).map_or(0, |(_, size)| size);
+                }
+                _ => bytes += size,
             }
         }
-        self.first_act = None;
-        self.eased = self.eased.min(at);
+        self.commands.extend(cap);
+        // What is left neither lets go nor presses, and a second letting go finds it done.
+        self.eased = self.commands.len();
+        self.kept = self.eased;
         bytes
     }
 }
@@ -506,93 +509,98 @@ mod tests {
         command(&format!(r#"{{"type":"text","text":"{text}"}}"#))
     }
 
-    fn click(action: &str) -> Command {
+    fn mouse(action: &str, button: &str) -> Command {
         command(&format!(
-            r#"{{"type":"mouse","action":"{action}","x":1,"y":1,"button":"left"}}"#
+            r#"{{"type":"mouse","action":"{action}","x":1,"y":1,"button":"{button}"}}"#
         ))
     }
 
-    /// Pushes commands as they would arrive behind text, and says which let go on arrival.
-    fn arrive(waiting: &mut Waiting, commands: Vec<Command>) -> Vec<bool> {
-        commands
-            .into_iter()
-            .map(|command| {
-                let eases = waiting.eases(&command) && !matches!(command, Command::Text { .. });
-                waiting.push(command, 1);
-                eases
-            })
+    fn cap(width: u32) -> Command {
+        command(&format!(
+            r#"{{"type":"frameCap","maxWidth":{width},"maxHeight":2}}"#
+        ))
+    }
+
+    fn waiting(commands: Vec<Command>) -> Waiting {
+        let mut waiting = Waiting::default();
+        for command in commands {
+            waiting.push(command, 1);
+        }
+        waiting
+    }
+
+    fn left(mut waiting: Waiting) -> Vec<Command> {
+        std::iter::from_fn(|| waiting.pop())
+            .map(|(command, _)| command)
             .collect()
     }
 
     #[test]
-    fn lets_a_release_go_ahead_of_text_but_not_of_a_press() {
-        let mut waiting = Waiting::default();
-        // Control was down before the text. Its release only has text in front of it.
-        assert_eq!(
-            arrive(&mut waiting, vec![text("more"), key("up", "Control")]),
-            [false, true],
-        );
+    fn eases_what_is_in_front_of_the_first_press_and_only_once() {
+        // Control was down before the text. Behind text and a pointer move, its release has
+        // nothing to wait for.
+        let behind = || vec![text("more"), mouse("move", "none"), key("up", "Control")];
+        let mut queue = waiting(behind());
+        assert!(queue.ease().eq(behind().iter()));
         // Behind the S of a Ctrl+S, the same release would turn the shortcut into a letter.
-        let mut waiting = Waiting::default();
-        assert_eq!(
-            arrive(
-                &mut waiting,
-                vec![
-                    key("down", "s"),
-                    key("up", "s"),
-                    key("up", "Control"),
-                    text("more"),
-                    key("up", "Shift"),
-                ],
-            ),
-            [false; 5],
-        );
-        assert_eq!(waiting.ease().count(), 0);
-        // Once the S has had its turn the releases behind it wait for nothing, and are done
-        // once however often text starts.
-        assert_eq!(
-            waiting.pop().map(|(command, _)| command),
-            Some(key("down", "s"))
-        );
-        let behind = [
-            key("up", "s"),
-            key("up", "Control"),
-            text("more"),
-            key("up", "Shift"),
-        ];
-        assert!(waiting.ease().eq(behind.iter()));
-        assert_eq!(waiting.ease().count(), 0);
+        queue.push(key("down", "s"), 1);
+        let chord = || {
+            vec![
+                key("up", "s"),
+                key("up", "Control"),
+                text("more"),
+                key("up", "Shift"),
+            ]
+        };
+        for command in chord() {
+            queue.push(command, 1);
+            assert_eq!(queue.ease().count(), 0);
+        }
+        // Once the S has had its turn, what is behind it waits for nothing.
+        let turns: Vec<Command> = (0..4).filter_map(|_| queue.pop()).map(|(c, _)| c).collect();
+        assert_eq!(turns[3], key("down", "s"));
+        assert!(queue.ease().eq(chord().iter()));
+        assert_eq!(queue.ease().count(), 0);
     }
 
     #[test]
-    fn drops_what_follows_the_first_click_when_the_viewer_lets_go() {
-        let cap = || command(r#"{"type":"frameCap","maxWidth":2,"maxHeight":2}"#);
-        let mut waiting = Waiting::default();
-        arrive(
-            &mut waiting,
-            vec![
+    fn keeps_the_text_in_front_of_the_first_press_when_the_viewer_lets_go() {
+        let mut queue = waiting(vec![
+            text("for the first window"),
+            cap(1),
+            // A pointer on the move picks no other window.
+            mouse("move", "none"),
+            text("for it too"),
+            // Let go of by now, and not to move the pointer once its turn comes.
+            key("up", "Shift"),
+            mouse("up", "left"),
+            mouse("down", "left"),
+            mouse("up", "left"),
+            // Meant for the window that click was on.
+            text("for the second"),
+            cap(2),
+        ]);
+        assert_eq!(queue.let_go(), 7);
+        // Letting go again finds nothing more to drop, and nothing to go over again.
+        assert_eq!(queue.let_go(), 0);
+        assert_eq!(queue.kept, 3);
+        assert_eq!(queue.ease().count(), 0);
+        queue.push(text("later"), 1);
+        assert_eq!(
+            left(queue),
+            [
                 text("for the first window"),
-                key("up", "Shift"),
-                click("down"),
-                click("up"),
-                // Meant for the window that click was on.
-                text("for the second"),
-                cap(),
+                text("for it too"),
+                cap(2),
+                text("later"),
             ],
         );
-        assert_eq!(waiting.let_go(), 3);
-        let left: Vec<Command> = std::iter::from_fn(|| waiting.pop())
-            .map(|(command, _)| command)
-            .collect();
-        assert_eq!(
-            left,
-            [text("for the first window"), key("up", "Shift"), cap()],
-        );
+    }
 
-        // A pause drops the text too.
-        arrive(&mut waiting, vec![text("unseen"), cap(), key("down", "a")]);
-        assert_eq!(waiting.drop_from(0), 2);
-        assert_eq!(waiting.pop().map(|(command, _)| command), Some(cap()));
-        assert!(waiting.commands.is_empty() && waiting.first_act.is_none());
+    #[test]
+    fn keeps_only_the_last_frame_cap_of_a_viewer_that_stopped_watching() {
+        let mut queue = waiting(vec![text("unseen"), cap(1), key("down", "a"), cap(2)]);
+        assert_eq!(queue.drop_all(), 3);
+        assert_eq!(left(queue), [cap(2)]);
     }
 }

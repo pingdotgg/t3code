@@ -430,26 +430,16 @@ impl<Key: Copy + PartialEq> Input<Key> {
         }
     }
 
-    /// The letting go of a key-up or a button-up, ahead of the command's turn and without the
-    /// pointer move it comes with. The command still takes its turn, where nothing is left
-    /// for it to release.
+    /// The letting go of a key-up, ahead of the command's turn. The command still takes its
+    /// turn, where nothing is left for it to release. A button-up waits for its turn: let go
+    /// of early, the button would come up where the pointer was, not where the viewer let go.
     pub fn release_early(&mut self, command: &Command, backend: &mut impl Backend<Key = Key>) {
-        match command {
-            Command::Mouse {
-                action: MouseAction::Up,
-                button,
-                ..
-            } => {
-                if let Some(button) = Button::of(*button) {
-                    self.release_button(button, backend);
-                    self.settle_pointer_modifiers(backend);
-                }
-            }
-            Command::Key {
-                action: KeyAction::Up,
-                ..
-            } => self.handle(command, (0, 0), backend),
-            _ => {}
+        if let Command::Key {
+            action: KeyAction::Up,
+            ..
+        } = command
+        {
+            self.handle(command, (0, 0), backend);
         }
     }
 
@@ -828,34 +818,34 @@ mod tests {
     }
 
     #[test]
-    fn lets_go_ahead_of_a_release_s_turn_and_only_once() {
+    fn lets_a_key_go_ahead_of_its_release_s_turn_and_only_once() {
         let (mut input, mut host) =
             run(&[&key("down", "Shift", "ShiftLeft", 8), &click("down", 2)]);
         host.sent.clear();
         let ahead = [
-            mouse("up", 5.0, 5.0, "left", 0),
             key("up", "Shift", "ShiftLeft", 0),
-            // Presses and moves wait for their turn.
+            // The pointer keeps its order, and so does a press.
+            mouse("up", 5.0, 5.0, "left", 0),
             key("down", "a", "KeyA", 0),
             mouse("move", 9.0, 9.0, "none", 0),
         ];
         for line in &ahead {
             input.release_early(&parse(line.as_bytes()).unwrap(), &mut host);
         }
-        // The button goes up where the pointer is, and the click's own Control with it.
-        assert_eq!(
-            host.sent,
-            [
-                Sent::Button(Button::Left, false, 1),
-                Sent::Key(2, false),
-                Sent::Key(1, false),
-            ],
-        );
+        assert_eq!(host.sent, [Sent::Key(1, false)]);
         host.sent.clear();
         for line in &ahead[..2] {
             input.handle(&parse(line.as_bytes()).unwrap(), SIZE, &mut host);
         }
-        assert_eq!(host.sent, [Sent::Pointer(5, 5)]);
+        // The key's turn finds it up. The button comes up where the viewer let go of it.
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Pointer(5, 5),
+                Sent::Button(Button::Left, false, 1),
+                Sent::Key(2, false),
+            ],
+        );
     }
 
     #[test]
