@@ -68,6 +68,36 @@ function deduplicateSubagentsByThread(subagents: ReadonlyArray<Subagent>): Reado
   return [...latestByChildThread.values(), ...latestByRemoteKey.values(), ...threadless];
 }
 
+/**
+ * The finished children of a parent's subagent records that its descendant shells leave out, so
+ * they were archived or deleted. A replacement family can lag parent detail: until a family read
+ * settles, only children the shell removed or `previous` already excluded count, so new children
+ * that finished offline can show before the family catches up.
+ */
+export function excludedSubagentChildIds(input: {
+  readonly subagents: ReadonlyArray<Pick<Subagent, "childThreadId" | "status">> | null | undefined;
+  readonly presentIds: ReadonlySet<ThreadId>;
+  readonly familySettled: boolean;
+  readonly removals: ReadonlyMap<ThreadId, number>;
+  readonly previous: ReadonlySet<ThreadId> | null;
+}): ReadonlySet<ThreadId> | null {
+  if (!input.subagents?.length) return input.familySettled ? null : input.previous;
+  const excluded = new Set<ThreadId>();
+  for (const { childThreadId, status } of input.subagents) {
+    if (
+      childThreadId !== null &&
+      (input.familySettled ||
+        input.removals.has(childThreadId) ||
+        input.previous?.has(childThreadId) === true) &&
+      !input.presentIds.has(childThreadId) &&
+      !isOrchestrationV2WorkActive(normalizeSubagentStatus(status))
+    ) {
+      excluded.add(childThreadId);
+    }
+  }
+  return excluded.size > 0 ? excluded : null;
+}
+
 /** An excluded child was archived or deleted, unless its shell returned or it works again. */
 function isGoneChildSubagent(
   subagent: Subagent,

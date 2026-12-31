@@ -30,17 +30,21 @@ const mounted = (draftKey: string, value: string) => {
   const host = document.createElement("div");
   document.body.append(host);
   let lastReport = 0;
+  let lastEdited: Extract<PromptEditorEvent, { _tag: "Edited" }> | null = null;
   const controller = createPromptEditor(
     host,
     stateFor(draftKey, value),
     (event: PromptEditorEvent) => {
-      if (event._tag === "Edited") lastReport = event.seq;
+      if (event._tag !== "Edited") return;
+      lastReport = event.seq;
+      lastEdited = event;
     },
   );
   return {
     controller,
     /** The number of the editor's last edit report, which a composer render carries back. */
     lastReport: () => lastReport,
+    lastEdited: () => lastEdited,
     type: async (text: string) => {
       controller.focusAt(null);
       await userEvent.keyboard(text);
@@ -167,5 +171,42 @@ it("a draft opened again keeps its caret and selection, as apps/web (#69113)", a
   } finally {
     second.destroy();
     host.remove();
+  }
+});
+
+it("redo with Caps Lock on and nothing to redo keeps the last edit, as apps/web (#69652)", async () => {
+  const editor = mounted("thread-f-redo", "");
+  const mac = navigator.platform.includes("Mac");
+  try {
+    await editor.type("kept");
+    // Caps Lock turns Shift+Z into a lowercase z.
+    document.querySelector("[contenteditable]")?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "z",
+        code: "KeyZ",
+        shiftKey: true,
+        metaKey: mac,
+        ctrlKey: !mac,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert.strictEqual(editor.controller.current().value, "kept");
+  } finally {
+    editor.remove();
+  }
+});
+
+it("reports Select All over a draft led by a heading as the whole draft, as apps/web (#60865)", async () => {
+  const editor = mounted("thread-g-select-all", "# Plan");
+  const selectAll = navigator.platform.includes("Mac")
+    ? "{Meta>}a{/Meta}"
+    : "{Control>}a{/Control}";
+  try {
+    editor.controller.focusAt(null);
+    await userEvent.keyboard(selectAll);
+    assert.strictEqual(editor.lastEdited()?.selectsAll, true);
+  } finally {
+    editor.remove();
   }
 });

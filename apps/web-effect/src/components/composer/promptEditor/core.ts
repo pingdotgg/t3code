@@ -10,7 +10,7 @@ import {
 import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction, redoDepth } from "@tiptap/pm/history";
 import {
   Fragment,
   Mark,
@@ -189,6 +189,11 @@ export type PromptEditorEvent =
       readonly cursor: number;
       /** Where a selection running on from the caret ends; the caret when nothing is selected. */
       readonly selectionEnd?: number;
+      /**
+       * The whole draft is selected. Native Select All spans editable text, so the offsets skip a
+       * leading Markdown prefix such as a heading's `# `.
+       */
+      readonly selectsAll?: boolean;
       readonly textChanged: boolean;
     }
   /** Files to attach; pasted alone, their chips take the place of `selection`. */
@@ -778,6 +783,15 @@ const codeBlockView =
     };
   };
 
+/** apps/web: Select All, or a text selection over all of the editable text. */
+const selectsWholeDoc = (state: EditorState) => {
+  const { doc, selection } = state;
+  if (selection instanceof AllSelection) return true;
+  if (!(selection instanceof TextSelection) || selection.empty) return false;
+  const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
+  return selection.from === range.from && selection.to === range.to;
+};
+
 function createExtensions(richText: boolean, context: ChipContext, codeBlocks: CodeBlockContext) {
   return [
     StarterKit.configure({
@@ -969,7 +983,12 @@ export function createPromptEditor(
   let appliedCodeLanguage = initial.codeLanguage?.seq ?? 0;
 
   let latestReport = 0;
-  let snapshot = {
+  let snapshot: {
+    value: string;
+    cursor: number;
+    selectionEnd: number;
+    selectsAll?: boolean;
+  } = {
     value: initial.value,
     cursor: initial.cursor ?? initial.value.length,
     selectionEnd: initial.cursor ?? initial.value.length,
@@ -1021,15 +1040,17 @@ export function createPromptEditor(
       Math.max(0, Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, position))));
     const cursor = offset(current.state.selection.from);
     const selectionEnd = Math.max(cursor, offset(current.state.selection.to));
+    const selectsAll = richText && selectsWholeDoc(current.state);
     if (
       map.value === snapshot.value &&
       cursor === snapshot.cursor &&
-      selectionEnd === snapshot.selectionEnd
+      selectionEnd === snapshot.selectionEnd &&
+      selectsAll === (snapshot.selectsAll === true)
     ) {
       return;
     }
     const textChanged = map.value !== snapshot.value;
-    snapshot = { value: map.value, cursor, selectionEnd };
+    snapshot = { value: map.value, cursor, selectionEnd, ...(selectsAll ? { selectsAll } : {}) };
     // As apps/web, the draft keeps where its caret or selection was for when it opens again.
     if (draftKey !== null)
       saveDraftSelection(draftKey, map.value, { start: cursor, end: selectionEnd });
@@ -1294,6 +1315,16 @@ export function createPromptEditor(
             shift: event.shiftKey,
           });
           if (chord !== null && state.appFormattingChords.includes(chord)) return true;
+          // With Caps Lock on, Shift+Z arrives as a lowercase z. ProseMirror retries a redo with
+          // nothing left to redo without Shift, which would undo.
+          if (
+            event.shiftKey &&
+            (event.ctrlKey || event.metaKey) &&
+            (event.key === "z" || event.key === "я") &&
+            redoDepth(view.state) === 0
+          ) {
+            return true;
+          }
           // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
           if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
             // Some browsers drop isComposing mid-composition; keep that Escape from app commands.

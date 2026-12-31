@@ -316,6 +316,37 @@ it.effect(
 );
 
 it.effect(
+  "dictating after Select All keeps a draft led by a heading, and after a bare list marker leaves its space, as apps/web (#60865)",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("# Plan"));
+      // Native Select All spans the editable text, so its offsets skip the heading's `# `.
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "Edited",
+        seq: nextEditReport(),
+        value: "# Plan",
+        cursor: 2,
+        selectionEnd: 6,
+        selectsAll: true,
+        textChanged: false,
+      });
+      yield* play.click(startVoice);
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* expectDraft(play, "# Plan hello world");
+
+      // A marker with nothing after it would join the transcript into one word.
+      yield* play.mounted(MountPromptEditor, edited("# Plan hello world\n-"));
+      yield* play.click(startVoice);
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* expectDraft(play, "# Plan hello world\n- hello world");
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
   "dictation keeps going in a thread switched away from, other mics wait, and the indicator stops it",
   () =>
     Effect.gen(function* () {

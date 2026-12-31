@@ -137,7 +137,7 @@ it("hides the Subagents tab once a settled family read shows the only settled ch
       shell: shell("parent"),
       descendants: [],
       reopenedRemoteTaskIds: new Set(),
-      childShellsComplete,
+      excludedChildIds: childShellsComplete ? new Set([ThreadId.make("archived-child")]) : null,
     });
   assert.strictEqual(summary(true).available, false);
   // A pending or failed family read cannot prove the child is gone.

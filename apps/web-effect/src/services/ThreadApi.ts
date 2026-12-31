@@ -104,7 +104,10 @@ import {
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
 import * as ThreadDetailsData from "../domain/thread/detailsData.ts";
-import { hasSettledDelegatedChild } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  excludedSubagentChildIds,
+  hasSettledDelegatedChild,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import {
   deriveSubagentPane,
   deriveSubagentsPanel,
@@ -1152,6 +1155,7 @@ const make = Effect.gen(function* () {
   ): Stream.Stream<ThreadRelations, Environments.ClientError> =>
     Stream.unwrap(
       Effect.map(refOf(threadId), (ref) => {
+        const exclude = excludedChildren();
         // Streamed tokens leave the thread, its subagents and transfers as they were, so the
         // relations are derived again only when one of those, or the shell list, changes.
         const structure = threads.changes(ref).pipe(
@@ -1173,14 +1177,21 @@ const make = Effect.gen(function* () {
               hasSettledDelegatedChild(projection)
                 ? familyRows(ref.environmentId, threadId, true)
                 : Stream.succeed(null),
+              shells.changes(ref.environmentId),
             ).pipe(
-              Stream.map(([list, remote, tags, family]) =>
+              Stream.map(([list, remote, tags, family, state]) =>
                 deriveThreadRelations(
                   projection,
                   list,
                   remote,
                   hiddenThreadIds(ref.environmentId, list, tags),
-                  family?.read === "settled" && list.length > 0,
+                  exclude({
+                    projection,
+                    descendants: list,
+                    read: family?.read ?? null,
+                    loaded: list.length > 0,
+                    removals: state.removedAt,
+                  }),
                 ),
               ),
             ),
@@ -1201,6 +1212,32 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  /**
+   * apps/web's excludedSubagentIdsAtom for one subscription: it remembers what it excluded, so a
+   * replaced connection's pending family read keeps archived children out. A null read: no family
+   * is needed, so nothing is excluded.
+   */
+  const excludedChildren = () => {
+    let previous: ReadonlySet<ThreadId> | null = null;
+    return (input: {
+      readonly projection: Pick<OrchestrationV2ThreadProjection, "subagents">;
+      readonly descendants: ReadonlyArray<OrchestrationV2ThreadShell>;
+      readonly read: FamilyRead | null;
+      readonly loaded: boolean;
+      readonly removals: ReadonlyMap<ThreadId, number>;
+    }) => {
+      if (input.read === null) return null;
+      previous = excludedSubagentChildIds({
+        subagents: input.projection.subagents,
+        presentIds: new Set(input.descendants.map((shell) => shell.id)),
+        familySettled: input.read === "settled" && input.loaded,
+        removals: input.removals,
+        previous,
+      });
+      return previous;
+    };
+  };
+
   // The parent's structure without its streamed tokens, as the relations read it.
   const subagentStructure = (ref: {
     readonly environmentId: EnvironmentId;
@@ -1219,8 +1256,9 @@ const make = Effect.gen(function* () {
 
   const subagentsSummary = (threadId: ThreadId) =>
     Stream.unwrap(
-      Effect.map(refOf(threadId), (ref) =>
-        subagentStructure(ref).pipe(
+      Effect.map(refOf(threadId), (ref) => {
+        const exclude = excludedChildren();
+        return subagentStructure(ref).pipe(
           Stream.switchMap((projection) =>
             Stream.zipLatestAll(
               shells.changes(ref.environmentId),
@@ -1235,19 +1273,26 @@ const make = Effect.gen(function* () {
                   onNone: () => [],
                   onSome: (snapshot) => snapshot.threads,
                 });
+                const descendants = descendantSubagentShells(list, threadId);
                 return deriveSubagentsSummary({
                   projection,
                   shell: list.find((thread) => thread.id === threadId) ?? null,
-                  descendants: descendantSubagentShells(list, threadId),
+                  descendants,
                   reopenedRemoteTaskIds: ThreadDetailsData.reopenedRemoteTasks(projection, remote),
-                  childShellsComplete: family?.read === "settled" && Option.isSome(state.snapshot),
+                  excludedChildIds: exclude({
+                    projection,
+                    descendants,
+                    read: family?.read ?? null,
+                    loaded: Option.isSome(state.snapshot),
+                    removals: state.removedAt,
+                  }),
                 });
               }),
             ),
           ),
           Stream.changesWith(sameSubagentsSummary),
-        ),
-      ),
+        );
+      }),
     );
 
   const familyRows = (
@@ -1294,8 +1339,9 @@ const make = Effect.gen(function* () {
     readonly m: M;
   }) =>
     Stream.unwrap(
-      Effect.map(refOf(input.threadId), (ref) =>
-        subagentStructure(ref).pipe(
+      Effect.map(refOf(input.threadId), (ref) => {
+        const exclude = excludedChildren();
+        return subagentStructure(ref).pipe(
           Stream.switchMap((projection) =>
             Stream.zipLatestAll(
               shells.changes(ref.environmentId),
@@ -1319,21 +1365,28 @@ const make = Effect.gen(function* () {
                       (state.removedAt.get(thread.id) ?? -1) <= family.sequence,
                   ),
                 ];
+                const descendants = descendantSubagentShells(merged, input.threadId);
                 return deriveSubagentsPanel({
                   projection,
                   shell: list.find((thread) => thread.id === input.threadId) ?? null,
-                  descendants: descendantSubagentShells(merged, input.threadId),
+                  descendants,
                   reopenedRemoteTaskIds: ThreadDetailsData.reopenedRemoteTasks(projection, remote),
                   read: family.read,
-                  childShellsComplete: family.read === "settled" && Option.isSome(state.snapshot),
+                  excludedChildIds: exclude({
+                    projection,
+                    descendants,
+                    read: family.read,
+                    loaded: Option.isSome(state.snapshot),
+                    removals: state.removedAt,
+                  }),
                   hidden: hiddenThreadIds(ref.environmentId, merged, tags),
                   m: input.m,
                 });
               }),
             ),
           ),
-        ),
-      ),
+        );
+      }),
     );
 
   const subagentPane = (threadId: ThreadId): Stream.Stream<SubagentPane | null> =>

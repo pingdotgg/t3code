@@ -12,6 +12,7 @@ import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   pullRequestAuthenticationSettingsProvider,
+  changeRequestSigil,
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -1144,7 +1145,17 @@ export const PullRequestDetailPanel = Html.component({
       PressedCopyNumberShortcut: ($) =>
         $.run(
           CopyToClipboard.make({
-            text: `#${$.props.reference.number}`,
+            text: `${changeRequestSigil(
+              readOf($.queries)?.detail.provider ??
+                $.props.seed?.provider ??
+                pullRequestReferenceHostTarget(
+                  {
+                    ...$.props.reference,
+                    ...($.props.reference.host === "" ? { host: undefined } : {}),
+                  },
+                  null,
+                ).provider,
+            )}${$.props.reference.number}`,
             label: messagesFor($.reads.i18n.locale)(msg("Copied")),
           }).pipe(Command.map((result) => Msg.SucceededCopy(result))),
         ),

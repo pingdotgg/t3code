@@ -2,6 +2,7 @@ import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { releaseChannelOf } from "@t3tools/shared/releaseResource";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -9,11 +10,13 @@ import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { releaseUrlOf } from "../../domain/updates/updateLogic.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Button, Toast, Tooltip } from "../../ui/index.ts";
+import { CopyButton } from "../../ui/CopyButton.ts";
+import { inlineButtonClass } from "../../ui/InlineButton.ts";
 
-// apps/web's AboutVersionTitle: the version copies with no feedback, and a failed copy is an error
-// toast rather than a message on the page. Components with their own `update` (the desktop and
+// apps/web's AboutVersionTitle: a failed copy is an error toast rather than a message on the page. Components with their own `update` (the desktop and
 // hosted rows) draw `versionTitle` and run `CopyVersion`; the plain row mounts the component.
 
 export const CopyVersionFailure = Schema.NullOr(Schema.Literals(["unavailable", "failed"]));
@@ -52,28 +55,85 @@ export const copyVersionFailedToast = (m: M, failure: "unavailable" | "failed") 
         : m(msg("Failed to copy version to the clipboard.")),
   });
 
-/** The row title: "Version" and the version as a button that copies it. */
-export const versionTitle = <Msg>(h: Html.H<Msg>, m: M, version: string, onCopy: Msg) =>
-  h.span.class("inline-flex items-baseline gap-2").children(
+// apps/web's RELEASE_CHANNEL: PR previews can't mark themselves in APP_VERSION without breaking
+// the version-skew check against the server.
+const RELEASE_CHANNEL =
+  import.meta.env.DEV || import.meta.env.VITE_RELEASE_CHANNEL === "dev"
+    ? "dev"
+    : import.meta.env.VITE_RELEASE_CHANNEL === "preview"
+      ? "preview"
+      : releaseChannelOf(import.meta.env.APP_VERSION || "0.0.0");
+
+/** Dev and unversioned builds have no release, and preview releases stay drafts that 404 for users. */
+const releaseLinkOf = (version: string) =>
+  RELEASE_CHANNEL === "dev" ||
+  RELEASE_CHANNEL === "preview" ||
+  releaseChannelOf(version) === "preview" ||
+  version === "0.0.0"
+    ? null
+    : releaseUrlOf(version);
+
+/**
+ * The row title: "Version" and the version. A released version links to its GitHub release, with
+ * a copy button beside it; otherwise the version is a button that copies it.
+ */
+export const versionTitle = <Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  version: string,
+  onCopy: Msg,
+  onCopyFailed: Msg,
+) => {
+  const releaseUrl = releaseLinkOf(version);
+  const viewRelease = m(msg("View release on GitHub"));
+  return h.span.class("inline-flex flex-wrap items-baseline gap-x-2").children(
     h.span.children(m(msg("Version"))),
-    h.code.class("text-2xs font-medium").children(
-      Tooltip.Trigger(h, {
-        key: "copy-version",
-        label: m(msg("Copy version")),
-        render: (trigger) =>
-          Button(h, {
-            element: trigger(h.button),
-            variant: "link",
-            size: "micro",
-            padding: "none",
-            onPress: onCopy,
+    h.code.class("inline-flex items-center gap-2 text-2xs font-medium").children(
+      releaseUrl === null
+        ? Tooltip.Trigger(h, {
+            key: "copy-version",
+            label: m(msg("Copy version")),
+            render: (trigger) =>
+              Button(h, {
+                element: trigger(h.button),
+                variant: "link",
+                size: "micro",
+                padding: "none",
+                onPress: onCopy,
+              })
+                .attr("aria-label", m(msg`Copy version ${{ version }}`))
+                .class("font-mono text-muted-foreground hover:text-foreground")
+                .children(version),
           })
-            .attr("aria-label", m(msg`Copy version ${{ version }}`))
-            .class("font-mono text-muted-foreground hover:text-foreground")
-            .children(version),
-      }),
+        : [
+            Tooltip.Trigger(h, {
+              key: "view-release",
+              label: viewRelease,
+              render: (trigger) =>
+                trigger(
+                  h.a
+                    .attr("href", releaseUrl)
+                    .attr("target", "_blank")
+                    .attr("rel", "noreferrer noopener")
+                    .attr("aria-label", `${version}, ${viewRelease}`)
+                    .class(`${inlineButtonClass({ tone: "muted" })} font-mono`),
+                ).children(version),
+            }),
+            h.span.class("-mt-1 inline-flex").children(
+              CopyButton(h, {
+                key: "copy-version",
+                text: version,
+                label: m(msg`Copy version ${{ version }}`),
+                tooltip: m(msg("Copy version")),
+                size: "icon-micro",
+                iconOnly: true,
+                onFailed: () => onCopyFailed,
+              }),
+            ),
+          ],
     ),
   );
+};
 
 export const AboutVersionTitleMessage = UiSchema.TaggedEnum({
   PressedCopy: {},
@@ -107,6 +167,7 @@ export const AboutVersionTitle = Html.component({
         messagesFor(h.reads.i18n.locale),
         h.props.version,
         AboutVersionTitleMessage.PressedCopy(),
+        AboutVersionTitleMessage.CompletedCopy({ failure: "failed" }),
       ),
   })
   .pipe(Component.provide(CopyVersion.layer));

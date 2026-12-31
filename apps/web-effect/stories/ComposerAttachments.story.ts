@@ -762,6 +762,20 @@ it.effect(
   },
 );
 
+it.effect(
+  "a file the server refuses as too large says to try a smaller one, as apps/web (#61151)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(
+        (yield* editorChips).map((chip) => chip.uploadError),
+        ["File too large. Try a smaller file."],
+      );
+    }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.succeed(413) } }))),
+);
+
 it.effect("removing a file while it uploads lets a draft's held send go without it", () =>
   Effect.gen(function* () {
     const server = (yield* PlayServers).primary;

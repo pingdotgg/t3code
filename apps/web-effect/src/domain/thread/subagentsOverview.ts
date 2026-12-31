@@ -277,8 +277,8 @@ export function deriveSubagentsSummary(input: {
   readonly shell: Shell | null;
   readonly descendants: ReadonlyArray<Shell>;
   readonly reopenedRemoteTaskIds: ReadonlySet<NodeId>;
-  /** A settled family read backs `descendants`, so a settled child missing from them is gone. */
-  readonly childShellsComplete?: boolean;
+  /** Finished children missing from `descendants` that were archived or deleted. */
+  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
 }): SubagentsSummary {
   const threadId = input.projection.thread.id;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
@@ -319,6 +319,7 @@ export function deriveSubagentsSummary(input: {
         currentThreadId: threadId,
         projection: input.projection,
         shells: children,
+        excludedChildIds: input.excludedChildIds ?? null,
       }),
     tab: request ?? (active ? "running" : null),
     key: keys.key,
@@ -554,11 +555,8 @@ export function deriveSubagentsPanel(input: {
   readonly descendants: ReadonlyArray<Shell>;
   readonly reopenedRemoteTaskIds: ReadonlySet<NodeId>;
   readonly read: FamilyRead;
-  /**
-   * A settled family read and the loaded shell back `descendants`, so a settled child missing
-   * from them was archived or deleted and leaves the list.
-   */
-  readonly childShellsComplete?: boolean;
+  /** Finished children missing from `descendants` that were archived or deleted; they leave the list. */
+  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
   /** Threads the tag filter hides (`hiddenThreadIds`); their rows are left out. */
   readonly hidden?: ReadonlySet<string> | null;
   readonly m: M;
@@ -570,6 +568,7 @@ export function deriveSubagentsPanel(input: {
     shells: input.descendants,
     reopenedRemoteTaskIds: input.reopenedRemoteTaskIds,
     isThreadHidden: hidden === null ? undefined : (threadId) => hidden.has(threadId),
+    excludedChildIds: input.excludedChildIds ?? null,
     resolve: input.m,
   });
   const parent = input.projection.thread;

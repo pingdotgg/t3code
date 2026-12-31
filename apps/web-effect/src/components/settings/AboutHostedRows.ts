@@ -80,7 +80,13 @@ export const AboutHostedRows = Html.component({
       return h.div.class("contents").children(
         Settings.Row(h, {
           id: "app-version",
-          title: versionTitle(h, m, h.props.version, AboutHostedRowsMessage.PressedCopyVersion()),
+          title: versionTitle(
+            h,
+            m,
+            h.props.version,
+            AboutHostedRowsMessage.PressedCopyVersion(),
+            AboutHostedRowsMessage.CompletedCopyVersion({ failure: "failed" }),
+          ),
           description: m(msg("Current version of the application.")),
           control: Button(h, { size: "sm", variant: "outline", disabled: true }).children(
             m(msg("Check for Updates")),

@@ -1,4 +1,7 @@
-import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
+import {
+  AttachmentUploadError,
+  attachmentUploadAdvice,
+} from "@t3tools/client-runtime/state/attachment-uploads";
 import { type Marked, translatableMessage } from "@t3tools/client-runtime/errors";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,6 +30,10 @@ export interface Upload {
   readonly mimeType: string;
   readonly onProgress: (progress: number) => void;
 }
+
+/** apps/web: what fixes a refused upload, else the status that refused it. */
+export const uploadRejection = (status: number): Marked =>
+  attachmentUploadAdvice(status) ?? msg`Upload rejected (${{ status }})`;
 
 /** Sends an attachment's bytes to a signed upload URL, reporting progress; interrupting aborts. */
 export class UploadTransport extends Context.Service<
@@ -57,9 +64,9 @@ export const layerXhr = Layer.succeed(
         xhr.addEventListener("load", () =>
           xhr.status >= 200 && xhr.status < 300
             ? resume(Effect.void)
-            : fail(msg`Upload rejected (${{ status: xhr.status }})`),
+            : fail(uploadRejection(xhr.status)),
         );
-        xhr.addEventListener("error", () => fail(msg("Upload failed")));
+        xhr.addEventListener("error", () => fail(msg("Check the connection and try again.")));
         xhr.addEventListener("timeout", () => fail(msg("Upload timed out")));
         xhr.send(upload.file);
         return Effect.sync(() => xhr.abort());

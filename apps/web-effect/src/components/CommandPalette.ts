@@ -174,7 +174,10 @@ import {
   type KeybindingCommand,
   keybindingsOf,
   type KeyPressLike,
+  COPY_SHORTCUT,
   currentPlatform,
+  formatShortcutLabel,
+  isCopyPress,
   shortcutLabelForCommand,
   resolveShortcutCommand,
   threadJumpIndexFromCommand,
@@ -214,6 +217,7 @@ import {
   cloneLeafName,
   cloneUrlStep,
   copyReferenceItem,
+  highlightedThreadCopyItem,
   NOT_BROWSING,
   type PaletteBrowse,
   paletteBrowse,
@@ -389,6 +393,8 @@ export const CommandPaletteModel = Schema.Struct({
   ),
   /** The thread rows near the result list's visible part, which read their pull request live. */
   leasedRows: Schema.Array(Schema.String),
+  /** Search text is selected, so Mod+C copies it rather than the highlighted thread. */
+  inputHasSelection: Schema.Boolean,
 });
 export type CommandPaletteModel = typeof CommandPaletteModel.Type;
 
@@ -490,6 +496,9 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   },
   /** A keybinding pressed in the search field, which picks the row it labels. */
   PressedShortcut: { command: Schema.String },
+  /** Mod+C with no search text selected: copies the highlighted thread. */
+  PressedCopyThread: {},
+  SelectedInputText: { selected: Schema.Boolean },
   RestartedAgentSession: {},
   ClosedGuestShare: {},
   StartedTriage: { thread: ScopedThreadRef },
@@ -3066,6 +3075,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     portForwards: [],
     forwardableEnvironments: [],
     leasedRows: [],
+    inputHasSelection: false,
     browseAccess: null,
   }),
   update: {
@@ -3266,6 +3276,16 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       );
     },
     PressedShortcut: ($, { command }) => $.combine(pressedShortcut(command)),
+    PressedCopyThread: ($) => {
+      const items = itemsOf($);
+      const item = highlightedThreadCopyItem(
+        items[Math.min(activeIndexIn($.model, items), items.length - 1)],
+        messagesFor($.reads.i18n.locale),
+      );
+      return item === null ? $.model : $.combine(choose(item));
+    },
+    SelectedInputText: ($, { selected }) =>
+      selected === $.model.inputHasSelection ? $.model : $.evolve({ inputHasSelection: selected }),
     ClosedGuestShare: ($) => $.evolve({ guestShareThread: null }),
     AddedProject: ($, { project, key }) => {
       const step = $.evolve({
@@ -3793,6 +3813,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const items = flattenPalette(groups);
         const activeIndex = Math.min(activeIndexIn(model, items), Math.max(0, items.length - 1));
         const activeId = items[activeIndex]?.id;
+        const highlightedThread = items[activeIndex]?.thread !== undefined;
         const indexById = new Map(items.map((item, index) => [item.id, index]));
         const look: RowLook = {
           pullRequestOf: palettePullRequestStatuses({
@@ -3938,6 +3959,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                     )
                     .value(model.query)
                     .on("input", ({ value }) => CommandPaletteMessage.UpdatedQuery({ value }))
+                    .on("selectionchange", ({ selectionStart, selectionEnd }) =>
+                      CommandPaletteMessage.SelectedInputText({
+                        selected: selectionStart !== selectionEnd,
+                      }),
+                    )
                     .on(
                       "keydown",
                       (press) => {
@@ -3950,6 +3976,15 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                         );
                         if (command !== null)
                           return CommandPaletteMessage.PressedShortcut({ command });
+                        // apps/web: Mod+C copies the highlighted thread, unless search text is
+                        // selected, which copies as usual.
+                        if (isCopyPress(press)) {
+                          return !press.repeat &&
+                            press.selectionStart === press.selectionEnd &&
+                            highlightedThread
+                            ? CommandPaletteMessage.PressedCopyThread()
+                            : undefined;
+                        }
                         const modified = press.ctrl || press.shift || press.alt || press.meta;
                         // apps/web: modified arrows, Home and End move the caret or the text
                         // selection, and Project Content Search leaves a modified Enter alone.
@@ -4142,6 +4177,14 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                         : ["Enter"],
                       searchMode ? m(msg("Open file")) : enterLabel,
                     ),
+                    // Hidden on narrow screens, where it would wrap the footer between rows.
+                    highlightedThread &&
+                      !model.inputHasSelection &&
+                      FooterHint(
+                        h,
+                        [formatShortcutLabel(COPY_SHORTCUT)],
+                        m(msg("Copy thread")),
+                      ).class("max-sm:hidden"),
                     inSubview && !searchMode && FooterHint(h, ["Backspace"], m(msg("Back"))),
                     inSubview
                       ? FooterHint(h, ["Esc"], m(msg("Back")))

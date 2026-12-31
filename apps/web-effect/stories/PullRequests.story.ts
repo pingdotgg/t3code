@@ -7,12 +7,14 @@ import {
 } from "@t3tools/shared/keybindings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,6 +35,8 @@ import {
   PlayServers,
   PRIMARY_ENVIRONMENT_ID,
 } from "../testkit/PlayApp.ts";
+
+const GITLAB = SourceControlProviderKind.make("gitlab");
 
 /** The draft's checks as a run reports them: one failed, one waiting on a maintainer, one running. */
 const draftChecks: PullRequestDetail["checks"] = [
@@ -1124,4 +1128,42 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("copies a GitLab merge request's number as !142, as apps/web (#63955)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const copied: Array<string> = [];
+    vi.stubGlobal("navigator", {
+      ...globalThis.navigator,
+      clipboard: {
+        writeText: async (text: string) => {
+          copied.push(text);
+        },
+      },
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+    yield* play.click(HtmlLocator.role("button", { name: "More merge request actions" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Copy MR number" }));
+    assert.deepStrictEqual(copied, ["!142"]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: `/pull-requests?repository=pingdotgg%2Ft3code&number=142&selectedEnvironmentId=${PRIMARY_ENVIRONMENT_ID}&selectedProjectId=proj-1`,
+          primary: {
+            pullRequests: {
+              hosted: hosted().map((pr) => ({
+                ...pr,
+                entry: { ...pr.entry, provider: GITLAB },
+                detail: { ...pr.detail, provider: GITLAB },
+              })),
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );

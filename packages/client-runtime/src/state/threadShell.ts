@@ -7,7 +7,6 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
   isListedThreadLineage,
-  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
@@ -28,6 +27,7 @@ import {
   threadRuntimeIsActive,
 } from "./models.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
+import { excludedSubagentChildIds } from "./threadSubagents.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
@@ -1497,34 +1497,26 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   });
 
+  const NO_REMOVALS: ReadonlyMap<ThreadId, number> = new Map();
   const removalsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(input.shellStateAtom(environmentId)).removedAt),
   );
 
-  // A replacement family can lag parent detail. Remember only children already known to be
-  // missing, so new children that finished offline can show before the family catches up.
+  // Remembers the children it excluded, so a replacement session's pending family keeps them out.
   const excludedSubagentIds = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     return Atom.make((get): ReadonlySet<ThreadId> | null => {
       if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
       const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
       const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
-      const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
-      const source = get(input.subagentsSourceAtom(ref));
-      if (!source?.subagents.length) return read === "settled" ? null : previous;
-      const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
-      const excluded = new Set<ThreadId>();
-      for (const { childThreadId, status } of source.subagents) {
-        if (
-          childThreadId !== null &&
-          (removals === null || removals.has(childThreadId) || previous?.has(childThreadId)) &&
-          !present.has(childThreadId) &&
-          !isOrchestrationV2WorkActive(status)
-        ) {
-          excluded.add(childThreadId);
-        }
-      }
-      return excluded.size > 0 ? excluded : null;
+      const familySettled = read === "settled";
+      return excludedSubagentChildIds({
+        subagents: get(input.subagentsSourceAtom(ref))?.subagents,
+        presentIds: new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id)),
+        familySettled,
+        removals: familySettled ? NO_REMOVALS : get(removalsAtom(ref.environmentId)),
+        previous,
+      });
     }).pipe(Atom.setIdleTTL(0));
   });
 

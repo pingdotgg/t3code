@@ -6,6 +6,7 @@ import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -200,4 +201,40 @@ it.effect(
       yield* play.keydown(search, "Escape");
       yield* play.expect(search).toBeFocused(false);
     }).pipe(Effect.provide(searchApp)),
+);
+
+it.effect(
+  "Mod+C in the palette copies the highlighted thread, unless search text is selected, as apps/web (#69007)",
+  () =>
+    Effect.gen(function* () {
+      const copied: Array<string> = [];
+      vi.stubGlobal("navigator", {
+        ...globalThis.navigator,
+        clipboard: {
+          writeText: async (text: string) => {
+            copied.push(text);
+          },
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+      yield* play.press("k", mod);
+      const input = HtmlLocator.label("Command palette search");
+      yield* play.type(input, "palette");
+      yield* play.expect(option(/Port the palette/)).toHaveAttribute("aria-selected", "true");
+      yield* play.expect(Locator.text("Copy thread")).toExist();
+
+      // Selected search text copies as usual and leaves the palette open.
+      yield* play.keydown(input, "c", { ...mod, selectionStart: 1, selectionEnd: 4 });
+      yield* play.expectIgnored();
+      yield* play.expect(Locator.text("Thread copied")).toBeAbsent();
+      yield* play.expect(input).toExist();
+
+      yield* play.keydown(input, "c", { ...mod, selectionStart: 7, selectionEnd: 7 });
+      yield* play.expect(input).toBeAbsent();
+      yield* play.expect(Locator.text("Thread copied")).toExist();
+      assert.lengthOf(copied, 1);
+      assert.include(copied[0], "thread-2");
+    }).pipe(Effect.scoped, Effect.provide(searchApp)),
 );

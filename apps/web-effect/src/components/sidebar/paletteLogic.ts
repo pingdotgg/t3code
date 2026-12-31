@@ -1140,6 +1140,25 @@ export function copyReferenceItem(
   };
 }
 
+/** apps/web: Mod+C on a highlighted thread row copies that thread's link. */
+export function highlightedThreadCopyItem(
+  item: PaletteItem | undefined,
+  m: PaletteContext["m"],
+): PaletteItem | null {
+  const thread = item?.thread;
+  if (thread === undefined) return null;
+  const target = threadCopyTarget(
+    threadChipCopyTarget(thread.ref, thread.title, HOSTED_APP_URL, m),
+    m,
+  );
+  return {
+    id: "action:copy-highlighted-thread",
+    label: target.paletteTitle,
+    keywords: [],
+    action: { _tag: "CopyReference", target },
+  };
+}
+
 /** The thread menu's Copy link, kept findable when the copy-reference row copies something else. */
 function copyThreadLinkItem(
   thread: SidebarThread,
