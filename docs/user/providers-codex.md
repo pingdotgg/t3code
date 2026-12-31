@@ -4,7 +4,9 @@ Choose **Set up** on the Welcome page or **Settings → Providers → Codex → 
 
 ## Use multiple accounts
 
-Choose **Settings → Providers → Add provider → Codex** for a second CLI login. Sign in on the host using a fresh directory.
+Choose **Settings → Providers → Add provider → Codex** for a second CLI login, then sign in to it. It keeps its own sign-in and shares sessions and settings with your first Codex.
+
+To choose where that sign-in is kept, sign in on the host using a fresh directory and enter it as the **Account folder**.
 
 ```bash
 mkdir -p ~/.codex_personal

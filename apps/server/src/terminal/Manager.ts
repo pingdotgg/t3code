@@ -87,6 +87,7 @@ import {
   resolveCodexHomeLayout,
   withCodexSqliteHome,
 } from "../provider/Drivers/CodexHomeLayout.ts";
+import { withCliCodexShadowHome } from "../provider/CodexManagedHome.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2275,6 +2276,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   readonly deriveProviderInstanceConfigMap: typeof deriveProviderInstanceConfigMap;
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly path: Path.Path;
+  readonly stateDir: string;
   readonly rawProviderInstanceId: string;
   readonly env: Record<string, string> | undefined;
 }) {
@@ -2299,11 +2301,20 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
         ...input.env,
       });
       const environmentHome = effective.CODEX_HOME?.trim();
+      const accountConfig =
+        config.value.setupMode === "managed"
+          ? config.value
+          : yield* withCliCodexShadowHome(
+              input.stateDir,
+              providerInstanceId,
+              config.value,
+              instance.environment,
+            ).pipe(Effect.provideService(Path.Path, input.path));
       const layout = yield* resolveCodexHomeLayout(
         // Only a shadow needs the shared home; a direct terminal keeps an inherited CODEX_HOME as is.
-        !config.value.homePath.trim() && config.value.shadowHomePath.trim() && environmentHome
-          ? { ...config.value, homePath: environmentHome }
-          : config.value,
+        !accountConfig.homePath.trim() && accountConfig.shadowHomePath.trim() && environmentHome
+          ? { ...accountConfig, homePath: environmentHome }
+          : accountConfig,
       ).pipe(Effect.provideService(Path.Path, input.path));
       const sqliteHome = withCodexSqliteHome(layout, effective).CODEX_SQLITE_HOME;
       if (layout.effectiveHomePath)
@@ -2352,7 +2363,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   deriveConfigMap: typeof deriveProviderInstanceConfigMap,
 ) {
   const config = yield* ServerConfig.ServerConfig;
-  const { terminalLogsDir, providerStatusCacheDir, baseDir } = config;
+  const { terminalLogsDir, providerStatusCacheDir, baseDir, stateDir } = config;
   const ptyAdapter = yield* PtyAdapter.PtyAdapter;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
@@ -2365,6 +2376,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
       deriveProviderInstanceConfigMap: deriveConfigMap,
       serverSettings,
       path,
+      stateDir,
       rawProviderInstanceId,
       env,
     }),

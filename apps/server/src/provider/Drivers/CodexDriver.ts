@@ -86,6 +86,7 @@ import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
+import { withCliCodexShadowHome } from "../CodexManagedHome.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -237,10 +238,16 @@ export const CodexDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const environmentHome = instanceEnv.CODEX_HOME;
+    const accountConfig = yield* withCliCodexShadowHome(
+      (yield* ServerConfig.ServerConfig).stateDir,
+      instanceId,
+      config,
+      environment,
+    );
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
-        ? { ...config, homePath: environmentHome }
-        : config;
+        ? { ...accountConfig, homePath: environmentHome }
+        : accountConfig;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };

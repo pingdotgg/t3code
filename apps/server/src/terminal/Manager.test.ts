@@ -2409,6 +2409,7 @@ it.layer(
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,
+            stateDir: "/state",
             rawProviderInstanceId,
             env,
           }),
@@ -2464,6 +2465,7 @@ it.layer(
         deriveProviderInstanceConfigMap,
         serverSettings,
         path,
+        stateDir: "/state",
         rawProviderInstanceId: "configured_home",
         env: undefined,
       });
@@ -2498,6 +2500,7 @@ it.layer(
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,
+            stateDir: "/state",
             rawProviderInstanceId,
             env,
           }).pipe(Effect.provideService(HostProcess.Environment, host)),
@@ -2526,6 +2529,34 @@ it.layer(
     ),
   );
 
+  it.effect("runs an added Codex instance's terminal in its own account folder", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { env } = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
+        deriveProviderInstanceConfigMap,
+        serverSettings: yield* ServerSettings.ServerSettingsService,
+        path,
+        stateDir: "/state",
+        rawProviderInstanceId: "codex_second",
+        env: undefined,
+      }).pipe(Effect.provideService(HostProcess.Environment, { CODEX_HOME: "/shared" }));
+
+      expect(env.CODEX_HOME).toBe(path.resolve("/state/providers/codex/codex_second/shadow"));
+      expect(env.CODEX_SQLITE_HOME).toBe(path.resolve("/shared"));
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex_second")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { setupMode: "existing" },
+            },
+          },
+        }),
+      ),
+    ),
+  );
+
   it.effect("passes an inherited relative CODEX_HOME through to a direct Codex terminal", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -2538,14 +2569,13 @@ it.layer(
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,
+            stateDir: "/state",
             rawProviderInstanceId,
             env,
           }).pipe(Effect.provideService(HostProcess.Environment, host)),
       });
 
-      yield* manager.open(
-        openInput({ providerInstanceId: ProviderInstanceId.make("codex_direct") }),
-      );
+      yield* manager.open(openInput({ providerInstanceId: ProviderInstanceId.make("codex") }));
 
       expect(ptyAdapter.spawnInputs[0]?.env.CODEX_HOME).toBe("./.codex");
       expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("CODEX_SQLITE_HOME");
@@ -2553,7 +2583,7 @@ it.layer(
       Effect.provide(
         ServerSettings.layerTest({
           providerInstances: {
-            [ProviderInstanceId.make("codex_direct")]: {
+            [ProviderInstanceId.make("codex")]: {
               driver: ProviderDriverKind.make("codex"),
               config: {},
             },

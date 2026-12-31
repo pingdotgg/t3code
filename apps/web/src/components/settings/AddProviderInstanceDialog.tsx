@@ -194,7 +194,7 @@ function CodexAccountChoice({
   const gt = useGT();
   return value === "cli" ? (
     <p className="text-xs text-muted-foreground">
-      {gt`Uses the Codex CLI on ${{ environment: environmentLabel }} and its sign-in.`}{" "}
+      {gt`Uses the Codex CLI on ${{ environment: environmentLabel }}, with its own sign-in.`}{" "}
       <InlineButton onClick={() => onChange("chatgpt")}>
         <T>Connect a ChatGPT account instead</T>
       </InlineButton>
