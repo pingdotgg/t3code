@@ -199,14 +199,16 @@ export function codexSupportedRuntimeModes(
   const sandboxModes = response?.requirements?.allowedSandboxModes;
   const reviewers = response?.requirements?.allowedApprovalsReviewers;
   if (!sandboxModes && !reviewers) return undefined;
-  const modes = RuntimeMode.literals.filter((mode) => {
+  const sandboxed = RuntimeMode.literals.filter(
+    (mode) => !sandboxModes || sandboxModes.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode]),
+  );
+  const modes = sandboxed.filter((mode) => {
     const reviewer = CODEX_RUNTIME_MODE_REVIEWERS[mode];
-    return (
-      (!sandboxModes || sandboxModes.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode])) &&
-      (!reviewers || reviewer === undefined || reviewers.includes(reviewer))
-    );
+    return !reviewers || reviewer === undefined || reviewers.includes(reviewer);
   });
-  return modes.length === 0 ? undefined : modes;
+  // Clients read an empty list as unrestricted, so a policy no mode fits keeps its sandbox limit.
+  if (modes.length > 0) return modes;
+  return sandboxed.length === 0 ? undefined : sandboxed;
 }
 
 const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {

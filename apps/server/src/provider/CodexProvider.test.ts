@@ -473,4 +473,14 @@ it("hides modes whose approvals reviewer Codex's managed requirements forbid", (
     codexSupportedRuntimeModes({ requirements: { allowedApprovalsReviewers: ["user"] } }),
     ["approval-required", "auto-accept-edits", "full-access"],
   );
+  // No mode fits both limits; the forbidden sandboxes must stay hidden.
+  assert.deepStrictEqual(
+    codexSupportedRuntimeModes({
+      requirements: {
+        allowedApprovalsReviewers: ["auto_review"],
+        allowedSandboxModes: ["read-only"],
+      },
+    }),
+    ["approval-required"],
+  );
 });
