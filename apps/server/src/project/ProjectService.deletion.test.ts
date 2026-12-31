@@ -507,6 +507,51 @@ it.effect.each([
     }).pipe(Effect.provide(layerDatabase)),
 );
 
+it.effect("deletes the threads of other projects that work for a deleted project's lead", () =>
+  Effect.gen(function* () {
+    const leadProject = ProjectId.make("project:lead");
+    const otherProject = ProjectId.make("project:other");
+    const lead = ThreadId.make("thread:lead");
+    const worker = ThreadId.make("thread:worker");
+    const own = ThreadId.make("thread:own");
+    yield* seedProject(leadProject);
+    yield* seedProject(otherProject);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      const created = nativeThreadCreated(otherProject, worker);
+      yield* eventSink.write({
+        events: [
+          nativeThreadCreated(leadProject, lead),
+          nativeThreadCreated(otherProject, own),
+          {
+            ...created,
+            payload: {
+              ...created.payload,
+              lineage: {
+                parentThreadId: lead,
+                relationshipToParent: "subagent",
+                rootThreadId: lead,
+              },
+            },
+          },
+        ],
+      });
+
+      yield* service.delete({
+        commandId: CommandId.make("command:lead-project"),
+        projectId: leadProject,
+        force: true,
+      });
+      assert.isNotNull((yield* projections.getThread(lead)).deletedAt);
+      assert.isNotNull((yield* projections.getThread(worker)).deletedAt);
+      assert.isNull((yield* projections.getThread(own)).deletedAt);
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
 it.effect("force-deletes a project without reading its threads' finished-run history", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

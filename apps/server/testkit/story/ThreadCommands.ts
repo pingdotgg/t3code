@@ -5,6 +5,7 @@ import {
   type RunId,
   type RunAttemptId,
   type ScheduledTaskId,
+  EnvironmentId,
   IsoDateTime,
   RuntimeRequestId,
   ThreadId,
@@ -827,6 +828,27 @@ export const Thread = {
         type: "thread.mark-unread",
         commandId: ctx.nextCommandId("mark-unread"),
         threadId: tid,
+      }),
+  }),
+
+  /** The thread's move to another machine is done, and it goes on there. */
+  movedAway: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.handoff.update (departed)",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.handoff.update",
+        commandId: ctx.nextCommandId("moved-away"),
+        threadId: tid,
+        expected: null,
+        handoff: {
+          state: "departed",
+          handoffId: "move",
+          environmentId: EnvironmentId.make("box"),
+          label: "Box",
+          threadId: tid,
+        },
       }),
   }),
 

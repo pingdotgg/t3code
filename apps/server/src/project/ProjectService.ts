@@ -886,6 +886,8 @@ export const make = Effect.gen(function* () {
   const deleteChildThread = Effect.fn("ProjectService.deleteChildThread")(function* (
     input: ProjectDeleteInput,
     threadId: ThreadId,
+    /** It works for a thread of the project from another one. */
+    outside = false,
   ) {
     yield* legacyImporter.ensureTranscript(threadId);
     const projection = yield* threadProjections.getThreadRecords(
@@ -903,7 +905,10 @@ export const make = Effect.gen(function* () {
       // The plan cancels only active runs' work, so finished runs' history stays unread.
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
     );
-    if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
+    if (
+      projection.thread.deletedAt !== null ||
+      (!outside && projection.thread.projectId !== input.projectId)
+    ) {
       return;
     }
     const command = {
@@ -980,12 +985,26 @@ export const make = Effect.gen(function* () {
         }
       }
     }
+    const projectThreadIds = new Set(projectThreads.map((thread) => thread.id));
+    // Threads of other projects that work for this one go with it, as when it is deleted alone.
+    // They go first, so a failed cascade can be retried, and under the deletion lock, so none moves.
+    const deleteWithFamily = Effect.fnUntraced(function* (thread: (typeof projectThreads)[number]) {
+      const nested =
+        thread.lineage.parentThreadId === null
+          ? yield* threadProjections.listLiveNestedThreads(thread.id)
+          : [];
+      for (const { threadId } of nested) {
+        if (projectThreadIds.has(threadId)) continue;
+        yield* threadCommands.withLock(threadId, deleteChildThread(input, threadId, true));
+      }
+      yield* deleteChildThread(input, thread.id);
+    });
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(
       projectThreads,
       (thread) =>
         threadCommands
-          .withDeletionLock(threadCommands.withLock(thread.id, deleteChildThread(input, thread.id)))
+          .withDeletionLock(threadCommands.withLock(thread.id, deleteWithFamily(thread)))
           .pipe(
             Effect.mapError(
               (cause) =>

@@ -606,6 +606,23 @@ describe("Spec: Leads", () => {
       ),
     );
 
+    it.effect("a lead that continues on another machine gives back its threads", () =>
+      story(
+        ...startLead,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.advance("10 seconds"),
+        Story.when(Thread.moveToLead(thread, lead)),
+        Story.when(Thread.send(thread, "write the notes")),
+        Story.turnStarts(thread),
+        Story.when(Thread.movedAway(lead)),
+        runBy(null),
+        Story.shell(lead, (shell) => {
+          assert.isUndefined(shell?.runningSubagentCount);
+        }),
+      ),
+    );
+
     it.effect("a lead hears once from a thread that sees its pull request through", () => {
       const worker = Thread.ref("lead-worker");
       return story(

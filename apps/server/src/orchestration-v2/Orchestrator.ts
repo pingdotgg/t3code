@@ -21905,6 +21905,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.handoff.update":
         yield* dispatchThreadHandoffUpdate(command, events);
+        // A lead goes on there without the threads it took over here.
+        if (command.handoff?.state === "departed") {
+          const givenBack = yield* giveBackTakenOverThreads(command, cascadeIds, events);
+          runFieldUpdates = yield* dropLeadTasks(command, command.threadId, [...givenBack], events);
+        }
         break;
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
@@ -22721,7 +22726,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const dispatchWithFamily = withFamilyLocks(commandThreadId(command), (familyIds) =>
       dispatchWithReceiptEffect(command, familyIds),
     );
-    if (command.type === "thread.delete" || (command.type === "thread.lead.set" && !command.lead)) {
+    if (
+      command.type === "thread.delete" ||
+      (command.type === "thread.lead.set" && !command.lead) ||
+      (command.type === "thread.handoff.update" && command.handoff?.state === "departed")
+    ) {
       return yield* threadDispatch.withDeletionLock(dispatchWithFamily);
     }
     if (command.type === "thread.lead.assign") {
