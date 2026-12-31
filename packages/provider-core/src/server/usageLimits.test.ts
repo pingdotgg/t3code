@@ -111,28 +111,19 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
   });
 
-  it("keeps the last good windows through a failed probe but not an unsupported one", () => {
+  it("keeps the last good windows or a bare unsupported through a failed probe", () => {
     const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
     const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
-    const unsupportedPublished = {
-      checkedAt: "2026-12-31T03:00:00.000Z",
-      windows: [],
-      unavailable: { reason: "unsupported" as const },
+    expect(resolveUsageLimitsAfterProbe({ published: unsupported, probed: failed })).toBe(
+      unsupported,
+    );
+    const signIn = {
+      ...unsupported,
+      unavailable: { ...unsupported.unavailable, message: "Sign in" },
     };
-    const failedLater = {
-      checkedAt: "2026-12-31T03:30:00.000Z",
-      windows: [],
-      unavailable: { reason: "probeFailed" as const },
-    };
-    expect(
-      resolveUsageLimitsAfterProbe({ published: unsupportedPublished, probed: failedLater }),
-    ).toBe(unsupportedPublished);
-    const unsupportedLater = { ...failedLater, unavailable: { reason: "unsupported" as const } };
-    expect(
-      resolveUsageLimitsAfterProbe({ published: unsupportedPublished, probed: unsupportedLater }),
-    ).toBe(unsupportedLater);
+    expect(resolveUsageLimitsAfterProbe({ published: signIn, probed: failed })).toBe(failed);
   });
 });
