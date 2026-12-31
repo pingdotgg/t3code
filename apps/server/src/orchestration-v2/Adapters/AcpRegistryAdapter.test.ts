@@ -2654,6 +2654,47 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    {
+      code: -32603,
+      message:
+        "The ACP session process exited. Start a new session and run /feedback to report this bug.",
+    },
+    {
+      code: -32602,
+      message: "Unknown or stale ACP session: duo-session",
+    },
+  ])("reloads the GitLab Duo session after $message", (error) =>
+    Effect.gen(function* () {
+      const initializeResult = defaultAcpInitializeResult({
+        protocolVersion: 1,
+        agentInfo: { name: "gitlab-duo", version: "10.11.0" },
+        agentCapabilities: { loadSession: true },
+      });
+      let promptCalls = 0;
+      const loadedSessionIds: Array<string> = [];
+      const reg = yield* openRegistryHarness({
+        settings: "gitlab-duo",
+        continuationEnabled: false,
+        runtime: () => ({
+          sessionId: "duo-session",
+          initializeResult,
+          onLoadSession: (id) => {
+            loadedSessionIds.push(id);
+            return Effect.succeed(startResult(id, initializeResult));
+          },
+          onPrompt: () =>
+            ++promptCalls === 1 ? Effect.fail(acpRequestError(error)) : Effect.succeed(END_TURN),
+        }),
+      });
+
+      assert.equal((yield* reg.thread.turn("first")).terminal.status, "failed");
+      assert.equal((yield* reg.thread.turn("second")).terminal.status, "completed");
+      assert.equal(reg.spawnCount(), 2);
+      assert.deepEqual(loadedSessionIds, ["duo-session"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #20417 Droid cancel; #23505 OMP header/question swap; #43335 optional skip
   describe("registry elicitation forms", () => {
     type FormSchema = Extract<
