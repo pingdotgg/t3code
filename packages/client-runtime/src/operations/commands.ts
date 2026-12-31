@@ -1016,7 +1016,25 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
       },
     });
-    return yield* resend ? resendAfterSocketLoss(launch) : launch;
+    // The server stores the message before the launch's last steps, so an error can follow a stored
+    // message, and handing its text back invites a second send. Launching again with the same
+    // command id only finishes what is left.
+    return yield* (resend ? resendAfterSocketLoss(launch) : launch).pipe(
+      Effect.catchTags({
+        OrchestrationV2ThreadLaunchError: (error) =>
+          confirmSideChatTurn({
+            threadId: input.threadId,
+            messageId: input.message.messageId,
+          }).pipe(
+            Effect.orElseSucceed(() => false),
+            Effect.flatMap((stored) =>
+              stored
+                ? launch.pipe(Effect.orElseSucceed(() => ({ sequence: 0 })))
+                : Effect.fail(error),
+            ),
+          ),
+      }),
+    );
   }
 
   const requestedMode = input.dispatchMode ?? "auto";
