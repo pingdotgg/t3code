@@ -6,7 +6,11 @@ import { isCommandPaletteMounted, isCommandPalettePopupMounted } from "../../com
 import type { ShortcutMatchContext } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { projectScriptIdFromCommand } from "../../projectScripts";
-import { isRightPanelOpen } from "../../rightPanelStore";
+import {
+  isRightPanelOpen,
+  selectActiveRightPanel,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readPagePanelRef } from "../../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -77,21 +81,27 @@ const handledCommands = (
   handles: (command: KeybindingCommand) => boolean,
 ) => new Set(keybindings.map((binding) => binding.command).filter(handles));
 
+const isPullRequestOpen = (threadRef: ReturnType<typeof resolveThreadRouteRef>) =>
+  selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) === "pull-request";
+
 function readSheetInput(router: AnyRouter): ShortcutSheetInput {
   const { pathname } = router.state.location;
   const primary = appAtomRegistry.get(primaryServerKeybindingsAtom);
   const modal = isAppModalPage(pathname);
+  const threadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
   const chat = modal ? null : focusedChat();
   if (chat) {
     const keybindings = withChatScripts(primary, chat.scriptKeybindings);
     return {
       page: chat.page,
       context: chat.context,
-      handled: handledCommands(keybindings, chat.handles),
+      // The panel with the pull request handles this one, not the chat.
+      handled: handledCommands(keybindings, (command) =>
+        command === "pullRequest.copyNumber" ? isPullRequestOpen(threadRef) : chat.handles(command),
+      ),
       keybindings,
     };
   }
-  const threadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
   const rightPanelOpen = isRightPanelOpen(threadRef ?? readPagePanelRef(pathname));
   return {
     page: modal ? "modal" : "app",

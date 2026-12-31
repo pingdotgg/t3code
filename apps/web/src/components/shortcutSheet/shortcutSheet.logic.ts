@@ -21,6 +21,7 @@ const SHORTCUT_PLACES = [
   "terminal",
   "preview",
   "rightPanel",
+  "pullRequest",
   "modelPicker",
   "draft",
   "turnRunning",
@@ -202,6 +203,11 @@ export function buildShortcutSheet(input: ShortcutSheetInput, platform = navigat
       !context.rightPanelOpen
     ) {
       addElsewhere("rightPanel", { command, shortcuts: active });
+      continue;
+    }
+    // Likewise: only an open pull request has a number to copy.
+    if (command === "pullRequest.copyNumber" && active.length > 0 && !input.handled.has(command)) {
+      addElsewhere("pullRequest", { command, shortcuts: active });
       continue;
     }
     if (usable.length > 0 && !blockedByPage) {

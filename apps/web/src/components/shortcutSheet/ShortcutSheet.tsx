@@ -33,6 +33,7 @@ const PLACE_LABELS: Record<ShortcutPlace, string> = {
   terminal: msg("In the terminal"),
   preview: msg("In the preview"),
   rightPanel: msg("With the right panel open"),
+  pullRequest: msg("With a pull request open"),
   modelPicker: msg("With the model picker open"),
   usage: msg("On the Usage page"),
   outsideTerminal: msg("Outside the terminal"),
