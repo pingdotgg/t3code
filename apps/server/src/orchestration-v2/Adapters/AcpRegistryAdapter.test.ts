@@ -43,6 +43,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -310,6 +311,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   };
 
   let published: AcpRegistryLiveConfiguration | undefined;
+  let authRejections = 0;
   const coordinatorLayer = Layer.effect(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     Effect.gen(function* () {
@@ -319,6 +321,10 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
       }
       return AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator.of({
         ...base,
+        reportAuthRejection: () =>
+          Effect.sync(() => {
+            authRejections += 1;
+          }),
         publishLiveConfiguration: (targetId, config) =>
           base.publishLiveConfiguration(targetId, config).pipe(
             Effect.tap(() =>
@@ -407,6 +413,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     offers,
     offered,
     latestPublished: () => published,
+    authRejections: () => authRejections,
     awaitMarker,
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
@@ -432,6 +439,22 @@ describe("AcpRegistryAdapter", () => {
       yield* TestClock.adjust("3 seconds");
       assert.equal((yield* cont.awaitTerminal()).status, "completed");
       assert.include(reg.harness.assistantText(cont), "Background work finished.");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports a turn refused for missing sign-in, but not other failures", () =>
+    Effect.gen(function* () {
+      const failures = [
+        EffectAcpErrors.AcpRequestError.internalError("Model overloaded"),
+        EffectAcpErrors.AcpRequestError.authRequired(),
+      ];
+      const reg = yield* openRegistryHarness({
+        runtime: { onPrompt: () => Effect.fail(failures.shift()!) },
+      });
+      assert.equal((yield* reg.thread.turn("first")).terminal.status, "failed");
+      assert.equal(reg.authRejections(), 0);
+      assert.equal((yield* reg.thread.turn("second")).terminal.status, "failed");
+      assert.equal(reg.authRejections(), 1);
     }).pipe(Effect.provide(layerTest)),
   );
 

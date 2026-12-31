@@ -91,6 +91,9 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       ) => Effect.Effect<void>,
       options?: { readonly afterRevision?: number },
     ) => Effect.Effect<void>;
+    /** A real session was refused for missing or rejected credentials. */
+    readonly reportAuthRejection: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
+    readonly getAuthRejections: (instanceId: ProviderInstanceId) => Effect.Effect<number>;
     readonly requestUrlAuthentication: (
       instanceId: ProviderInstanceId,
       action: AcpRegistryUrlAuthAction,
@@ -138,6 +141,7 @@ const make = Effect.gen(function* () {
   const pendingUrlAuthActions = yield* SubscriptionRef.make<
     ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
   >(new Map());
+  const authRejections = yield* Ref.make<ReadonlyMap<ProviderInstanceId, number>>(new Map());
   const sessionMutationPermit = yield* Semaphore.make(1);
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
@@ -258,6 +262,17 @@ const make = Effect.gen(function* () {
         Stream.runForEach((entry) => onUpdate(entry.configuration, entry.revision)),
       );
 
+  const reportAuthRejection: AcpRegistryRuntimeCoordinator["Service"]["reportAuthRejection"] = (
+    instanceId,
+  ) =>
+    Ref.update(authRejections, (current) =>
+      new Map(current).set(instanceId, (current.get(instanceId) ?? 0) + 1),
+    );
+
+  const getAuthRejections: AcpRegistryRuntimeCoordinator["Service"]["getAuthRejections"] = (
+    instanceId,
+  ) => Ref.get(authRejections).pipe(Effect.map((current) => current.get(instanceId) ?? 0));
+
   const requestUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["requestUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.requestUrlAuthentication")(
       function* (instanceId, action) {
@@ -333,6 +348,8 @@ const make = Effect.gen(function* () {
     getLiveConfiguration,
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
+    reportAuthRejection,
+    getAuthRejections,
     requestUrlAuthentication,
     acceptUrlAuthentication,
     getUrlAuthAction,

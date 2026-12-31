@@ -7,6 +7,7 @@ import {
 import type { CustomModelSetting } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -113,8 +114,13 @@ interface AcpRegistryEnrichmentCache {
     readonly expiresAt: number;
     /** Consecutive probes that found at most one model; drives the backoff. */
     readonly provisionalProbes?: number;
-    /** The probe finished with nothing left for a later one to read. */
-    readonly settled?: boolean;
+    /** Set once a probe has read all it can; what a later change is compared against. */
+    readonly settled?: {
+      readonly authRejections: number;
+      readonly hiddenModels: ReadonlyArray<string>;
+      /** Hidden models whose options were not read. */
+      readonly skippedModels: ReadonlyArray<string>;
+    };
   } | null;
 }
 
@@ -124,9 +130,8 @@ export function isAcpRegistryCacheValid(
   local: boolean,
   now: number,
   inspectedLaunchIdentity?: string,
+  settled = false,
 ): boolean {
-  // Starting an agent only to read an unchanged catalog again can cut off its sign-in refresh.
-  const settled = entry.settled === true && !hasProvisionalCatalog(entry.provider);
   return (
     (settled || entry.expiresAt > now) &&
     ((local && inspectedVersion === null) || entry.provider.version === inspectedVersion) &&
@@ -156,7 +161,7 @@ export function updateAcpRegistryEnrichmentCache(input: {
     provider.models.filter((model) => !model.isCustom).map((model) => model.slug),
   );
   const provisionalProbes = hasProvisionalCatalog(provider)
-    ? (cache.entry.provisionalProbes ?? 0)
+    ? Math.max(1, cache.entry.provisionalProbes ?? 0)
     : 0;
   return {
     ...cache,
@@ -864,8 +869,50 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
       Effect.flatMap(withLiveRuntimeState),
     );
+    const authRejections = Option.isSome(runtimeCoordinator)
+      ? runtimeCoordinator.value.getAuthRejections(instanceId)
+      : Effect.succeed(0);
+    const hiddenModelsIn = (settings: ServerSettings) =>
+      settings.providerModelPreferences?.[instanceId]?.hiddenModels ?? [];
+    const settle = Effect.fn("AcpRegistryDriver.settle")(function* (
+      provider: ServerProvider,
+      rejections: number,
+      relearn: boolean,
+    ) {
+      const settings = yield* host.settings.get.pipe(Effect.option);
+      if (Option.isNone(settings)) return undefined;
+      const hiddenModels = hiddenModelsIn(settings.value);
+      const hidden = new Set(hiddenModels);
+      const unread = acpRegistryModelsToDiscover({
+        provider,
+        settings: { favorites: [], providerModelPreferences: {} },
+        learned: relearn ? new Map() : yield* learnedModelOptions.get,
+      });
+      return {
+        authRejections: rejections,
+        hiddenModels,
+        skippedModels: unread.filter((slug) => hidden.has(slug)),
+      };
+    });
+    // Starting an agent only to read an unchanged catalog again can cut off its sign-in refresh.
+    const isSettled = Effect.fn("AcpRegistryDriver.isSettled")(function* ({
+      settled,
+      provisionalProbes,
+    }: NonNullable<AcpRegistryEnrichmentCache["entry"]>) {
+      if (settled === undefined || provisionalProbes) return false;
+      if ((yield* authRejections) !== settled.authRejections) return false;
+      if (settled.skippedModels.length === 0) return true;
+      const settings = yield* host.settings.get.pipe(Effect.option);
+      if (Option.isNone(settings)) return true;
+      const hiddenModels = hiddenModelsIn(settings.value);
+      if (hiddenModels === settled.hiddenModels) return true;
+      const hidden = new Set(hiddenModels);
+      const learned = yield* learnedModelOptions.get;
+      return settled.skippedModels.every((slug) => hidden.has(slug) || learned.has(slug));
+    });
     const modelsToDiscover = Effect.fn("AcpRegistryDriver.modelsToDiscover")(function* (
       provider: ServerProvider,
+      relearn: boolean,
     ) {
       yield* learnedModelOptions.setVersion(provider.version);
       const settings = yield* host.settings.get.pipe(Effect.option);
@@ -874,10 +921,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       return acpRegistryModelsToDiscover({
         provider,
         settings: settings.value,
-        learned: yield* learnedModelOptions.get,
+        learned: relearn ? new Map() : yield* learnedModelOptions.get,
       });
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
+      runtimeCleanup: Ref.Ref<boolean>,
       publishProbed: (
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
@@ -892,7 +940,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
-              modelsToDiscover(provider).pipe(
+              Ref.get(runtimeCleanup).pipe(
+                // Options learned from the old runtime are cleared by the publish below.
+                Effect.flatMap((relearn) => modelsToDiscover(provider, relearn)),
                 Effect.tap((modelIds) =>
                   modelIds.length === 0
                     ? Effect.void
@@ -928,7 +978,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       return {
         provider,
         modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef),
-        settled: !(yield* Ref.get(discoveryTimedOut)),
+        discoveryTimedOut: yield* Ref.get(discoveryTimedOut),
       };
     });
     const hasRegistryAgent =
@@ -980,6 +1030,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const now = yield* Clock.currentTimeMillis;
       const cacheState = yield* Ref.get(enrichmentCache);
       const cached = cacheState.entry;
+      const settledCache = cached !== null && cached.expiresAt <= now && (yield* isSettled(cached));
       if (
         cached !== null &&
         isAcpRegistryCacheValid(
@@ -988,6 +1039,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           effectiveConfig.source === "local",
           now,
           inspectedLaunchIdentity,
+          settledCache,
         )
       ) {
         return {
@@ -1012,7 +1064,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           inspectedVersion !== baseSnapshot.version);
       const remember = Effect.fn("AcpRegistryDriver.rememberEnrichment")(function* (
         enriched: ServerProvider,
-        settled: boolean,
+        settled?: NonNullable<AcpRegistryEnrichmentCache["entry"]>["settled"],
       ) {
         if (effectiveConfig.source === "local" && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
@@ -1036,7 +1088,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       ? {}
                       : { launchIdentity: inspectedLaunchIdentity }),
                     provisionalProbes,
-                    settled,
+                    ...(settled === undefined ? {} : { settled }),
                     expiresAt: completedAt + acpRegistryProbeTtlMs(enriched, provisionalProbes),
                   },
                 }
@@ -1047,12 +1099,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       // Only the first publish clears the old runtime's state; a later one would clear what
       // discovery has read from the new runtime since.
       const runtimeCleanup = yield* Ref.make(runtimeChanged);
+      const rejectionsAtStart = yield* authRejections;
       const {
         provider: enriched,
         modelsFromModelSelect,
-        settled,
-      } = yield* enrichProvider((provider, fromSelect) =>
-        remember(provider, false).pipe(
+        discoveryTimedOut,
+      } = yield* enrichProvider(runtimeCleanup, (provider, fromSelect) =>
+        remember(provider).pipe(
           Effect.andThen(Ref.getAndSet(runtimeCleanup, false)),
           Effect.flatMap((clearsRuntime) =>
             publish({
@@ -1066,7 +1119,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         ),
       );
-      yield* remember(enriched, settled);
+      yield* remember(
+        enriched,
+        discoveryTimedOut
+          ? undefined
+          : yield* settle(enriched, rejectionsAtStart, yield* Ref.get(runtimeCleanup)),
+      );
       return {
         provider: enriched,
         generation: cacheState.generation,
