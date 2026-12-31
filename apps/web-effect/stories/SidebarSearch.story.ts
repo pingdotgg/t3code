@@ -128,13 +128,16 @@ it.effect(
         }),
       );
 
-      // Named by the query, the linked pull request shows, with a count of the others.
+      // Named by the query, the linked pull request shows, with a count of the others. Their
+      // statuses aren't known, so the badge stays neutral and its label counts them.
       yield* play.click(HtmlLocator.role("button", { name: "Clear thread search" }));
       yield* play.type(search, "#142");
       // A number searches the machines' messages too, which the results wait for.
       yield* TestClock.adjust("1 second");
       yield* play.expect(option(/^Port the sidebar/)).toExist();
-      yield* play.expect(HtmlLocator.role("img", { name: /#142\b/ })).toHaveText("#142+1");
+      yield* play
+        .expect(HtmlLocator.role("img", { name: "Pull requests: 2" }))
+        .toHaveText("#142+1");
     }).pipe(Effect.provide(searchApp)),
 );
 
