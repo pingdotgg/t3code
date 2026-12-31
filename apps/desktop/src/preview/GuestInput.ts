@@ -153,18 +153,28 @@ export const trackHostComposition = (host: Electron.WebContents) =>
  * A page that saw no focus event does not report its field again, so the system input method stays
  * off. Any change to the field's input state is reported: flip its keyboard hint for two frames.
  */
-const REPORT_FIELD_AGAIN = `(() => {
+const REPORT_FIELD_AGAIN = `(async () => {
   let field = document.activeElement;
   while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
-  if (!field || field === document.body || globalThis.__t3PreviewReporting) return;
+  if (!field?.matches(":read-write") || globalThis.__t3PreviewReporting) return;
   globalThis.__t3PreviewReporting = true;
   const hint = field.getAttribute("inputmode");
-  field.setAttribute("inputmode", hint === "search" ? "text" : "search");
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (hint === null) field.removeAttribute("inputmode");
-    else field.setAttribute("inputmode", hint);
+  const flipped = hint === "search" ? "text" : "search";
+  try {
+    field.setAttribute("inputmode", flipped);
+    // A tab hidden meanwhile draws no frames; the timer ends the wait there.
+    await new Promise((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, 1000);
+    });
+  } finally {
+    // The page may have set its own hint by now.
+    if (field.getAttribute("inputmode") === flipped) {
+      if (hint === null) field.removeAttribute("inputmode");
+      else field.setAttribute("inputmode", hint);
+    }
     delete globalThis.__t3PreviewReporting;
-  }));
+  }
 })()`;
 
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
@@ -177,26 +187,19 @@ const sendPointerPress = async (
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
-  const savedPage: unknown = await host.executeJavaScript(
-    saveHostFocusScript.replace("__guestId__", String(webContents.id)),
-  );
+  await host.executeJavaScript(saveHostFocusScript.replace("__guestId__", String(webContents.id)));
   try {
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
-      // Open DevTools hold the page's debugger, so the quiet press below cannot reach it.
-      const hasDevTools =
-        typeof savedPage === "number" &&
-        electronWebContents.fromId(savedPage)?.debugger.isAttached() === false;
       // Membership check: a host reload starts a new state without this press.
       const personPage: unknown = await host.executeJavaScript(
-        restoreHostFocusScript
-          .replace("__guestId__", String(webContents.id))
-          .replace("__hasDevTools__", String(hasDevTools)),
+        restoreHostFocusScript.replace("__guestId__", String(webContents.id)),
       );
       if (typeof personPage === "number") {
         // webview.focus() would blur a field inside a frame. A press without a button, outside
-        // the page, moves the keyboard too, and the page sees no event.
+        // the page, moves the keyboard too, and the page sees no event. Open DevTools hold the
+        // page's debugger, so there it is not sent and the keys go to the app.
         const page = electronWebContents.fromId(personPage);
         page?.debugger
           .sendCommand("Input.dispatchMouseEvent", {

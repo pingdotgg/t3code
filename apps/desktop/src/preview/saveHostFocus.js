@@ -29,7 +29,6 @@
   if (!state.presses.includes(activeGuest)) {
     const previous = state.saved;
     state.saved = active && active !== document.body && activeGuest !== guestId ? active : null;
-    state.savedPage = activeGuest;
     // The person left the field while an earlier press was still hiding its blur.
     if (state.hidden && state.saved !== previous) {
       state.hidden = false;
@@ -38,7 +37,7 @@
     }
   }
   state.presses.push(guestId);
-  if (state.stopHiding) return state.savedPage;
+  if (state.stopHiding) return;
   // Fields save or close on blur, so hide the focus a press borrows and gives back.
   // Focus moving into a guest has no relatedTarget; a person moving to another field has one.
   const types = ["blur", "focusout", "focus", "focusin"];
@@ -55,5 +54,4 @@
     for (const type of types) window.removeEventListener(type, hide, true);
   };
   for (const type of types) window.addEventListener(type, hide, true);
-  return state.savedPage;
 })(__guestId__);
