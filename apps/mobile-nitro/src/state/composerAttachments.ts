@@ -1157,21 +1157,18 @@ async function importSharedAttachments(
   addition: AttachmentAddition,
 ): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
   if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
-  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
-  if (remaining <= 0) {
+  if (readDraftAttachments(input.key).length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
   const warnings: string[] = [];
-  if (input.fileURLs.length > remaining) {
-    warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
-  }
   picker ??= new T3UIKit();
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
     // The draft may move to a server that takes more, so its limit applies after the copy.
+    // All files are copied, or one the draft cannot take would use up a free slot.
     result = await picker.importAttachmentFiles(
-      input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+      [...input.fileURLs],
+      pickerOptions(input.fileURLs.length, PROVIDER_SEND_TURN_MAX_FILE_BYTES),
     );
   } catch {
     if (!readTarget()) return { addedCount: 0, warnings: [] };
