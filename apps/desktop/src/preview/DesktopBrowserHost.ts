@@ -65,6 +65,8 @@ const PAINT_NUDGE_LONGEST_MS = 2_000;
 const PAINT_NUDGE_IN_FLIGHT = 2;
 /** Well inside the server's 10 s DESKTOP_ATTACH_TIMEOUT, for a first page that never reports it is up. */
 const FIRST_PAGE_TIMEOUT = "5 seconds";
+/** Long enough that switching threads and the pause between turns leave Network recording alone. */
+const NETWORK_IDLE = "30 seconds";
 const DOWNLOAD_COPY_TIMEOUT = "30 seconds";
 const ERR_ABORTED = -3;
 
@@ -152,13 +154,6 @@ const watchFrameDetach =
 
 type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 
-/** One debugger session's Network recording: the page's, or a worker's or cross-site frame's. */
-interface NetworkSession {
-  /** The client's own enable, sent whenever recording is wanted; null once it disabled Network. */
-  params: Record<string, unknown> | null;
-  recording: boolean;
-}
-
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
@@ -219,16 +214,15 @@ interface AttachedTab {
    */
   agentUsed: boolean;
   focusReleasing: boolean;
-  /** By session id as Electron reports it, so the page's own is empty. */
-  readonly networkSessions: Map<string, NetworkSession>;
   /**
-   * Requests in flight, by id. Kept for the whole tab, since a cross-site frame's document is
-   * requested on the page's session and can finish on its own.
+   * The client's own Network.enable for each session it asked for, by session id; the page's is
+   * undefined. A worker or cross-site frame records on its own.
    */
-  readonly networkRequests: Map<
-    string,
-    { readonly sessionId: string; readonly timestamp: number | undefined }
-  >;
+  readonly networkSessions: Map<string | undefined, Record<string, unknown>>;
+  /** Whether those sessions are recording. */
+  networkRecording: boolean;
+  /** Waits out NETWORK_IDLE before recording stops. */
+  networkIdle: Fiber.Fiber<void> | null;
   /** The main frame's navigation until it commits or fails, with its request once Chromium sends it. */
   pendingDocument: { requestId: string | null } | null;
   /** The sessions sharing the guest's one Chromium screencast; it stops with the last of them. */
@@ -317,6 +311,8 @@ export const make = Effect.gen(function* () {
   }>();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const tabs = new Map<string, AttachedTab>();
+  /** The same tabs by thread, so a turn touches only its own. */
+  const threadTabs = new Map<string, Set<AttachedTab>>();
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
   // Kept apart from attachment: the renderer can show a webview before its debugger attaches,
@@ -619,86 +615,72 @@ export const make = Effect.gen(function* () {
     tab.screencasts.size > 0 ||
     tab.pendingDocument !== null;
 
-  /** Sent straight to the debugger, which keeps each session's commands in order. */
-  const setNetworkRecording = (
-    tab: AttachedTab,
-    sessionId: string,
-    session: NetworkSession,
-    recording: boolean,
-  ) => {
-    session.recording = recording;
-    const { debugger: debuggee } = tab.debuggee;
-    if (recording) {
-      return debuggee.sendCommand(
-        "Network.enable",
-        session.params ?? {},
-        sessionId === "" ? undefined : sessionId,
-      );
-    }
-    // Chromium never reports how these end, and Playwright keeps a request until it does. They
-    // may well succeed, so they finish rather than fail: a failed document is a failed page.
-    const finishRequests = () => {
-      for (const [requestId, request] of tab.networkRequests) {
-        if (request.sessionId !== sessionId) continue;
-        tab.networkRequests.delete(requestId);
-        tab.relay?.event(
-          "Network.loadingFinished",
-          { requestId, timestamp: request.timestamp, encodedDataLength: 0 },
+  /**
+   * Sent straight to the debugger, which keeps each session's commands in order. A request still
+   * unanswered when recording stops stays open in Playwright, so an answer that comes once
+   * recording is back counts as usual.
+   */
+  const setNetworkRecording = (tab: AttachedTab, recording: boolean) => {
+    tab.networkRecording = recording;
+    for (const [sessionId, params] of tab.networkSessions) {
+      // Refused only by a session or debugger that has gone, which records nothing.
+      void tab.debuggee.debugger
+        .sendCommand(
+          recording ? "Network.enable" : "Network.disable",
+          recording ? params : {},
           sessionId,
-        );
-      }
-    };
-    return debuggee
-      .sendCommand("Network.disable", {}, sessionId === "" ? undefined : sessionId)
-      .finally(finishRequests);
+        )
+        .catch(() => {});
+    }
   };
 
   const syncNetwork = (tab: AttachedTab) => {
-    const wanted = wantsNetwork(tab);
-    for (const [sessionId, session] of tab.networkSessions) {
-      if (session.params === null || session.recording === wanted) continue;
-      // Refused only by a session or debugger that has gone, which records nothing.
-      void setNetworkRecording(tab, sessionId, session, wanted).catch(() => {});
+    if (wantsNetwork(tab)) {
+      if (tab.networkIdle) runFork(Fiber.interrupt(tab.networkIdle));
+      tab.networkIdle = null;
+      if (!tab.networkRecording) setNetworkRecording(tab, true);
+    } else if (tab.networkRecording) {
+      tab.networkIdle ??= runFork(
+        Effect.sleep(NETWORK_IDLE).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              tab.networkIdle = null;
+              if (tabs.get(keyOf(tab.key)) === tab && !wantsNetwork(tab)) {
+                setNetworkRecording(tab, false);
+              }
+            }),
+          ),
+        ),
+      );
     }
   };
 
   /** Playwright enables Network on every session it attaches; that waits until it is wanted. */
   const requestNetwork = (
     tab: AttachedTab,
-    sessionId: string,
-    params: Record<string, unknown> | null,
+    sessionId: string | undefined,
+    method: "Network.enable" | "Network.disable",
+    params: Record<string, unknown>,
   ): Promise<unknown> => {
-    const session = tab.networkSessions.get(sessionId) ?? { params, recording: false };
-    session.params = params;
-    tab.networkSessions.set(sessionId, session);
-    const recording = params !== null && wantsNetwork(tab);
-    if (!recording && !session.recording) return Promise.resolve({});
-    return setNetworkRecording(tab, sessionId, session, recording);
+    syncNetwork(tab);
+    if (method === "Network.enable") tab.networkSessions.set(sessionId, params);
+    else tab.networkSessions.delete(sessionId);
+    return tab.networkRecording
+      ? tab.debuggee.debugger.sendCommand(method, params, sessionId)
+      : Promise.resolve({});
   };
 
-  const trackNetworkRequest = (
-    tab: AttachedTab,
-    sessionId: string,
-    method: string,
-    params: unknown,
-  ) => {
-    const { requestId, timestamp, type } = params as {
-      readonly requestId: string;
-      readonly timestamp?: number;
-      readonly type?: string;
-    };
+  const trackDocumentRequest = (tab: AttachedTab, method: string, params: unknown) => {
+    const pending = tab.pendingDocument;
+    if (pending === null) return;
     if (method === "Network.requestWillBeSent") {
-      tab.networkRequests.set(requestId, { sessionId, timestamp });
-      if (sessionId === "" && type === "Document" && tab.pendingDocument?.requestId === null) {
-        tab.pendingDocument.requestId = requestId;
-      }
-    } else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
-      tab.networkRequests.delete(requestId);
+      const { requestId, type } = params as { readonly requestId: string; readonly type?: string };
+      if (type === "Document") pending.requestId ??= requestId;
+    } else if (method === "Network.loadingFailed") {
       // A download, an empty reply or a refused connection commits no page.
-      if (tab.pendingDocument?.requestId === requestId) {
-        tab.pendingDocument = null;
-        syncNetwork(tab);
-      }
+      if ((params as { readonly requestId: string }).requestId !== pending.requestId) return;
+      tab.pendingDocument = null;
+      syncNetwork(tab);
     }
   };
 
@@ -732,9 +714,6 @@ export const make = Effect.gen(function* () {
   /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
   const dropTargetHolds = (tab: AttachedTab, sessionId: string) => {
     tab.networkSessions.delete(sessionId);
-    for (const [requestId, request] of tab.networkRequests) {
-      if (request.sessionId === sessionId) tab.networkRequests.delete(requestId);
-    }
     for (const [pending, holder] of tab.focusPending) {
       if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
     }
@@ -748,8 +727,7 @@ export const make = Effect.gen(function* () {
    */
   const endAgentTurn = (threadId: string) => {
     agentTurns.delete(threadId);
-    for (const tab of tabs.values()) {
-      if (tab.key.threadId !== threadId) continue;
+    for (const tab of threadTabs.get(threadId) ?? []) {
       tab.agentUsed = false;
       // Still sent in turn, so the queue keeps moving, but no longer kept focused.
       for (const waiting of tab.waitingScreenshots) waiting.held = false;
@@ -862,11 +840,7 @@ export const make = Effect.gen(function* () {
       {
         send: (method, params, sessionId, owner, received) => {
           if (method === "Network.enable" || method === "Network.disable") {
-            return requestNetwork(
-              tab,
-              sessionId ?? "",
-              method === "Network.enable" ? params : null,
-            );
+            return requestNetwork(tab, sessionId, method, params);
           }
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
@@ -1043,6 +1017,10 @@ export const make = Effect.gen(function* () {
     const tab = tabs.get(id);
     if (!tab) return;
     tabs.delete(id);
+    const siblings = threadTabs.get(key.threadId);
+    siblings?.delete(tab);
+    if (siblings?.size === 0) threadTabs.delete(key.threadId);
+    if (tab.networkIdle) runFork(Fiber.interrupt(tab.networkIdle));
     const announced = tab.stopWaiting === null;
     tab.stopWaiting?.();
     tab.relay = null;
@@ -1102,7 +1080,8 @@ export const make = Effect.gen(function* () {
       agentUsed: false,
       focusReleasing: false,
       networkSessions: new Map(),
-      networkRequests: new Map(),
+      networkRecording: false,
+      networkIdle: null,
       pendingDocument: null,
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
@@ -1140,7 +1119,7 @@ export const make = Effect.gen(function* () {
           if (typeof detached === "string") dropTargetHolds(tab, detached);
         }
         tab.relay?.event(method, params, sessionId);
-        if (method.startsWith("Network.")) trackNetworkRequest(tab, sessionId, method, params);
+        if (sessionId === "") trackDocumentRequest(tab, method, params);
       },
       leave: null,
       onPreventUnload: (event) => {
@@ -1154,7 +1133,7 @@ export const make = Effect.gen(function* () {
         if (!event.isSameDocument) {
           tab.navigation++;
           // Without a client there are no events to tell when a navigation fails.
-          if (tab.networkSessions.get("")?.params) {
+          if (tab.networkSessions.has(undefined)) {
             tab.pendingDocument = { requestId: null };
             syncNetwork(tab);
           }
@@ -1182,6 +1161,7 @@ export const make = Effect.gen(function* () {
       stopWaiting: null,
     };
     tabs.set(id, tab);
+    threadTabs.set(key.threadId, (threadTabs.get(key.threadId) ?? new Set()).add(tab));
     debuggee.debugger.on("message", tab.onMessage);
     debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
     debuggee.webContents.on("before-input-event", tab.onLocalInput);
@@ -1279,7 +1259,7 @@ export const make = Effect.gen(function* () {
         const { active, threadId } = command.value;
         if (active) {
           agentTurns.add(threadId);
-          for (const tab of tabs.values()) if (tab.key.threadId === threadId) syncNetwork(tab);
+          for (const tab of threadTabs.get(threadId) ?? []) syncNetwork(tab);
         } else endAgentTurn(threadId);
         return;
       }
