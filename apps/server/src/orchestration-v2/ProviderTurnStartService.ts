@@ -490,11 +490,10 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 
 const RESUME_PROMPT = "Continue where you left off.";
 
+/** Any other cause can hold private internals, so only the server log has it. */
 const startGaveUpMessage = (failure: ProviderTurnStartError | undefined): string => {
-  let error = failure;
-  while (isProviderTurnStartError(error?.cause)) error = error.cause;
-  const reason = error === undefined ? "" : startFailureMessage(error).trim().replace(/\.$/, "");
-  return `T3 Code could not start this turn${reason && ` (${reason})`}. Send the message again; if it keeps failing, check the server logs.`;
+  const reason = knownProviderFailureMessage(failure)?.trim().replace(/\.$/, "");
+  return `T3 Code could not start this turn (${reason || "reason unavailable"}). Send the message again; if it keeps failing, check the server logs.`;
 };
 
 /** A spent allowance is the start's result. Starting again would only hide it. */

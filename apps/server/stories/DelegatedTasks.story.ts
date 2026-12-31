@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
@@ -9,6 +10,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import {
@@ -1496,6 +1498,65 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         );
         assert.equal(taskId, thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : null);
       }),
+    );
+  });
+
+  it.effect.each([
+    {
+      cause: "an unknown internal error",
+      error: new Error("dummy-internal: token=dummy-value at /srv/dummy/private.sqlite"),
+      reason: "reason unavailable",
+    },
+    {
+      cause: "a known provider error",
+      error: new ProviderAdapter.ProviderAdapterThreadInUseError({
+        driver: ProviderDriverKind.make("codex"),
+        providerThreadId: ProviderThreadId.make("held"),
+        detail: "This conversation is open in another Codex client.",
+        cause: new Error("dummy-internal: writer"),
+      }),
+      reason: "This conversation is open in another Codex client",
+    },
+  ])("a start that gives up on $cause tells the parent only a safe reason", (scenario) => {
+    const parent = Thread.ref("give-up-parent");
+    const child = Thread.ref("give-up-child");
+    let failingReads = 0;
+    const message = `T3 Code could not start this turn (${scenario.reason}). Send the message again; if it keeps failing, check the server logs.`;
+    return Story.make({
+      name: "delegated-give-up",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (threadId, runId) =>
+          Effect.suspend(() => {
+            if (threadId === parent || failingReads === 0)
+              return store.getTurnStartContext(threadId, runId);
+            failingReads -= 1;
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({ threadId, cause: scenario.error }),
+            );
+          }),
+      }),
+    })(
+      Story.runningTurn(parent, "Delegate a review"),
+      Story.projection(parent, () => {
+        failingReads = 5;
+      }),
+      Story.when(Thread.delegate(parent, "Review the change", { as: child })),
+      ...[1, 2, 4, 8].map((seconds) => Story.advance(`${seconds} seconds`)),
+      Story.runs(child, ["failed"]),
+      Story.projection(child, ({ turnItems }) => {
+        assert.equal(failingReads, 0, "every start attempt failed");
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.equal(error?.failure.message, message);
+        assert.notInclude(JSON.stringify(turnItems), "dummy");
+      }),
+      Story.projection(parent, ({ subagents, messages }) => {
+        assert.equal(subagents[0]?.status, "failed");
+        assert.equal(subagents[0]?.result, message);
+        assert.notInclude(JSON.stringify([subagents, messages]), "dummy");
+      }),
+      Story.call(Provider.steerTurn, { threadId: parent, text: new RegExp(scenario.reason) }),
+      Story.succeed(Provider.steerTurn),
     );
   });
 
