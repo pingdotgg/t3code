@@ -179,7 +179,16 @@ function load() {
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
-          const files = existing?.files ?? draft.files;
+          const files =
+            existing?.files && draft.files
+              ? {
+                  ...existing.files,
+                  attachments: mergeSavedDraftAttachments(
+                    existing.files.attachments,
+                    draft.files.attachments,
+                  ),
+                }
+              : (existing?.files ?? draft.files);
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
@@ -207,7 +216,10 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        // The thread's own unsent files stay with it.
+        if (isEmptyComposerDraft(drafts[threadKey])) {
+          drafts[threadKey] = { ...drafts[threadKey], ...draft, text };
+        }
       }
       appAtomRegistry.set(state, { drafts, ready: true });
       // Earlier builds left these files in the cache.

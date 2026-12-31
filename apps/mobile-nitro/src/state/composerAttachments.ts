@@ -474,8 +474,12 @@ function setDraft(
   // An unsent new chat saves its files with its picks, including imports that finish after it closed.
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat && newChatPicks) setNewChatTarget(newChat, { ...newChatPicks, attachments });
-  else setComposerDraftFiles(key, environmentId, attachments);
+  else
+    setComposerDraftFiles(key, environmentId, [...(sendingFiles.get(key) ?? []), ...attachments]);
 }
+
+/** A thread's files on their way out. Its saved draft names them until the send settles. */
+const sendingFiles = new Map<string, ReadonlyArray<DraftAttachment>>();
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
@@ -538,6 +542,8 @@ export function takeDraftAttachments(
 ): () => void {
   const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
+  const sending = [...(sendingFiles.get(key) ?? []), ...attachments];
+  if (attachments.length > 0) sendingFiles.set(key, sending);
   // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
   setLiveDraft(
     key,
@@ -547,8 +553,11 @@ export function takeDraftAttachments(
   // A failed send releases before it restores, so let go only once the restored draft holds them.
   return () => {
     // A thread's saved draft named them until the send settled, so a kill mid-send keeps them.
+    const left = (sendingFiles.get(key) ?? []).filter((attachment) => !ids.has(attachment.id));
+    if (left.length > 0) sendingFiles.set(key, left);
+    else sendingFiles.delete(key);
     if (!readComposerDraft(key).newChat) {
-      setComposerDraftFiles(key, environmentId, readDraftAttachments(key));
+      setComposerDraftFiles(key, environmentId, [...left, ...readDraftAttachments(key)]);
     }
     queueMicrotask(() => {
       for (const release of releases) release();

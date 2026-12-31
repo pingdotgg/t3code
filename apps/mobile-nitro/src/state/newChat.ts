@@ -197,14 +197,16 @@ export async function restoreUnsentNewChats(): Promise<void> {
     waitForComposerDraftsLoaded(),
     waitForReviewCommentsLoaded(),
   ]);
-  if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
+  if (appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
-  for (const [key, draft] of Object.entries(drafts)) {
-    const { text, files, newChat, newChatPicks, newChatFromCache } = draft;
-    // An existing thread's unsent files; ones attached since the launch stay as they are.
+  // An existing thread's unsent files, which need no outbox; ones attached since the launch stay.
+  for (const [key, { files, newChat }] of Object.entries(drafts)) {
     if (files && !newChat && readDraftAttachments(key).length === 0) {
       restoreDraftAttachments(key, files.environmentId, files.attachments);
     }
+  }
+  if (!outboxReady) return;
+  for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
     if (!newChatFromCache || !newChat) continue;
     if (appAtomRegistry.get(creationStartedAtom(newChat))) {
       forgetNewChatTarget(key);
