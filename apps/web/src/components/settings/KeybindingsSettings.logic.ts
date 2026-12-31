@@ -262,10 +262,10 @@ export function keybindingConflictLabels(
   return [...new Set(conflicts)].toSorted();
 }
 
-export interface KeybindingGroup<Row = KeybindingRow> {
+export interface KeybindingGroup {
   readonly id: string;
   readonly title: string | Msg;
-  readonly rows: ReadonlyArray<Row>;
+  readonly rows: ReadonlyArray<KeybindingRow>;
 }
 
 const KEYBINDING_GROUPS = [
@@ -306,10 +306,10 @@ function keybindingGroupFor(command: KeybindingCommand): { id: string; title: st
   );
 }
 
-export function groupKeybindingRows<Row extends Pick<KeybindingRow, "command">>(
-  rows: ReadonlyArray<Row>,
-): ReadonlyArray<KeybindingGroup<Row>> {
-  const rowsByGroup = new Map<string, Array<Row>>();
+export function groupKeybindingRows(
+  rows: ReadonlyArray<KeybindingRow>,
+): ReadonlyArray<KeybindingGroup> {
+  const rowsByGroup = new Map<string, Array<KeybindingRow>>();
   for (const row of rows) {
     const group = keybindingGroupFor(row.command);
     const bucket = rowsByGroup.get(group.id);
