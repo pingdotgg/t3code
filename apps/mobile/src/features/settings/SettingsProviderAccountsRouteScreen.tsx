@@ -4,14 +4,17 @@ import {
   type ProviderAccountRow,
   providerCellKey,
   providerRowNote,
+  providerRowVersion,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
+import { refreshProvidersOn } from "@t3tools/client-runtime/refresh-providers";
 import { useNavigation } from "@react-navigation/native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
@@ -24,6 +27,9 @@ import { UpdateAllProviders } from "./UpdateAllProviders";
 import { UsageSourcesSection } from "./UsageSourcesSection";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { useProviderAccounts } from "./providers";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useReasonAlert } from "./components/ProblemRow";
 import { pushSettingsPage } from "./settings-navigation";
 
 /** Settings → Providers: every account once, with its state on each environment. */
@@ -41,6 +47,21 @@ export function SettingsProviderAccountsRouteScreen() {
   const readOnly = providersReadOnlyNote(online);
   const [adding, setAdding] = useState(false);
   const insets = useSafeAreaInsets();
+  const showReason = useReasonAlert();
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshPending = useRef(false);
+  const refresh = async () => {
+    if (refreshPending.current || online.length === 0) return;
+    refreshPending.current = true;
+    setRefreshing(true);
+    const problem = await refreshProvidersOn(online, refreshProviders, m);
+    refreshPending.current = false;
+    setRefreshing(false);
+    if (problem !== null) showReason(gt`Could not refresh providers`, problem);
+  };
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
     if (cell !== undefined && others.length === 0) {
@@ -53,8 +74,27 @@ export function SettingsProviderAccountsRouteScreen() {
     }
   };
   return (
-    <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={gt`Providers`}
+      menus={[environmentMenu]}
+      refresh={
+        online.length === 0
+          ? undefined
+          : {
+              accessibilityLabel: gt`Refresh providers`,
+              disabled: refreshing,
+              onPress: () => void refresh(),
+            }
+      }
+    >
       <ScreenScrollView
+        refreshControl={
+          <RefreshControl
+            enabled={online.length > 0}
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+          />
+        }
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -84,7 +124,8 @@ export function SettingsProviderAccountsRouteScreen() {
               rows={rows}
               environments={online}
               renderIcon={(row) => <ProviderAccountIcon row={row} />}
-              note={(row) => providerRowNote(row, online, m)}
+              aside={(row) => providerRowVersion(row, m)}
+              note={(row) => providerRowNote(row, m)}
               onOpen={open}
               {...(readOnly === undefined ? {} : { footer: m(readOnly) })}
             >

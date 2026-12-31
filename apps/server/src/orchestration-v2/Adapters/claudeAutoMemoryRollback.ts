@@ -59,7 +59,8 @@ interface TranscriptEntrySummary {
 /**
  * Claude Code's auto-memory is written with ordinary Write/Edit calls, so the transcript records
  * each write's prior content. Walks the active branch from `headUuid` back to `cursorUuid`
- * (exclusive; null walks to the session start) and returns how to undo the memory writes on it.
+ * (exclusive; null walks to the session start) and returns how to undo the memory writes on it,
+ * or undefined when the walk never reaches the cursor.
  */
 export function createClaudeAutoMemoryRestoreCollector(
   isMemoryPath: (filePath: string) => boolean,
@@ -91,7 +92,7 @@ export function createClaudeAutoMemoryRestoreCollector(
     resolve(input: {
       readonly headUuid: string | undefined;
       readonly cursorUuid: string | null;
-    }): ReadonlyArray<ClaudeAutoMemoryRestore> {
+    }): ReadonlyArray<ClaudeAutoMemoryRestore> | undefined {
       const removed: Array<FileWrite> = [];
       const visited = new Set<string>();
       let uuid = input.headUuid ?? lastUuid;
@@ -103,7 +104,7 @@ export function createClaudeAutoMemoryRestoreCollector(
         uuid = entry.parentUuid;
       }
       // Without reaching the cursor the walk cannot tell removed turns from kept ones.
-      if (input.cursorUuid !== null && uuid !== input.cursorUuid) return [];
+      if (input.cursorUuid !== null && uuid !== input.cursorUuid) return undefined;
       return finalizeClaudeAutoMemoryRestores(removed);
     },
   };
@@ -114,7 +115,7 @@ export function claudeAutoMemoryRestores(input: {
   readonly headUuid: string | undefined;
   readonly cursorUuid: string | null;
   readonly isMemoryPath: (filePath: string) => boolean;
-}): ReadonlyArray<ClaudeAutoMemoryRestore> {
+}): ReadonlyArray<ClaudeAutoMemoryRestore> | undefined {
   const collector = createClaudeAutoMemoryRestoreCollector(input.isMemoryPath);
   for (const line of input.transcriptLines) collector.push(line);
   return collector.resolve({ headUuid: input.headUuid, cursorUuid: input.cursorUuid });

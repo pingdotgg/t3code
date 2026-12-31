@@ -21,6 +21,7 @@ import {
   CodexSettings,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -114,6 +115,9 @@ const MAX_GIT_FILE_BYTES = 1024 * 1024;
 // Reads run concurrently, so each phase waits one deadline per batch of this
 // many blocked files rather than one per blocked file.
 const GIT_FILE_READ_CONCURRENCY = 16;
+// Files per child process. One blocked file costs its batch a deadline, then each file is read alone.
+const GIT_FILE_BATCH_SIZE = 16;
+const MAX_GIT_FILE_BATCH_BYTES = 4 * MAX_GIT_FILE_BYTES;
 // A blocked path is skipped for a while, then read again in case it was fixed.
 const BLOCKED_GIT_FILE_RETRY_MS = 5 * 60 * 1000;
 const MAX_BLOCKED_GIT_FILE_PATHS = 1024;
@@ -123,10 +127,33 @@ const TranscriptContentBlock = Schema.Struct({
   text: Schema.optional(Schema.String),
 });
 
+// A field that fails to decode drops its whole message, and the Claude API types these as nullable.
+const TranscriptTokenCount = Schema.optional(Schema.NullOr(Schema.Number));
+const TranscriptUsage = Schema.Struct({
+  input_tokens: TranscriptTokenCount,
+  cache_creation_input_tokens: TranscriptTokenCount,
+  cache_read_input_tokens: TranscriptTokenCount,
+  output_tokens: TranscriptTokenCount,
+});
+
 const TranscriptMessage = Schema.Struct({
   role: Schema.optional(Schema.String),
   content: Schema.optional(Schema.Union([Schema.String, Schema.Array(TranscriptContentBlock)])),
   model: Schema.optional(Schema.String),
+  usage: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        ...TranscriptUsage.fields,
+        iterations: Schema.optional(
+          Schema.NullOr(
+            Schema.Array(
+              Schema.Struct({ type: Schema.optional(Schema.String), ...TranscriptUsage.fields }),
+            ),
+          ),
+        ),
+      }),
+    ),
+  ),
 });
 
 const CodexTurnMetadata = Schema.Struct({
@@ -147,6 +174,7 @@ const TranscriptRecord = Schema.Struct({
   isSidechain: Schema.optional(Schema.Boolean),
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
+  compactMetadata: Schema.optional(Schema.Struct({ postTokens: Schema.optional(Schema.Number) })),
   message: Schema.optional(TranscriptMessage),
   attachment: Schema.optional(
     Schema.Struct({
@@ -278,6 +306,8 @@ export interface AgentSessionThread {
   readonly providerSessionId: string;
   readonly title: string;
   readonly model: string | null;
+  /** How full the context was after the last reply, or null when the transcript does not say. */
+  readonly contextTokens: number | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
@@ -430,6 +460,7 @@ interface ClaudeFields {
   readonly title: string | undefined;
   readonly customTitle: string | null;
   readonly model: string | undefined;
+  readonly contextTokens: number | null;
 }
 
 const emptyClaudeFields: ClaudeFields = {
@@ -437,14 +468,29 @@ const emptyClaudeFields: ClaudeFields = {
   title: undefined,
   customTitle: null,
   model: undefined,
+  contextTokens: null,
 };
 
 // Claude Code's model name for its own local errors, such as "Invalid API key".
 const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
 
+function claudeContextTokens(record: DecodedTranscriptRecord): number | null | undefined {
+  if (record.compactMetadata !== undefined) return record.compactMetadata.postTokens ?? null;
+  const usage = record.message?.usage;
+  // After an advisor call, the response totals can count the same context twice.
+  const sample = usage?.iterations?.findLast((iteration) => iteration.type === "message") ?? usage;
+  const inputTokens =
+    (sample?.input_tokens ?? 0) +
+    (sample?.cache_creation_input_tokens ?? 0) +
+    (sample?.cache_read_input_tokens ?? 0);
+  // Claude Code's local errors report a usage of zero.
+  return inputTokens > 0 ? inputTokens + (sample?.output_tokens ?? 0) : undefined;
+}
+
 function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord): ClaudeFields {
   if (isHiddenClaudeRecord(record)) return fields;
   const model = record.message?.model?.trim();
+  const contextTokens = claudeContextTokens(record);
   return {
     sessionId: record.sessionId?.trim() || fields.sessionId,
     title: claudeTitle(record.aiTitle) ?? fields.title,
@@ -455,6 +501,7 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
         : (claudeTitle(record.customTitle) ?? null),
     // Not a model ID that can be selected when the imported session resumes.
     model: model && model !== CLAUDE_SYNTHETIC_MODEL ? model : fields.model,
+    contextTokens: contextTokens === undefined ? fields.contextTokens : contextTokens,
   };
 }
 
@@ -939,6 +986,7 @@ function parseAgentSessionRecords(
     title:
       claudeFields.customTitle ?? title ?? derivedTitle ?? bareCommandTitle ?? "Imported thread",
     model,
+    contextTokens: claudeFields.contextTokens,
     createdAt: retainedMessages[0]?.createdAt ?? fallbackTimestamp,
     updatedAt: fallbackTimestamp,
     messages: retainedMessages,
@@ -1289,14 +1337,50 @@ export const make = Effect.gen(function* () {
   ) {
     const unique = Array.from(new Set(filePaths));
     const now = yield* Clock.currentTimeMillis;
+    const isBlocked = (filePath: string) => (blockedGitFilePaths.get(filePath) ?? 0) > now;
+    const batched = new Map<string, string>();
+    if (!isWindows && unique.length > 1) {
+      yield* Effect.forEach(
+        Arr.chunksOf(
+          unique.filter((filePath) => !isBlocked(filePath)),
+          GIT_FILE_BATCH_SIZE,
+        ),
+        (batch) =>
+          processRunner
+            .run({
+              command: "sh",
+              // Text files hold no NUL, so one after each file keeps them apart.
+              args: ["-c", `for f do cat -- "$f" || exit 1; printf '\\0'; done`, "sh", ...batch],
+              timeout: GIT_FILE_READ_DEADLINE,
+              timeoutBehavior: "timedOutResult",
+              maxOutputBytes: MAX_GIT_FILE_BATCH_BYTES,
+              outputMode: "truncate",
+            })
+            .pipe(
+              Effect.map((result) => {
+                if (result.timedOut || result.code !== 0 || result.stdoutTruncated) return;
+                const texts = result.stdout.split("\0");
+                if (texts.length !== batch.length + 1) return;
+                batch.forEach((filePath, index) => {
+                  const text = texts[index]!;
+                  if (Buffer.byteLength(text) <= MAX_GIT_FILE_BYTES) batched.set(filePath, text);
+                });
+              }),
+              Effect.ignore,
+            ),
+        { concurrency: GIT_FILE_READ_CONCURRENCY, discard: true },
+      );
+    }
     const contents = yield* Effect.forEach(
       unique,
       (filePath) => {
+        const text = batched.get(filePath);
+        if (text !== undefined) return Effect.succeed(text);
         // No privacy prompts or FIFOs to block open() here.
         if (isWindows) {
           return fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
         }
-        if ((blockedGitFilePaths.get(filePath) ?? 0) > now) return Effect.succeed("");
+        if (isBlocked(filePath)) return Effect.succeed("");
         blockedGitFilePaths.delete(filePath);
         return processRunner
           .run({
