@@ -30,6 +30,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
@@ -433,6 +434,66 @@ const asSession = (providerSessionId: string) => ({
   ...scope,
   thread: { ...testThread, providerSessionId },
 });
+const desktopLink = (tabId: string, url: string) => ({
+  key: { threadId: scope.thread.threadId, tabId },
+  url,
+});
+
+// Rejected links publish no session event. Wait for each forked handler to finish before
+// changing the opener's state or freeing a slot.
+const traceDesktopLinks = Effect.withTracer(
+  Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      if (span.name === "ServerBrowser.openDesktopAgentLink") {
+        const end = span.end.bind(span);
+        span.end = (...args) => {
+          end(...args);
+          desktopDetaches.emit("linkHandled");
+        };
+      }
+      return span;
+    },
+  }),
+);
+
+const sendDesktopLink = (tabId: string, url: string) =>
+  Effect.callback<void>((resume) => {
+    const handled = () => resume(Effect.void);
+    desktopDetaches.once("linkHandled", handled);
+    desktopDetaches.emit("openLink", desktopLink(tabId, url));
+    return Effect.sync(() => desktopDetaches.off("linkHandled", handled));
+  });
+
+const openDesktopLink = (tabId: string) =>
+  Effect.gen(function* () {
+    const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
+    const url = "https://example.com/next";
+    desktopRendersNext = true;
+    desktopPageUrl = url;
+    yield* sendDesktopLink(tabId, url);
+    let event = yield* PubSub.take(events);
+    while (event.type !== "opened" || event.snapshot.openerTabId !== tabId)
+      event = yield* PubSub.take(events);
+    expect(event.snapshot.navStatus).toMatchObject({ _tag: "Loading", url });
+    const childTabId = event.snapshot.tabId;
+    event = yield* PubSub.take(events);
+    while (
+      event.type !== "navigated" ||
+      event.snapshot.tabId !== childTabId ||
+      event.snapshot.navStatus._tag !== "Success"
+    )
+      event = yield* PubSub.take(events);
+    return event.snapshot;
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        desktopPageUrl = "about:blank";
+      }),
+    ),
+    Effect.scoped,
+  );
+
 const dependencies = Layer.mergeAll(
   Broker.layer,
   Manager.layer,
@@ -465,6 +526,16 @@ const dependencies = Layer.mergeAll(
           return onAttach;
         }),
         (onAttach) => Effect.sync(() => desktopDetaches.off("attach", onAttach)),
+      ),
+    ),
+    openLinks: Stream.callback<ReturnType<typeof desktopLink>>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onLink = (link: ReturnType<typeof desktopLink>) => Queue.offerUnsafe(queue, link);
+          desktopDetaches.on("openLink", onLink);
+          return onLink;
+        }),
+        (onLink) => Effect.sync(() => desktopDetaches.off("openLink", onLink)),
       ),
     ),
     isAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
@@ -4606,7 +4677,9 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       const opened: Array<string> = [];
       for (let index = 0; index < 32; index++) {
         now.mockReturnValue(index);
-        opened.push((yield* open(`agent-${Math.floor(index / 8)}`)).tabId!);
+        // The first tab eligible for reclamation below was opened by an agent's link.
+        if (index === 2) opened.push((yield* openDesktopLink(opened[0]!)).tabId);
+        else opened.push((yield* open(`agent-${Math.floor(index / 8)}`)).tabId!);
       }
 
       now.mockReturnValue(100);
@@ -4705,7 +4778,7 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       expect(remaining.some((session) => session.tabId === opened[3])).toBe(false);
       expect(remaining.some((session) => session.tabId === opened[4])).toBe(false);
     }),
-  ).pipe(Effect.provide(layer)),
+  ).pipe(Effect.provide(layer), traceDesktopLinks),
 );
 
 const certificateError = {
@@ -4820,6 +4893,125 @@ it.effect("preview_open rejects a desktop navigation that failed before automati
       expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an agent can find and close a desktop link opened in its profile and appearance", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { show: false, profileId: "incognito" },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "setColorScheme",
+        input: { colorScheme: "dark" },
+      });
+      const list = manager.list({ threadId: scope.thread.threadId });
+      const [opener] = (yield* list).sessions;
+      const child = yield* openDesktopLink(tabId);
+      expect(child).toMatchObject({
+        automationOwner: opener!.automationOwner,
+        openerTabId: tabId,
+        runtime: "server",
+        profileId: "incognito",
+        colorScheme: "dark",
+        reveal: false,
+      });
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({
+          tabId: child.tabId,
+          openerTabId: tabId,
+          owner: "agent",
+          ownedByCaller: true,
+          visible: false,
+        }),
+      );
+
+      const page = desktopConnections[1]!.context.page;
+      page.beforeUnload = "listen";
+      page.unloadGate = Promise.withResolvers<void>();
+      const close = yield* broker
+        .invoke({ scope, tabId: child.tabId, operation: "close", input: {} })
+        .pipe(Effect.forkScoped);
+      yield* Effect.promise(() => page.pagehideWatched.promise);
+      yield* sendDesktopLink(child.tabId, "https://example.com/closing");
+      page.unloadGate.resolve();
+      yield* Fiber.join(close);
+      expect((yield* list).sessions.map((session) => session.tabId)).toEqual([tabId]);
+    }),
+  ).pipe(Effect.provide(layer), traceDesktopLinks),
+);
+
+it.effect("a desktop link from an unclaimed tab stays unclaimed and accessible in the panel", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      desktopRendersNext = true;
+      const { tabId } = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "click()" },
+      });
+      const child = yield* openDesktopLink(tabId);
+      expect(child.automationOwner).toBeUndefined();
+      expect(child.reveal).toBeUndefined();
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId: child.tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.control).toMatchObject({ owner: "unclaimed", ownedByCaller: false });
+    }),
+  ).pipe(Effect.provide(layer), traceDesktopLinks),
+);
+
+it.effect("rejected desktop links leave no session and do not block later links", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      yield* sendDesktopLink("missing", "https://example.com/");
+      yield* sendDesktopLink(tabId, "https://example.com/" + "x".repeat(2048));
+      yield* sendDesktopLink(tabId, "file:///tmp/invalid");
+      for (let count = 1; count < 8; count++) {
+        yield* broker.invoke({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+      }
+      yield* sendDesktopLink(tabId, "https://example.com/over-limit");
+      const list = manager.list({ threadId: scope.thread.threadId });
+      const { sessions } = yield* list;
+      expect(sessions).toHaveLength(8);
+      yield* broker.invoke({ scope, tabId: sessions[1]!.tabId, operation: "close", input: {} });
+      const child = yield* openDesktopLink(tabId);
+      expect((yield* list).sessions).toHaveLength(8);
+      expect(child.navStatus).toMatchObject({ url: "https://example.com/next" });
+    }),
+  ).pipe(Effect.provide(layer), traceDesktopLinks),
 );
 
 it.effect("a popup opens in its opener's appearance and names its opener", () =>

@@ -168,7 +168,7 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
-  /** When the agent last drove the page with no person's input through a viewer since. */
+  /** When the agent last drove the page, reset by a local or streamed press. */
   agentLedAt: number;
   /** The agent drove the page and no person has since, so what it still does is the agent's. */
   agentOwnsPage: boolean;
@@ -255,8 +255,9 @@ export class DesktopBrowserHost extends Context.Service<
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** A person used this window's own controls, such as the address bar, on the page. */
     readonly personTookPage: (source: Electron.WebContents) => void;
-    /** Whether what the page does now follows the agent's input, not a viewer's. */
+    /** Whether the agent drove the page recently with no local or viewer input taking over since. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
+    readonly openAgentLink: (source: Electron.WebContents, url: string) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -279,6 +280,11 @@ export class DesktopBrowserHost extends Context.Service<
     }>;
   }
 >()("@t3tools/desktop/preview/DesktopBrowserHost") {}
+
+const clearAgentClaim = (tab: AttachedTab) => {
+  tab.agentOwnsPage = false;
+  tab.agentLedAt = Number.NEGATIVE_INFINITY;
+};
 
 export const make = Effect.gen(function* () {
   const outbox = yield* PubSub.unbounded<DesktopBrowserEventType>();
@@ -307,6 +313,7 @@ export const make = Effect.gen(function* () {
   const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
+  let eventReaders = 0;
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
   const announcement = (key: DesktopBrowserTabKey): ReadonlyArray<DesktopBrowserEventType> => {
     const shown = shownTabs.get(keyOf(key));
@@ -685,7 +692,10 @@ export const make = Effect.gen(function* () {
       let pressSent = false;
       const beforeDispatch = () => {
         checkInput();
-        if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
+        if (fromAgent(owner) && claimsPage(method, params)) {
+          tab.agentOwnsPage = true;
+          tab.agentLedAt = performance.now();
+        }
         if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
         pressSent = true;
         tab.relayedPresses += 1;
@@ -760,10 +770,8 @@ export const make = Effect.gen(function* () {
           if (AGENT_INPUT_METHOD.test(method)) {
             if (fromAgent(owner)) {
               tab.agentUsed = true;
-              tab.agentLedAt = performance.now();
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
-              tab.agentLedAt = Number.NEGATIVE_INFINITY;
-              tab.agentOwnsPage = false;
+              clearAgentClaim(tab);
             }
           }
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
@@ -954,7 +962,7 @@ export const make = Effect.gen(function* () {
       agentOwnsPage: false,
       relayedPresses: 0,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
+        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) clearAgentClaim(tab);
       },
       focusEmulated: false,
       focusChange: null,
@@ -1151,8 +1159,11 @@ export const make = Effect.gen(function* () {
       relayFor(tab).receive(command.value.message);
     });
 
+  const tabForGuest = (source: Electron.WebContents) =>
+    tabs.values().find((candidate) => candidate.debuggee.webContents === source);
+
   const humanStartedDownload = (source: Electron.WebContents) => {
-    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    const tab = tabForGuest(source);
     return (
       tab !== undefined &&
       !tab.agentOwnsPage &&
@@ -1161,13 +1172,25 @@ export const make = Effect.gen(function* () {
   };
 
   const personTookPage = (source: Electron.WebContents) => {
-    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    if (tab) tab.agentOwnsPage = false;
+    const tab = tabForGuest(source);
+    if (tab) clearAgentClaim(tab);
   };
 
   const agentLedPage = (source: Electron.WebContents) => {
-    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
+    const tab = tabForGuest(source);
+    return (
+      tab !== undefined &&
+      tab.agentOwnsPage &&
+      performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS
+    );
+  };
+
+  const openAgentLink = (source: Electron.WebContents, url: string) => {
+    const tab = tabForGuest(source);
+    // Unlike attachment announcements, a click cannot be replayed when the backend reconnects.
+    if (!tab || eventReaders === 0) return false;
+    emit({ type: "openLink", ...tab.key, url });
+    return true;
   };
 
   const announceAll = Effect.suspend(() => {
@@ -1193,6 +1216,12 @@ export const make = Effect.gen(function* () {
     events: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(outbox);
+        eventReaders++;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            eventReaders--;
+          }),
+        );
         yield* announceAll;
         return Stream.fromSubscription(subscription);
       }),
@@ -1217,6 +1246,7 @@ export const make = Effect.gen(function* () {
     humanStartedDownload,
     personTookPage,
     agentLedPage,
+    openAgentLink,
   });
 });
 

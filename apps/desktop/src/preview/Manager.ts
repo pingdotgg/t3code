@@ -1796,15 +1796,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }
           if (action === "deny") return { action: "deny" };
           if (action === "new-tab") {
+            // An agent press can leave the guest focused. The host tracks who last drove the page.
+            const agentLed = browserHost.agentLedPage(wc);
+            if (agentLed && browserHost.openAgentLink(wc, details.url)) return { action: "deny" };
             runFork(
               emitOpenLink({
                 tabId,
                 url: details.url,
-                // A person's own click or key leaves the guest a focused frame; GuestInput hands
-                // focus back after the agent's press, so a foreground tab would take it again.
-                background:
-                  details.disposition === "background-tab" ||
-                  (wc.focusedFrame === null && browserHost.agentLedPage(wc)),
+                background: details.disposition === "background-tab" || agentLed,
               }),
             );
             return { action: "deny" };

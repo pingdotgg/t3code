@@ -20,6 +20,7 @@ import {
   PreviewViewportSetting as PreviewViewportSettingSchema,
   PreviewClearProfileError,
   PREVIEW_TITLE_MAX_LENGTH,
+  PREVIEW_URL_MAX_LENGTH,
   truncatePreviewTitle,
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
@@ -1411,7 +1412,7 @@ const make = Effect.gen(function* () {
       desktop: desktop === null ? null : { close: desktop.close },
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
-      openerTabId: adopted?.openerTabId,
+      openerTabId: adopted?.openerTabId ?? snapshot.openerTabId,
       downloads: [],
       fileChooser: null,
       dialog: null,
@@ -2021,6 +2022,17 @@ const make = Effect.gen(function* () {
     return copies.flat().find((text) => text.length > 0);
   };
 
+  const popupInput = (opener: ServerTab) => ({
+    threadId: opener.threadId,
+    runtime: "server" as const,
+    ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
+    colorScheme: opener.colorScheme,
+    openerTabId: opener.tabId,
+    ...(opener.control.agentId === null
+      ? {}
+      : { automationOwner: opener.control.agentId, reveal: false }),
+  });
+
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
     if (opener.closing) {
       await popup.close().catch(Function.constVoid);
@@ -2033,15 +2045,8 @@ const make = Effect.gen(function* () {
     );
     await runPromise(
       openTab({
-        threadId: opener.threadId,
+        ...popupInput(opener),
         ...(/^https?:/i.test(url) ? { url } : {}),
-        runtime: "server",
-        ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
-        colorScheme: opener.colorScheme,
-        openerTabId: opener.tabId,
-        ...(opener.control.agentId === null
-          ? {}
-          : { automationOwner: opener.control.agentId, reveal: false }),
         beforePublish: (snapshot) =>
           adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
             page: popup,
@@ -4544,6 +4549,26 @@ const make = Effect.gen(function* () {
     );
   }
 
+  const openDesktopAgentLink = Effect.fn("ServerBrowser.openDesktopAgentLink")(function* (
+    key: DesktopBrowserChannel.DesktopTabKey,
+    url: string,
+  ) {
+    const opener = tabs.get(tabKey(key.threadId, key.tabId));
+    if (!opener?.desktop || opener.closing || !opener.control.isOpen) return;
+    // This path bypasses the preview.open RPC's URL schema. Never publish an invalid snapshot.
+    const link = URL.parse(url);
+    if (!link || !/^https?:$/.test(link.protocol) || link.href.length > PREVIEW_URL_MAX_LENGTH) {
+      return yield* Effect.logWarning("invalid desktop preview link", { length: url.length });
+    }
+    yield* openTab({ ...popupInput(opener), url: link.href }, { reclaimIdleSlot: true }).pipe(
+      Effect.catch((error) => Effect.logWarning("desktop preview link failed to open", { error })),
+    );
+  });
+
+  yield* desktopChannel.openLinks.pipe(
+    Stream.runForEach(({ key, url }) => openDesktopAgentLink(key, url).pipe(Effect.forkScoped)),
+    Effect.forkScoped,
+  );
   yield* desktopChannel.detached.pipe(
     Stream.runForEach((key) =>
       Effect.sync(() => {

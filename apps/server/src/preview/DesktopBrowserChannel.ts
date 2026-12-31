@@ -34,6 +34,11 @@ export interface DesktopTabKey {
   readonly tabId: string;
 }
 
+interface DesktopOpenLink {
+  readonly key: DesktopTabKey;
+  readonly url: string;
+}
+
 const keyOf = ({ threadId, tabId }: DesktopTabKey) => `${threadId}\u0000${tabId}`;
 
 export class DesktopBrowserChannel extends Context.Service<
@@ -44,6 +49,7 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly awaitAttached: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     readonly detached: Stream.Stream<DesktopTabKey>;
     readonly attached: Stream.Stream<DesktopTabKey>;
+    readonly openLinks: Stream.Stream<DesktopOpenLink>;
     readonly isAttached: (key: DesktopTabKey) => Effect.Effect<boolean>;
     /** Whether a desktop window draws the tab on screen, which no streamed viewer counts. */
     readonly isShown: (key: DesktopTabKey, ifUnknown?: boolean) => boolean;
@@ -72,6 +78,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   writeLine: (line: string) => Effect.Effect<void, E>,
 ) {
   const changes = yield* PubSub.unbounded<{ key: DesktopTabKey; attached: boolean }>();
+  const openLinks = yield* PubSub.unbounded<DesktopOpenLink>();
   const attachedTabs = new Set<string>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, boolean>();
@@ -107,6 +114,8 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         case "attached":
           attachedTabs.add(id);
           return PubSub.publish(changes, { key, attached: true });
+        case "openLink":
+          return PubSub.publish(openLinks, { key, url: event.url });
         case "loadFailed":
           loadFailures.set(id, {
             url: event.url.slice(0, 2048),
@@ -225,6 +234,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         }),
       );
     }),
+    openLinks: Stream.fromPubSub(openLinks),
     detached: Stream.fromPubSub(changes).pipe(
       Stream.filter((change) => !change.attached),
       Stream.map((change) => change.key),
@@ -280,6 +290,7 @@ const make = Effect.gen(function* () {
       }),
       detached: Stream.empty,
       attached: Stream.empty,
+      openLinks: Stream.empty,
       isAttached: Effect.fn("DesktopBrowserChannel.isAttached")(function () {
         return Effect.succeed(false);
       }),

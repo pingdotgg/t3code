@@ -3,8 +3,10 @@ import * as NodeEvents from "node:events";
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { DesktopBrowserEvent } from "@t3tools/contracts/desktopBrowser";
 import type {
   DesktopPreviewFindResultEvent,
+  DesktopPreviewOpenLinkEvent,
   DesktopPreviewRecordingInputEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
@@ -23,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -1740,67 +1743,131 @@ describe("PreviewManager", () => {
   );
 
   effectIt.effect(
-    "opens a new-tab link in the background only when the agent's input led to it",
+    "routes agent-led new-tab links to the server and keeps human clicks in the renderer",
     () =>
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
         const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+        const input = new NodeEvents.EventEmitter();
         const contents = Object.assign(
           makeTestPreviewWebContents(async () => {
             throw new Error("unused");
           }, 42),
           {
+            on: input.on.bind(input),
+            off: input.off.bind(input),
+            isFocused: () => false,
             isDevToolsOpened: () => false,
             getUserAgent: () => "Electron",
             focusedFrame: null,
           },
         );
+        vi.mocked(contents.debugger.sendCommand).mockImplementation(async (method, params) => {
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "GUEST" } };
+          if (method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") {
+            input.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+          }
+          return {};
+        });
         fromId.mockReturnValue(contents);
         const manager = yield* PreviewManager.PreviewManager;
-        const openLinks = yield* Queue.unbounded<boolean>();
-        yield* manager.subscribeOpenLinks(({ background }) =>
-          Queue.offer(openLinks, background).pipe(Effect.asVoid),
+        const openLinks = yield* Queue.unbounded<
+          DesktopPreviewOpenLinkEvent | DesktopBrowserEvent
+        >();
+        yield* manager.subscribeOpenLinks((event) =>
+          Queue.offer(openLinks, event).pipe(Effect.asVoid),
         );
+        const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopBrowserEvent));
         const attached = yield* Deferred.make<void>();
-        yield* host.events.pipe(
-          Stream.runForEach((line) =>
-            new TextDecoder().decode(line).includes('"type":"attached"')
-              ? Deferred.succeed(attached, undefined)
-              : Effect.void,
-          ),
+        const replies = yield* Queue.unbounded<string>();
+        const backend = yield* host.events.pipe(
+          Stream.mapEffect((line) => decode(new TextDecoder().decode(line))),
+          Stream.runForEach((event) => {
+            if (event.type === "attached") return Deferred.succeed(attached, undefined);
+            if (event.type === "cdp") return Queue.offer(replies, event.message);
+            if (event.type === "openLink") return Queue.offer(openLinks, event);
+            return Effect.void;
+          }),
           Effect.forkScoped,
         );
         yield* manager.createTab("tab_1", { serverTab });
         yield* manager.registerWebview("tab_1", 42);
         yield* Deferred.await(attached);
         const openWindow = vi.mocked(contents.setWindowOpenHandler).mock.calls[0]![0];
-        const openBlankLink = Effect.suspend(() => {
-          openWindow({
-            url: "https://example.com/next",
-            disposition: "foreground-tab",
-          } as Electron.HandlerDetails);
-          return Queue.take(openLinks);
-        });
+        const url = "https://example.com/next";
+        const openBlankLink = (disposition: "foreground-tab" | "background-tab") =>
+          Effect.suspend(() => {
+            expect(openWindow({ url, disposition } as Electron.HandlerDetails)).toEqual({
+              action: "deny",
+            });
+            return Queue.take(openLinks);
+          });
+        const foreground = { tabId: "tab_1", url, background: false };
+        const background = { ...foreground, background: true };
 
-        expect(yield* openBlankLink).toBe(false);
+        expect(yield* openBlankLink("foreground-tab")).toEqual(foreground);
+        expect(yield* openBlankLink("background-tab")).toEqual(background);
 
-        yield* host.handleCommandLine(
-          JSON.stringify({
-            type: "cdp",
-            ...serverTab,
-            message: JSON.stringify({
-              id: 1,
-              method: "Runtime.evaluate",
-              params: { expression: "document.querySelector('a').click()" },
-              sessionId: "t3-preview-page",
-            }),
-          }),
-        );
-        expect(yield* openBlankLink).toBe(true);
-
-        // A person clicking in the guest itself gives it a focused frame.
+        const send = (method: string, params: object, sessionId?: string) =>
+          Effect.gen(function* () {
+            yield* host.handleCommandLine(
+              JSON.stringify({
+                type: "cdp",
+                ...serverTab,
+                message: JSON.stringify({ id: 1, method, params, sessionId }),
+              }),
+            );
+            expect(JSON.parse(yield* Queue.take(replies))).toMatchObject({ id: 1, result: {} });
+          });
+        const mouse = (type: string, sessionId = "t3-preview-page") =>
+          send("Input.dispatchMouseEvent", { type, x: 1, y: 1, button: "left" }, sessionId);
+        const link = { type: "openLink", ...serverTab, url };
         Object.assign(contents, { focusedFrame: {} });
-        expect(yield* openBlankLink).toBe(false);
+        using now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+        yield* mouse("mousePressed");
+        expect(host.agentLedPage(contents)).toBe(true);
+        // Even after a long press, the release that fires the click is fresh input.
+        now.mockReturnValue(16_000);
+        expect(host.agentLedPage(contents)).toBe(false);
+        yield* mouse("mouseReleased");
+        expect(yield* openBlankLink("foreground-tab")).toEqual(link);
+        expect(yield* openBlankLink("background-tab")).toEqual(link);
+
+        Object.assign(contents, { focusedFrame: null });
+        const script = send(
+          "Runtime.evaluate",
+          { expression: "document.querySelector('a').click()" },
+          "t3-preview-page",
+        );
+        for (const press of [
+          () => input.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" }),
+          () => input.emit("before-input-event", {}, { type: "keyDown", key: "Enter" }),
+          () => input.emit("input-event", {}, { type: "touchStart" }),
+          () => host.personTookPage(contents),
+        ]) {
+          yield* script;
+          expect(host.agentLedPage(contents)).toBe(true);
+          press();
+          expect(host.agentLedPage(contents)).toBe(false);
+          expect(yield* openBlankLink("foreground-tab")).toEqual(foreground);
+          expect(yield* openBlankLink("background-tab")).toEqual(background);
+        }
+
+        yield* send("Target.attachToTarget", { targetId: "GUEST" });
+        const viewer = "t3-preview-page-1";
+        yield* send("Page.startScreencast", {}, viewer);
+        yield* script;
+        yield* mouse("mouseMoved", viewer);
+        yield* mouse("mouseWheel", viewer);
+        expect(yield* openBlankLink("foreground-tab")).toEqual(link);
+        yield* mouse("mousePressed", viewer);
+        expect(host.agentLedPage(contents)).toBe(false);
+        yield* mouse("mouseReleased", viewer);
+        expect(yield* openBlankLink("foreground-tab")).toEqual(foreground);
+
+        yield* script;
+        yield* Fiber.interrupt(backend);
+        expect(yield* openBlankLink("foreground-tab")).toEqual(background);
       }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );
 

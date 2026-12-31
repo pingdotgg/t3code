@@ -42,17 +42,18 @@ const key = { threadId: "thread-1", tabId: "tab-1" };
 const makeDrawnHost = Effect.tap(DesktopBrowserHost.make, (host) =>
   Effect.sync(() => host.setCaptureDrawn(key, true)),
 );
-/** Sends a page command whose id the fake debugger records as it receives it. */
+/** By default the fake debugger records the command id as it receives it. */
 const command = (
   host: DesktopBrowserHost.DesktopBrowserHost["Service"],
   id: number,
   method: string,
+  params: Record<string, unknown> = { id },
 ) =>
   host.handleCommandLine(
     encodeJson({
       type: "cdp",
       ...key,
-      message: encodeJson({ id, method, params: { id }, sessionId: "t3-preview-page" }),
+      message: encodeJson({ id, method, params, sessionId: "t3-preview-page" }),
     }),
   );
 
@@ -269,6 +270,24 @@ const watchViewerSizes = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]
   });
 
 describe("DesktopBrowserHost", () => {
+  it.effect("only forwards links from an attached guest to a connected backend", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const { tab } = makeDebuggee();
+      const url = "https://example.com/next";
+      host.attach(key, tab);
+      expect(host.openAgentLink(tab.webContents, url)).toBe(false);
+      const events = yield* takeEvents(host, 2).pipe(Effect.forkScoped({ startImmediately: true }));
+      expect(host.openAgentLink(makeDebuggee().tab.webContents, url)).toBe(false);
+      expect(host.openAgentLink(tab.webContents, url)).toBe(true);
+      expect(yield* Fiber.join(events)).toEqual([
+        { type: "attached", ...key },
+        { type: "openLink", ...key, url },
+      ]);
+      expect(host.openAgentLink(tab.webContents, url)).toBe(false);
+    }),
+  );
+
   it.effect("announces tabs already attached to a backend that starts later", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
@@ -1095,6 +1114,43 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("server reads neither claim the page nor renew an agent's last input", () =>
+    Effect.gen(function* () {
+      using now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+      const host = yield* makeDrawnHost;
+      const { tab } = makeDebuggee({ answer: () => ({}) });
+      host.attach(key, tab);
+      const replies = yield* watchReplies(host);
+      const led = () => host.agentLedPage(tab.webContents);
+      const read = Effect.gen(function* () {
+        yield* command(host, 1, "Runtime.evaluate", {
+          expression: "document.title",
+          contextId: 11,
+        });
+        expect(yield* Queue.take(replies)).toBe(1);
+        expect(led()).toBe(false);
+        yield* command(host, 2, "Runtime.evaluate", { expression: "0", returnByValue: true });
+        expect(yield* Queue.take(replies)).toBe(2);
+        expect(led()).toBe(false);
+        yield* command(host, 3, "Runtime.callFunctionOn", {
+          functionDeclaration: "function () {}",
+        });
+        expect(yield* Queue.take(replies)).toBe(3);
+        expect(led()).toBe(false);
+      });
+      yield* read;
+      yield* command(host, 4, "Runtime.evaluate", {
+        expression: "click()",
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      expect(yield* Queue.take(replies)).toBe(4);
+      expect(led()).toBe(true);
+      now.mockReturnValue(16_000);
+      yield* read;
+    }),
+  );
+
   it.effect("keeps downloads with the agent after its script returned, until a person acts", () =>
     Effect.gen(function* () {
       let time = 10_000;
@@ -1122,6 +1178,7 @@ describe("DesktopBrowserHost", () => {
             yield* Effect.promise(() => sent);
             // Over a rounded cross-site frame Electron reports the press only after the send returns.
             press("mouseDown");
+            expect(host.agentLedPage(webContents)).toBe(true);
             debuggee.release();
           }
           yield* Queue.take(replies);
@@ -1208,6 +1265,7 @@ describe("DesktopBrowserHost", () => {
           encodeJson({ type: "cdp", ...key, message: encodeJson(message) }),
         );
         yield* Effect.promise(() => started.promise);
+        expect(host.agentLedPage(debuggee.tab.webContents)).toBe(false);
         during(debuggee);
         finished.resolve();
         expect(yield* Queue.take(replies)).toBe(1);

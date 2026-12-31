@@ -6,6 +6,28 @@ import * as Stream from "effect/Stream";
 
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 
+it.effect("delivers a new-tab link with its desktop opener", () =>
+  Effect.gen(function* () {
+    const input = yield* Queue.unbounded<Uint8Array>();
+    const channel = yield* DesktopBrowserChannel.makeFromInput(
+      Stream.fromQueue(input),
+      () => Effect.void,
+    );
+    const key = { threadId: "thread-1", tabId: "tab-1" };
+    const url = "https://example.com/next";
+    const link = yield* channel.openLinks.pipe(
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* Queue.offer(
+      input,
+      new TextEncoder().encode(`${JSON.stringify({ type: "openLink", ...key, url })}\n`),
+    );
+    expect(yield* Fiber.join(link)).toEqual([{ key, url }]);
+  }),
+);
+
 it.effect("protects unknown desktop visibility until an explicit hidden report arrives", () =>
   Effect.gen(function* () {
     const input = yield* Queue.unbounded<Uint8Array>();

@@ -33,6 +33,7 @@ import {
   startAgentOpenedPreviews,
   startEnvironmentDeviceWatches,
 } from "./agentOpenedPreviews";
+import { showPreviewPopup } from "./showPreviewPopup";
 
 vi.mock("../../state/entities", () => ({
   readEnvironmentSupportsServerBrowser: () => true,
@@ -405,6 +406,60 @@ describe("startAgentOpenedPreviews", () => {
       revision: 2,
     });
     expect(floatingTabId()).toBe("tab_agent");
+  });
+
+  const opened = (revision: number, snapshot: PreviewSessionSnapshot) =>
+    applyPreviewServerEvent(ref, {
+      type: "opened",
+      threadId: snapshot.threadId,
+      tabId: snapshot.tabId,
+      createdAt: snapshot.updatedAt,
+      snapshot,
+      serverEpoch,
+      revision,
+    });
+
+  it.each([
+    ["panel", "opened"],
+    ["panel", "onPopup"],
+    ["floating", "opened"],
+    ["floating", "onPopup"],
+  ] as const)(
+    "selects a person's %s popup for the shortcut when %s arrives first",
+    (from, first) => {
+      using _following = following();
+      const tab = serverTab();
+      reconcilePreviewServerSessions(ref, { sessions: [tab], serverEpoch, revision: 1 });
+      const popup = serverTab({ tabId: "tab_b", openerTabId: tab.tabId, reveal: undefined });
+      if (first === "opened") opened(2, popup);
+      showPreviewPopup(ref, popup.tabId, from);
+      if (first === "onPopup") opened(2, popup);
+      const state = readThreadPreviewState(ref);
+      expect(state.activeTabId).toBe(popup.tabId);
+      expect(panelBrowserTabId(state, null)).toBe(popup.tabId);
+      if (from === "floating") expect(floatingTabId()).toBe(popup.tabId);
+      else
+        expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+          "browser:tab_b",
+        );
+    },
+  );
+
+  it("keeps the opener selected and only lists unclaimed background links in the panel", () => {
+    using _following = following();
+    const tab = serverTab();
+    reconcilePreviewServerSessions(ref, { sessions: [tab], serverEpoch, revision: 1 });
+    useRightPanelStore.getState().openBrowser(ref, tab.tabId);
+    for (const [revision, reveal] of [
+      [2, false],
+      [3, undefined],
+    ] as const) {
+      const snapshot = serverTab({ tabId: `tab_${revision}`, openerTabId: tab.tabId, reveal });
+      opened(revision, snapshot);
+      expect(readThreadPreviewState(ref).activeTabId).toBe(tab.tabId);
+      expect(floatingTabId()).toBeNull();
+    }
+    expect(browserTabs()).toEqual(["browser:tab_a", "browser:tab_3"]);
   });
 
   it("reveals an existing tab only for a new reveal request", () => {

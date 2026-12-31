@@ -200,7 +200,11 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
               ? current.recentlySeenUrls
               : dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url);
           const sessions = { ...current.sessions, [snapshot.tabId]: snapshot };
-          const activeTabId = event.type === "opened" ? snapshot.tabId : current.activeTabId;
+          // A popup stays in the background until its controlling viewer or an explicit reveal selects it.
+          const activeTabId =
+            event.type === "opened" && snapshot.openerTabId === undefined
+              ? snapshot.tabId
+              : current.activeTabId;
           const activeSnapshot = sessions[activeTabId ?? snapshot.tabId] ?? snapshot;
           return {
             ...current,

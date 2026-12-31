@@ -44,7 +44,7 @@ import {
   previewMiniPlayerSourceThreadRef,
   usePreviewMiniPlayerStore,
 } from "~/previewMiniPlayerStore";
-import { whenPreviewTabKnown } from "~/previewStateStore";
+import { setActivePreviewTab, whenPreviewTabKnown } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useDeviceState } from "~/state/device";
 
@@ -241,11 +241,12 @@ function BrowserMiniPlayer({
               onControlBarHeight={(height) => useControlBarHeight.setState(height, true)}
               onPopup={(popupTabId) =>
                 foreign
-                  ? whenPreviewTabKnown(threadRef, popupTabId, () =>
+                  ? whenPreviewTabKnown(threadRef, popupTabId, () => {
+                      setActivePreviewTab(threadRef, popupTabId);
                       usePreviewMiniPlayerStore
                         .getState()
-                        .open(hostRef, browserMiniPlayerSource(popupTabId, threadRef.threadId)),
-                    )
+                        .open(hostRef, browserMiniPlayerSource(popupTabId, threadRef.threadId));
+                    })
                   : showPreviewPopup(threadRef, popupTabId, "floating")
               }
               className="size-full"
