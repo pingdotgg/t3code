@@ -1353,6 +1353,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       yield* fs.writeFileString(`${api.path}/.git/info/exclude`, "node_modules/\n");
       yield* fs.makeDirectory(`${root}/dist/api/node_modules`);
       yield* fs.writeFileString(`${root}/dist/api/node_modules/big.bin`, "package\n");
+      yield* command(`${root}/dist/web`, ["switch", "-c", "feature/web"]);
       setTaskFolders(taskFolders);
       setThreads([shell({ branch: "task", worktreePath: root })]);
 
@@ -1378,6 +1379,9 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       expect(yield* fs.readFileString(`${root}/dist/api/tracked.txt`)).toBe("uncommitted\n");
       expect(yield* fs.exists(`${root}/dist/api/node_modules`)).toBe(false);
       expect(yield* fs.exists(`${root}/dist/web`)).toBe(false);
+      expect(
+        (yield* command(web.path, ["for-each-ref", "refs/t3/removed-worktrees/"])).stdout,
+      ).toMatch(/\/heads\/feature\/web\n$/);
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
@@ -3622,7 +3626,7 @@ describe("storage cleanup reports and local file policies", () => {
   it.live("removes a clean detached worktree only when every commit is on a branch", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, fs, worktree, command } = yield* cleanupFixture();
+        const { service, fs, repo, worktree, command } = yield* cleanupFixture();
         yield* command(worktree, ["checkout", "--detach"]);
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "unpushed\n");
         yield* command(worktree, ["commit", "-am", "unpushed"]);
@@ -3648,23 +3652,33 @@ describe("storage cleanup reports and local file policies", () => {
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["cherry-pick", "--abort"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        // Kept for a resume, which knows only the thread's branch.
+        expect(
+          (yield* command(repo, ["for-each-ref", "refs/t3/removed-worktrees/"])).stdout,
+        ).toMatch(/\/detached\n$/);
       }),
     ),
   );
-  it.live.each([["with its Git link broken"], ["with its Git link repaired"]] as const)(
-    "keeps a worktree %s when its project folder was moved",
-    ([state]) =>
+  it.live.each([
+    ["broken", "missing"],
+    ["repaired", "missing"],
+    ["repaired", "file"],
+    ["broken", "file ancestor"],
+  ] as const)(
+    "keeps a worktree with a %s Git link when its project folder was moved (%s)",
+    ([link, replacement]) =>
       runCleanupTest(
         Effect.gen(function* () {
-          const { service, fs, repo, worktree, command } = yield* cleanupFixture({
+          const { service, fs, repo, worktree, command, setProjectRoots } = yield* cleanupFixture({
             ...DEFAULT_SERVER_SETTINGS.storageCleanup,
             worktreeOnMerge: true,
             worktreeAfterDays: null,
           });
           const moved = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-moved-" })}/repo`;
           yield* fs.rename(repo, moved);
-          if (state === "with its Git link repaired")
-            yield* command(moved, ["worktree", "repair", worktree]);
+          if (link === "repaired") yield* command(moved, ["worktree", "repair", worktree]);
+          if (replacement !== "missing") yield* fs.writeFileString(repo, "regular file");
+          if (replacement === "file ancestor") setProjectRoots([`${repo}/project`]);
           expect((yield* service.runNow).entries[0]).toMatchObject({
             kind: "worktree",
             outcome: "kept",

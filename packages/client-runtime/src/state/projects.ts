@@ -5,6 +5,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
+  trimTrailingPathSeparators,
 } from "@t3tools/shared/path";
 
 export { normalizeProjectPathForComparison };
@@ -97,6 +98,19 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
+/** Unlike a project root, the folder a native picker opens in keeps whitespace at the end of its name. */
+export function resolveFolderPickerInitialPath(input: {
+  readonly browseDirectoryPath: string;
+  readonly browseParentPath: string | undefined;
+  readonly currentProjectCwd: string | null;
+  readonly platform: string;
+}): string {
+  return trimTrailingPathSeparators(
+    input.browseParentPath ??
+      resolveProjectPath(input.browseDirectoryPath, input.currentProjectCwd, input.platform),
+  );
+}
+
 export function resolveProjectPathForDispatch(
   value: string,
   cwd: string | null | undefined,
@@ -148,22 +162,24 @@ function resolveProjectPath(
 }
 
 /**
- * Project roots are stored trimmed. Trimming a POSIX path can name its sibling.
- * Windows file names cannot end in whitespace. Trim typed text first: a space after the
- * whole path is a typing slip, while in a picked path it belongs to the folder's name.
+ * Project roots are stored trimmed, and trimming a path can name its sibling, on Windows too:
+ * Explorer drops a trailing space, but Node and other programs keep it, and all keep U+3000.
+ * Trim typed text first: a space after the whole path is a typing slip, while in a picked path it
+ * belongs to the folder's name.
  */
 export function hasUnrepresentableProjectPathWhitespace(
   value: string,
   platform: string,
   cwd?: string | null,
 ): boolean {
-  if (isWindowsPlatform(platform)) return false;
+  const isWindows = isWindowsPlatform(platform);
   // A separator or a dot segment can follow the whitespace in the final folder name.
-  const endsInWhitespace = (path: string) => /\s\/*$/.test(path);
+  const endsInWhitespace = (path: string) => (isWindows ? /\s[\\/]*$/ : /\s\/*$/).test(path);
   // The server resolves `demo` like `./demo`; without a cwd any base shows the last name.
-  const resolved = /^~?\//.test(value)
-    ? resolveProjectPath(value, null, platform)
-    : resolveProjectPath(`./${value}`, cwd || "/", platform);
+  const resolved =
+    /^~?\//.test(value) || (isWindows && isWindowsAbsolutePath(value))
+      ? resolveProjectPath(value, null, platform)
+      : resolveProjectPath(`./${value}`, cwd || (isWindows ? "C:\\" : "/"), platform);
   return endsInWhitespace(value) || endsInWhitespace(resolved);
 }
 
