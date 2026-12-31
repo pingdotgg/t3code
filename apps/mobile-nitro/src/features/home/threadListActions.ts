@@ -431,15 +431,17 @@ export async function chooseCustomSnooze(): Promise<string | undefined> {
   return snoozedUntil;
 }
 
-const snoozesInFlight = new Set<string>();
+const pendingSnoozes = new Map<string, { readonly action: "snooze" | "wake" }>();
 
 export async function snoozeThread(input: Thread, snoozedUntil: string) {
   const thread = liveThread(input);
   const title = m(msg("Could not snooze thread"));
   if (!checkPermission(thread, title, true)) return false;
   const key = threadKey(thread);
-  if (snoozesInFlight.has(key)) return false;
-  snoozesInFlight.add(key);
+  // Drop only a repeat of the latest pending press; Snooze → Wake → Snooze must all send.
+  if (pendingSnoozes.get(key)?.action === "snooze") return false;
+  const pending = { action: "snooze" } as const;
+  pendingSnoozes.set(key, pending);
   try {
     if (!configLoaded(thread)) {
       alert(
@@ -486,7 +488,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
     offerUndo(thread, "Snoozed", claim, plan, sequence);
     return true;
   } finally {
-    snoozesInFlight.delete(key);
+    if (pendingSnoozes.get(key) === pending) pendingSnoozes.delete(key);
   }
 }
 
@@ -495,8 +497,9 @@ export async function unsnoozeThread(input: Thread) {
   const title = m(msg("Could not wake thread"));
   if (!checkPermission(thread, title, true)) return false;
   const key = threadKey(thread);
-  if (snoozesInFlight.has(key)) return false;
-  snoozesInFlight.add(key);
+  if (pendingSnoozes.get(key)?.action === "wake") return false;
+  const pending = { action: "wake" } as const;
+  pendingSnoozes.set(key, pending);
   try {
     if (!configLoaded(thread)) {
       alert(
@@ -523,7 +526,7 @@ export async function unsnoozeThread(input: Thread) {
     }
     return true;
   } finally {
-    snoozesInFlight.delete(key);
+    if (pendingSnoozes.get(key) === pending) pendingSnoozes.delete(key);
   }
 }
 
@@ -1054,9 +1057,10 @@ export async function snoozeThreads(
   const nowIso = new Date().toISOString();
   const failures: string[] = [];
   const eligible: Thread[] = [];
+  const pending = { action: "snooze" } as const;
   for (const thread of threads) {
     const key = threadKey(thread);
-    if (snoozesInFlight.has(key)) continue;
+    if (pendingSnoozes.get(key)?.action === "snooze") continue;
     if (!hasPermission(thread, true)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
@@ -1083,7 +1087,7 @@ export async function snoozeThreads(
       );
       continue;
     }
-    snoozesInFlight.add(key);
+    pendingSnoozes.set(key, pending);
     eligible.push(thread);
   }
   if (eligible.length > 0) impactHaptic();
@@ -1114,7 +1118,7 @@ export async function snoozeThreads(
         }
         succeeded.push({ thread, claim, plan });
       } finally {
-        snoozesInFlight.delete(key);
+        if (pendingSnoozes.get(key) === pending) pendingSnoozes.delete(key);
       }
     }),
   );
@@ -1144,9 +1148,10 @@ export async function unsnoozeThreads(inputThreads: ReadonlyArray<Thread>): Prom
   if (threads.length === 0) return 0;
   const failures: string[] = [];
   const eligible: Thread[] = [];
+  const pending = { action: "wake" } as const;
   for (const thread of threads) {
     const key = threadKey(thread);
-    if (snoozesInFlight.has(key)) continue;
+    if (pendingSnoozes.get(key)?.action === "wake") continue;
     if (!hasPermission(thread, true)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
@@ -1161,7 +1166,7 @@ export async function unsnoozeThreads(inputThreads: ReadonlyArray<Thread>): Prom
       );
       continue;
     }
-    snoozesInFlight.add(key);
+    pendingSnoozes.set(key, pending);
     eligible.push(thread);
   }
   if (eligible.length > 0) impactHaptic();
@@ -1183,7 +1188,7 @@ export async function unsnoozeThreads(inputThreads: ReadonlyArray<Thread>): Prom
         }
         succeededCount += 1;
       } finally {
-        snoozesInFlight.delete(key);
+        if (pendingSnoozes.get(key) === pending) pendingSnoozes.delete(key);
       }
     }),
   );
