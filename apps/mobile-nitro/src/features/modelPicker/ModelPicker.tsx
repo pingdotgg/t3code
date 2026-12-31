@@ -995,12 +995,16 @@ function ModelPickerContent() {
       }
     };
     const restoreOptions = ({ selection: pick, driver, capabilities }: ModelOption) => {
-      const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
       const { stored } = threadPicks;
+      const remembered =
+        draftTarget === null
+          ? withRememberedModelOptions(readPreferences().modelOptionMemory, pick)
+          : pick;
       return normalizeSelectionOptions(
         stored ? withStoredModelOptions(remembered, stored) : remembered,
         driver,
         capabilities,
+        selection,
       );
     };
     actionsRef.current = {
@@ -1010,7 +1014,7 @@ function ModelPickerContent() {
         if (!option || target === null) return;
         if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
         if (key !== current?.key) {
-          applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
+          applySelection(restoreOptions(option));
         }
         uikit().dismissSheet();
       },

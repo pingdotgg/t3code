@@ -26,6 +26,7 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -67,8 +68,8 @@ import {
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
-  withStoredThreadModelOptions,
 } from "../../lib/modelOptions";
+import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
@@ -611,7 +612,15 @@ function ThreadSettingsSessionProvider(
     }
     void Haptics.selectionAsync();
     if (selection) {
-      props.onSelectModel(selection);
+      props.onSelectModel({
+        ...selection,
+        selection: normalizeSelectionOptions(
+          selection.selection,
+          selection.providerDriver,
+          selection.capabilities,
+          props.selectedModel,
+        ),
+      });
       if (props.runtimeMode) {
         const mode = compatibleRuntimeModeForChoices(
           props.runtimeMode,
@@ -1500,12 +1509,14 @@ export function ExistingThreadSettingsRouteScreen({
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
-      onSelectModel={(option) => {
-        const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
+      onSelectModel={({ selection }) => {
         rememberModelOptions(selection);
         updateModelSelection(selection);
       }}
-      restoreSelection={withRememberedModelOptions}
+      // Rows built after a pick on another model carry no options for the thread's own model.
+      restoreSelection={(pick) =>
+        withStoredModelOptions(withRememberedModelOptions(pick), selectedThread.modelSelection)
+      }
       onUpdateOptionSelections={(options) => {
         const selection = { ...modelSelection, options };
         rememberModelOptions(selection);

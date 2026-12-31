@@ -149,7 +149,10 @@ export function FileSearchResults(props: {
         return (
           <section key={group.fileName} className="min-w-0 px-2.5 py-1.5">
             <div className="flex min-w-0 items-baseline gap-2">
-              <FileToolResultPath path={displayPath(group)} className="min-w-0 truncate" />
+              <FileToolResultPath
+                path={displayPath(group)}
+                className="min-w-0 truncate whitespace-pre"
+              />
               {lines.length > 1 ? (
                 <span className="shrink-0 text-muted-foreground/60 tabular-nums">
                   {gt`${plural(
