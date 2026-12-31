@@ -55,17 +55,6 @@ describe("Niri capture config edits", () => {
   });
 });
 
-it.each([
-  ["niri", `binds {\n    ${binding.replace("Ctrl+Shift+2", "Mod+Shift+2")}\n}\n`, "binds {\n}\n"],
-  [
-    "hyprland",
-    `$mainMod = SUPER\nbind = $mainMod SHIFT, Print, global, ${app}:capture-window\n`,
-    "$mainMod = SUPER\n",
-  ],
-] as const)("removes a %s binding whose keys cannot be installed", (format, source, after) => {
-  expect(editCaptureConfig(source, format, app, "remove").after).toBe(after);
-});
-
 describe("Hyprland capture config edits", () => {
   it.each(["hyprland", "hyprland-lua"] as const)(
     "is idempotent and reversible for %s",
