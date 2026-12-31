@@ -4324,14 +4324,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         written !== undefined && candidate.run < written ? [candidate.call] : [],
       );
       const outcome = reportOutcome(stringField(payload.metadata, "state"));
+      // Failed background calls settle before their report arrives, so fall back to the payload and child thread.
+      const child = call?.child ?? threads.get(childId);
+      const childSubagent =
+        child?.subagent?.call.state.sessionId === state.sessionId ? child.subagent : undefined;
       state.reports.set(inboxId, {
         inboxId,
         childId,
         text: payload.text,
         report: {
           kind: "subagent",
-          label: call?.title ?? stringField(payload.metadata, "description"),
-          childThreadId: call?.child?.subagent?.appThread.id,
+          label:
+            call?.title ??
+            stringField(payload, "description") ??
+            stringField(payload.metadata, "description") ??
+            childSubagent?.call.title ??
+            undefined,
+          childThreadId: call?.child?.subagent?.appThread.id ?? childSubagent?.appThread.id,
           outcome,
         },
       });

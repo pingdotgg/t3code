@@ -1877,6 +1877,60 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each([
+    {
+      name: "description on the report payload",
+      desc: "Research",
+      expectedSummary: 'Subagent "Research" failed',
+    },
+    {
+      name: "empty report description falling back to the child title",
+      desc: "",
+      expectedSummary: 'Subagent "Sleep" failed',
+    },
+  ])(
+    "announces a failed background subagent with its name and child thread ($name)",
+    ({ desc, expectedSummary }) =>
+      Effect.gen(function* () {
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        const childThreadId = ids.derive.subagentThread({
+          driver: OPENCODE_PROVIDER,
+          nativeThreadId: CHILD,
+          providerInstanceId: instanceId,
+        });
+        const notices: Array<
+          ProviderContinuationRequests.ProviderContinuationRequest["notification"]
+        > = [];
+        const offered = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openResumed([
+          ...launchedAndRunning,
+          execOk(),
+          execFail({ type: "provider.quota", message: "Rate limit." }, CHILD),
+          subagentReport("msg_failed_report", "Rate limit.", { desc, state: "error" }),
+          execStart(),
+        ]).pipe(
+          offerLayer((request) =>
+            Effect.sync(() => {
+              notices.push(request.notification);
+            }).pipe(Effect.andThen(Deferred.succeed(offered, undefined)), Effect.asVoid),
+          ),
+        );
+        yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Sleep" && e.subagent.status === "failed",
+        );
+        yield* Deferred.await(offered);
+        assert.deepEqual(notices, [
+          {
+            source: { kind: "subagent", childThreadId },
+            outcome: "failed",
+            summary: expectedSummary,
+          },
+        ]);
+      }),
+  );
+
   it.effect("keeps an idle subagent pending from its shell's exit until the shell's report", () =>
     Effect.gen(function* () {
       const ids = yield* IdAllocator.IdAllocatorV2;
