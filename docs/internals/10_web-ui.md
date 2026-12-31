@@ -24,6 +24,13 @@ Style with Tailwind classes in the component that renders the element.
   runtime are fine.
 - Theme-only rules use `@variant dark` and `@variant light`, not `.dark` selectors.
 
+## Brand
+
+- Yolk (`#FFD23F`) is never text or a thin icon on a light surface, where it cannot be read. Use it
+  as a fill under dark text.
+- The [mascot](../../apps/web/src/components/brand/Mascot.tsx) moves once when its state changes and
+  then rests. It never loops, because a repeating animation keeps the GPU busy all day.
+
 ## Text direction
 
 Names, titles and comments can be right to left in any interface language. `truncate`,

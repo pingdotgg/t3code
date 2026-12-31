@@ -9,8 +9,9 @@ Detailed plan: [rename to Dum-E](docs/superpowers/plans/2026-12-30-rename-to-dum
 
 ## 2. Branding
 
-Replace the placeholder icon and wordmark from the rename with a real logo and brand details.
-Restore the macOS 26 icon catalog (`Assets.car`), which needs Icon Composer and Xcode.
+**Status:** done, except the layered macOS 26 icon. Design: [Dum-E rebrand](docs/superpowers/specs/2026-12-31-dum-e-rebrand-design.md).
+
+Still to do: restore the macOS 26 icon catalog (`Assets.car`), which needs Icon Composer and Xcode.
 
 ## 3. Overnight work and orchestration
 
