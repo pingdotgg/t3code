@@ -257,6 +257,14 @@ export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
   return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
 }
 
+/** Whether a literal `!` before `start` would turn a link written there into an image. */
+export function linkNeedsEscapeBefore(source: string, start: number, markers = "!"): boolean {
+  if (start === 0 || !markers.includes(source[start - 1]!)) return false;
+  let backslashes = 0;
+  while (source[start - 2 - backslashes] === "\\") backslashes += 1;
+  return backslashes % 2 === 0;
+}
+
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
 const COUNTRY_HOSTNAME_TLDS = new Set([
@@ -1305,6 +1313,17 @@ export function maskMultilineCodeSpans(text: string, skipComments = false): stri
   };
   visitLinkTails(text, undefined, visitCode, linkScanSource(text, skipComments), skipComments);
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+/** Whether `index` is inside a link or image that has its own destination. */
+export function isInsideMarkdownLink(text: string, index: number): boolean {
+  let inside = false;
+  if (text.includes("](", index)) {
+    visitLinkTails(normalizeLoneCarriageReturns(text), (_href, _from, end, start) => {
+      inside ||= start <= index && index < end;
+    });
+  }
+  return inside;
 }
 
 /** Where each inline code span starts and ends, including spans that run over line breaks. */

@@ -8,6 +8,7 @@ import {
   decodeMarkdownString,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  linkNeedsEscapeBefore,
   mayHaveProseFilePath,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -1183,11 +1184,10 @@ function transformNativeMarkdown(
         parseMarkdownFileLink(code) !== null &&
         !/[<>]/.test(code)
       ) {
-        const edit = {
-          start,
-          end,
-          content: `[${escaped}](<${escaped}>)`,
-        };
+        const link = `[${escaped}](<${escaped}>)`;
+        const edit = linkNeedsEscapeBefore(source, start)
+          ? { start: start - 1, end, content: `\\${source[start - 1]}${link}` }
+          : { start, end, content: link };
         edits.push(edit);
         fileEdits.push(edit);
         if (code.includes("|")) rewritesPipe = true;

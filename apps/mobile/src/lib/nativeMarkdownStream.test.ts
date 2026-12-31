@@ -81,6 +81,18 @@ describe("nativeMarkdown", () => {
     }
   });
 
+  it("does not turn a file link after a literal ! into an image", () => {
+    const { markdown, fileHrefs } = nativeMarkdown("See !`~\\My Documents\\notes.png`", {
+      fileLink,
+      math: false,
+      fileEmbedLabel,
+    });
+    expect(markdown).toBe(
+      "See \\![~\\\\My Documents\\\\notes.png](<~\\\\My Documents\\\\notes.png>)",
+    );
+    expect(fileHrefs.size).toBe(0);
+  });
+
   it("prepares a finished block once while the reply grows", () => {
     let labelled = 0;
     const options: NativeMarkdownOptions = {

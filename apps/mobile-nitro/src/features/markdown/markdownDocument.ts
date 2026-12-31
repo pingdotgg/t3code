@@ -13,6 +13,8 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  isInsideMarkdownLink,
+  linkNeedsEscapeBefore,
   markdownLinkDestinationScanner,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
@@ -233,10 +235,14 @@ function multilineFileLinks(
       if (
         isInlineCodeFileLink(code, fileLink) &&
         parseMarkdownFileLink(code) !== null &&
-        !/[<>]/.test(code)
+        !/[<>]/.test(code) &&
+        !isInsideMarkdownLink(markdown, tickStart)
       ) {
         const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
-        out += markdown.slice(cursor, tickStart);
+        // Android's renderer would also start the label at a `[` before the link.
+        const before = tickStart - (linkNeedsEscapeBefore(markdown, tickStart, "![") ? 1 : 0);
+        out += markdown.slice(cursor, before);
+        if (before < tickStart) out += `\\${markdown[before]}`;
         out += `[${escaped}](<${escaped}>)`;
         cursor = spanEnd;
       }

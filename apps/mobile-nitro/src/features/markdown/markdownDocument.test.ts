@@ -610,6 +610,14 @@ describe("markdownLinksJson", () => {
     ]);
   });
 
+  it("keeps the punctuation and link around a split code path", () => {
+    const path = "`~\\My\nDocuments\\notes.png`";
+    const link = "[~\\\\My Documents\\\\notes.png](<~\\\\My Documents\\\\notes.png>)";
+    expect(preparedMarkdown(`!${path} [${path}]`, true)).toBe(`\\!${link} \\[${link}]`);
+    const labelled = `[see ${path} here](/tmp/a.md)`;
+    expect(preparedMarkdown(labelled, true)).toBe(labelled);
+  });
+
   it("links bare file paths and file URLs in prose, as apps/mobile does", () => {
     const markdown = [
       "Saved to file:///home/user/a%20b.md and /home/user/c%20d.md, not /api/users.json.",
