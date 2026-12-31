@@ -194,7 +194,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
 +    #if canImport(UIKit, _version: 9127.0.85)
 +    if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom != .pad {
 +      splitController.view.addInteraction(UIHingeInteraction { [weak self] _, update in
-+        guard update.hinge != nil else { return }
++        guard let hinge = update.hinge, hinge.status != .unknown else { return }
 +        if !Self.hasHinge { Self.hasHinge = true }
 +        self?.syncDuoSplitBehavior()
 +      })
