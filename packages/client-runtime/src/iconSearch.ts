@@ -9,6 +9,7 @@ export function searchIconNames(
     .trim()
     .toLowerCase()
     .replaceAll(/\s+/g, "-")
+    .replaceAll(/([a-z])(?=\d)/g, "$1-")
     .replaceAll(/(\d)x(?=\d)/g, "$1x-");
   if (!filter) return undefined;
   const matches = names.includes(filter) ? [filter] : [];
