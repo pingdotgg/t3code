@@ -657,6 +657,8 @@ export class GitVcsDriver extends Context.Service<
       readonly cwd: string;
       readonly path: string;
       readonly branch?: string;
+      /** Also forgets one whose folder has files but no `.git`. */
+      readonly keepsFiles?: boolean;
     }) => Effect.Effect<void, GitCommandError>;
     /**
      * Records what the worktree at `path` has checked out, then runs `removal`, for a thread that
@@ -676,8 +678,9 @@ export class GitVcsDriver extends Context.Service<
       readonly path: string;
     }) => Effect.Effect<boolean, GitCommandError>;
     /**
-     * Checks a worktree whose folder is gone out on what Git still holds for it. The folder appears
-     * only once complete and never replaces one that has files. False with nothing to restore.
+     * Checks a worktree whose folder is gone out on what Git still holds for it. What is in the
+     * folder stays, and `.git` comes last. `AlreadyExists` names what has to be moved away first.
+     * False with nothing to restore.
      * A failure can leave a `STAGED_RESTORE` folder beside it, which only a person removes.
      */
     readonly restoreDeletedWorktree: (input: {

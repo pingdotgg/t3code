@@ -534,14 +534,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         ),
         Effect.orElseSucceed(() => undefined),
       );
-      // A link counts as missing when it is broken, and as empty when its folder is.
-      const findKeptFolder = fileSystem.readLink(worktreePath).pipe(
-        Effect.as(worktreePath),
-        Effect.catch(() => findKeptCopy),
-      );
-      const restore = findKeptFolder.pipe(
+      const restore = findKeptCopy.pipe(
         Effect.filterOrFail((kept) => kept === undefined),
-        Effect.andThen(leftover ? clearLeftovers(worktreePath) : Effect.void),
         Effect.andThen(gitWorkflow.restoreDeletedWorktree(target)),
       );
       const restored = yield* gitWorkflow.holdsDeletedWorktreeHead(target).pipe(
@@ -549,7 +543,10 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         Effect.tapError(() => markRetainedCheckout(worktreePath)),
         Effect.catch(
           Effect.fnUntraced(function* (cause) {
-            const keptFolder = yield* findKeptFolder;
+            const keptFolder =
+              cause._tag === "PlatformError" && cause.reason._tag === "AlreadyExists"
+                ? String(cause.reason.pathOrDescriptor)
+                : yield* findKeptCopy;
             return yield* new WorktreeRecreateError({ worktreePath, branch, keptFolder, cause });
           }),
         ),

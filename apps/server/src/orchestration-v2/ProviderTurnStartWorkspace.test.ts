@@ -649,6 +649,7 @@ it.effect("brings a branchless worktree deleted by hand back on the commit Git h
     yield* fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
     yield* restore.restore(moved);
     assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+    assert.isTrue(yield* fs.exists(path.join(worktreePath, "node_modules")));
     yield* deleteFolder;
     yield* git(workspaceRoot, ["worktree", "prune"]);
     assert.isTrue(Option.isNone(yield* findRemovedWorktree(moved)));

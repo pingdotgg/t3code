@@ -12401,7 +12401,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  // The worktree's own folder stays missing until every file is there. A copy that was stopped
+  // No file goes in the worktree's own folder until Git has written all of them. A copy stopped
   // halfway is kept: a person can add files or a lock to it between any check and its removal.
   const restoreDeletedWorktree: GitVcsDriver.GitVcsDriver["Service"]["restoreDeletedWorktree"] =
     Effect.fn("GitVcsDriver.restoreDeletedWorktree")(
@@ -12410,6 +12410,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const { cwd, path: worktreePath } = input;
         const head = yield* findDeletedWorktreeHead(input);
         if (head === null) return false;
+        const { link, lstat, mkdir, readdir, readlink, rmdir, stat, symlink, unlink } =
+          NodeFS.promises;
+        const attempt = <A>(run: () => Promise<A>) =>
+          Effect.tryPromise({ try: run, catch: (cause) => new Cause.UnknownError(cause) });
+        const inPlace = yield* Effect.promise(() => lstat(worktreePath).catch(() => null));
+        const names = inPlace?.isDirectory() ? yield* fileSystem.readDirectory(worktreePath) : [];
+        const args = ["ls-tree", "--full-tree", "--name-only", head.commit, "--", ...names];
+        const tracked = names.length === 0 ? "" : yield* runGitStdout(operation, cwd, args);
+        // What is there stays, and a link's folder is somebody else's.
+        if (tracked !== "" || inPlace?.isSymbolicLink())
+          return yield* PlatformError.systemError({
+            _tag: "AlreadyExists",
+            module: "GitVcsDriver",
+            method: "restoreDeletedWorktree",
+            pathOrDescriptor: path.join(worktreePath, tracked.split("\n")[0] ?? ""),
+          });
         const quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
         // Saved before the registration goes, so a crash in between does not lose the commit.
         if (head.commit !== head.savedRef) {
@@ -12417,7 +12433,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             yield* forgetWorktreeHead({ cwd, saved: head.saved });
           yield* runGit(operation, cwd, [...quiet, "update-ref", head.savedRef, head.commit]);
         }
-        yield* pruneWorktrees(input);
+        yield* pruneWorktrees({ ...input, keepsFiles: true });
         const held = yield* findDeletedWorktreeHead(input);
         if (held === null || held.saved === null || held.commit !== held.savedRef)
           return yield* new GitCommandError({
@@ -12425,11 +12441,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: "Git still has the deleted worktree registered. It can be locked.",
           });
         const { saved } = held;
-        const sparsePatterns = yield* readWorktreeSparsePatterns(cwd, saved.refName);
-        // Next to the worktree for the rename. Detached: one left behind must not hold the branch.
+        const sparsePatterns = yield* readWorktreeSparsePatterns(cwd, saved.savedRef);
+        // Next to the worktree, on the same disk. Detached: one left behind must not hold the branch.
         const suffix = `${GitVcsDriver.STAGED_RESTORE}${yield* random.uuidV4()}`;
         const staged = `${worktreePath}${suffix}`;
-        const add = ["worktree", "add", "--detach", "--no-checkout", "--", staged, saved.refName];
+        const add = ["worktree", "add", "--detach", "--no-checkout", "--", staged, saved.savedRef];
         yield* runGit(operation, cwd, [...quiet, ...add], {
           runsAgainAfter: STOPPED_AT_UNFINISHED_WORKTREE,
         });
@@ -12444,31 +12460,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           appendTruncationMarker: true,
         };
         yield* executeGitWithStableDiagnostics(operation, staged, [...quiet, "checkout"], checkout);
-        const { link, lstat, mkdir, readdir, readlink, rmdir, stat, symlink, unlink } =
-          NodeFS.promises;
-        const attempt = <A>(run: () => Promise<A>) =>
-          Effect.tryPromise({ try: run, catch: (cause) => new Cause.UnknownError(cause) });
-        const inPlace = Effect.promise(() => lstat(worktreePath).catch(() => null));
-        const taken = new Cause.UnknownError(null, `${worktreePath} is a link or has files.`);
-        const before = yield* inPlace;
-        // Its folder is somebody else's, and Windows would remove the link itself.
-        if (before?.isSymbolicLink()) return yield* taken;
-        // Windows cannot rename onto a folder, nor remove one a program works in, often the
-        // thread's own agent. That one is filled instead. This fails when it has files by now.
-        const fillsFolder =
-          before !== null &&
-          (yield* attempt(() => rmdir(worktreePath)).pipe(
-            Effect.as(false),
-            Effect.catch((error) =>
-              fileSystem.readDirectory(worktreePath).pipe(
-                Effect.filterOrFail(
-                  (names) => names.length === 0,
-                  () => error,
-                ),
-                Effect.as(true),
-              ),
-            ),
-          ));
         // Registered at its final path first: `git worktree move` renames before it records that.
         const adminDir = yield* Effect.fromOption(yield* linkedAdminDir(staged));
         const filePath = path.join(adminDir, "gitdir");
@@ -12479,42 +12470,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           yield* runGit(operation, staged, [...quiet, "checkout", saved.refName, "--"]).pipe(
             Effect.ignore({ log: true }),
           );
-        if (fillsFolder) {
-          // A rename can replace what somebody put there meanwhile, these fail on a taken name.
-          const move = async (from: string, to: string): Promise<void> => {
-            const entry = await lstat(from);
-            if (entry.isDirectory()) {
-              await mkdir(to);
-              for (const name of await readdir(from))
-                await move(path.join(from, name), path.join(to, name));
-              return rmdir(from);
-            }
-            if (entry.isSymbolicLink()) {
-              const target = await readlink(from);
-              const isFolder = (at: string) =>
-                stat(at).then(
-                  (info) => info.isDirectory(),
-                  () => false,
-                );
-              // Windows needs the type, and what it points to can have moved already.
-              const folder =
-                (await isFolder(from)) || (await isFolder(path.resolve(path.dirname(to), target)));
-              await symlink(target, to, folder ? "dir" : "file");
-            } else await link(from, to);
-            await unlink(from);
-          };
-          // `.git` goes last: no message runs in a folder with files but without it.
-          yield* attempt(async () => {
-            const names = (await readdir(staged)).filter((name) => name !== ".git");
-            for (const name of [...names, ".git"])
-              await move(path.join(staged, name), path.join(worktreePath, name));
-          }).pipe(Effect.uninterruptible);
-          yield* attempt(() => rmdir(staged)).pipe(Effect.ignore({ log: true }));
-        } else {
-          // Windows also renames a folder over a file.
-          if ((yield* inPlace) !== null) return yield* taken;
-          yield* fileSystem.rename(staged, worktreePath);
-        }
+        if (inPlace === null) yield* fileSystem.makeDirectory(worktreePath);
+        // A rename can replace what somebody put there meanwhile, these fail on a taken name.
+        const move = async (from: string, to: string): Promise<void> => {
+          const entry = await lstat(from);
+          if (entry.isDirectory()) {
+            await mkdir(to);
+            for (const name of await readdir(from))
+              await move(path.join(from, name), path.join(to, name));
+            return rmdir(from);
+          }
+          if (entry.isSymbolicLink()) {
+            const target = await readlink(from);
+            const isFolder = (at: string) =>
+              stat(at).then(
+                (info) => info.isDirectory(),
+                () => false,
+              );
+            // Windows needs the type, and what it points to can have moved already.
+            const folder =
+              (await isFolder(from)) || (await isFolder(path.resolve(path.dirname(to), target)));
+            await symlink(target, to, folder ? "dir" : "file");
+          } else await link(from, to);
+          await unlink(from);
+        };
+        // `.git` goes last: no message runs in a folder with files but without it.
+        yield* attempt(async () => {
+          const names = (await readdir(staged)).filter((name) => name !== ".git");
+          for (const name of [...names, ".git"])
+            await move(path.join(staged, name), path.join(worktreePath, name));
+        }).pipe(Effect.uninterruptible);
+        yield* attempt(() => rmdir(staged)).pipe(Effect.ignore({ log: true }));
         yield* forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
         // With the files in place this only runs the post-checkout hook.
         yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], checkout);
@@ -12853,7 +12839,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // the one with that reason is deleted. The folder is never written to, and an attempt that was
   // stopped halfway leaves a reason that the next one finishes.
   const forgetEmptied = Effect.fnUntraced(
-    function* (cwd: string, target: string, reason: string) {
+    function* (cwd: string, target: string, reason: string, keepsFiles = false) {
       if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return;
       if (yield* fileSystem.exists(target)) {
         const { dev } = yield* fileSystem.stat(target);
@@ -12868,7 +12854,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // It holds files, or another restore of it finished before the lock.
       if (
         (yield* fileSystem.exists(target)) &&
-        (yield* fileSystem.readDirectory(target)).length > 0
+        (yield* fileSystem.readDirectory(target)).some((name) => !keepsFiles || name === ".git")
       ) {
         return yield* releaseWorktreeRegistration(cwd, readGitCommonDir(cwd), reason, false);
       }
@@ -12897,7 +12883,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const reason = `t3-forget ${target}`;
     const { stderr } = yield* forget(target);
     if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
-      yield* withWorktreeCreationLock(reason, forgetEmptied(input.cwd, target, reason));
+      yield* withWorktreeCreationLock(
+        reason,
+        forgetEmptied(input.cwd, target, reason, input.keepsFiles),
+      );
     }
     const held =
       input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
