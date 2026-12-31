@@ -1,13 +1,17 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
+import { threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
+
 /** A merge or close command an agent ran, with the pull requests it names. */
 export interface AgentPullRequestEnd {
-  readonly named: ReadonlySet<number> | "any";
+  /** A shell command gives bare numbers, T3's own merge tool gives `threadPullRequestKeyOf` keys. */
+  readonly named: ReadonlySet<number | string> | "any";
   readonly succeeded: boolean;
   /** Set for T3's own merge tool, which can outlive the run that called it. */
   readonly viaTool?: true;
@@ -28,7 +32,7 @@ export class AgentPullRequestEnds extends Context.Service<
      */
     readonly trackMerge: <A, E, R>(
       threadId: ThreadId,
-      named: ReadonlySet<number>,
+      named: ReadonlySet<string>,
       merge: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
     /** Tool merges that ended and still need the read that lets them go. */
@@ -47,7 +51,7 @@ export const layer = Layer.effect(
       endedMerges,
       trackMerge: Effect.fn("AgentPullRequestEnds.trackMerge")(function* <A, E, R>(
         threadId: ThreadId,
-        named: ReadonlySet<number>,
+        named: ReadonlySet<string>,
         merge: Effect.Effect<A, E, R>,
       ) {
         const id = `merge-tool:${++calls}`;
@@ -65,5 +69,5 @@ export const layer = Layer.effect(
   }),
 );
 
-export const endsPullRequest = ({ named }: AgentPullRequestEnd, number: number) =>
-  named === "any" || named.has(number);
+export const endsPullRequest = ({ named }: AgentPullRequestEnd, key: ThreadPullRequestKey) =>
+  named === "any" || named.has(key.number) || named.has(threadPullRequestKeyOf(key));

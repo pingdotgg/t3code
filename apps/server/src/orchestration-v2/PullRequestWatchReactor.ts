@@ -361,7 +361,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const { byThread: agentEnds, endedMerges } = yield* AgentPullRequestEnds.AgentPullRequestEnds;
   const agentEndsOf = (target: WatchTarget) =>
     [...(agentEnds.get(target.thread.id)?.values() ?? [])].filter((end) =>
-      AgentPullRequestEnds.endsPullRequest(end, target.link.number),
+      AgentPullRequestEnds.endsPullRequest(end, target.link),
     );
   const threadTails = new Map<
     string,

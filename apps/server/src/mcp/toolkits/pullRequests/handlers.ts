@@ -1836,7 +1836,11 @@ const make = Effect.gen(function* () {
         // The host merges later for `auto`, which is news to the thread.
         const summary = yield* input.auto === true
           ? merge
-          : agentEnds.trackMerge(thread.id, new Set(layers.map(({ number }) => number)), merge);
+          : agentEnds.trackMerge(
+              thread.id,
+              new Set(layers.map(({ number }) => threadPullRequestKeyOf({ ...target, number }))),
+              merge,
+            );
         // Save the choice even when the host queued the merge or its read-back fails.
         // A local error after acceptance must never invite another merge.
         const { settleThread } = input;
