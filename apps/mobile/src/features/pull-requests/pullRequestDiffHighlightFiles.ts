@@ -5,7 +5,7 @@ import {
 import type {
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 import { createNativeReviewDiffSourceLoader } from "../diffs/nativeReviewDiffSource";
 import {

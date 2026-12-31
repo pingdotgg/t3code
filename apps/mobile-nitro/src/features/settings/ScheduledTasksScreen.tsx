@@ -7,6 +7,7 @@ import {
   parseWebhookFilterDrafts,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
+  webhookFilterDraftsChanged,
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
@@ -15,6 +16,7 @@ import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -30,32 +32,35 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   managedRuntimeModeDenial,
+} from "@t3tools/contracts/managedPolicy";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
-  ProjectId,
-  resolveProjectProviderInstanceEnabled,
-  resolveReportedProviderEnabled,
-  trimAsciiWhitespace,
-  type EnvironmentId,
   type ScheduledTask,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import {
+  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
+} from "@t3tools/contracts/settings";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -66,11 +71,12 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import {
@@ -412,57 +418,6 @@ function FormField(props: {
   );
 }
 
-/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
-function ValueRow(props: {
-  readonly label: string;
-  readonly value: string;
-  readonly chevron: "down" | "right";
-  readonly onPress?: () => void;
-  readonly menu?: ReactNode;
-  readonly disabled?: boolean;
-}) {
-  const theme = useTheme();
-  const disabled = props.disabled === true;
-  const content = (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 52,
-        paddingLeft: 18,
-        paddingRight: 18,
-      }}
-      style={{ opacity: disabled ? 0.5 : 1 }}
-    >
-      <Text fontSize={17} color={theme.foreground}>
-        {props.label}
-      </Text>
-      <Text
-        fontSize={15}
-        color={theme.secondary}
-        numberOfLines={1}
-        iosRenderer="label"
-        textAlign="end"
-        layout={{ flex: 1 }}
-      >
-        {props.value}
-      </Text>
-      <Icon
-        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
-        size={14}
-        color={theme.tertiary}
-      />
-      {disabled ? null : props.menu}
-    </View>
-  );
-  return props.onPress === undefined || disabled ? (
-    content
-  ) : (
-    <Pressable onPress={props.onPress}>{content}</Pressable>
-  );
-}
-
 function Caption(props: { readonly children: string; readonly tone?: "danger" }) {
   const theme = useTheme();
   return (
@@ -682,15 +637,16 @@ function ScheduledTaskEditor(props: {
       automaticBaseRefLoading
     )
       return;
+    const sendWebhookSettings = cannotInheritWebhookSettings(
+      (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
+      task?.schedule.type,
+    );
     // Preserve signatures edited on other clients by sending the task's current value.
     const planned = scheduleFromDraft(
       currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
         ? { ...currentDraft.schedule, signature: task.schedule.signature }
         : currentDraft.schedule,
-      cannotInheritWebhookSettings(
-        (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
-        task?.schedule.type,
-      ),
+      sendWebhookSettings,
     );
     if (
       currentDraft.schedule.mode === "webhook" &&
@@ -713,10 +669,19 @@ function ScheduledTaskEditor(props: {
       );
       return;
     }
-    const parsedFilters = parseWebhookFilterDrafts(currentDraft.schedule.filters, m);
-    if (currentDraft.schedule.mode === "webhook" && "error" in parsedFilters) {
-      void showAlert(m(msg("Invalid filter")), parsedFilters.error);
-      return;
+    if (
+      currentDraft.schedule.mode === "webhook" &&
+      (sendWebhookSettings ||
+        webhookFilterDraftsChanged(
+          currentDraft.schedule.savedFilters,
+          currentDraft.schedule.filters,
+        ))
+    ) {
+      const parsedFilters = parseWebhookFilterDrafts(currentDraft.schedule.filters, m);
+      if ("error" in parsedFilters) {
+        void showAlert(m(msg("Invalid filter")), parsedFilters.error);
+        return;
+      }
     }
     if (currentDraft.schedule.mode === "webhook" && planned === null) {
       void showAlert(
@@ -794,12 +759,15 @@ function ScheduledTaskEditor(props: {
       { reportFailure: false },
     );
     setSaving(false);
+    submissionPending.current = false;
     if (result._tag === "Failure") {
-      submissionPending.current = false;
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
+    // A covered editor now edits the task it created, so saving again does not create another.
+    else if (task === null)
+      navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
   };
 
   const scheduleOptions = [
@@ -843,6 +811,7 @@ function ScheduledTaskEditor(props: {
               ),
             );
 
+  const symbolOf = useEnvironmentSymbol();
   return (
     <SettingsPage lazy>
       {canOperate ? null : (
@@ -858,7 +827,7 @@ function ScheduledTaskEditor(props: {
           <ValueRow
             label={m(msg("Runs on"))}
             value={environmentLabel}
-            chevron="down"
+            chevron="menu"
             disabled={task !== null || saving || !canMoveDraft}
             menu={
               task !== null || !canMoveDraft ? undefined : (
@@ -866,6 +835,7 @@ function ScheduledTaskEditor(props: {
                   items={targets.map((target) => ({
                     id: target.environmentId,
                     title: target.label,
+                    systemImage: symbolOf(target.environmentId),
                     group: "env",
                     on: target.environmentId === environmentId,
                   }))}
@@ -905,7 +875,7 @@ function ScheduledTaskEditor(props: {
             selectedProject?.title ??
             (projects.length > 0 ? m(msg("Choose project")) : m(msg("No projects available")))
           }
-          chevron="down"
+          chevron="menu"
           disabled={disabled || projects.length === 0}
           menu={
             projects.length === 0 ? undefined : (
@@ -978,7 +948,7 @@ function ScheduledTaskEditor(props: {
         <ValueRow
           label={m(msg("Permissions"))}
           value={m(runtimeModeLabel)}
-          chevron="down"
+          chevron="menu"
           disabled={disabled || allowedRuntimeModes.length <= 1}
           menu={
             <MenuOverlay
@@ -1003,7 +973,7 @@ function ScheduledTaskEditor(props: {
               key="thread-mode"
               label={m(msg("Runs go to"))}
               value={m(THREAD_MODE_LABELS[draft.threadMode])}
-              chevron="down"
+              chevron="menu"
               disabled={disabled}
               menu={
                 <MenuOverlay
@@ -1035,7 +1005,7 @@ function ScheduledTaskEditor(props: {
               key="send-mode"
               label={deliveryLabel}
               value={deliveryMode}
-              chevron="down"
+              chevron="menu"
               disabled={disabled}
               menu={
                 <MenuOverlay
@@ -1077,7 +1047,7 @@ function ScheduledTaskEditor(props: {
                 ? m(msg("Project checkout"))
                 : m(msg("Specific checkout"))
           }
-          chevron="down"
+          chevron="menu"
           disabled={disabled}
           menu={
             <MenuOverlay
@@ -1359,8 +1329,7 @@ function ScheduledTaskEditor(props: {
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-              placeholder='test -n "$(git status --porcelain)"'
+              placeholder={scheduledTaskGateScriptExample(config.environment.platform.os)}
               defaultValue={draft.gateScript}
               disabled={disabled}
               onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
@@ -1387,6 +1356,7 @@ function ScheduledTaskEditor(props: {
           <Switch
             value={draft.enabled}
             disabled={disabled}
+            accessibilityTitle={m(msg({ context: "switch label, whether the task runs" })`Enabled`)}
             onChange={(enabled) => updateDraft((current) => ({ ...current, enabled }))}
           />
         </View>
@@ -1552,7 +1522,7 @@ function WebhookFilterRows(props: {
           <ValueRow
             label={m(msg({ context: "noun, the comparison a webhook filter applies" })`Test`)}
             value={m(WEBHOOK_FILTER_OPS.find((option) => option.op === filter.op)?.label ?? "")}
-            chevron="down"
+            chevron="menu"
             disabled={props.disabled}
             menu={
               <MenuOverlay

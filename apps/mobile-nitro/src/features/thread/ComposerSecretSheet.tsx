@@ -14,15 +14,13 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type SecretProviderId,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { type SecureTextFieldView, T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
@@ -73,6 +71,7 @@ export function openComposerSecretSheet(input: Omit<SheetTarget, "session">): vo
     sheet,
     mNow(msg("Add a secret")),
     "",
+    true,
     () => {},
     () => {
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
@@ -105,7 +104,8 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   const configAtom = serverEnvironment.configValueAtom(target.environmentId);
   const supportsReferences = useAtomValue(
     configAtom,
-    (config) => config?.pastedSecretReferences === true,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.pastedSecretReferences === true,
   );
   const secretProviders = useAtomValue(
     configAtom,

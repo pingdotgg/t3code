@@ -31,6 +31,8 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useHiddenSettingsState, useOpenHiddenSettings } from "./useHiddenSettings";
+import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -79,6 +81,7 @@ export function SettingsListScreen(props: {
   const workspace = useWorkspaceTabControls();
   const settingsQuery = useWorkspaceTabsSelector((state) => state.tabs.settings.query);
   const environmentMenu = useSettingsEnvironmentMenu();
+  const openHiddenSettings = useOpenHiddenSettings();
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className="flex-1 bg-screen">
@@ -91,7 +94,11 @@ export function SettingsListScreen(props: {
               ? {
                   value: settingsQuery ?? "",
                   onChangeText: (query) =>
-                    workspace.dispatch({ type: "query", tab: "settings", query }),
+                    workspace.dispatch({
+                      type: "query",
+                      tab: "settings",
+                      query: openHiddenSettings(query) ? "" : query,
+                    }),
                   placeholder: gt`Search settings`,
                 }
               : undefined
@@ -134,6 +141,7 @@ function ConfiguredSettingsRouteScreen() {
           onPress: openAccount,
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
         {
           id: "SettingsNotifications",
           icon: "bell.badge",
@@ -150,7 +158,10 @@ function LocalSettingsRouteScreen() {
   const { savedConnectionsById } = useSavedRemoteConnections();
   return (
     <SettingsList
-      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}
+      connections={[
+        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
+      ]}
     />
   );
 }
@@ -163,6 +174,16 @@ function environmentsRow(label: string, count: number): SettingsListRow {
     value: `${count}`,
     valuePosition: "trailing",
     target: "SettingsEnvironments",
+  };
+}
+
+function accessRow(label: string, environmentCount: number): SettingsListRow {
+  return {
+    id: "SettingsAccess",
+    icon: "person.2",
+    label,
+    disabled: environmentCount === 0,
+    target: "SettingsAccess",
   };
 }
 
@@ -226,6 +247,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const showsHiddenSettings = hiddenSettingsVisible(useHiddenSettingsState());
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
@@ -269,6 +291,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),
       ],
     },
     {
@@ -286,6 +309,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
           gt`Source control & issues`,
         ),
         serverPage("SettingsWorktrees", "square.on.square", gt`Worktrees`),
+        page("SettingsDiffs", "file.diff", gt`Diffs`),
       ],
     },
     {
@@ -300,7 +324,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
               ? [msg({ context: "settings search keyword" })`agent feedback`]
               : [],
         },
-        page("SettingsLabs", "flask", gt`Labs`),
+        {
+          ...page("SettingsLabs", "flask", gt`Labs`),
+          terms: showsHiddenSettings ? [msg("Fold background updates")] : [],
+        },
         page("SettingsAbout", "info.circle", gt`About`),
         page("SettingsArchive", "archivebox", gt`Archive`),
       ],

@@ -94,6 +94,10 @@ export type VoiceDraftSnapshot = {
   readonly selection: { readonly start: number; readonly end: number };
   /** The editor shows spoken words between the existing draft and newly typed text. */
   readonly typedAfterPreview?: boolean;
+  /** How a transcript added at the end of `text` must be separated to keep its formatting. */
+  readonly appendBoundary?:
+    | ((text: string, transcript: string) => "line" | "mark" | "space" | undefined)
+    | undefined;
 };
 
 /** The word index stays stable when a partial word grows or gains punctuation. */
@@ -133,11 +137,12 @@ export interface VoiceRecorder {
 
 export type VoiceRecordingHandler = (
   uri: string,
-  options: { readonly signal: AbortSignal },
+  options: { readonly signal: AbortSignal; readonly durationMillis?: number },
 ) => Promise<void | "cancelled">;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
@@ -261,7 +266,13 @@ export function resolveTranscriptCommit(
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
-  if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
+  const boundary =
+    isEmptySelection && end === text.length && captured.appendBoundary?.(text, replacement);
+  if (boundary === "line") {
+    insertion = `\n${replacement}`;
+  } else if (boundary === "space") {
+    insertion = ` ${replacement}`;
+  } else if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
     const auto = language === "auto";
     // Auto has no resolved locale: space known word-separated scripts without changing CJK.
     // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear,
@@ -288,12 +299,18 @@ export function resolveTranscriptCommit(
     const opensQuote = french
       ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
       : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
+    // Percent and currency symbols only close a value after a digit (keeping `$HOME`, `echo 5 $PATH`,
+    // `€50`, `%s` intact); degree symbols and emoji always end a token before a dictated word.
+    const leftSymbol =
+      /(?:\p{N}(?:\p{Zs}?(?:[%‰‱٪]|(?!\$)\p{Sc})|[\u00A0\u202F]?\$)|[°℃℉]|[\p{Emoji_Presentation}\p{Extended_Pictographic}]\uFE0F?)$/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
-      (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
+      (boundary === "mark" ||
+        leftEdge.test(left) ||
+        ((closesQuote.test(left) || leftSymbol.test(left)) && !/^\p{P}/u.test(replacement))) &&
       (captured.typedAfterPreview || !right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||
@@ -758,9 +775,18 @@ export class VoiceInputController {
     const operationToken = this.operationToken;
     this.setState({ phase: "transcribing", error: null, errorAction: null });
 
+    let pendingRelease: Promise<void> | undefined;
     try {
+      let durationMillis: number | undefined;
+      if (this.recordingHandler && !alreadyStopped) {
+        // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
+        try {
+          durationMillis = this.dependencies.recordingDurationMillis?.();
+        } catch {}
+      }
       if (!alreadyStopped) await this.dependencies.recorder.stop();
-      await this.releaseAudioSession();
+      if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
+      else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
@@ -772,6 +798,7 @@ export class VoiceInputController {
           return;
         }
         const result = await this.recordingHandler(recordingUri, {
+          ...(durationMillis === undefined ? {} : { durationMillis }),
           signal: this.transcriptionAbortController.signal,
         });
         if (!this.isCurrent(operationToken)) return;
@@ -792,9 +819,12 @@ export class VoiceInputController {
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
+      // A live start that resolved without text leaves the recorded file as the only source.
+      let fromFile = false;
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
+        fromFile = live?.text == null && !transcription.streaming;
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>
@@ -807,8 +837,7 @@ export class VoiceInputController {
           if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
-            !this.liveTranscription &&
-            !transcription.streaming &&
+            fromFile &&
             recordingUri
           ) {
             this.retryRecording = {
@@ -909,7 +938,7 @@ export class VoiceInputController {
       }
     } finally {
       this.finishing = false;
-      await this.releaseResources();
+      await this.releaseResources(pendingRelease);
     }
   }
 
@@ -920,8 +949,9 @@ export class VoiceInputController {
     await this.releaseResources();
   }
 
-  private async releaseResources(): Promise<void> {
+  private async releaseResources(pendingRelease?: Promise<void>): Promise<void> {
     if (this.sessionToken) this.sessionToken.abandoned = true;
+    if (pendingRelease) await pendingRelease;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);

@@ -1,5 +1,5 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -56,12 +56,29 @@ export class GitHubApiRequestError extends Schema.TaggedError<GitHubApiRequestEr
   }
 }
 
+export function refusedCredentialMessage(
+  host: string,
+  credential?: GitHubCredentials.GitHubCredentialSource,
+): string {
+  if (credential === "settings") return GitHubCredentials.savedTokenRefusedDetail(host);
+  // It outranks the gh login and the account in Settings, and is read once at startup.
+  if (credential === "env") {
+    return `GitHub refused the server's environment token for ${host}. Replace or unset it, then restart the server.`;
+  }
+  return `GitHub refused the credential for ${host}. Run \`gh auth login --hostname ${host}\`, or check the account in Settings → Source control & issues.`;
+}
+
 export class GitHubApiAuthenticationError extends Schema.TaggedError<GitHubApiAuthenticationError>()(
   "GitHubApiAuthenticationError",
-  { host: Schema.String, operation: Schema.String },
+  {
+    host: Schema.String,
+    operation: Schema.String,
+    /** The source of the refused credential, when known. */
+    credential: Schema.optionalKey(GitHubCredentials.GitHubCredentialSource),
+  },
 ) {
   override get message(): string {
-    return `GitHub refused the credential for ${this.host}. Run \`gh auth login --hostname ${this.host}\` and retry.`;
+    return refusedCredentialMessage(this.host, this.credential);
   }
 }
 
@@ -188,12 +205,14 @@ function rateLimitAttributes(
   return attributes;
 }
 
-function retryAtFrom(
-  headers: Readonly<Record<string, string | undefined>>,
-  now: number,
-): number | undefined {
+function retryAtFrom(answer: GitHubAnswer<unknown>, now: number): number | undefined {
+  const { headers } = answer;
   const fromRetryAfter = SourceControlRateLimit.retryAtFromHeader(headers["retry-after"], now);
   if (fromRetryAfter !== undefined) return fromRetryAfter;
+  // The reset belongs to the primary quota; it says nothing about a secondary limit.
+  if (answer._tag === "SecondaryRateLimited" && headers["x-ratelimit-remaining"] !== "0") {
+    return undefined;
+  }
   const reset = Number(headers["x-ratelimit-reset"]) * 1_000;
   return Number.isFinite(reset) && reset > now ? reset : undefined;
 }
@@ -305,6 +324,8 @@ export class GitHubRequestPolicy extends Context.Service<
      * login `gh` no longer holds gave way; empty when there is none, which the read then reports.
      */
     readonly credentialScope: (host: string, repository: string) => Effect.Effect<string>;
+    /** Whether a background read would go out now, past both quota reserves and any pause. */
+    readonly admitsRead: (host: string, repository: string) => Effect.Effect<boolean>;
   }
 >()("@t3tools/source-control-github/server/GitHubRequestPolicy") {}
 
@@ -444,6 +465,24 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => ""),
     );
 
+  // Sends nothing, so it adds no span of its own.
+  const admitsRead: GitHubRequestPolicy["Service"]["admitsRead"] = Effect.fnUntraced(
+    function* (input, repository) {
+      const host = normalizeHost(input);
+      const held = yield* credential(host, { repository });
+      // The app can hand a read over to the user's own credential, which has a quota of its own.
+      if (held.source === "app") return false;
+      const scope = (yield* SourceControlRateLimit.CredentialScope) || held.fingerprint;
+      const key = { provider: SourceControlProviderKind.make("github"), host };
+      yield* Effect.all(
+        [quota.admit(host, "graphql"), quota.admit(host, "core"), limits.check(key)],
+        { discard: true },
+      ).pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, scope));
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   // Runs around every repository read, so it adds no span of its own.
   const withRepositoryAccount: GitHubRequestPolicy["Service"]["withRepositoryAccount"] =
     Effect.fnUntraced(function* <A, E, R>(
@@ -500,10 +539,18 @@ export const make = Effect.gen(function* () {
           return answer.value;
         case "SecondaryRateLimited":
         case "RateLimited": {
-          const retryAt = retryAtFrom(answer.headers, yield* Clock.currentTimeMillis);
+          const deadline = retryAtFrom(answer, yield* Clock.currentTimeMillis);
           // Only a confirmed primary limit is fully enforced by quota.admit.
           const primary = answer._tag === "RateLimited" && exhausted === input.resource;
-          if (!primary) yield* limits.recordRateLimit({ ...key, lease, retryAt });
+          const retryAt = primary
+            ? deadline
+            : yield* limits.recordRateLimit({
+                ...key,
+                lease,
+                retryAt: deadline,
+                initialCooldown:
+                  answer._tag === "SecondaryRateLimited" ? Duration.minutes(1) : undefined,
+              });
           yield* Effect.annotateCurrentSpan({
             "github.rate_limited": true,
             ...(retryAt === undefined ? {} : { "github.retry_at": retryAt }),
@@ -518,7 +565,10 @@ export const make = Effect.gen(function* () {
           // The source may hold a newer token than the one that was refused.
           yield* appSignIn.invalidate(host, Redacted.value(held.token));
           yield* credentials.invalidate(host);
-          return yield* new GitHubApiAuthenticationError(context);
+          return yield* new GitHubApiAuthenticationError({
+            ...context,
+            ...(held.source === undefined ? {} : { credential: held.source }),
+          });
         case "NotFound":
           return yield* new GitHubApiNotFoundError({
             ...context,
@@ -600,6 +650,7 @@ export const make = Effect.gen(function* () {
     appCredential,
     withRepositoryAccount,
     credentialScope,
+    admitsRead,
   });
 });
 

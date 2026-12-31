@@ -1,3 +1,4 @@
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -9,14 +10,16 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
+  androidMathJson,
   joinLinksJson,
   type MarkdownImage,
   markdownLinksJson,
   markdownCitationRange,
   markdownParts,
-  markdownWithHtmlImages,
-  markdownWithMultilineFileLinks,
-  markdownWithNativeAutolinks,
+  markdownPartsWithTemplates,
+  markdownWithoutFileLinks,
+  markdownWithWholeMath,
+  preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -28,6 +31,8 @@ interface NativeMarkdownProps extends SharedViewProps {
   hugsContent?: boolean;
   preserveSoftBreaks?: boolean;
   literalMath?: boolean;
+  mathJson?: string;
+  mathScrollKey?: string;
   blockSlotsJson?: string;
   streaming?: boolean;
 }
@@ -52,6 +57,12 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   hugsContent: (view, hugsContent) => {
     view.hugsContent = hugsContent ?? false;
   },
+  mathScrollKey: (view, key) => {
+    view.mathScrollKey = key ?? "";
+  },
+  mathJson: (view, mathJson) => {
+    view.mathJson = mathJson ?? "";
+  },
   literalMath: (view, literalMath) => {
     view.literalMath = literalMath ?? false;
   },
@@ -69,13 +80,26 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
-function preparedMarkdown(text: string, windowsDrivePaths: boolean | undefined): string {
-  const markdown = markdownWithHtmlImages(text);
-  // Only the iOS renderer parses with md4c; Android's links these URLs itself.
-  return markdownWithMultilineFileLinks(
-    Platform.OS === "ios" ? markdownWithNativeAutolinks(markdown) : markdown,
-    windowsDrivePaths,
-  );
+// Only the iOS renderer parses with md4c; Android's links bare URLs itself.
+function preparedForRenderer(
+  source: string,
+  theme: Theme,
+  variant: MarkdownStyleVariant | undefined,
+  windowsDrivePaths: boolean | undefined,
+) {
+  // A user bubble shows its math as written.
+  const text =
+    Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
+  const preparedText =
+    variant === "forge"
+      ? markdownWithoutFileLinks(text, Platform.OS === "ios")
+      : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  return {
+    preparedText,
+    fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
+    mathJson:
+      Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(preparedText) : "",
+  };
 }
 
 let prewarmHost: T3MarkdownView | null = null;
@@ -86,35 +110,41 @@ export function prewarmMarkdown(
   theme: Theme,
   m: MessageResolver,
   options?: {
+    readonly variant?: MarkdownStyleVariant;
     readonly splitImages?: boolean;
     readonly width?: number;
     readonly windowsDrivePaths?: boolean;
   },
 ): void {
   if (text.trim().length === 0) return;
-  prewarmHost ??= new T3MarkdownView();
+  const host = (prewarmHost ??= new T3MarkdownView());
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
-  const windowsDrivePaths = options?.windowsDrivePaths;
-  const styleJson = markdownStyleJson(theme, m, typography, undefined, windowsDrivePaths);
-  const fileColor = fileLinkColor(theme);
-  const width = options?.width ?? 0;
-  if (options?.splitImages) {
-    const parts = markdownParts(text);
-    for (const part of parts) {
+  const { variant, windowsDrivePaths, width = 0, splitImages } = options ?? {};
+  const styleJson = markdownStyleJson(theme, m, typography, variant, windowsDrivePaths);
+  const prewarm = (source: string) => {
+    const { preparedText, fileLinks, mathJson } = preparedForRenderer(
+      source,
+      theme,
+      variant,
+      windowsDrivePaths,
+    );
+    host.prewarm(preparedText, styleJson, fileLinks, width, mathJson);
+  };
+  if (splitImages) {
+    for (const part of markdownPartsWithTemplates(text)) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = preparedMarkdown(part.text, windowsDrivePaths);
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      prewarm(part.text);
     }
     return;
   }
-  const prepared = preparedMarkdown(text, windowsDrivePaths);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  prewarm(text);
 }
 
 export type { MarkdownImage };
 
 export interface MarkdownProps {
   readonly text: string;
+  readonly mathScrollKey?: string | undefined;
   readonly streaming?: boolean;
   /** A link tapped, or opened from the default menu; without it, web links open in Safari. */
   readonly onLinkPress?: (url: string) => void;
@@ -141,10 +171,14 @@ export interface MarkdownProps {
   readonly onBlockSlotsLayout?: (layoutJson: string) => void;
   /** Draws images alone on a line, as apps/mobile's image renderer does; else the renderer does. */
   readonly renderImage?: (image: MarkdownImage, index: number) => ReactNode;
+  /** Draws the templates Codex saved, with `renderImage`; without it a directive shows as written. */
+  readonly renderTemplate?: ((template: CodexArtifactTemplate) => ReactNode) | undefined;
 }
 
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
+// apps/mobile's cards keep 8 pt of their own on each side; the gap between parts is one of them.
+const TEMPLATE_MARGIN = 8;
 
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 /**
@@ -160,20 +194,27 @@ interface CitationGroup {
 
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
-  const parts = props.renderImage ? markdownParts(props.text) : null;
+  const parts = !props.renderImage
+    ? null
+    : props.renderTemplate
+      ? markdownPartsWithTemplates(props.text)
+      : markdownParts(props.text);
   const cite = props.onCite;
   // A render that never commits must not change what the committed text views cite.
+  /* oxlint-disable react/immutability -- `group` is one mutable record per mounted Markdown; only event callbacks read it, never render. */
   useLayoutEffect(() => {
     group.parts = parts ?? [];
     group.cite = cite;
   }, [group, parts, cite]);
-  if (parts === null || parts.length === 1) {
+  /* oxlint-enable react/immutability */
+  if (parts === null || (parts.length === 1 && parts[0]!.kind !== "template")) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
       props.renderImage!(only.image, 0)
     ) : (
       <MarkdownText
         text={props.text}
+        mathScrollKey={props.mathScrollKey}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
@@ -196,17 +237,29 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       {parts.map((part, index) =>
         part.kind === "image" ? (
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
+            {/* oxlint-disable-next-line react/immutability -- map runs during render, so the count never changes after it */}
             {props.renderImage!(part.image, imageIndex++)}
+          </View>
+        ) : part.kind === "template" ? (
+          <View
+            key={`template:${part.line}`}
+            layout={{
+              marginTop: index === 0 || parts[index - 1]!.kind === "template" ? TEMPLATE_MARGIN : 0,
+              marginBottom: index === parts.length - 1 ? TEMPLATE_MARGIN : 0,
+            }}
+          >
+            {props.renderTemplate!(part.template)}
           </View>
         ) : (
           <MarkdownText
             key={`md:${part.line}`}
             text={part.text}
+            mathScrollKey={props.mathScrollKey}
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
             linkMenusJson={props.linkMenusJson}
             citationGroup={citationGroup}
-            citationIndex={index}
+            partIndex={index}
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
@@ -224,12 +277,13 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
 
 const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
+  readonly mathScrollKey?: string | undefined;
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string) => void) | undefined;
   readonly linkMenusJson?: string | undefined;
   /** Set on the text parts of a split message, which cite across their siblings. */
   readonly citationGroup?: CitationGroup | undefined;
-  readonly citationIndex?: number | undefined;
+  readonly partIndex?: number | undefined;
   readonly onCite?: MarkdownProps["onCite"];
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
@@ -246,14 +300,16 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = preparedMarkdown(props.text, props.windowsDrivePaths);
-  const linksJson = joinLinksJson(
-    props.linksJson ?? "",
-    markdownLinksJson(preparedText, fileLinkColor(theme)),
+  const { preparedText, fileLinks, mathJson } = preparedForRenderer(
+    props.text,
+    theme,
+    props.variant,
+    props.windowsDrivePaths,
   );
+  const linksJson = joinLinksJson(props.linksJson ?? "", fileLinks);
   const {
     citationGroup,
-    citationIndex = 0,
+    partIndex = 0,
     onCite,
     onLinkPress,
     onLinkMenuAction,
@@ -265,14 +321,13 @@ const MarkdownText = memo(function MarkdownText(props: {
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
-      citationGroup?.views.set(citationIndex, view);
+      citationGroup?.views.set(partIndex, view);
       const cite = citationGroup
         ? (text: string, start: number, end: number) => {
             const range = markdownCitationRange(
               citationGroup.parts,
-              citationIndex,
-              (i) =>
-                i === citationIndex ? text : (citationGroup.views.get(i)?.citationText() ?? ""),
+              partIndex,
+              (i) => (i === partIndex ? text : (citationGroup.views.get(i)?.citationText() ?? "")),
               start,
               end,
             );
@@ -296,7 +351,7 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(onBlockSlotsLayout);
       }
       return () => {
-        citationGroup?.views.delete(citationIndex);
+        citationGroup?.views.delete(partIndex);
         if (cite) view.setOnCite("", undefined);
         view.setOnLinkPress(undefined);
         view.setOnLinkMenuAction(undefined);
@@ -307,7 +362,7 @@ const MarkdownText = memo(function MarkdownText(props: {
     },
     [
       citationGroup,
-      citationIndex,
+      partIndex,
       m,
       onCite,
       onLinkPress,
@@ -325,6 +380,8 @@ const MarkdownText = memo(function MarkdownText(props: {
       hugsContent={props.variant === "userBubble"}
       // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
       preserveSoftBreaks={props.variant === "userBubble"}
+      mathJson={mathJson}
+      mathScrollKey={mathJson && props.mathScrollKey ? `${props.mathScrollKey}:${partIndex}` : ""}
       literalMath={props.variant === "userBubble"}
       blockSlotsJson={props.blockSlotsJson ?? ""}
       markdown={preparedText}

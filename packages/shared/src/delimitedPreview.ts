@@ -127,6 +127,8 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let headerSemicolons = 0;
   let commas = 0;
   let semicolons = 0;
+  let decimalCommas = 0;
+  let number: "none" | "integer" | "comma" | "fraction" = "none";
   let inHeader = true;
   let dataRecords = 0;
   let hasContent = false;
@@ -141,9 +143,12 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     const content = hasContent;
     const recordCommas = commas;
     const recordSemicolons = semicolons;
+    const onlyDecimalCommas = commas === decimalCommas;
     hasContent = false;
     commas = 0;
     semicolons = 0;
+    decimalCommas = 0;
+    number = "none";
     if (!content) return;
     if (inHeader) {
       inHeader = false;
@@ -152,17 +157,21 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
+    // A comma-free header and a record that both hold semicolons are a ragged semicolon file, not
+    // one column. Commas outside numbers mean a comma table under a title line with semicolons.
     if (recordSemicolons !== headerSemicolons)
-      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
+      return headerCommas === 0 && recordSemicolons > 0 && onlyDecimalCommas ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
   return {
     push(text: string): "," | ";" | undefined {
       if (text.length === 0) return;
-      const start = first && stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+      let start = first && stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
       first = false;
+      if (stripBom && prefix.length === 0) {
+        while (text[start] === "\r" || text[start] === "\n") start++;
+      }
       // Calc may quote the entire sep=; line. Wait for its line break across chunks
       // so an ordinary first field like "sep=;",price doesn't override detection.
       const remaining = '"sep=;"\n'.length - prefix.length;
@@ -179,7 +188,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           index = next;
           continue;
         }
-        const char = text[index];
+        const char = text.charAt(index);
         if (afterCr) {
           afterCr = false;
           if (char === "\n") continue;
@@ -205,6 +214,12 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         }
         const recordStart = !hasContent;
         hasContent = true;
+        if (char >= "0" && char <= "9") {
+          if (number === "comma") {
+            decimalCommas++;
+            number = "fraction";
+          } else if (number === "none") number = "integer";
+        } else number = char === "," && number === "integer" ? "comma" : "none";
         if (char === '"' && (recordStart || fieldSeparator)) {
           quote = "quoted";
           continue;
