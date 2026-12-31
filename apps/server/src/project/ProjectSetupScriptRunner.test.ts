@@ -388,7 +388,8 @@ describe("ProjectSetupScriptRunner", () => {
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
-  it.effect("starts PowerShell with the script on Linux and types nothing", () =>
+  const posixIt = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+  posixIt("starts PowerShell with the script on Linux and types nothing", () =>
     Effect.gen(function* () {
       const { launches, writes, result, completion, emitOutput } = yield* setup({
         shell: "/usr/bin/pwsh",
