@@ -7252,7 +7252,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             yield* stopBackground(state, turn?.stoppedJobs);
           }
-          if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
+          // The turn can end while its background work stops, and a queued message can start.
+          if (
+            turn === undefined ||
+            turn.providerTurn.id !== interruptInput.providerTurnId ||
+            state.active !== turn
+          ) {
             return;
           }
           turn.interruptAttempts += 1;

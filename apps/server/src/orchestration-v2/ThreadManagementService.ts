@@ -2400,65 +2400,61 @@ const make = Effect.gen(function* () {
             : [],
         ),
       );
-      // Another working thread keeps a shared process alive, so the provider must end this turn
-      // itself. Settling first would hide the turn from detach and start a queued follow-up on it.
+      // A shared process can outlive Force stop, even for a thread that starts working below, so the
+      // provider ends this turn itself. Settling first would hide the turn from detach and start a
+      // queued follow-up on it.
       const providerThread = providerThreads.find(
         (candidate) =>
           candidate.id === providerTurn?.providerThreadId &&
           candidate.appThreadId === input.threadId,
       );
+      const runtime =
+        providerThread?.providerSessionId == null
+          ? undefined
+          : Option.getOrUndefined(
+              yield* sessions.get(providerThread.providerSessionId, { touchActivity: false }),
+            );
       if (
-        target !== undefined &&
         providerTurn !== undefined &&
-        providerThread?.providerSessionId != null
+        providerThread !== undefined &&
+        runtime?.providerSession.capabilities.sessions.supportsMultipleProviderThreadsPerSession
       ) {
-        const { providerSessionId } = providerThread;
-        const others = yield* sessions.otherWorkingThreads({
-          providerSessionId,
-          threadId: input.threadId,
-        });
-        const runtime =
-          others.length === 0
-            ? Option.none()
-            : yield* sessions.get(providerSessionId, { touchActivity: false });
-        if (Option.isSome(runtime)) {
-          const interrupt = yield* runtime.value
-            .interruptTurn({
-              providerThread,
-              providerTurnId: providerTurn.id,
-              requestRuntimeRestart: true,
-            })
-            .pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("orchestration-v2.force-stop-interrupt-failed", {
-                  threadId: input.threadId,
-                  cause,
-                }),
-              ),
-              Effect.forkIn(layerScope),
-            );
-          const turnEnded = orchestrator
-            .getThreadRecords(input.threadId, ["providerTurns"], {
-              providerTurnAttemptId: target.activeAttemptId,
-            })
-            .pipe(
-              Effect.map(
-                (records) =>
-                  !records.providerTurns.some(
-                    (turn) => turn.id === providerTurn.id && turn.status === "running",
-                  ),
-              ),
-            );
-          // The provider refuses the next message until its own end event, which follows the reply.
-          yield* Fiber.join(interrupt).pipe(
-            Effect.andThen(
-              turnEnded.pipe(
-                Effect.repeat({ until: (ended) => ended, schedule: Schedule.spaced("50 millis") }),
+        const turnRunning = orchestrator
+          .getThreadRecords(input.threadId, ["providerTurns"], {
+            providerTurnAttemptId: providerTurn.runAttemptId,
+          })
+          .pipe(
+            Effect.map(({ providerTurns }) =>
+              providerTurns.some(
+                (turn) => turn.id === providerTurn.id && turn.status === "running",
               ),
             ),
-            Effect.timeoutOption(FORCE_STOP_INTERRUPT_WAIT),
           );
-        }
+        const stop = yield* runtime
+          .interruptTurn({
+            providerThread,
+            providerTurnId: providerTurn.id,
+            requestRuntimeRestart: true,
+          })
+          .pipe(
+            // The provider refuses the next message until its own end event, which follows the reply.
+            Effect.andThen(
+              turnRunning.pipe(
+                Effect.repeat({
+                  while: (running) => running,
+                  schedule: Schedule.spaced("50 millis"),
+                }),
+              ),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.force-stop-interrupt-failed", {
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+            Effect.forkIn(layerScope),
+          );
+        yield* Fiber.join(stop).pipe(Effect.timeoutOption(FORCE_STOP_INTERRUPT_WAIT));
       }
       // A run that already ended may still hold background work; settling it is a no-op otherwise.
       const run = target;
