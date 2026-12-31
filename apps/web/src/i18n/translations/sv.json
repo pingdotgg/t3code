@@ -4185,6 +4185,7 @@
   "479375e8d537cea3": [["count", "plural", { "one": ["Du kan bifoga upp till ", ["count"], " fil per meddelande."], "other": ["Du kan bifoga upp till ", ["count"], " filer per meddelande."] }]],
   "b764659e41b91f22": "Det gick inte att läsa den släppta tråden",
   "be896483ff682fcf": ["Den här tråden är för stor för att bifogas. Länka ", ["here"], " till ", ["there"], " i Inställningar → Anslutningar och släpp den sedan igen för att lägga till den som referens."],
+  "7caa0727e1cf8198": "Den här tråden överskrider storleksgränsen för bilagor. Prova en kortare tråd.",
   "c19f375703739cc3": "Kontrollera att dess miljö är ansluten och uppdaterad och försök sedan igen.",
   "880f88aeff828c3d": "Det gick inte att lägga till tråden",
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",

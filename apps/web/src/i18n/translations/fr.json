@@ -4452,6 +4452,7 @@
   "479375e8d537cea3": [["count", "plural", { "one": ["Vous pouvez joindre jusqu’à ", ["count"], " fichier par message."], "other": ["Vous pouvez joindre jusqu’à ", ["count"], " fichiers par message."] }]],
   "b764659e41b91f22": "Impossible de lire le fil déposé",
   "be896483ff682fcf": ["Ce fil est trop volumineux pour être joint. Associez ", ["here"], " à ", ["there"], " dans Paramètres → Connexions, puis déposez-le à nouveau pour l’ajouter comme référence."],
+  "7caa0727e1cf8198": "Ce fil dépasse la taille limite des pièces jointes. Essayez un fil plus court.",
   "c19f375703739cc3": "Vérifiez que son environnement est connecté et à jour, puis réessayez.",
   "880f88aeff828c3d": "Impossible d’ajouter le fil",
   "e2255e49d1938b75": "Ce serveur ne prend pas en charge les pièces jointes.",

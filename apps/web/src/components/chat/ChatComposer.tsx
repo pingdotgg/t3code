@@ -278,7 +278,11 @@ import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachmen
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
-import { useLinkedEnvironments } from "~/state/peerLinks";
+import {
+  offersLinkedEnvironmentsAtom,
+  peerLinkEnvironment,
+  useLinkedEnvironments,
+} from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
 import {
@@ -1597,6 +1601,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const offersLinks = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
+  const mayLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const {
     items: composerMenuItems,
     settledTrigger: settledComposerTrigger,
@@ -4551,7 +4557,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           description:
             isEnvironmentRequestInvalidError(error) &&
             error.reason === "thread_transcript_too_large"
-              ? gt`This thread is too large to attach. Link ${{ here }} to ${{ there }} in Settings → Connections, then drop it again to add it as a reference.`
+              ? offersLinks && mayLink
+                ? gt`This thread is too large to attach. Link ${{ here }} to ${{ there }} in Settings → Connections, then drop it again to add it as a reference.`
+                : gt`This thread exceeds the attachment size limit. Try a shorter thread.`
               : gt`Check that its environment is connected and up to date, then try again.`,
         });
       }

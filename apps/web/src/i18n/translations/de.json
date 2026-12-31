@@ -4591,6 +4591,7 @@
   "479375e8d537cea3": [["count", "plural", { "one": ["Du kannst bis zu ", ["count"], " Datei pro Nachricht anhängen."], "other": ["Du kannst bis zu ", ["count"], " Dateien pro Nachricht anhängen."] }]],
   "b764659e41b91f22": "Der abgelegte Thread kann nicht gelesen werden",
   "be896483ff682fcf": ["Dieser Thread ist zu groß, um ihn anzuhängen. Verknüpfe ", ["here"], " unter Einstellungen → Verbindungen mit ", ["there"], " und lege ihn dann erneut ab, um ihn als Referenz hinzuzufügen."],
+  "7caa0727e1cf8198": "Dieser Thread überschreitet das Größenlimit für Anhänge. Versuche einen kürzeren Thread.",
   "c19f375703739cc3": "Prüfe, ob seine Umgebung verbunden und aktuell ist, und versuche es dann erneut.",
   "880f88aeff828c3d": "Thread kann nicht hinzugefügt werden",
   "e2255e49d1938b75": "Dieser Server unterstützt keine Dateianhänge.",
