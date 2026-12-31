@@ -47,10 +47,12 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
+  TOOL_STOPPED_AWAITING_APPROVAL,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -85,7 +87,7 @@ import {
   splitsSurrogatePair,
   userTextOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
@@ -228,6 +230,8 @@ interface ActiveTurn {
   stopRequests: number;
   /** Set while a user's Stop ends this turn: the shells and scripts it already tried to stop. */
   stoppedJobs: Set<string> | undefined;
+  /** Tools whose permission was still unanswered when Stop was pressed, so they never ran. */
+  stoppedAwaitingApproval: Set<string> | undefined;
   unsent: boolean;
   /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
   promptId: string | undefined;
@@ -460,6 +464,8 @@ interface PendingRequest {
         readonly action: string;
         readonly resources: ReadonlyArray<string>;
         readonly save: ReadonlyArray<string>;
+        /** The tool that asked, in the turn that runs it; a subagent's request shows elsewhere. */
+        readonly tool?: { readonly id: string; readonly turn: ActiveTurn } | undefined;
       }
     | { readonly type: "form"; readonly id: string; readonly form: NativeForm };
 }
@@ -859,6 +865,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
 const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
+const MODEL_DISCOVERY_WINDOW_MS = 20_000;
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const FAILED_CHILD_GRACE = "30 seconds";
 // OpenCode publishes an execution's end before it delivers that execution's report.
@@ -947,7 +954,7 @@ const commandOf = (text: string) => {
 };
 
 const skillMentions = (text: string) => [
-  ...new Set([...text.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => match[2] ?? [])),
+  ...new Set(matchSkillMentions(text).map((match) => match.name)),
 ];
 
 const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["status"]) => {
@@ -1092,6 +1099,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const modelDirectories = new Map<string, string>([[directoryKey(session.cwd), session.cwd]]);
     const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
     const modelStale = new Set<string>();
+    // Folders listed by the current server process.
+    const listedDirectories = new Set<string>();
+    let modelsListed = Deferred.makeUnsafe<void>();
+    // Until then a folder may still list only startup models; later, a missing model is really missing.
+    const discoveryEnds = new Map<string, number>();
     const runModelRefresh = Effect.fnUntraced(function* (
       key: string,
       directory: string,
@@ -1116,6 +1128,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               contextWindows.set(key, windows);
               modelVariants.set(key, variants);
+              listedDirectories.add(key);
+              const listed = modelsListed;
+              modelsListed = Deferred.makeUnsafe<void>();
+              Deferred.doneUnsafe(listed, Effect.void);
             }),
           ),
           Effect.ignore({ log: true }),
@@ -1128,9 +1144,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
     const startModelRefresh = (directory: string, markStaleIfInFlight = false) =>
-      Effect.suspend(() => {
+      Effect.clockWith((clock) => {
         const key = directoryKey(directory);
         if (!modelDirectories.has(key)) modelDirectories.set(key, directory);
+        if (!discoveryEnds.has(key)) {
+          discoveryEnds.set(key, clock.currentTimeMillisUnsafe() + MODEL_DISCOVERY_WINDOW_MS);
+        }
         const inFlight = modelRefreshes.get(key);
         if (inFlight !== undefined) {
           if (markStaleIfInFlight) modelStale.add(key);
@@ -1158,6 +1177,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ? Effect.void
         : readModels(directory);
     };
+    // OpenCode fails a prompt whose model it has not discovered yet, and no event marks the end of
+    // discovery, so only the model being listed proves the prompt can run.
+    const awaitListedModel = Effect.fnUntraced(function* (directory: string, model: string) {
+      const key = directoryKey(directory);
+      const ready = () => listedDirectories.has(key) && modelVariants.get(key)?.has(model) === true;
+      if (ready()) return;
+      const now = yield* Clock.currentTimeMillis;
+      const remaining = (discoveryEnds.get(key) ?? now + MODEL_DISCOVERY_WINDOW_MS) - now;
+      if (remaining <= 0) return;
+      yield* Effect.gen(function* () {
+        if (!listedDirectories.has(key)) yield* readModels(directory);
+        while (!ready()) {
+          // Each model.updated lists again; the timed read covers an event that was missed.
+          yield* Deferred.await(modelsListed).pipe(
+            Effect.timeoutOrElse({ duration: "1 second", orElse: () => readModels(directory) }),
+          );
+        }
+      }).pipe(Effect.timeoutOption(remaining));
+    });
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
     const childOwners = new Map<string, ThreadState>();
@@ -1786,6 +1824,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* syncRosterAncestors(state);
         }
       }
+      if (tool.name === "cancel" && status === "completed") {
+        // OpenCode sends no report for a cancelled job. Finished jobs still send theirs.
+        for (const line of result?.output?.split("\n") ?? []) {
+          if (!line.startsWith("Cancelled ") || !line.endsWith(".")) continue;
+          const id = line.slice("Cancelled ".length, -1);
+          state.scriptJobs.delete(id);
+          state.pendingScriptDiscovery?.add(id);
+        }
+        yield* syncRosterAncestors(state);
+      }
       if (tool.name === "experimental_image_generate" && status === "completed") {
         const jobID = stringField(result?.metadata, "jobID");
         const path = stringField(result?.metadata, "path");
@@ -1864,6 +1912,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const turnItem = openCodeToolTurnItem(
         {
           ...itemBase(state, turn, nativeId, settled, startedAt, completedAt, updatedAt),
+          ...(settled === "interrupted" && turn.stoppedAwaitingApproval?.has(id)
+            ? { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+            : {}),
           ...(result?.nativeTaskId === undefined
             ? {}
             : { nativeItemRef: ref(result.nativeTaskId) }),
@@ -2160,6 +2211,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stopped: false,
       stopRequests: 0,
       stoppedJobs: undefined,
+      stoppedAwaitingApproval: undefined,
       unsent: false,
       promptId: undefined,
       promptQueued: false,
@@ -2639,12 +2691,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...(target === undefined
                 ? {
                     recoveredRunId:
-                      owner.providerThread.lastRunOrdinal === null
+                      marked?.runId ??
+                      (owner.providerThread.lastRunOrdinal === null
                         ? null
                         : idAllocator.derive.run({
                             threadId: owner.providerThread.appThreadId ?? input.threadId,
                             ordinal: owner.providerThread.lastRunOrdinal,
-                          }),
+                          })),
                   }
                 : {
                     turn: target.turn,
@@ -2675,7 +2728,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shell.running = false;
               yield* emitShell(id, "interrupted");
               shells.delete(id);
-              if (shell.serverExited === true && lost !== undefined) root.lostTasks.push(lost);
+              if (shell.serverExited === true && lost !== undefined) {
+                // A new session first sees a recovered shell on the turn that resumed it.
+                const runId = shell.recoveredRunId ?? null;
+                root.lostTasks.push(runId === null ? lost : { ...lost, runId });
+              }
               return;
             }
             shell.serverExited = false;
@@ -3753,7 +3810,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const save = asksForAttachments ? [] : (data.save ?? []);
       yield* showRequest(
         data.sessionID,
-        { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
+        {
+          type: "permission",
+          id: data.id,
+          action: data.action,
+          resources: data.resources,
+          save,
+          tool:
+            data.source === undefined || asker?.active === undefined
+              ? undefined
+              : { id: data.source.id, turn: asker.active },
+        },
         {
           type: "approval_request",
           requestKind: openCodePermissionRequestKind(data.action, toolName),
@@ -5625,6 +5692,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ));
       connection = next;
       client = next.client;
+      if (serverExited) {
+        // The new process discovers its models again.
+        listedDirectories.clear();
+        discoveryEnds.clear();
+      }
       nativeGoalSupport = supportsNativeGoals();
       session = {
         ...session,
@@ -5939,7 +6011,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       providerThread = withReportedModel(providerThread, native.model);
       const existing = threads.get(native.id);
       if (existing !== undefined) {
-        existing.providerThread = providerThread;
+        // The caller's roster can list work whose end is still queued behind the last run's events.
+        existing.providerThread = {
+          ...providerThread,
+          pendingBackgroundTasks: existing.providerThread.pendingBackgroundTasks,
+        };
         existing.model = native.model;
         existing.directory = directory;
         existing.directoryInvalidation = undefined;
@@ -7258,6 +7334,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (streamFailure !== undefined) {
             yield* Deferred.await(reconnected).pipe(Effect.timeout(RECONNECT_WAIT), Effect.ignore);
           }
+          // Before the turn is announced: Stop can cancel a start only until then.
+          if (
+            streamFailure === undefined &&
+            !isContinuation(turnInput) &&
+            !(supportsNativeGoals() && parseGoalCommand(turnInput.message)?.type === "show")
+          ) {
+            yield* awaitListedModel(
+              directoryOf(turnInput.runtimePolicy.cwd),
+              turnInput.modelSelection.model,
+            );
+          }
           if (streamFailure !== undefined) {
             return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
               driver,
@@ -7600,12 +7687,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.interruptAttempts += 1;
           turn.stopRequests += 1;
           turn.interrupted = true;
+          for (const { native, turn: shownIn } of pending.values()) {
+            if (native.type !== "permission" || native.tool === undefined) continue;
+            if (shownIn !== turn && native.tool.turn !== turn) continue;
+            (native.tool.turn.stoppedAwaitingApproval ??= new Set()).add(native.tool.id);
+          }
           const releaseInterruptAttempt = () => {
             turn.interruptAttempts -= 1;
             if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
               turn.interrupted = false;
               turn.stopped = false;
               turn.stoppedJobs = undefined;
+              turn.stoppedAwaitingApproval = undefined;
             }
           };
           const reply = yield* client.session
@@ -7799,7 +7892,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
           Effect.ensuring(Effect.sync(() => owner.leftovers.delete(subagentId))),
         );
-        if (data == null) return undefined;
+        if (data == null || threads.get(owner.sessionId) !== owner) return undefined;
         const index = data.findLastIndex(
           (message) =>
             message.type === "idle" &&

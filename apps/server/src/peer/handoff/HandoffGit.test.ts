@@ -1816,9 +1816,10 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* sh(box, ["branch", "fix/login", "main"]);
         const before = yield* sh(box, ["rev-parse", "fix/login"]);
 
-        // The worktree path is taken, so adding the worktree fails after the branch moved.
+        // Both folders this move may use are taken, so it fails after the branch moved.
         const taken = path.join(root, "taken");
         yield* fileSystem.makeDirectory(taken);
+        yield* fileSystem.makeDirectory(`${taken}-h3`);
         yield* fileSystem.writeFileString(path.join(taken, "keep.txt"), "mine\n");
         const failed = yield* handoff
           .apply({
@@ -2038,20 +2039,27 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         });
         assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
 
-        // A second apply aimed at the same path fails without touching the checkout there.
-        const occupied = yield* handoff
-          .apply({
-            repoRoot: box,
-            worktreePath: worktree,
-            handoffId: "h6",
-            bundlePath: packed.bundlePath,
-            branch: packed.branch,
-            tip: packed.tip,
-            snapshot: packed.snapshot,
-          })
-          .pipe(Effect.flip);
+        // Another move aimed at the same path lands beside the checkout there, in a folder of its
+        // own. When that is taken too, the apply fails without touching either.
+        const again = handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "h6",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        const beside = yield* again;
+        assert.equal(applied.worktreePath, worktree);
+        assert.equal(beside.worktreePath, `${worktree}-h6`);
+        assert.isNull(beside.branch);
+        const occupied = yield* again.pipe(Effect.flip);
         assert.equal(occupied._tag, "HandoffGitStepError");
         assert.include(occupied.message, "already sits");
+        assert.equal(yield* sh(beside.worktreePath, ["rev-parse", "HEAD"]), packed.tip);
+        yield* beside.undo;
+        assert.isFalse(yield* fileSystem.exists(beside.worktreePath));
         assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
 
         // A caller whose own next step fails leaves neither the checkout nor the branch.
