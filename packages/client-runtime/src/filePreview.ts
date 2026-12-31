@@ -159,3 +159,11 @@ export async function readFilePreviewResponse(
   }
   return decodeFilePreviewText(bytes);
 }
+
+/** Tracks a monotonic revision for source text so same-length edits still invalidate caches. */
+export function advanceSourceContentsRevision(
+  current: { readonly contents: string; readonly revision: number },
+  contents: string,
+) {
+  return current.contents === contents ? current : { contents, revision: current.revision + 1 };
+}

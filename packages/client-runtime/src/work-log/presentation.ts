@@ -2,6 +2,7 @@ import type { AssetImageDimensions, AssetResource } from "@t3tools/contracts/ass
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  TOOL_STOPPED_AWAITING_APPROVAL,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -785,9 +786,15 @@ function toolGroupStepDidNotHappen(
   entry: WorkLogPresentationEntry,
 ): boolean {
   if (entry.toolLifecycleStatus === "declined") return true;
+  const nonExecutionKind = entry.structuredPayload?.toolNonExecutionKind;
+  // A stopped step may have run until Stop; any other kind on it, such as Claude's
+  // "user-rejected", does not say which.
+  if (entry.toolLifecycleStatus === "stopped") {
+    return nonExecutionKind === TOOL_STOPPED_AWAITING_APPROVAL;
+  }
   if (entry.toolLifecycleStatus !== "failed") return false;
   // Claude reports a declined call as failed and marks it as never executed.
-  return action === "edit" || entry.structuredPayload?.toolNonExecutionKind !== undefined;
+  return action === "edit" || nonExecutionKind !== undefined;
 }
 
 function summarizeToolGroupAction(
