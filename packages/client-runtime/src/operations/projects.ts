@@ -233,7 +233,7 @@ export function normalizePastedCloneUrl(input: string, known?: KnownSourceContro
   // Commands with options, a target folder or a local path stay as typed.
   const target = /^(?:git|gh\s+repo)\s+clone\s+([^-\s"'&;|][^\s"'&;|]*)$/.exec(typed)?.[1];
   const trimmed =
-    target && (/^(?:https?|ssh|git):\/\//.test(target) || isScpLikeCloneUrl(target))
+    target && (/^(?:https?|ssh|git):\/\//i.test(target) || isScpLikeCloneUrl(target))
       ? target
       : typed;
   const shorthand = /^gh\s+repo\s+clone\s+(\S+)$/.exec(trimmed)?.[1] ?? trimmed;

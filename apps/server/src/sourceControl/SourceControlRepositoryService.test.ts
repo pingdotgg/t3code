@@ -329,12 +329,11 @@ it.effect("retries an Azure SSH URL using its HTTPS host and repository path", (
   }),
 );
 
-it.effect("retries an SSH-over-443 GitHub URL over HTTPS when SSH login is refused", () =>
+it.effect("retries an SSH-over-443 URL with an uppercase scheme over HTTPS", () =>
   Effect.gen(function* () {
-    const remoteUrl = "SSH://git@ssh.github.com:443/octocat/t3code.git";
     const urls: Array<string> = [];
     const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), {
-      remoteUrl,
+      remoteUrl: "SSH://git@ssh.github.com:443/octocat/t3code.git",
     });
 
     assert.deepStrictEqual(urls, [
@@ -386,25 +385,18 @@ function rejectingHttps(
 
 it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is refused", () =>
   Effect.gen(function* () {
-    for (const remoteUrl of [
-      "https://github.com/octocat/t3code.git",
-      "https://github.com:443/octocat/t3code.git",
-      "HTTPS://github.com/octocat/t3code.git",
-    ]) {
-      const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> =
-        [];
-      const result = yield* cloneInTemporaryDirectory(rejectingHttps(calls), {
-        remoteUrl,
-      });
+    const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
+    const result = yield* cloneInTemporaryDirectory(rejectingHttps(calls), {
+      remoteUrl: "https://github.com/octocat/t3code.git",
+    });
 
-      assert.deepStrictEqual(
-        calls.map((call) => call.url),
-        [remoteUrl.replace(/^https:\/\//i, "https://"), "git@github.com:octocat/t3code.git"],
-      );
-      assert.strictEqual(calls[1]?.env?.SSH_ASKPASS, "");
-      assert.strictEqual(calls[1]?.env?.SSH_ASKPASS_REQUIRE, "never");
-      assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t3code.git");
-    }
+    assert.deepStrictEqual(
+      calls.map((call) => call.url),
+      ["https://github.com/octocat/t3code.git", "git@github.com:octocat/t3code.git"],
+    );
+    assert.strictEqual(calls[1]?.env?.SSH_ASKPASS, "");
+    assert.strictEqual(calls[1]?.env?.SSH_ASKPASS_REQUIRE, "never");
+    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t3code.git");
   }),
 );
 

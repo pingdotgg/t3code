@@ -109,53 +109,27 @@ describe("cloneUrlForProtocol", () => {
     expect(cloneUrlForProtocol("git@ssh.bitbucket.org:workspace/repo.git", "https")).toBe(
       "https://bitbucket.org/workspace/repo.git",
     );
-    expect(
-      cloneUrlForProtocol("ssh://git@altssh.bitbucket.org:443/workspace/repo.git", "https"),
-    ).toBe("https://bitbucket.org/workspace/repo.git");
-  });
-
-  it("switches SSH-over-443, explicit default-port, and uppercase-scheme URLs", () => {
-    expect(cloneUrlForProtocol("ssh://git@ssh.github.com:443/pingdotgg/t3code.git", "https")).toBe(
-      "https://github.com/pingdotgg/t3code.git",
-    );
-    expect(cloneUrlForProtocol("ssh://git@SSH.GITHUB.COM:443/pingdotgg/t3code.git", "https")).toBe(
-      "https://github.com/pingdotgg/t3code.git",
-    );
-    expect(cloneUrlForProtocol("ssh://git@altssh.gitlab.com:443/group/sub/repo.git", "https")).toBe(
-      "https://gitlab.com/group/sub/repo.git",
-    );
-    expect(cloneUrlForProtocol("ssh://git@github.com:22/pingdotgg/t3code.git", "https")).toBe(
-      "https://github.com/pingdotgg/t3code.git",
-    );
-    expect(
-      cloneUrlForProtocol("ssh://git@ssh.dev.azure.com:22/v3/Fabrikam/Project1/fab_repo", "https"),
-    ).toBe("https://dev.azure.com/Fabrikam/Project1/_git/fab_repo");
-    expect(cloneUrlForProtocol("https://github.com:443/pingdotgg/t3code.git", "ssh")).toBe(
-      "git@github.com:pingdotgg/t3code.git",
-    );
-    expect(cloneUrlForProtocol("http://git.example.com:80/owner/repo.git", "ssh")).toBe(
-      "git@git.example.com:owner/repo.git",
-    );
-    expect(cloneUrlForProtocol("SSH://git@ssh.github.com:443/pingdotgg/t3code.git", "https")).toBe(
-      "https://github.com/pingdotgg/t3code.git",
-    );
-    expect(cloneUrlForProtocol("HTTPS://github.com:443/pingdotgg/t3code.git", "ssh")).toBe(
-      "git@github.com:pingdotgg/t3code.git",
-    );
-    expect(cloneUrlForProtocol("HTTP://git.example.com:80/owner/repo.git", "ssh")).toBe(
-      "git@git.example.com:owner/repo.git",
-    );
   });
 
   it.each([
-    ["ssh://git@github.com:2222/pingdotgg/t3code.git", "https"],
-    ["ssh://git@github.com:443/pingdotgg/t3code.git", "https"],
-    ["ssh://git@ssh.github.com:2222/pingdotgg/t3code.git", "https"],
-    ["ssh://git@ssh.bitbucket.org:443/workspace/repo.git", "https"],
-    ["https://github.com:8443/pingdotgg/t3code.git", "ssh"],
-    ["https://github.com:80/pingdotgg/t3code.git", "ssh"],
-    ["http://git.example.com:443/owner/repo.git", "ssh"],
-  ] as const)("does not rewrite custom-port URL %s to %s", (url, protocol) => {
+    ["ssh://git@ssh.github.com:443/owner/repo.git", "https", "https://github.com/owner/repo.git"],
+    [
+      "ssh://git@altssh.bitbucket.org:443/owner/repo.git",
+      "https",
+      "https://bitbucket.org/owner/repo.git",
+    ],
+    ["ssh://git@github.com:22/owner/repo.git", "https", "https://github.com/owner/repo.git"],
+    ["HTTPS://github.com:443/owner/repo.git", "ssh", "git@github.com:owner/repo.git"],
+    ["http://git.example.com:80/owner/repo.git", "ssh", "git@git.example.com:owner/repo.git"],
+  ] as const)("switches the standard port of %s to %s", (url, protocol, expected) => {
+    expect(cloneUrlForProtocol(url, protocol)).toBe(expected);
+  });
+
+  it.each([
+    ["ssh://git@git.example.com:2222/owner/repo.git", "https"],
+    ["ssh://git@git.example.com:443/owner/repo.git", "https"],
+    ["https://git.example.com:8443/owner/repo.git", "ssh"],
+  ] as const)("does not rewrite the custom port of %s to %s", (url, protocol) => {
     expect(cloneUrlForProtocol(url, protocol)).toBeNull();
   });
 

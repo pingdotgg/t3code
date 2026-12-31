@@ -8,7 +8,7 @@ const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(?::(\d+))?\/(.+)$/i;
 const HTTPS_URL = /^(https?):\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(?::(\d+))?\/(.+)$/i;
 
-// GitHub.com, GitLab.com, and Bitbucket Cloud serve SSH on port 443 from these hosts, so HTTPS fails there.
+// These hosts serve SSH on port 443, so HTTPS fails there.
 const SSH_ONLY_HOSTS = new Map([
   ["ssh.github.com", "github.com"],
   ["altssh.gitlab.com", "gitlab.com"],
