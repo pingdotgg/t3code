@@ -350,6 +350,8 @@ interface ActivePiTurn {
   interrupted: boolean;
   nativeAborted: boolean;
   sawAgentActivity: boolean;
+  /** Pi acknowledged the prompt or sent an event; writing the prompt proves neither. */
+  answered?: true;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
   hasModelPrompt: boolean;
@@ -2593,6 +2595,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
         const state = threadState;
         const turn = state?.activeTurn ?? null;
+        if (
+          turn !== null &&
+          !String(event["type"]).startsWith("t3.") &&
+          (event["type"] !== "response" || event["command"] === "prompt")
+        )
+          turn.answered = true;
         switch (event["type"]) {
           case "agent_start": {
             if (
@@ -4311,6 +4319,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         },
         canResumeAfterRestart: true,
         idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS,
+        hasTurnProgress: (providerTurnId) =>
+          Effect.sync(() => {
+            const turn = threadState?.activeTurn;
+            return turn?.providerTurn.id !== providerTurnId || turn.answered === true;
+          }),
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.

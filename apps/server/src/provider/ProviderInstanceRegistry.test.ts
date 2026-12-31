@@ -770,7 +770,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         // A checkout not made yet may use another login, so its start decides, not the lookup.
         const quota = Effect.fnUntraced(function* (directory: string | undefined) {
           const snapshot = yield* saved.snapshot.getSnapshot;
-          return (yield* launches.quotaFor(snapshot, Effect.succeed(directory)))("claude-opus-5-5");
+          return (yield* launches.quotaFor(snapshot, Effect.succeed(directory)))?.(
+            "claude-opus-5-5",
+          );
         });
         expect(yield* quota(project)).toMatchObject({ queues: false });
         expect(yield* quota(cwd)).toBeUndefined();

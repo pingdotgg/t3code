@@ -53,7 +53,10 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -73,8 +76,12 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
   ClaudeCodeLaunchQuotaError,
+  makeClaudeAdapter,
   ClaudeProviderCapabilities,
 } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { makeFakeClaudeQueryRunner } from "../orchestration-v2/Adapters/ClaudeQueryFake.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
@@ -111,6 +118,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
+const defaultClaudeSettings = Schema.decodeSync(ClaudeSettings)({});
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -6504,7 +6512,7 @@ describe("OrchestratorMcpService thread stop", () => {
     "open stalls",
     "send stalls",
     "no turn",
-    "silence follows an announced turn",
+    "Claude never answers its queued prompt",
   ] as const;
   it.effect.each(delegatedStartupScenarios)(
     "settles a delegated start and its parent when %s",
@@ -6561,16 +6569,32 @@ describe("OrchestratorMcpService thread stop", () => {
                 yield* Deferred.succeed(childStarting, undefined);
                 return yield* Effect.never;
               }
-              const runtime = yield* scriptedClaude.openSession(input);
-              if (scenario === "silence follows an announced turn")
+              if (scenario === "Claude never answers its queued prompt") {
+                const fake = yield* makeFakeClaudeQueryRunner({ manual: true });
+                const real = yield* Effect.gen(function* () {
+                  return yield* makeClaudeAdapter({
+                    instanceId: claudeInstanceId,
+                    settings: defaultClaudeSettings,
+                    environment: {},
+                    attachmentsDir: cwd,
+                    fileSystem: yield* FileSystem.FileSystem,
+                    path: yield* Path.Path,
+                    random: yield* SecureRandom.SecureRandom,
+                    idAllocator: yield* IdAllocator.IdAllocatorV2,
+                    queryRunner: fake.runner,
+                    resolveSettings: async () => ({ effective: {}, provenance: {}, sources: [] }),
+                  });
+                }).pipe(Effect.provide(AdapterHarness.testLayer()));
+                const runtime = yield* real.openSession(input);
                 return {
                   ...runtime,
-                  hasTurnProgress: () => Effect.succeed(false),
                   startTurn: (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
                     runtime
                       .startTurn(turn)
                       .pipe(Effect.andThen(Deferred.succeed(childStarting, undefined))),
                 };
+              }
+              const runtime = yield* scriptedClaude.openSession(input);
               return {
                 ...runtime,
                 startTurn: () =>

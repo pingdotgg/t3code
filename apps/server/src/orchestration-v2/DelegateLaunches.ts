@@ -420,12 +420,12 @@ export class DelegateLaunches extends Context.Service<
      * The limits the launch queue holds, for any of the instance's models. A usage report alone
      * proves nothing: extra usage or credits can carry a spent window. `cwd` is read only while
      * the driver holds a limit; without one, an instance whose folders can use other credentials
-     * reports none.
+     * reports none. Undefined when nothing is held, so callers can skip their models.
      */
     readonly quotaFor: (
       provider: ServerProvider,
       cwd: Effect.Effect<string | undefined>,
-    ) => Effect.Effect<(model: string) => DelegateQuotaBlock | undefined>;
+    ) => Effect.Effect<((model: string) => DelegateQuotaBlock | undefined) | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -579,13 +579,14 @@ const make = Effect.gen(function* () {
     knownAccounts.set(instance, { key, credential });
     return { key, provider };
   });
-  // Antigravity's saved default hides which pool it draws from.
+  // Antigravity's saved default hides which pool it draws from. Other names show it.
   const meteredModel = Effect.fnUntraced(function* (
     id: ProviderInstanceId,
     model: string | undefined,
   ) {
+    if (!model || antigravityModelPool(model) !== undefined) return model;
     const instance = yield* instances.getInstance(id);
-    return model && instance?.driverKind === "antigravity"
+    return instance?.driverKind === "antigravity"
       ? resolveModelAlias(yield* instance.snapshot.getSnapshot, model)
       : model;
   });
@@ -961,7 +962,6 @@ const make = Effect.gen(function* () {
     quotaFor: Effect.fn("DelegateLaunches.quotaFor")(function* (snapshot, cwd) {
       const { instanceId, driver } = snapshot;
       const now = yield* Clock.currentTimeMillis;
-      const none = () => undefined;
       const prefixes = [
         `binding:\0${driver}\0`,
         `instance:\0${instanceId}`,
@@ -974,16 +974,16 @@ const make = Effect.gen(function* () {
             ((account.quota?.reset ?? 0) > now || account.modelResets.size > 0) &&
             prefixes.some((prefix) => key.startsWith(prefix)),
         );
-      if (!held) return none;
+      if (!held) return undefined;
       const instance = yield* instances.getInstance(instanceId);
       const directory = instance?.usageLimitKeyForCwd ? yield* cwd : undefined;
-      if (instance?.usageLimitKeyForCwd && directory === undefined) return none;
+      if (instance?.usageLimitKeyForCwd && directory === undefined) return undefined;
       const { key } = yield* accountKey(
         instanceId,
         snapshot,
         directory === undefined ? undefined : Effect.succeed(directory),
       );
-      return (requested) => {
+      return (requested: string) => {
         const model = driver === "antigravity" ? resolveModelAlias(snapshot, requested) : requested;
         const account = accounts.get(launchKey(key, model));
         if (account === undefined) return;
@@ -1213,10 +1213,12 @@ const make = Effect.gen(function* () {
         source.provider?.driver === "antigravity" &&
         antigravityModelPool(model) !== undefined;
       const scopedHold = pooled ? { ...hold, model } : hold;
-      const quota = current ? reconcileQuota(scopedHold, current, now) : scopedHold;
+      const reported = current ? reconcileQuota(scopedHold, current, now) : scopedHold;
+      // Without a reset yet, keep when it was refused: the next usage report scopes and dates it.
+      const quota = pooled && reported?.reset === 0 ? hold : reported;
       // A gateway refusal identifies one route. Other models can use different upstreams.
-      if (pooled) {
-        if (quota) recordModel(model, quota);
+      if (pooled && quota?.reset) {
+        recordModel(model, quota);
       } else if (
         quota?.reset &&
         model &&

@@ -688,6 +688,7 @@ export const delegateQuotaRefusals = Effect.fn("delegateQuotaRefusals")(function
   cwd: Effect.Effect<string | undefined>,
 ) {
   const quotaFor = yield* (yield* DelegateLaunches.DelegateLaunches).quotaFor(provider, cwd);
+  if (quotaFor === undefined) return undefined;
   return (model: string) => {
     const quota = quotaFor(model);
     return quota === undefined || quota.queues ? undefined : quota.resetAt;
@@ -2342,9 +2343,8 @@ const make = Effect.gen(function* () {
       ({ instanceId }) => instanceId === selection.instanceId,
     );
     if (provider === undefined || selection.model === null) return undefined;
-    const quota = (yield* delegateLaunches.quotaFor(provider, parentWorkspaceCwd(child)))(
-      selection.model,
-    );
+    const quotaFor = yield* delegateLaunches.quotaFor(provider, parentWorkspaceCwd(child));
+    const quota = quotaFor?.(selection.model);
     return quota?.queues ? quota.resetAt : undefined;
   });
 
@@ -2436,7 +2436,10 @@ const make = Effect.gen(function* () {
             instanceId: candidate.instanceId,
           }));
         if (!enabledForProject) continue;
-        if (input.delegateQuotaCwd !== undefined) {
+        const refused =
+          input.delegateQuotaCwd && (yield* refusedUntil(candidate, input.delegateQuotaCwd));
+        // Nothing held here: a healthy first choice costs no model lookup.
+        if (refused !== undefined || exhaustedInstance !== undefined) {
           const model = yield* resolveModel(candidate);
           if (
             exhaustedInstance !== undefined &&
@@ -2448,10 +2451,7 @@ const make = Effect.gen(function* () {
                   undefined))
           )
             continue;
-          if (
-            model !== undefined &&
-            (yield* refusedUntil(candidate, input.delegateQuotaCwd))(model)
-          ) {
+          if (model !== undefined && refused?.(model) !== undefined) {
             exhaustedInstance ??= candidate.instanceId;
             continue;
           }
@@ -2516,7 +2516,7 @@ const make = Effect.gen(function* () {
       yield* requireAdvertisedModel(provider, model);
     }
     if (input.delegateQuotaCwd !== undefined) {
-      const resetAt = (yield* refusedUntil(provider, input.delegateQuotaCwd))(model);
+      const resetAt = (yield* refusedUntil(provider, input.delegateQuotaCwd))?.(model);
       if (resetAt !== undefined) return yield* quotaExhausted({ instanceId, model }, resetAt);
     }
     const advertised = advertisedModel(provider, model);
@@ -3775,8 +3775,11 @@ const make = Effect.gen(function* () {
             const modelRefusedUntil =
               constraints.length === 0
                 ? yield* refusedUntil(provider, Effect.succeed(cwd))
-                : () => undefined;
-            const resets = provider.models.map((model) => modelRefusedUntil(model.slug));
+                : undefined;
+            const resets =
+              modelRefusedUntil === undefined
+                ? []
+                : provider.models.map((model) => modelRefusedUntil(model.slug));
             // The instance is out only when every model is. It is usable again at the first reset.
             const firstReset = resets.includes(undefined) ? undefined : resets.toSorted()[0];
             if (firstReset !== undefined) constraints.push(quotaConstraintMessage(firstReset));
@@ -3810,7 +3813,8 @@ const make = Effect.gen(function* () {
               const serviceTier = childOptions?.find(
                 ({ id }) => id === STANDARD_SERVICE_TIER.id,
               )?.value;
-              const resetAt = constraints.length === 0 ? modelRefusedUntil(model.slug) : undefined;
+              const resetAt =
+                constraints.length === 0 ? modelRefusedUntil?.(model.slug) : undefined;
               return {
                 id: model.slug,
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()

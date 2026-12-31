@@ -29,6 +29,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
@@ -395,7 +396,7 @@ it.effect("a spent Antigravity pool blocks its own models and leaves the other p
           ],
         },
       } as const;
-      assert.isUndefined((yield* launches.quotaFor(spent, Effect.undefined))("claude-opus-5-5"));
+      assert.isUndefined((yield* launches.quotaFor(spent, Effect.undefined))?.("claude-opus-5-5"));
       yield* launches.observe(
         instanceId,
         {
@@ -422,13 +423,13 @@ it.effect("a spent Antigravity pool blocks its own models and leaves the other p
       });
       yield* acquire("gemini-4-neon");
       const quota = yield* launches.quotaFor(provider, Effect.undefined);
-      assert.isUndefined(quota("gemini-4-neon"));
+      assert.isUndefined(quota?.("gemini-4-neon"));
       for (const model of ["claude-sonnet-5-5", "antigravity-default"])
-        assert.deepEqual(quota(model), { resetAt, queues: false });
+        assert.deepEqual(quota?.(model), { resetAt, queues: false });
       yield* TestClock.adjust("4 hours");
       yield* TestClock.adjust("56 minutes");
       const nearReset = yield* launches.quotaFor(provider, Effect.undefined);
-      assert.deepEqual(nearReset("claude-opus-5-5"), { resetAt, queues: true });
+      assert.deepEqual(nearReset?.("claude-opus-5-5"), { resetAt, queues: true });
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -443,6 +444,83 @@ it.effect("a spent Antigravity pool blocks its own models and leaves the other p
       ),
     );
   }),
+);
+
+it.effect(
+  "an undated Antigravity refusal is dated by the next usage report, for its pool only",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const now = yield* DateTime.now;
+      const resetsAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+      const provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: DateTime.formatIso(now),
+        models: [],
+        slashCommands: [],
+        skills: [],
+      };
+      const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([provider]);
+      const changes = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const layerRegistry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Ref.get(snapshots),
+          streamChanges: Stream.fromQueue(changes),
+        })),
+      ).pipe(Layer.provide(ProviderRegistryMock.layer([provider])));
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("undated-3p-limit"),
+            providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: null,
+              message: "Limit reached",
+              retryable: null,
+            },
+          },
+          { model: "claude-opus-5-5", timedRetries: new Map() },
+        );
+        yield* TestClock.adjust("5 seconds");
+        const report: ServerProvider = {
+          ...provider,
+          usageLimits: {
+            checkedAt: DateTime.formatIso(yield* DateTime.now),
+            windows: [
+              { id: "3p-5h", kind: "session", label: "Claude and GPT", usedPercent: 100, resetsAt },
+              { id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 10, resetsAt },
+            ],
+          },
+        };
+        yield* Ref.set(snapshots, [report]);
+        yield* Queue.offer(changes, [report]);
+        yield* TestClock.adjust("5 seconds");
+        const quota = yield* launches.quotaFor(report, Effect.undefined);
+        assert.deepEqual(quota?.("claude-opus-5-5"), { resetAt: resetsAt, queues: false });
+        assert.isUndefined(quota?.("gemini-4-neon"));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          DelegateLaunches.layer.pipe(
+            Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerRegistry)),
+          ),
+        ),
+      );
+    }),
 );
 
 const lockedIndexMessage =

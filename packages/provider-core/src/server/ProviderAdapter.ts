@@ -932,8 +932,8 @@ export interface ProviderAdapterSessionRuntime {
   /** A running session may outlive the login whose allowance it reports. */
   readonly isUsageLoginCurrent?: (retryLogin?: ServerProviderAuth) => boolean;
   /**
-   * For an adapter that reports a turn as running before the agent has answered: whether the
-   * agent has since. Without it, a reported turn counts as started.
+   * For an adapter whose send can return before the agent has answered: whether the agent has
+   * since. Without it, a reported turn counts as started once its send returns.
    */
   readonly hasTurnProgress?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;

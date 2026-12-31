@@ -3205,7 +3205,15 @@ export const layer: Layer.Layer<
                 if (
                   (yield* Ref.get(terminalEvent)) !== null ||
                   (rootTurn !== null &&
-                    (yield* input.session.hasTurnProgress?.(rootTurn.id) ?? Effect.succeed(true)))
+                    (yield* (
+                      input.session.hasTurnProgress?.(rootTurn.id) ??
+                      // An adapter can report the turn before its send is acknowledged.
+                      Effect.zipWith(
+                        Deferred.isDone(promptAccepted),
+                        Ref.get(latestTurnItemOrdinal),
+                        (sent, ordinal) => sent || ordinal > input.providerTurnOrdinal * 100,
+                      )
+                    )))
                 )
                   return yield* Effect.never;
                 return yield* Deferred.fail(startTimeout, error);

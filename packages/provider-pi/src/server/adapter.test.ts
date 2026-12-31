@@ -4234,6 +4234,26 @@ describe("PiRpc framing", () => {
   );
 });
 
+it.effect("reports turn progress only once Pi answers the prompt", () =>
+  Effect.gen(function* () {
+    const { fake, harness, thread } = yield* openPi({
+      fake: yield* makeFakePi({
+        override: (request, response) =>
+          request["type"] === "prompt" ? Effect.never : Effect.succeed(response),
+      }),
+    });
+    yield* thread.startTurn("Hello pi");
+    yield* fake.takeRequest("prompt");
+    yield* TestClock.adjust("10 minutes");
+    const [announced] = harness.eventsOf("provider_turn.updated");
+    const hasProgress = harness.session.hasTurnProgress!(announced!.providerTurn.id);
+    assert.isFalse(yield* hasProgress);
+    yield* fake.emit(pi.agentStart);
+    yield* TestClock.adjust("1 second");
+    assert.isTrue(yield* hasProgress);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
 describe("PiRpc early process exit", () => {
   it.effect.each([
     {
