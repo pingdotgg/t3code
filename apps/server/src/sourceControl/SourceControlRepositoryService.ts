@@ -364,8 +364,9 @@ export const make = Effect.gen(function* () {
     let repository: SourceControlRepositoryInfo | null = null;
     // Git compares schemes exactly and looks for a `remote-HTTPS` helper otherwise.
     let remoteUrl =
-      input.remoteUrl?.trim().replace(/^(?:https?|ssh):\/\//i, (scheme) => scheme.toLowerCase()) ??
-      null;
+      input.remoteUrl
+        ?.trim()
+        .replace(/^(?:https?|ssh|git):\/\//i, (scheme) => scheme.toLowerCase()) ?? null;
     let provider: SourceControlProviderKind =
       input.provider ?? SourceControlProviderKind.make("unknown");
 
