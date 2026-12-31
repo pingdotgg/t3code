@@ -1,5 +1,6 @@
 import {
   ConnectionCatalogDocument,
+  recoverConnectionCatalog,
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
 } from "@t3tools/client-runtime/platform";
@@ -106,12 +107,14 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     let catalog: ConnectionCatalogDocumentType;
     if (raw !== null && raw.trim() !== "") {
       catalog = yield* decodeCatalog(raw).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Discarding corrupt mobile connection catalog", error).pipe(
+        Effect.catch((error) => {
+          const recovered = recoverConnectionCatalog(raw, ConnectionCatalogDocument);
+          if (Option.isSome(recovered)) return Effect.succeed(recovered.value);
+          return Effect.logWarning("Discarding corrupt mobile connection catalog", error).pipe(
             Effect.andThen(deleteItem(CONNECTION_CATALOG_KEY)),
             Effect.andThen(loadLegacyCatalog()),
-          ),
-        ),
+          );
+        }),
       );
     } else {
       catalog = yield* loadLegacyCatalog();

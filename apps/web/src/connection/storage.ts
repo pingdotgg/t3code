@@ -1,5 +1,6 @@
 import {
   ConnectionCatalogDocument,
+  recoverConnectionCatalog,
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
@@ -561,26 +562,6 @@ function vcsRefsCacheKey(environmentId: EnvironmentId, cwd: string) {
   return `${environmentId}:${cwd}`;
 }
 
-// Retry only the targets array. All other fields must still pass the normal catalog schema.
-const decodeRecoverableCatalog = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      ...ConnectionCatalogDocument.fields,
-      targets: Schema.Array(Schema.Unknown),
-    }),
-  ),
-);
-const decodeTarget = Schema.decodeUnknownOption(ConnectionCatalogDocument.fields.targets.value);
-
-function recoverCatalog(raw: string): ConnectionCatalogDocumentType {
-  const document = decodeRecoverableCatalog(raw);
-  if (Option.isNone(document)) return EMPTY_CONNECTION_CATALOG_DOCUMENT;
-  return {
-    ...document.value,
-    targets: document.value.targets.flatMap((target) => Option.toArray(decodeTarget(target))),
-  };
-}
-
 const decodeCatalog = Effect.fn("web.connectionStorage.decodeCatalog")(function* (raw: string) {
   return yield* decodeConnectionCatalogDocument(raw).pipe(
     Effect.mapError((cause) => catalogError("decode", cause)),
@@ -681,7 +662,10 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
                 ),
               );
             }
-            const recovered = recoverCatalog(raw);
+            const recovered = Option.getOrElse(
+              recoverConnectionCatalog(raw, ConnectionCatalogDocument),
+              () => EMPTY_CONNECTION_CATALOG_DOCUMENT,
+            );
             const encoded = yield* encodeCatalog(recovered);
             yield* backend.write(encoded).pipe(
               Effect.catch((cause) =>

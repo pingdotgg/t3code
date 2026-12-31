@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import {
   ConnectionCatalogDocument,
+  recoverConnectionCatalog,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   lastConnectedRoutesFromCatalog,
   Persistence,
@@ -87,7 +88,14 @@ const makeCatalog = Effect.gen(function* () {
     const document: NitroCatalog =
       raw === undefined || raw.trim() === ""
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* decodeCatalog(raw).pipe(Effect.mapError(catalogError("decode")));
+        : yield* decodeCatalog(raw).pipe(
+            Effect.catch((cause) =>
+              Option.match(recoverConnectionCatalog(raw, NitroCatalog), {
+                onSome: (document) => Effect.succeed(document),
+                onNone: () => Effect.fail(catalogError("decode")(cause)),
+              }),
+            ),
+          );
     yield* Ref.set(cached, Option.some(document));
     markStartupPhase("Connection catalog decoded");
     return document;

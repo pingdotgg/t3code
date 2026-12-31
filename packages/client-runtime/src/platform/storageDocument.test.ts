@@ -21,6 +21,7 @@ import {
 import { makePullRequestRoutingPermissions } from "../connection/pullRequestRoutingPermissions.ts";
 import {
   ConnectionCatalogDocument,
+  recoverConnectionCatalog,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   catalogRoutes,
   lastConnectedRoutesFromCatalog,
@@ -72,6 +73,26 @@ const REMOTE_TOKEN = new TokenStore.RemoteDpopAccessToken({
 });
 
 describe("ConnectionCatalogDocument", () => {
+  it("preserves client extensions and rejects corrupt non-target fields during recovery", () => {
+    const extended = Schema.Struct({
+      ...ConnectionCatalogDocument.fields,
+      outboxPairings: Schema.Array(
+        Schema.Struct({ environmentId: EnvironmentId, id: Schema.String }),
+      ),
+    });
+    const document = {
+      ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      targets: [RELAY_TARGET, { _tag: "UnknownTarget" }],
+      outboxPairings: [{ environmentId: ENVIRONMENT_ID, id: "pair" }],
+    };
+    expect(recoverConnectionCatalog(JSON.stringify(document), extended)).toEqual(
+      Option.some({ ...document, targets: [RELAY_TARGET] }),
+    );
+    expect(
+      recoverConnectionCatalog(JSON.stringify({ ...document, outboxPairings: [null] }), extended),
+    ).toEqual(Option.none());
+  });
+
   it.effect("persists explicit GitHub trust and forgets it when a connection is removed", () =>
     Effect.gen(function* () {
       let document = EMPTY_CONNECTION_CATALOG_DOCUMENT;

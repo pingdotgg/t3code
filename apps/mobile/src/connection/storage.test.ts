@@ -34,6 +34,31 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
 }
 
 describe("mobile connection catalog storage", () => {
+  it.effect("keeps valid targets without deleting the original catalog", () =>
+    Effect.gen(function* () {
+      const raw = JSON.stringify({
+        schemaVersion: 1,
+        targets: [
+          { _tag: "RelayConnectionTarget", environmentId: "one", label: "One" },
+          { _tag: "UnknownTarget" },
+          { _tag: "RelayConnectionTarget", environmentId: "two", label: "Two" },
+        ],
+        profiles: [],
+        credentials: [],
+        remoteDpopTokens: [],
+        pinnedEnvironmentIds: ["two"],
+      });
+      const memory = makeStorage({ [CONNECTION_CATALOG_KEY]: raw });
+      const catalog = yield* make().pipe(
+        Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
+      );
+      const document = yield* catalog.read;
+      expect(document.targets.map((target) => target.environmentId)).toEqual(["one", "two"]);
+      expect(document.pinnedEnvironmentIds).toEqual(["two"]);
+      expect(memory.values.get(CONNECTION_CATALOG_KEY)).toBe(raw);
+    }),
+  );
+
   it.effect("falls back to valid legacy data when the current catalog is corrupt", () =>
     Effect.gen(function* () {
       const memory = makeStorage({

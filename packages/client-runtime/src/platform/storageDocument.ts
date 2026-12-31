@@ -49,6 +49,22 @@ export const ConnectionCatalogDocument = Schema.Struct({
 });
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
+const decodeCatalogObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.JsonObject));
+const decodeTarget = Schema.decodeUnknownOption(PersistedConnectionTarget);
+
+// Retry only after strict decoding failed. Keep encoded fields (including client extensions)
+// intact and let the caller's full schema validate the filtered document again.
+export function recoverConnectionCatalog<A extends ConnectionCatalogDocument>(
+  raw: string,
+  schema: Schema.Decoder<A>,
+): Option.Option<A> {
+  const document = decodeCatalogObject(raw);
+  if (Option.isNone(document) || !Array.isArray(document.value.targets)) return Option.none();
+  const targets = document.value.targets.filter((target) => Option.isSome(decodeTarget(target)));
+  if (targets.length === document.value.targets.length) return Option.none();
+  return Schema.decodeUnknownOption(schema)({ ...document.value, targets });
+}
+
 export const EMPTY_CONNECTION_CATALOG_DOCUMENT: ConnectionCatalogDocument = Object.freeze({
   schemaVersion: 1,
   targets: [],
