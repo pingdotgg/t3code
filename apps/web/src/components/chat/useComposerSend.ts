@@ -53,6 +53,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { messageModelSelection } from "@t3tools/client-runtime/state/thread-workflows";
 import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -112,7 +113,11 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  startComposerTurn,
+  threadEnvironment,
+} from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -1175,6 +1180,20 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const prepareWorktree = baseBranchForWorktree !== null;
+    // `activeThread` can show a fallback model, so this compares with the one the server has.
+    const queuedOn =
+      turnDispatchMode === "queue" && isServerThread && !prepareWorktree
+        ? appAtomRegistry.get(
+            environmentThreadDetails.threadAtom({ environmentId, threadId: threadIdForSend }),
+          )?.projection
+        : undefined;
+    const namedModel = queuedOn
+      ? messageModelSelection({
+          selection: ctxSelectedModelSelection,
+          thread: queuedOn.thread.modelSelection,
+          projection: queuedOn,
+        })
+      : ctxSelectedModelSelection;
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
@@ -1760,7 +1779,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...(namedModel ? { modelSelection: namedModel } : {}),
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

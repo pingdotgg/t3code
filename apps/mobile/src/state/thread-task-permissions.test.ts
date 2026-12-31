@@ -608,9 +608,12 @@ describe("mobile task permissions", () => {
         text: "/goal clear",
         restoreToDraft: false,
         attachments: [],
-        modelSelection: state.thread.modelSelection,
         runtimeMode: state.thread.runtimeMode,
       }),
+    );
+    // Naming none leaves it on the thread's model, whatever the draft picked.
+    expect(state.enqueue).toHaveBeenCalledWith(
+      expect.not.objectContaining({ modelSelection: expect.anything() }),
     );
     expect(state.clearDraft).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Keep my draft");

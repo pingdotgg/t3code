@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import { RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  messageModelSelection,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -35,6 +37,30 @@ const capabilities = (input?: {
   }) as never;
 
 describe("thread workflows", () => {
+  it("names no model on the thread's own, unless a message ahead moves the thread off it", () => {
+    const old = { instanceId: ProviderInstanceId.make("codex"), model: "old" };
+    const other = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "other" };
+    const queue = (followsThreadSelection?: true) =>
+      ({
+        runs: [
+          { id: "queued", status: "queued", userMessageId: "m", ordinal: 2, modelSelection: other },
+        ],
+        messages: [{ id: "m", followsThreadSelection }],
+      }) as unknown as OrchestrationV2ThreadProjection;
+    const named = (
+      selection: typeof old,
+      projection: OrchestrationV2ThreadProjection | null,
+      unsent: ReadonlyArray<{ readonly modelSelection?: typeof old }> = [],
+    ) => messageModelSelection({ selection, thread: old, projection, unsent });
+
+    expect(named(old, null)).toBeUndefined();
+    expect(named(other, null)).toBe(other);
+    expect(named(old, queue())).toBe(old);
+    expect(named(old, queue(true))).toBeUndefined();
+    expect(named(old, null, [{ modelSelection: other }, {}])).toBe(old);
+    expect(named(old, queue(), [{ modelSelection: old }])).toBeUndefined();
+  });
+
   it.each([
     ["queue only", { queued: true }, false, false, false],
     ["session still attaching", undefined, false, false, true],

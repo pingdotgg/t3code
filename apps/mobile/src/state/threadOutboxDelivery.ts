@@ -1,5 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { trimMessageText } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -1030,6 +1030,12 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    // Naming the thread's model would pin the message to it if it waits in the server's queue.
+    const namedModel =
+      queuedMessage.modelSelection === undefined &&
+      draftModelPickMatchesThread(sendSettings.modelSelection, thread.modelSelection)
+        ? {}
+        : { modelSelection: sendSettings.modelSelection };
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1046,7 +1052,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: sendSettings.modelSelection,
+          ...namedModel,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1091,7 +1097,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        ...namedModel,
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,

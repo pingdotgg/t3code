@@ -4,8 +4,10 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -246,6 +248,36 @@ export function getUserQueuedThreadRuns(
   );
 }
 
+const inDeliveryOrder = (left: Run, right: Run) =>
+  (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+  left.ordinal - right.ordinal;
+
+/**
+ * The model a message to an existing thread names. A named model is pinned: a queued message
+ * starts on it and moves the thread back to it. So a message on the thread's own model names none
+ * and follows later picks, unless a message ahead of it moves the thread to another model first.
+ */
+export function messageModelSelection(input: {
+  readonly selection: ModelSelection;
+  readonly thread: ModelSelection;
+  readonly projection: Pick<Projection, "runs" | "messages"> | null | undefined;
+  /** Messages this client still holds, which reach the queue before this one. */
+  readonly unsent?: ReadonlyArray<{ readonly modelSelection?: ModelSelection }>;
+}): ModelSelection | undefined {
+  const { selection, thread, projection, unsent = [] } = input;
+  if (!draftModelPickMatchesThread(selection, thread)) return selection;
+  const pinnedAhead =
+    unsent.findLast((message) => message.modelSelection !== undefined)?.modelSelection ??
+    (projection ? copySorted(getUserQueuedThreadRuns(projection), inDeliveryOrder) : []).findLast(
+      (run) =>
+        projection?.messages.find((message) => message.id === run.userMessageId)
+          ?.followsThreadSelection !== true,
+    )?.modelSelection;
+  return pinnedAhead === undefined || draftModelPickMatchesThread(selection, pinnedAhead)
+    ? undefined
+    : selection;
+}
+
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
   resolve: M = mSource,
@@ -267,12 +299,7 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
-  const queuedRuns = copySorted(
-    getUserQueuedThreadRuns(projection),
-    (left, right) =>
-      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-      left.ordinal - right.ordinal,
-  ).map((run) => {
+  const queuedRuns = copySorted(getUserQueuedThreadRuns(projection), inDeliveryOrder).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     return {
       run,

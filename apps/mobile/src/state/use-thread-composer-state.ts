@@ -23,6 +23,7 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
   threadSteersDuringCompaction,
+  messageModelSelection,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   announcedRun,
@@ -975,6 +976,16 @@ export function useThreadComposerState(input: {
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
+    // A steer names its model, so the server can tell one meant for another provider's turn.
+    const namedModel =
+      followUpDispatchMode === "steer" || followUpDispatchMode === "restart"
+        ? modelSelection
+        : messageModelSelection({
+            selection: modelSelection,
+            thread: thread.modelSelection,
+            projection: selectedThreadProjection?.projection,
+            unsent: selectedThreadQueuedMessages,
+          });
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({
@@ -985,7 +996,7 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
+      ...(namedModel ? { modelSelection: namedModel } : {}),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -1086,6 +1097,12 @@ export function useThreadComposerState(input: {
     }
     const metadata = makeQueuedMessageMetadata();
     const messageId = MessageId.make(metadata.messageId);
+    const namedModel = messageModelSelection({
+      selection: modelSelection,
+      thread: thread.modelSelection,
+      projection: selectedThreadProjection?.projection,
+      unsent: selectedThreadQueuedMessages,
+    });
     await enqueueThreadOutboxMessage({
       environmentId: thread.environmentId,
       threadId: thread.id,
@@ -1094,7 +1111,7 @@ export function useThreadComposerState(input: {
       text,
       restoreToDraft: false,
       attachments: [],
-      modelSelection,
+      ...(namedModel ? { modelSelection: namedModel } : {}),
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
