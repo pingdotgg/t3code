@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   htmlRenderFrameHeight,
   htmlRenderFitHeight,
+  htmlRenderHeightFollower,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -49,6 +50,55 @@ describe("htmlRenderFrameHeight", () => {
     expect(
       [1143, 1144, 1145, 1300].map((width) => htmlRenderFrameHeight(responsive, width)),
     ).toEqual([700, 250, 250, 250]);
+  });
+});
+
+describe("htmlRenderHeightFollower", () => {
+  it("keeps following width-driven height reversals instead of locking at the tallest height", () => {
+    using _now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const follow = htmlRenderHeightFollower();
+    const applied: number[] = [];
+    const sequence: ReadonlyArray<readonly [height: number, width: number]> = [
+      [100, 500],
+      [200, 600],
+      [100, 500],
+      [200, 600],
+      [100, 500],
+      [200, 600],
+      [100, 500],
+      [200, 600],
+      [100, 500],
+      [100, 500],
+    ];
+    for (const [height, width] of sequence) {
+      follow(height, width, (next) => applied.push(next));
+    }
+    expect(applied).toEqual([100, 200, 100, 200, 100, 200, 100, 200, 100, 100]);
+  });
+
+  it("resets flip tracking on width change while still holding fixed-width oscillations", () => {
+    using _now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const follow = htmlRenderHeightFollower();
+    const applied: number[] = [];
+    // Three flips at width 500 stay below the hold threshold; resizing resets the flip counter.
+    for (const [height, width] of [
+      [100, 500],
+      [200, 500],
+      [100, 500],
+      [200, 500],
+      [100, 500],
+      [150, 600],
+      [120, 600],
+      [150, 600],
+      [120, 600],
+      [150, 600],
+      [120, 600],
+      [150, 600],
+      [120, 600],
+    ] as const) {
+      follow(height, width, (next) => applied.push(next));
+    }
+    expect(applied).toEqual([100, 200, 100, 200, 100, 150, 120, 150, 120, 150, 150, 150, 150]);
   });
 });
 

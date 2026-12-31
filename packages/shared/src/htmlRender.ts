@@ -351,10 +351,19 @@ export function htmlRenderHeightFollower() {
     if (flipHeld) return apply(previous!);
     // Changes count as the frame shows them, so a page past the fit cap is never held.
     const height = clampHtmlRenderFitHeight(reported);
-    const shown = previous ?? height;
-    const next = Math.sign(height - shown);
     const resized = width !== previousWidth;
     previousWidth = width;
+    if (resized) {
+      direction = 0;
+      flips = [];
+      grows = [];
+      chases = 0;
+      resumedAt = -Infinity;
+      previous = height;
+      return apply(height);
+    }
+    const shown = previous ?? height;
+    const next = Math.sign(height - shown);
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];
       flipHeld = flips.length >= 4;
@@ -364,7 +373,7 @@ export function htmlRenderHeightFollower() {
       previous = Math.max(height, shown);
       return apply(previous);
     }
-    if (resized || next < 0 || paused) {
+    if (next < 0 || paused) {
       grows = [];
       chases = 0;
     } else if (next > 0) {
