@@ -53,24 +53,8 @@ function buildFormatters(
     timeZone,
     ...(is24Hour === undefined ? {} : { hourCycle: is24Hour ? "h23" : "h12" }),
   });
-  const dateWithYear = new Intl.DateTimeFormat(locale, {
-    month: "numeric",
-    day: "numeric",
-    year: "numeric",
-    timeZone,
-  });
   const pattern = numericDatePattern ? parseNumericDatePattern(numericDatePattern) : undefined;
-  // The pattern only takes over where it orders or joins the fields differently, so a date the
-  // locale already writes that way keeps the locale's own padding and punctuation.
-  const order = (parts: ReadonlyArray<{ readonly type: string; readonly value: string }>) =>
-    parts
-      .map((part) => INTL_FIELD[part.type as Intl.DateTimeFormatPartTypes] ?? part.value)
-      .join("");
-  if (
-    pattern &&
-    order(dateWithYear.formatToParts(0)) !==
-      pattern.withYear.map((part) => (typeof part === "string" ? part : part.field)).join("")
-  ) {
+  if (pattern) {
     return {
       timeZone,
       time,
@@ -91,10 +75,48 @@ function buildFormatters(
   return {
     timeZone,
     time,
-    dateWithYear,
+    dateWithYear: new Intl.DateTimeFormat(locale, {
+      month: "numeric",
+      day: "numeric",
+      year: "numeric",
+      timeZone,
+    }),
     date: new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", timeZone }),
     year: new Intl.DateTimeFormat(locale, { year: "numeric", timeZone }),
   };
+}
+
+let effective: { pattern: string; locale: string | undefined; result: string | undefined } | null =
+  null;
+
+/**
+ * `pattern` when it orders or joins the day, month and year differently from `locale`, otherwise
+ * undefined: a date the locale already writes that way keeps the locale's own padding and
+ * punctuation, and its formatter is the one built without a pattern.
+ */
+export function effectiveNumericDatePattern(
+  pattern: string | undefined,
+  locale?: string,
+): string | undefined {
+  if (pattern === undefined) return undefined;
+  if (effective?.pattern === pattern && effective.locale === locale) return effective.result;
+  const fields = parseNumericDatePattern(pattern)
+    ?.withYear.map((part) => (typeof part === "string" ? part : part.field))
+    .join("");
+  const localeFields = new Intl.DateTimeFormat(locale, {
+    month: "numeric",
+    day: "numeric",
+    year: "numeric",
+  })
+    .formatToParts(0)
+    .map((part) => INTL_FIELD[part.type] ?? part.value)
+    .join("");
+  effective = {
+    pattern,
+    locale,
+    result: fields === undefined || fields === localeFields ? undefined : pattern,
+  };
+  return effective.result;
 }
 
 // Reading the zone builds a formatter (tens of µs), so feed rows share one read per second.
@@ -140,8 +162,8 @@ export function formatMessageTimestamp(
 
 /**
  * `is24Hour` overrides the locale's hour cycle with the system clock preference when known.
- * `numericDatePattern` is the device's own short date, such as iOS's Date Format setting: it sets
- * the order of the day, month and year whatever the locale.
+ * `numericDatePattern` is the device's own short date, such as iOS's Date Format setting, passed
+ * through {@linkcode effectiveNumericDatePattern}: it writes the day, month and year.
  */
 export function createMessageTimeFormatter(
   is24Hour: boolean | undefined,

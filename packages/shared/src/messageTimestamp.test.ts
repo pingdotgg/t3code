@@ -1,7 +1,11 @@
 // oxlint-disable effecttsgo/global-date -- Fixed instants keep the day and year boundary assertions deterministic.
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createMessageTimeFormatter, formatMessageTimestamp } from "./messageTimestamp.ts";
+import {
+  createMessageTimeFormatter,
+  effectiveNumericDatePattern,
+  formatMessageTimestamp,
+} from "./messageTimestamp.ts";
 
 describe("formatMessageTimestamp", () => {
   const now = new Date(2026, 10, 8, 20, 0).getTime();
@@ -72,21 +76,29 @@ describe("createMessageTimeFormatter", () => {
   });
 
   it.each([
-    ["Finnish phone, T3 in English", "en", "d.M.yyyy", "29.12 6:38 PM", "29.12.2025 6:38 PM"],
-    ["US phone set to day first", "en", "dd/MM/y", "29/12 6:38 PM", "29/12/2025 6:38 PM"],
-    ["US phone set to year first", "en", "y-MM-dd", "12-29 6:38 PM", "2025-12-29 6:38 PM"],
-    ["US phone, T3 in German", "de", "M/d/yy", "12/29 18:38", "12/29/2025 18:38"],
-    ["German phone and T3", "de", "dd.MM.yy", "29.12. 18:38", "29.12.2025 18:38"],
-    ["US phone and T3", "en", "M/d/yy", "12/29 6:38 PM", "12/29/2025 6:38 PM"],
-    ["a pattern with words", "en", "d MMM y", "12/29 6:38 PM", "12/29/2025 6:38 PM"],
-  ])("orders the date by the device's pattern: %s", (_, locale, pattern, thisYear, lastYear) => {
-    const format = createMessageTimeFormatter(undefined, locale, pattern);
+    ["Finnish phone, T3 in English", "en", "d.M.yyyy", "29.12", "29.12.2025", "6:38 PM"],
+    ["US phone set to day first", "en", "dd/MM/y", "29/12", "29/12/2025", "6:38 PM"],
+    ["US phone set to year first", "en", "y-MM-dd", "12-29", "2025-12-29", "6:38 PM"],
+    ["US phone, T3 in German", "de", "M/d/yy", "12/29", "12/29/2025", "18:38"],
+    ["German phone and T3", "de", "dd.MM.yy", "29.12.", "29.12.2025", "18:38"],
+    ["US phone and T3", "en", "M/d/yy", "12/29", "12/29/2025", "6:38 PM"],
+    ["Polish phone and T3", "pl", "d.MM.y", "29.12", "29.12.2025", "18:38"],
+    ["Korean phone and T3", "ko", "y. M. d.", "12. 29.", "2025. 12. 29.", "오후 6:38"],
+    ["a pattern with words", "en", "d MMM y", "12/29", "12/29/2025", "6:38 PM"],
+  ])("orders the date by the device's pattern: %s", (_, locale, pattern, date, lastYear, time) => {
+    const format = createMessageTimeFormatter(
+      undefined,
+      locale,
+      effectiveNumericDatePattern(pattern, locale),
+    );
     const plain = (text: string) => text.replace(/\s/g, " ");
     const now = new Date(2026, 11, 31, 20, 0).getTime();
-    expect(plain(format(new Date(2026, 11, 29, 18, 38).toISOString(), now))).toBe(thisYear);
-    expect(plain(format(new Date(2025, 11, 29, 18, 38).toISOString(), now))).toBe(lastYear);
-    expect(plain(format(new Date(2026, 11, 31, 18, 38).toISOString(), now))).toBe(
-      thisYear.slice(thisYear.indexOf(" ") + 1),
+    expect(plain(format(new Date(2026, 11, 29, 18, 38).toISOString(), now))).toBe(
+      `${date} ${time}`,
     );
+    expect(plain(format(new Date(2025, 11, 29, 18, 38).toISOString(), now))).toBe(
+      `${lastYear} ${time}`,
+    );
+    expect(plain(format(new Date(2026, 11, 31, 18, 38).toISOString(), now))).toBe(time);
   });
 });

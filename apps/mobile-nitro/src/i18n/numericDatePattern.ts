@@ -1,4 +1,5 @@
 import { createNumericDatePatternStore } from "@t3tools/client-runtime/numeric-date-pattern";
+import { effectiveNumericDatePattern } from "@t3tools/shared/messageTimestamp";
 import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
@@ -19,7 +20,11 @@ export function watchNumericDatePattern(): void {
   });
 }
 
-/** iOS's Date Format setting as a pattern such as `d.M.yyyy`; undefined on Android. */
-export function useNumericDatePattern(): string | undefined {
-  return useSyncExternalStore(store.subscribe, store.get);
-}
+/**
+ * iOS's Date Format setting as a pattern such as `d.M.yyyy`, when it writes a date differently
+ * from the device's own locale. Undefined otherwise and on Android, which subscribes to nothing.
+ */
+export const useNumericDatePattern: () => string | undefined =
+  Platform.OS === "ios"
+    ? () => useSyncExternalStore(store.subscribe, () => effectiveNumericDatePattern(store.get()))
+    : () => undefined;

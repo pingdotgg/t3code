@@ -68,10 +68,24 @@ public final class T3NativeControlsModule: Module {
 
     // The short date as Settings > General > Language & Region > Date Format writes it.
     AsyncFunction("numericDatePattern") { () -> String? in
+      // Locale.current carries a Date Format picked in Settings, but its language is the app
+      // bundle's (en_PL on a Polish phone), so an untouched setting is read in the phone's own first
+      // language instead.
       guard Calendar.current.identifier == .gregorian else { return nil }
-      let formatter = DateFormatter()
-      formatter.dateStyle = .short
-      return formatter.dateFormat
+      func shortPattern(_ locale: Locale) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = locale
+        formatter.dateStyle = .short
+        return formatter.dateFormat
+      }
+      let current = shortPattern(Locale.current)
+      let picked = UserDefaults.standard.dictionary(forKey: "AppleICUDateFormatStrings")?["1"] != nil
+      if picked || current != shortPattern(Locale(identifier: Locale.current.identifier)) {
+        return current
+      }
+      guard let language = Locale.preferredLanguages.first else { return current }
+      return shortPattern(Locale(identifier: language))
     }
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }

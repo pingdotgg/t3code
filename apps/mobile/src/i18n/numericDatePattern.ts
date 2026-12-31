@@ -1,4 +1,5 @@
 import { createNumericDatePatternStore } from "@t3tools/client-runtime/numeric-date-pattern";
+import { effectiveNumericDatePattern } from "@t3tools/shared/messageTimestamp";
 import { requireNativeModule } from "expo";
 import { useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
@@ -19,7 +20,14 @@ if (Platform.OS === "ios") {
   });
 }
 
-/** iOS's Date Format setting as a pattern such as `d.M.yyyy`; undefined on Android. */
-export function useNumericDatePattern(): string | undefined {
-  return useSyncExternalStore(store.subscribe, store.get);
-}
+/**
+ * iOS's Date Format setting as a pattern such as `d.M.yyyy`, when it writes a date differently
+ * from `locale`. Undefined otherwise and on Android, which subscribes to nothing.
+ */
+export const useNumericDatePattern: (locale: string) => string | undefined =
+  Platform.OS === "ios"
+    ? (locale) =>
+        useSyncExternalStore(store.subscribe, () =>
+          effectiveNumericDatePattern(store.get(), locale),
+        )
+    : () => undefined;
