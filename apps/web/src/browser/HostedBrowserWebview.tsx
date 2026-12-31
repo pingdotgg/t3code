@@ -193,7 +193,11 @@ export function HostedBrowserWebview(props: {
     const recoverGuest = () => {
       if (disposed || recoveryTimeout !== null) return;
       const recovery = planWebviewCrashRecovery(crashRecoveryRef.current, Date.now());
-      if (!recovery) return;
+      if (!recovery) {
+        // The server attaches only to a new guest, so the next reload or address must mount one.
+        lostUrlRef.current ??= webview.src;
+        return;
+      }
       crashRecoveryRef.current = recovery.state;
       recoveryTimeout = setTimeout(() => {
         recoveryTimeout = null;
@@ -225,7 +229,7 @@ export function HostedBrowserWebview(props: {
       if (changedTabId !== runtimeTabId) return;
       if (state.webContentsId !== null) {
         // The reply to registerWebview can arrive after the guest is gone; these events are in order.
-        if (state.webContentsId !== guestId) return;
+        if (state.webContentsId !== guestId || registeredWebviewRef.current === webview) return;
         registeredWebviewRef.current = webview;
         lostUrlRef.current = null;
         return;
