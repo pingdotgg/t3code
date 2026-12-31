@@ -1332,8 +1332,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (snoozeGateOpened && snoozeGateOpensAt !== null) {
     setSnoozeGateClock({ key: snoozeGateKey, now: new Date(snoozeGateOpensAt).toISOString() });
   }
-  const showSnoozeButton =
-    canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
+  const settlementSupported = canTriageThread && props.settlementSupported;
+  const snoozeSupported = canTriageThread && props.snoozeSupported;
+  const showSnoozeButton = snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
@@ -1347,7 +1348,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     if (nextOpen) setSnoozePrepared(true);
     setSnoozeMenuOpen(nextOpen);
   };
-  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
+  const hasStatusSlotControls = settlementSupported || showSnoozeButton || hasUnsentDraft;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -1965,8 +1966,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
-        ? props.snoozeSupported
-        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
+        ? snoozeSupported
+        : settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
     return (
       <li
         data-thread-item={threadKey}
@@ -2196,7 +2197,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onDismissWoke={handleDismissWoke}
                       />
                     ) : null}
-                    {props.settlementSupported ? (
+                    {settlementSupported ? (
                       <SharedTooltipTrigger
                         side="right"
                         render={
@@ -2372,7 +2373,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onDismissWoke={handleDismissWoke}
                       />
                     ) : null}
-                    {props.settlementSupported ? (
+                    {settlementSupported ? (
                       <SharedTooltipTrigger
                         side="right"
                         render={
