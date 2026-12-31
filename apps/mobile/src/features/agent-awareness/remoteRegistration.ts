@@ -19,12 +19,14 @@ import {
 } from "@t3tools/contracts/relay";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import { liveActivityEnvironmentId } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import {
   isAtomCommandInterrupted,
   settleAsyncResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
+import { environmentCatalog } from "../../connection/catalog";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -104,6 +106,9 @@ const registeredActivityPushTokens = new Map<string, number>();
 // Order refreshes before any token waits so an old card can't supersede its replacement.
 let activityRefreshes = 0;
 let stopEnvironmentListener: (() => void) | null = null;
+// Keep the card's scope across provider remounts, even if preferences are still loading.
+let activityEnvironment: EnvironmentId | null | undefined;
+let provisionalFilter = false;
 
 let androidDeviceReplayedAt: number | null = null;
 let lastNativePushToken: string | null = null;
@@ -118,7 +123,11 @@ const registrationStatusListeners = new Set<() => void>();
 
 function selectedEnvironment(preferences?: Preferences | null) {
   const current = appAtomRegistry.get(liveActivityEnvironmentAtom);
-  return current === undefined ? (preferences?.threadListFilters?.environmentId ?? null) : current;
+  if (current !== undefined) return current;
+  return liveActivityEnvironmentId(
+    preferences?.threadListFilters?.environmentId,
+    appAtomRegistry.get(environmentCatalog.catalogValueAtom),
+  );
 }
 
 function setRegistrationStatus(
@@ -236,6 +245,8 @@ export function setAgentAwarenessRelayTokenProvider(
   if (!provider) {
     stopEnvironmentListener?.();
     stopEnvironmentListener = null;
+    activityEnvironment = undefined;
+    provisionalFilter = false;
     clearAndroidAgentNotifications();
     pushTokenSubscription?.remove();
     pushTokenSubscription = null;
@@ -257,14 +268,20 @@ export function setAgentAwarenessRelayTokenProvider(
   ensurePushTokenListener();
   ensureAppStateListener();
   if (canRegisterRemoteLiveActivities() && !stopEnvironmentListener) {
-    let previous = appAtomRegistry.get(liveActivityEnvironmentAtom);
-    stopEnvironmentListener = appAtomRegistry.subscribe(liveActivityEnvironmentAtom, (next) => {
-      const loading = previous === undefined;
-      previous = next;
-      if (next === undefined || (loading && next === null)) return;
+    const current = appAtomRegistry.get(liveActivityEnvironmentAtom);
+    if (activityEnvironment === undefined) activityEnvironment = current ?? null;
+    const applyFilter = (next: EnvironmentId | null | undefined) => {
+      if (next === undefined || (next === activityEnvironment && !provisionalFilter)) return false;
+      provisionalFilter = false;
+      activityEnvironment = next;
       activityRefreshes++;
       observedActivityIds.clear();
       pendingFilterChange = endLocalLiveActivities("live activity filter cleanup failed");
+      return true;
+    };
+    applyFilter(current);
+    stopEnvironmentListener = appAtomRegistry.subscribe(liveActivityEnvironmentAtom, (next) => {
+      if (!applyFilter(next)) return;
       runRegistrationInBackground(
         refreshActiveLiveActivityRemoteRegistration(),
         "live activity filter refresh failed",
@@ -286,6 +303,8 @@ export function setAgentAwarenessRelayTokenProvider(
 
 // Provider remounts retain a valid relay registration; teardown must preserve it and lock-screen activities.
 export function releaseAgentAwarenessRelayTokenProvider(): void {
+  stopEnvironmentListener?.();
+  stopEnvironmentListener = null;
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
@@ -800,12 +819,17 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
           preferences.liveActivitiesEnabled !== false,
         );
       }
+      const environmentId = canRegisterRemoteLiveActivities()
+        ? selectedEnvironment(preferences)
+        : null;
+      // A saved ID can be sent before either atom loads. Reconcile even if it resolves to null.
+      if (environmentId && appAtomRegistry.get(liveActivityEnvironmentAtom) === undefined) {
+        provisionalFilter = true;
+      }
       yield* registerDeviceWithRelay(
         makeRelayDeviceRegistrationRequest({
           deviceId,
-          liveActivityEnvironmentId: canRegisterRemoteLiveActivities()
-            ? selectedEnvironment(preferences)
-            : null,
+          liveActivityEnvironmentId: environmentId,
           label:
             Constants.deviceName?.trim() ||
             // oxlint-disable-next-line t3code/no-untranslated-copy -- device label stored on the relay and shown to every client
@@ -946,6 +970,8 @@ export function updateAgentAwarenessRegistrationPreferences(
 export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   stopEnvironmentListener?.();
   stopEnvironmentListener = null;
+  activityEnvironment = undefined;
+  provisionalFilter = false;
   pushTokenSubscription?.remove();
   pushTokenSubscription = null;
   appStateSubscription?.remove();

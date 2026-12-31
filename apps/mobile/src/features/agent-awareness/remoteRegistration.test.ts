@@ -40,6 +40,7 @@ import {
   refreshActiveLiveActivityRemoteRegistration,
   refreshAgentAwarenessRegistration,
   registerLiveActivityPushToken,
+  releaseAgentAwarenessRelayTokenProvider,
   setAgentAwarenessRelayTokenProvider,
   type AgentAwarenessRegistrationError,
   type AgentAwarenessRegistrationServices,
@@ -61,7 +62,9 @@ const widgetMocks = vi.hoisted(() => ({
 }));
 const publishWidgetMock = vi.hoisted(() => vi.fn((_source: unknown) => Promise.resolve()));
 const environmentConfigsMock = vi.hoisted(() => ({
-  selected: null as EnvironmentId | null,
+  selected: null as EnvironmentId | null | undefined,
+  catalog: Symbol("catalogValueAtom"),
+  catalogReady: true,
   listener: null as ((id: EnvironmentId | null) => void) | null,
   atom: Symbol("liveActivityEnvironmentAtom"),
   configs: new Map<
@@ -113,13 +116,19 @@ vi.mock("./liveActivityEnvironment", () => ({
   liveActivityEnvironmentAtom: environmentConfigsMock.atom,
 }));
 
-// Avoid importing the native connection stack; this gate only needs configs.
+vi.mock("../../connection/catalog", () => ({
+  environmentCatalog: { catalogValueAtom: environmentConfigsMock.catalog },
+}));
+
+// Avoid importing the native connection stack.
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: unknown) =>
       atom === environmentConfigsMock.atom
         ? environmentConfigsMock.selected
-        : environmentConfigsMock.configs,
+        : atom === environmentConfigsMock.catalog
+          ? { isReady: environmentConfigsMock.catalogReady, entries: new Map() }
+          : environmentConfigsMock.configs,
     subscribe: (_atom: unknown, listener: (id: EnvironmentId | null) => void) => {
       environmentConfigsMock.listener = listener;
       return () => {
@@ -372,6 +381,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     widgetMocks.dismissEnded.mockReset();
     environmentConfigsMock.configs.clear();
     environmentConfigsMock.selected = null;
+    environmentConfigsMock.catalogReady = true;
   });
 
   it.effect("serializes token rotations with card replacement and drops late events", () => {
@@ -507,7 +517,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     );
   });
 
-  it("ends local Live Activities and stops foreground reconciliation on cloud sign-out", () => {
+  it("preserves the card through detach, applies filter changes on reattach and ends it on sign-out", () => {
     const end = vi.fn(() => Promise.resolve());
     const activity = {
       getId: () => "activity-1",
@@ -519,6 +529,17 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
     expect(appStateMock.listeners).toHaveLength(1);
 
+    releaseAgentAwarenessRelayTokenProvider();
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+    expect(end).not.toHaveBeenCalled();
+    releaseAgentAwarenessRelayTokenProvider();
+    environmentConfigsMock.selected = "env-2" as EnvironmentId;
+    environmentConfigsMock.listener?.(environmentConfigsMock.selected);
+    expect(end).not.toHaveBeenCalled();
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+    expect(end).toHaveBeenCalledWith("immediate");
+    end.mockClear();
+
     setAgentAwarenessRelayTokenProvider(null);
 
     expect(end).toHaveBeenCalledWith("immediate");
@@ -528,6 +549,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
 
   it.effect("registers the APNs device when cloud auth becomes available", () => {
     const fetchMock = stubRelayFetch();
+    environmentConfigsMock.selected = undefined;
+    vi.mocked(loadPreferences).mockResolvedValue({
+      threadListFilters: { environmentId: "removed" as EnvironmentId, projectKey: null },
+    });
     Constants.expoConfig!.extra = {
       relay: {
         url: "https://relay.example.test/",
@@ -545,6 +570,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         requestUrl(request).endsWith("/v1/mobile/devices"),
       );
       expect(deviceCalls).toHaveLength(1);
+      expect(registrationRecordStore.current?.signature).not.toContain("removed");
       const [request, init] = deviceCalls[0] as unknown as [unknown, RequestInit | undefined];
       const url = requestUrl(request);
       const method = request instanceof Request ? request.method : init?.method;
@@ -567,6 +593,26 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         }),
       ).toMatchObject({ ok: true });
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
+    }).pipe(Effect.provide(layerRelayTest));
+  });
+
+  it.effect("rechecks a provisional registration when the catalog loads before preferences", () => {
+    stubRelayFetch();
+    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
+    environmentConfigsMock.selected = undefined;
+    environmentConfigsMock.catalogReady = false;
+    vi.mocked(loadPreferences).mockResolvedValue({
+      threadListFilters: { environmentId: "removed" as EnvironmentId, projectKey: null },
+    });
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(registrationRecordStore.current?.signature).toContain("removed");
+      environmentConfigsMock.catalogReady = true;
+      environmentConfigsMock.selected = null;
+      environmentConfigsMock.listener?.(null);
+      yield* runBackgroundOperations();
+      expect(registrationRecordStore.current?.signature).not.toContain("removed");
     }).pipe(Effect.provide(layerRelayTest));
   });
 
