@@ -431,7 +431,12 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
-          const message = withMessageReferences(storedMessage, loaded.session.value, false);
+          const message = withMessageReferences(
+            storedMessage,
+            loaded.session.value,
+            false,
+            loaded.providerTurn.id,
+          );
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
@@ -457,6 +462,9 @@ export const layer: Layer.Layer<
                   }),
                 ),
                 attachments: message.attachments,
+                ...(message.attachedTexts === undefined
+                  ? {}
+                  : { attachedTexts: message.attachedTexts }),
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
                 ...(message.delegatedCompletion === undefined

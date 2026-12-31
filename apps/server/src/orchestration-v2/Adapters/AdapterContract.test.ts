@@ -306,7 +306,6 @@ AdapterContract.suite("CodexAdapter", {
       });
       return {
         adapter,
-        phase: "ensureThread" as const,
         awaitHanging: Deferred.await(hanging),
         timeoutAdvance: "31 seconds",
       };

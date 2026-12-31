@@ -41,6 +41,7 @@ export interface StoryProviderConfig {
   readonly reportsSteerAcceptance?: boolean;
   readonly reportsLaunchNoticeReads?: boolean;
   readonly prefersMessageReferences?: boolean;
+  readonly attachesMessageText?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly rollbackKeepsBackgroundWork?: true;
   /** Commands the provider has when a turn starts, read as OpenCode reads its live list. */
@@ -192,6 +193,7 @@ export const make = (input: {
           capabilities,
         }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
+        canAttachMessageText: () => input.config.attachesMessageText === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         reportsLaunchNoticeReads: input.config.reportsLaunchNoticeReads === true,

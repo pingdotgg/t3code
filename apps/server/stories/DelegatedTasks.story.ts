@@ -71,6 +71,26 @@ describe("Spec: Delegated Completion Delivery", () => {
     providers: { codex: { prefersMessageReferences: true } },
   });
 
+  it.effect("offers a delegated result lookup only when the attachment is missing", () => {
+    const parent = Thread.ref("attached-parent");
+    const child = Thread.ref("attached-child");
+    return Story.make({
+      name: "attached-result",
+      providers: { codex: { prefersMessageReferences: true, attachesMessageText: true } },
+    })(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "RESULT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(
+        parent,
+        /^Delegated task finished\. Details are attached above as t3_message_\w+\. If the attachment is missing, read the result with task_status .*"taskId":"node:delegated-task:[^"]+"}$/,
+      ),
+    );
+  });
+
   const failingSteers = Story.make({
     name: "delegated-failing-steers",
     expectedFailedEffects: ["provider-turn.steer"],

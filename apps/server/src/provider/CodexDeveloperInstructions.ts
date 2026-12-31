@@ -1,5 +1,6 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { ProviderAdapterTurnMessage } from "@t3tools/provider-core/server/ProviderAdapter";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -8,8 +9,37 @@ import {
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
-/** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
+/**
+ * Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4.
+ * Later versions allow more, by an amount that depends on the version and the model.
+ */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
+
+/** Longer agent text stays a reference, which the agent can read in pages. */
+export const CODEX_ATTACHED_TEXT_MAX_BYTES = 40_000;
+
+/** Untrusted entries, because another agent wrote the text; split to fit the per-entry cap. */
+export function buildCodexAttachedTextContext(
+  attachedTexts: ProviderAdapterTurnMessage["attachedTexts"] = [],
+): Record<string, V2AdditionalContextEntry> {
+  const context: Record<string, V2AdditionalContextEntry> = {};
+  for (const { key, text } of attachedTexts) {
+    const bytes = Buffer.from(text);
+    let part = 0;
+    for (let start = 0; start < bytes.length;) {
+      let end = Math.min(start + CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES, bytes.length);
+      // Never cut a character: UTF-8 continuation bytes start with 0b10.
+      while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
+      part++;
+      context[`${key}_${String(part).padStart(2, "0")}`] = {
+        kind: "untrusted",
+        value: bytes.toString("utf8", start, end),
+      };
+      start = end;
+    }
+  }
+  return context;
+}
 
 export interface T3CodeToolAvailability {
   readonly browser: boolean;

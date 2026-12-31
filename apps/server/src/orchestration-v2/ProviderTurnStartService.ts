@@ -76,7 +76,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { messageReference } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -2359,27 +2359,30 @@ export const layer: Layer.Layer<
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
-      // Keep the item ID in the handoff so the next turn knows the retry delivered it.
+      const historyReference = messageReference(providerMessage, session, opensThread);
+      // Keep the item ID in the handoff so the next turn knows the retry delivered it. Never the
+      // prompt's attachment line: history outlives the one request that carries the attachment.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
       ) =>
-        promptMessage.text === providerMessage.text
+        historyReference === undefined
           ? items
           : items.map((item) =>
               "type" in item &&
               item.type === "user_message" &&
               item.messageId === providerMessage.id
-                ? { ...item, text: promptMessage.text }
+                ? { ...item, text: historyReference }
                 : item,
             );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
-        attempt,
-        attempts: projection.attempts,
-        providerMessage: promptMessage,
-        manualResume,
-        session,
-      }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      const { promptText, promptAttachments, attachedTexts, carriedSteerMessageIds } =
+        yield* restartSteerPrompt({
+          attempt,
+          attempts: projection.attempts,
+          providerMessage,
+          opensThread,
+          manualResume,
+          session,
+        }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const request =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
@@ -2778,7 +2781,9 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
+              userText: [turnContext, userText, ...attachedTexts.map(({ text }) => text)]
+                .filter((part) => part !== "")
+                .join("\n\n"),
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -4292,17 +4297,25 @@ export const layer: Layer.Layer<
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
       // Read last, so a steer edited or cancelled during startup is not sent as it was.
-      const alone = { steers: [], promptText: userText, attachments: promptAttachments };
+      const alone = {
+        steers: [],
+        promptText: userText,
+        attachments: promptAttachments,
+        attachedTexts,
+      };
       const prompt =
         attempt.reason === "initial" &&
         !manualResume &&
+        // History has already been sized. Deliver late steers on the running turn instead.
+        (session.driver !== "codex" ||
+          (effectiveHandoffs.length === 0 && retryHandoff.handoffs.length === 0)) &&
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined
           ? yield* joinWaitingSteers({
+              ...alone,
               run,
+              attemptId: attempt.id,
               providerMessage,
-              promptText: userText,
-              attachments: promptAttachments,
               session,
             }).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
@@ -4378,6 +4391,7 @@ export const layer: Layer.Layer<
           messageId: message.id,
           text: prompt.promptText,
           attachments: prompt.attachments,
+          ...(prompt.attachedTexts.length === 0 ? {} : { attachedTexts: prompt.attachedTexts }),
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,
