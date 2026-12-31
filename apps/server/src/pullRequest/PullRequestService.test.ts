@@ -2528,6 +2528,156 @@ it.effect("takes the checks of a detail read that runs, unless it fails or is to
   }),
 );
 
+it.effect.each(["merged", "closed"] as const)(
+  "keeps an ended (%s) pull request's detail and settled checks cached until invalidated",
+  (initialState) =>
+    Effect.gen(function* () {
+      let detailReads = 0;
+      let checksReads = 0;
+      let state: "open" | "closed" | "merged" = initialState;
+      const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const bitbucket = project({
+        id: "p1",
+        title: "web",
+        workspaceRoot: "/a",
+        repository: "acme/web",
+        provider: "bitbucket",
+        host: "bitbucket.org",
+      });
+      const service = yield* makeService({
+        projects: [bitbucket],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("bitbucket"), {
+            getChangeRequest: () =>
+              Effect.sync(() => {
+                detailReads += 1;
+                return {
+                  ...hostedChangeRequest("body"),
+                  state,
+                  closedAt: state === "closed" ? "2026-07-02T00:00:00Z" : null,
+                  mergedAt: state === "merged" ? "2026-07-02T00:00:00Z" : null,
+                };
+              }),
+            getChangeRequestChecks: () =>
+              Effect.sync(() => {
+                checksReads += 1;
+                return {
+                  state,
+                  checks: [
+                    { name: "ci", status: "success" as const, description: null, url: null },
+                  ],
+                };
+              }),
+          }),
+        ],
+      });
+      yield* TestClock.setTime(Date.parse("2026-07-04T00:00:00Z"));
+      yield* service.detail({ ...ref, allowStale: false });
+      yield* service.checks(ref);
+      yield* TestClock.adjust("11 minutes");
+      yield* service.detail({ ...ref, allowStale: false });
+      yield* service.checks(ref);
+      expect({ detailReads, checksReads }).toEqual({ detailReads: 1, checksReads: 1 });
+      if (initialState === "closed") {
+        state = "open";
+        yield* service.invalidate({});
+      } else {
+        yield* service.refreshAfterTurn(ref.projectId);
+      }
+      expect((yield* service.detail({ ...ref, allowStale: false })).state).toBe(state);
+      expect((yield* service.checks(ref))?.state).toBe(state);
+      expect({ detailReads, checksReads }).toEqual({ detailReads: 2, checksReads: 2 });
+    }),
+);
+
+it.effect("re-reads a recently closed pull request and unsettled checks on a merged one", () =>
+  Effect.gen(function* () {
+    let detailReads = 0;
+    let checksReads = 0;
+    const closedRef = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const mergedRef = { projectId: "p1" as ProjectId, repository: "acme/web", number: 2 };
+    const web = project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" });
+    const service = yield* makeService({
+      projects: [web],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => {
+              detailReads += 1;
+              return {
+                ...hostedChangeRequest("body"),
+                state: detailReads === 1 ? ("closed" as const) : ("open" as const),
+                closedAt: detailReads === 1 ? "2026-07-02T00:00:00Z" : null,
+              };
+            }),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              checksReads += 1;
+              const status = checksReads === 1 ? ("pending" as const) : ("success" as const);
+              return {
+                state: "merged" as const,
+                checks: [{ name: "deploy", status, description: null, url: null }],
+              };
+            }),
+        }),
+      ],
+    });
+    yield* TestClock.setTime(Date.parse("2026-07-02T01:00:00Z"));
+    yield* service.detail({ ...closedRef, allowStale: false });
+    yield* TestClock.adjust("61 seconds");
+    expect((yield* service.detail({ ...closedRef, allowStale: false })).state).toBe("open");
+    expect(detailReads).toBe(2);
+    yield* service.checks(mergedRef);
+    yield* TestClock.adjust("16 seconds");
+    yield* service.checks(mergedRef);
+    yield* TestClock.adjust("16 seconds");
+    yield* service.checks(mergedRef);
+    expect(checksReads).toBe(2);
+  }),
+);
+
+it.effect("keeps more than 128 merged pull requests cached without re-reading", () =>
+  Effect.gen(function* () {
+    const reads = new Map<number, number>();
+    const web = project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" });
+    const service = yield* makeService({
+      projects: [web],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: ({ number }) =>
+            Effect.sync(() => {
+              reads.set(number, (reads.get(number) ?? 0) + 1);
+              return {
+                ...hostedChangeRequest("body"),
+                number,
+                state: "merged" as const,
+                mergedAt: "2026-07-02T00:00:00Z",
+              };
+            }),
+          getChangeRequestChecks: ({ number }) =>
+            Effect.sync(() => {
+              reads.set(-number, (reads.get(-number) ?? 0) + 1);
+              return { state: "merged" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    const showAll = Effect.forEach(
+      Array.from({ length: 200 }, (_, index) => index + 1),
+      (number) => {
+        const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number };
+        return Effect.andThen(service.detail({ ...ref, allowStale: false }), service.checks(ref));
+      },
+      { discard: true },
+    );
+    yield* showAll;
+    yield* TestClock.adjust("11 minutes");
+    yield* showAll;
+    expect(reads.size).toBe(200);
+    expect([...reads.values()].every((count) => count === 1)).toBe(true);
+  }),
+);
+
 it.effect("keeps a row of a host that ignored the filters if any name of a label group holds", () =>
   Effect.gen(function* () {
     const sized = (number: number, updatedAt: string, ...names: ReadonlyArray<string>) => ({
