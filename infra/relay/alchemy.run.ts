@@ -43,8 +43,22 @@ export default Alchemy.Stack(
     const observability = yield* RelayObservability;
     const mobileSourceMapsUploadCredentials = yield* MobileSourceMapsUploadCredentials;
     const api = yield* RelayWorker.Api;
+    const { relayPublicDomain, managedEndpointZoneName } = yield* RelayDeploymentConfig;
+    // The API runs near Postgres. Answer preflights before crossing regions and
+    // use its default fetch handler so real requests keep the API's placement.
+    yield* Cloudflare.Worker("Preflight", {
+      main: `${import.meta.dirname}/src/preflight.ts`,
+      compatibility: { date: "2026-05-22" },
+      workersDev: false,
+      observability: { enabled: false },
+      routes: [
+        { pattern: `${relayPublicDomain}/v1/client/dpop-token` },
+        { pattern: `${relayPublicDomain}/v1/environments` },
+        { pattern: `${relayPublicDomain}/v1/environments/*` },
+      ],
+      env: { API: api },
+    });
     if (isPreviewStage(stage)) {
-      const { managedEndpointZoneName } = yield* RelayDeploymentConfig;
       yield* PreviewTunnelSweep("PreviewTunnelSweep", {
         stage,
         tunnelZoneName: managedEndpointZoneName,

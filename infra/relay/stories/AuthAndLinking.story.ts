@@ -14,6 +14,7 @@ import * as DpopProofs from "../src/auth/DpopProofs.ts";
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../src/environments/EnvironmentLinks.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
+import preflight from "../src/preflight.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
 import * as PGliteRelayDb from "../testkit/PGliteRelayDb.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
@@ -21,6 +22,42 @@ import * as Story from "../testkit/story/Story.ts";
 
 describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   const story = Story.make({ name: "auth-and-linking" });
+
+  it.effect("answers browser preflights at the edge with the API's CORS policy", () =>
+    story(
+      Story.expect("only the POST reaches the API", ({ ctx }) =>
+        Effect.gen(function* () {
+          const url = `${Crypto.TEST_RELAY_ISSUER}/v1/environments/box/connect`;
+          const init = {
+            method: "OPTIONS",
+            headers: {
+              origin: "https://app.example.com",
+              "access-control-request-method": "POST",
+              "access-control-request-headers": "authorization,content-type,dpop",
+            },
+          };
+          const api = yield* ctx.fetch(url, init);
+          const post = new Request(url, { method: "POST", body: "{}" });
+          const denied = new Response(null, { status: 401 });
+          const env = {
+            API: {
+              fetch(request: Request) {
+                expect(request).toBe(post);
+                return Promise.resolve(denied);
+              },
+            },
+          };
+          const edge = yield* Effect.promise(() => preflight.fetch(new Request(url, init), env));
+          expect(edge.status).toBe(204);
+          expect(edge.body).toBeNull();
+          const cors = (headers: Headers) =>
+            Array.from(headers.entries()).filter(([name]) => name.startsWith("access-control-"));
+          expect(cors(edge.headers)).toEqual(cors(api.headers));
+          expect(yield* Effect.promise(() => preflight.fetch(post, env))).toBe(denied);
+        }),
+      ),
+    ),
+  );
 
   it.effect(
     "authenticates via session JWT or OAuth fallback and surfaces Cloudflare pauses with Retry-After",
