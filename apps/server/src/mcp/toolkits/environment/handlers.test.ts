@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   SecretRef,
   ThreadId,
@@ -18,8 +19,10 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import * as McpClientOAuth from "../../../mcp/McpClientOAuth.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
@@ -83,7 +86,7 @@ const seedState = Layer.effectDiscard(
           ordinal: 1,
           providerInstanceId: ProviderInstanceId.make("codex"),
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-          providerThreadId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:preferences"),
           userMessageId: MessageId.make("msg:preferences:1"),
           rootNodeId: null,
           activeAttemptId: null,
@@ -104,6 +107,7 @@ const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
+    readonly oauth?: McpClientOAuth.McpClientOAuth["Service"];
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -131,13 +135,16 @@ const layerEnvironment = (
             }),
           ),
         ).pipe(Layer.provideMerge(layerSupport));
+  const layerSignInDeps = Layer.mergeAll(
+    McpSignInNotices.layer,
+    McpProviderSessions.layer,
+    overrides.oauth === undefined
+      ? Layer.empty
+      : Layer.succeed(McpClientOAuth.McpClientOAuth, overrides.oauth),
+  ).pipe(Layer.provideMerge(layerSecrets));
   const layerSignIn = Layer.merge(
     layerSecrets,
-    Layer.fresh(McpSignIn.layer).pipe(
-      Layer.provide(McpSignInNotices.layer),
-      Layer.provide(McpProviderSessions.layer),
-      Layer.provide(layerSecrets),
-    ),
+    Layer.fresh(McpSignIn.layer).pipe(Layer.provide(layerSignInDeps)),
   );
 
   return McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
@@ -335,6 +342,42 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
     });
   }).pipe(Effect.provide(layerEnvironment())),
 );
+
+it.effect("t3_mcp_server_update asks for a project server's sign-in and ends it on removal", () => {
+  const signedIn = new Set<string>();
+  const oauth = McpClientOAuth.McpClientOAuth.of({
+    status: (server) => Effect.succeed(signedIn.has(server.name) ? "signedIn" : "signedOut"),
+    accessToken: () => Effect.undefined,
+    holdsToken: (server) => Effect.succeed(signedIn.has(server.name)),
+    start: () => Effect.succeed({ authorizationUrl: "https://mcp.linear.app/authorize" }),
+    complete: (server) => Effect.sync(() => void signedIn.add(server.name)),
+    signOut: (server) => Effect.sync(() => void signedIn.delete(server.name)),
+  });
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const update = (server: { readonly url: string } | null) =>
+      toolkit
+        .handle("t3_mcp_server_update", { projectId, name: "linear", server })
+        .pipe(Stream.unwrap, Stream.runCollect);
+
+    yield* update({ url: "https://mcp.linear.app/mcp" });
+    const notices = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["system_notice"],
+    });
+    expect(
+      notices.turnItems.flatMap((item) =>
+        item.type === "system_notice" && item.mcpSignIn !== undefined
+          ? [item.mcpSignIn.server]
+          : [],
+      ),
+    ).toEqual(["linear"]);
+
+    signedIn.add("linear");
+    yield* update(null);
+    expect([...signedIn]).toEqual([]);
+  }).pipe(Effect.provide(layerEnvironment({ oauth })));
+});
 
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
   const view = (customInstructions: string) =>

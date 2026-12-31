@@ -6,7 +6,7 @@ import {
   type McpServerProjectOverride,
   type McpServerTransport,
 } from "@t3tools/contracts/agentTools";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -14,11 +14,15 @@ import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/serve
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
+import type { createServerEnvironmentAtoms } from "./state/server.ts";
+import type { createThreadEnvironmentAtoms } from "./state/threadCommands.ts";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
@@ -77,6 +81,85 @@ export const saveMcpServerPatch = (
   projectId === undefined
     ? { mcpServers: { [name]: server } }
     : { setProjectMcpServer: { projectId, name, server } };
+
+interface McpSignInNoticeServer {
+  readonly threadId: ThreadId;
+  readonly server: string;
+}
+
+/** What a thread's notice to sign in to an MCP server shows about that server. */
+export function createMcpSignInNoticeAtoms(input: {
+  readonly serverEnvironment: Pick<
+    ReturnType<typeof createServerEnvironmentAtoms>,
+    "mcpGatewayServers" | "settingsValueAtom"
+  >;
+  readonly mcpSignedInAtom: ReturnType<typeof createThreadEnvironmentAtoms>["mcpSignedInAtom"];
+  readonly threadShellAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<{ readonly projectId: ProjectId } | null>;
+}) {
+  const { mcpGatewayServers, settingsValueAtom } = input.serverEnvironment;
+  // A project's own server hides the environment's by that name, as it does for the agent.
+  const gatewayFamily = Atom.family((key: string) => {
+    const [environmentId, threadId, server] = JSON.parse(key) as [EnvironmentId, ThreadId, string];
+    return Atom.make((get) => {
+      const settings = get(settingsValueAtom(environmentId));
+      if (settings === null) return null;
+      const projectId = get(input.threadShellAtom({ environmentId, threadId }))?.projectId;
+      const own =
+        projectId !== undefined &&
+        settings.projectSettingsOverrides[projectId]?.mcpServers?.[server]?.transport !== undefined;
+      const gateway = AsyncResult.getOrElse(
+        get(mcpGatewayServers({ environmentId, input: own ? { projectId } : {} })),
+        () => null,
+      );
+      // An older server lists the environment's servers for a project.
+      return own && gateway?.projectId !== projectId ? null : gateway;
+    });
+  });
+  const gatewayAtom = (environmentId: EnvironmentId, { threadId, server }: McpSignInNoticeServer) =>
+    gatewayFamily(JSON.stringify([environmentId, threadId, server]));
+  const signedInFamily = Atom.family((key: string) => {
+    const [environmentId, notice] = JSON.parse(key) as [
+      EnvironmentId,
+      McpSignInNoticeServer & { readonly noticeAt: number; readonly requested: boolean },
+    ];
+    return Atom.make((get) => {
+      if (get(input.mcpSignedInAtom(environmentId, notice))) return true;
+      if (!notice.requested) return false;
+      // Settings or another client may have signed T3 in. Only the gateway uses that grant.
+      const gateway = get(gatewayAtom(environmentId, notice));
+      return (
+        gateway?.enabled === true &&
+        gateway.servers.find(({ name }) => name === notice.server)?.signIn === "signed-in"
+      );
+    });
+  });
+  const serverFamily = Atom.family((key: string) => {
+    const [environmentId, notice] = JSON.parse(key) as [EnvironmentId, McpSignInNoticeServer];
+    return Atom.make(
+      (get) =>
+        get(gatewayAtom(environmentId, notice))?.servers.find(
+          ({ name }) => name === notice.server,
+        ) ?? null,
+    );
+  });
+  return {
+    /** The server as Settings → Tools lists it; null for one only the agent configures. */
+    serverAtom: (environmentId: EnvironmentId, { threadId, server }: McpSignInNoticeServer) =>
+      serverFamily(JSON.stringify([environmentId, { threadId, server }])),
+    /** Whether the notice is settled. `requested` is one for a server an agent just added. */
+    signedInAtom: (
+      environmentId: EnvironmentId,
+      {
+        threadId,
+        server,
+        noticeAt,
+        requested,
+      }: McpSignInNoticeServer & { readonly noticeAt: number; readonly requested: boolean },
+    ) => signedInFamily(JSON.stringify([environmentId, { threadId, server, noticeAt, requested }])),
+  };
+}
 
 /** An MCP server an agent couldn't start in a thread, and the provider that reported it. */
 export interface McpServerFailure extends McpStartupFailure {

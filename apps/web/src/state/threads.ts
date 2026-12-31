@@ -1,3 +1,4 @@
+import { createMcpSignInNoticeAtoms } from "@t3tools/client-runtime/tools-settings";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -127,6 +128,12 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+
+export const mcpSignInNotices = createMcpSignInNoticeAtoms({
+  serverEnvironment,
+  mcpSignedInAtom: threadEnvironment.mcpSignedInAtom,
+  threadShellAtom: environmentThreadShells.quietThreadShellAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
