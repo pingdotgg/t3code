@@ -8,7 +8,7 @@ import {
   pullRequestReviewKey,
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -119,16 +119,18 @@ export function PullRequestDiffScreen() {
       { environmentId: pullRequest.environmentId, input: { reference: pullRequest.input } },
       { reportFailure: false },
     );
-    const refreshed = diff.refresh();
+    const [detailResult] = await Promise.all([
+      executeAtomQuery(appAtomRegistry, pullRequests.detail(pullRequest), {
+        refresh: true,
+        reportFailure: false,
+      }),
+      diff.refresh(),
+    ]);
     appAtomRegistry.refresh(pullRequests.activity(pullRequest));
-    // Set with the diff refresh, not before it: until then the old rows are still on screen and
-    // must stay marked stale so a tap cannot anchor a comment to them under the new head.
-    const head = AsyncResult.getOrElse(
-      appAtomRegistry.get(pullRequests.detail(pullRequest)),
-      () => null,
-    )?.headSha;
-    setDiffHead({ scopeKey, sha: head ?? null });
-    await refreshed;
+    // Set with both refreshed queries: until then the old rows are still on screen and must stay
+    // marked stale so a tap cannot anchor a comment to them under the new head.
+    const head = detailResult._tag === "Success" ? (detailResult.value.headSha ?? null) : null;
+    setDiffHead({ scopeKey, sha: head });
   };
   const pull = usePullRefresh(reload);
   const commentOnLine = (rowId: string) => {
