@@ -229,6 +229,31 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
 }
 
 /**
+ * The largest file a server takes: null when it takes none, the contract's cap until its config is
+ * known. Mobile configs already follow the route. A null `routeLimit` means the route is not known
+ * yet, so the file is kept: sending checks again.
+ */
+export function serverFileAttachmentLimit(
+  config:
+    | {
+        readonly environment: {
+          readonly capabilities: { readonly fileAttachments?: { readonly maxUploadBytes: number } };
+        };
+      }
+    | null
+    | undefined,
+  routeLimit?: number | null,
+): number | null {
+  const files = config?.environment.capabilities.fileAttachments;
+  if (config && files === undefined) return null;
+  if (routeLimit === null) return PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES;
+  return Math.min(
+    routeLimit ?? Infinity,
+    files?.maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
+}
+
+/**
  * A server offers more than the usual cap to a client on a direct route. A client takes the
  * offer only when it can stream the file and its own route is direct.
  */

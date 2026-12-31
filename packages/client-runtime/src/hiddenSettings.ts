@@ -3,7 +3,7 @@ import { msg } from "gt-i18n";
 
 const HIDDEN_SETTINGS_PHRASE = "i love slop";
 
-export const hiddenSettingsTitle = msg("Slop");
+export const hiddenSettingsTitle = msg("REALLY EARLY BE WARNED");
 
 /** Settings search opens the hidden Labs section when the whole query is its phrase. */
 export function isHiddenSettingsPhrase(query: string): boolean {

@@ -1,10 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  resolveMarkedText,
+  translatableDetail,
+  translatableError,
+} from "@t3tools/client-runtime/errors";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
   ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
+  attachmentUploadAdvice,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
@@ -19,6 +25,7 @@ import {
   fileAttachmentTooLargeMessage,
   insertInAddedOrder,
   runAttachmentUploadCycle,
+  serverFileAttachmentLimit,
   verifyPersistedAttachmentUpload,
   awaitFileUploadLimit,
   fileUploadRefusal,
@@ -42,6 +49,7 @@ import {
   type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
@@ -106,6 +114,10 @@ interface PendingImport {
 }
 // A canceled edit and its replacement can use the same key while native copies are still running.
 const pendingImportsAtom = Atom.make<ReadonlyArray<PendingImport>>([]).pipe(Atom.keepAlive);
+/** Drafts with files still being imported, which hold nothing yet but follow a moved thread. */
+export const attachmentImportKeysAtom = Atom.map(pendingImportsAtom, (imports) =>
+  imports.flatMap(({ key, kind }) => (kind === "other" ? [] : [key])),
+);
 const draftImportsPendingAtom = Atom.family((key: string) =>
   Atom.map(pendingImportsAtom, (imports) => imports.some((pending) => pending.key === key)),
 );
@@ -307,8 +319,10 @@ async function transfer(
     if (signal.aborted) throw cause;
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
-    throw new Error(
-      mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+    throw Object.assign(
+      translatableError(
+        msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`,
+      ),
       { cause },
     );
   } finally {
@@ -316,10 +330,16 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
-    const detail = `Upload failed for '${attachment.name}' (${status}).`;
+    const detail =
+      attachmentUploadAdvice(status) ??
+      msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(status) }}).`;
     throw RETRYABLE_UPLOAD_STATUSES.has(status)
-      ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
-      : new Error(detail);
+      ? new ConnectionTransientError({
+          reason: "remote-unavailable",
+          httpStatus: status,
+          ...translatableDetail(detail),
+        })
+      : translatableError(detail);
   }
 }
 
@@ -544,11 +564,16 @@ export function attachmentSendBlockReason(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  return attachments.some(
-    (attachment) => statuses[uploadKey(environmentId, attachment.id)]?.status === "failed",
-  )
-    ? resolve(msg("Retry or remove the failed attachment"))
-    : null;
+  for (const attachment of attachments) {
+    const status = statuses[uploadKey(environmentId, attachment.id)];
+    if (status?.status === "failed") {
+      return resolveMarkedText(
+        status.i18nMessage ?? [msg("Retry or remove the failed attachment")],
+        resolve,
+      );
+    }
+  }
+  return null;
 }
 
 export function useAttachmentUploadStatuses() {
@@ -631,7 +656,7 @@ export async function uploadAttachmentsForSend(
         onSuccess: (references) => ({ _tag: "Ready" as const, references }),
         onFailure: (error) => ({
           _tag: "Failed" as const,
-          message: error.message,
+          message: errorDisplayMessage(error, mNow) ?? error.message,
           // Only a typed transient failure: native file errors carry the filename in their text.
           temporary: isConnectionTransientError(error.cause),
         }),
@@ -689,6 +714,13 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
     startVideoLabel: mNow(msg("Record video")),
     stopVideoLabel: mNow(msg("Stop recording video")),
   };
+}
+
+function readFileLimit(environmentId: EnvironmentId): number | null {
+  return serverFileAttachmentLimit(
+    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+    appAtomRegistry.get(serverEnvironment.fileUploadLimitAtom(environmentId)),
+  );
 }
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
@@ -962,6 +994,19 @@ async function importPastedText(
     if (target) void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
+  const targetLimit = readFileLimit(target.environmentId);
+  if (targetLimit === null || sizeBytes > targetLimit) {
+    void t3Platform()
+      .removeCacheFiles(path)
+      .catch(() => undefined);
+    void showAlert(
+      title,
+      targetLimit === null
+        ? mNow(msg("This server does not support file attachments."))
+        : fileAttachmentTooLargeMessage(name, targetLimit, mNow),
+    );
+    return true;
+  }
   const pasted: DraftAttachment = {
     id,
     kind: "file",
@@ -1062,9 +1107,16 @@ async function importPickedAttachments(
     return;
   }
   picker ??= new T3UIKit();
-  // Android truncates document URIs before size validation. Keep the draft's import limit so
-  // an oversized file doesn't hide a later valid pick.
-  const options = pickerOptions(source === "files" ? draftSlots : remaining, maxUploadBytes ?? 0);
+  // Android truncates document URIs at this size, and the draft may move to a server that takes
+  // more, so only a camera recording stops at this server's limit. Keep the draft's import limit
+  // so an oversized file doesn't hide a later valid pick.
+  const importLimit =
+    maxUploadBytes === undefined
+      ? 0
+      : source === "camera"
+        ? maxUploadBytes
+        : Math.max(PROVIDER_SEND_TURN_MAX_FILE_BYTES, maxUploadBytes);
+  const options = pickerOptions(source === "files" ? draftSlots : remaining, importLimit);
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
@@ -1093,17 +1145,12 @@ async function importPickedAttachments(
     if (target?.environmentId === waitingFor) break;
   }
   if (target === null) return discardAttachmentFiles(result.attachments);
-  const destination = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
-  const files = destination?.environment.capabilities.fileAttachments;
-  const route = serverEnvironment.fileUploadLimitAtom(target.environmentId);
-  const routeLimit = appAtomRegistry.get(route);
-  const fileLimit = Math.min(
-    // Android cut its copies off at the limit of that moment, whatever the route allows by now.
-    Platform.OS === "android" && maxUploadBytes !== undefined ? maxUploadBytes : Infinity,
-    routeLimit === null
-      ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
-      : Math.min(routeLimit, files?.maxUploadBytes ?? Infinity),
-  );
+  const serverLimit = readFileLimit(target.environmentId);
+  // Android cut its copies off at the import limit, whatever the route allows by now.
+  const fileLimit =
+    Platform.OS === "android" && importLimit > 0 && serverLimit !== null
+      ? Math.min(importLimit, serverLimit)
+      : serverLimit;
   const current = readDraftAttachments(target.key);
   const available =
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
@@ -1117,13 +1164,17 @@ async function importPickedAttachments(
     const problem =
       accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
-        : kind !== "image" && destination !== null && files === undefined
-          ? mNow(msg("This server does not support file attachments."))
-          : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-            ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
-            : kind !== "image" && picked.sizeBytes > fileLimit
-              ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-              : null;
+        : kind === "video" && (!options.includeVideos || fileLimit === null)
+          ? mNow(msg("Video attachments are unavailable here."))
+          : kind === "image"
+            ? picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+              ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+              : null
+            : fileLimit === null
+              ? mNow(msg("This server does not support file attachments."))
+              : picked.sizeBytes > fileLimit
+                ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+                : null;
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {
@@ -1165,6 +1216,7 @@ async function importSharedAttachments(
   picker ??= new T3UIKit();
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
+    // The draft may move to a server that takes more, so its limit applies after the copy.
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
       pickerOptions(remaining, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES),
@@ -1188,15 +1240,9 @@ async function importSharedAttachments(
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };
   }
-  const destination = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
-  const files = destination?.environment.capabilities.fileAttachments;
-  const route = serverEnvironment.fileUploadLimitAtom(target.environmentId);
-  const routeLimit = appAtomRegistry.get(route);
-  const fileLimit =
-    routeLimit === null
-      ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
-      : Math.min(routeLimit, files?.maxUploadBytes ?? Infinity);
-  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(target.key).length;
+  const current = readDraftAttachments(target.key);
+  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length;
+  const fileLimit = readFileLimit(target.environmentId);
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }
@@ -1209,13 +1255,15 @@ async function importSharedAttachments(
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : picked.sizeBytes <= 0
           ? mNow(msg`'${{ name: picked.name }}' is empty or could not be read.`)
-          : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-            ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
-            : kind !== "image" && destination !== null && files === undefined
+          : kind === "image"
+            ? picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+              ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+              : null
+            : fileLimit === null
               ? mNow(
                   msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
                 )
-              : kind !== "image" && picked.sizeBytes > fileLimit
+              : picked.sizeBytes > fileLimit
                 ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
                 : null;
     if (problem === null) {
@@ -1227,11 +1275,7 @@ async function importSharedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(
-      target.key,
-      target.environmentId,
-      insertInAddedOrder(readDraftAttachments(target.key), accepted, addition),
-    );
+    setDraft(target.key, target.environmentId, insertInAddedOrder(current, accepted, addition));
   }
   return { addedCount: accepted.length, warnings };
 }

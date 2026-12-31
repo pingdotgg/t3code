@@ -358,6 +358,9 @@ export async function removePickerCacheFiles(uris: ReadonlyArray<string>): Promi
   }
 }
 
+/** How many of the prepared attachments take a slot, when the draft's server may refuse some later. */
+type CountAccepted = (attachments: ReadonlyArray<DraftComposerAttachment>) => number;
+
 /** Reads sizes from disk: the camera and some pickers report none, and a large file must wait. */
 async function limitForPicked(
   assets: ReadonlyArray<{ readonly uri: string }>,
@@ -372,6 +375,7 @@ export async function pickComposerFiles(input: {
   readonly existingCount: number;
   readonly limitAtom?: Atom.Atom<number | null>;
   readonly deferFileLimit?: boolean;
+  readonly countAccepted?: CountAccepted;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -424,10 +428,7 @@ export async function pickComposerFiles(input: {
     let error: string | null = null;
     let exceededAttachmentLimit = false;
     for (const file of result.assets) {
-      if (
-        attachments.length >=
-        (input.deferFileLimit ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : remainingSlots)
-      ) {
+      if ((input.countAccepted?.(attachments) ?? attachments.length) >= remainingSlots) {
         exceededAttachmentLimit = true;
         break;
       }
@@ -536,6 +537,7 @@ export async function pickComposerMedia(input: {
   readonly existingCount: number;
   readonly limitAtom?: Atom.Atom<number | null>;
   readonly deferFileLimit?: boolean;
+  readonly countAccepted?: CountAccepted;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -594,6 +596,7 @@ export async function pickComposerMedia(input: {
         ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
         : await limitForPicked(result.assets, input.limitAtom),
       input.resizeImages,
+      input.countAccepted,
     );
   } finally {
     if (source !== "library") {
@@ -609,13 +612,14 @@ async function prepareComposerMedia(
   remainingSlots: number,
   maxVideoBytes: number | undefined,
   resizeImages: boolean | undefined,
+  countAccepted: CountAccepted | undefined,
 ) {
   const m = await getMessages();
   const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;
 
   for (const asset of assets) {
-    if (attachments.length >= remainingSlots) {
+    if ((countAccepted?.(attachments) ?? attachments.length) >= remainingSlots) {
       error = m(
         msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
       );
