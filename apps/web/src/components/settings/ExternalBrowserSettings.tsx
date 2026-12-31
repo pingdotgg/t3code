@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
 import { resolveBrowserExtensionPairingUrl } from "@t3tools/client-runtime/environment-access";
+import { disconnectBrowser } from "@t3tools/client-runtime/preview/external-browser-access";
 import {
   type BrowserEntry,
   type BrowserEnvironmentHosts,
@@ -15,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/preview/external-browsers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
-import { AuthSessionId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
 import {
   type ExternalBrowserTarget,
@@ -30,6 +31,7 @@ import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { isElectron } from "~/env";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
 import { isClientHostEnvironment, useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
 import { environmentIdsKey } from "~/state/environmentAtomList";
@@ -506,7 +508,6 @@ function YourBrowsers() {
   const install = useInstallExtension(localEnvironmentId);
   const canInstall = useEnvironmentScope(localEnvironmentId, AuthPreviewOperateScope);
   const pair = usePairInstalledBrowser(localEnvironmentId);
-  const revokeClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
 
   const browsers = groupBrowsers(localEnvironmentId === null ? [] : (sources ?? []), hosts);
   return (
@@ -518,12 +519,11 @@ function YourBrowsers() {
       canInstall={canInstall}
       onInstall={install}
       onPair={pair}
-      onDisconnect={async ({ environmentId, host }) => {
-        const result = await revokeClient({
-          environmentId,
-          input: { sessionId: AuthSessionId.make(host.sessionId) },
-        });
-        if (result._tag === "Failure") {
+      onDisconnect={async (connection) => {
+        const { host } = connection;
+        if (
+          !(await disconnectBrowser(appAtomRegistry, authEnvironment.revokeClient, [connection]))
+        ) {
           toastManager.add({
             type: "error",
             title: gt`Could not disconnect ${{ browser: host.label }}`,

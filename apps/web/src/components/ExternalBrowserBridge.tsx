@@ -1,12 +1,7 @@
+import { createBrowserPairingLink } from "@t3tools/client-runtime/preview/external-browser-access";
 import { isReachableByExternalBrowser } from "@t3tools/client-runtime/preview/external-browsers";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  AuthBrowserHostServeScope,
-  AuthPreviewOperateScope,
-} from "@t3tools/contracts/auth";
+import { AuthAccessWriteScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { mSource, msg } from "gt-react";
 import { useEffect } from "react";
 
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
@@ -19,8 +14,6 @@ import {
   useEnvironmentScope,
   usePreparedConnection,
 } from "~/state/session";
-
-import { resolveDirectPairingUrl } from "@t3tools/client-runtime/environment-access";
 
 declare global {
   interface Window {
@@ -40,22 +33,17 @@ export function useCanPairExternalBrowser(environmentId: EnvironmentId | null): 
 }
 
 /** A one-time link that pairs a browser extension with the environment, to serve previews only. */
-export async function createExternalBrowserPairingLink(
+export function createExternalBrowserPairingLink(
   environmentId: EnvironmentId,
-  resolveUrl: (endpointUrl: string, credential: string) => string = resolveDirectPairingUrl,
+  resolveUrl?: (endpointUrl: string, credential: string) => string,
 ): Promise<string | null> {
-  const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
-  if (httpBaseUrl === undefined) return null;
-  const result = await runAtomCommand(
+  return createBrowserPairingLink(
     appAtomRegistry,
     authEnvironment.createPairingCredential,
-    {
-      environmentId,
-      input: { label: mSource(msg("Browser extension")), scopes: [AuthBrowserHostServeScope] },
-    },
-    { reportFailure: false },
+    environmentId,
+    readPreparedConnection(environmentId)?.httpBaseUrl,
+    resolveUrl,
   );
-  return result._tag === "Success" ? resolveUrl(httpBaseUrl, result.value.credential) : null;
 }
 
 /** Lets the extension pair with the open T3 Code tab in one click, without a pasted link. */

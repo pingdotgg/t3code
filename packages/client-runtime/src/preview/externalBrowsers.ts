@@ -49,7 +49,7 @@ export interface BrowserEnvironmentHosts {
 }
 
 /** What the host is, whatever its user named it. */
-export const productOf = (host: PairedHost) => host.productName ?? host.browserName;
+const productOf = (host: PairedHost) => host.productName ?? host.browserName;
 
 const chosenNameOf = (host: PairedHost) =>
   host.productName === undefined || host.productName === host.browserName ? null : host.browserName;
@@ -168,6 +168,7 @@ export interface PairingEnvironment {
 }
 
 type ReachedThrough = { readonly target: { readonly _tag: string } };
+const UNKNOWN_CONNECTION: ReachedThrough = { target: { _tag: "unknown" } };
 
 /**
  * The extension dials the environment's own address. One reached through the relay does not have
@@ -181,13 +182,15 @@ export const isReachableByExternalBrowser = (connection: Option.Option<ReachedTh
   });
 
 export const pairingBlock = (input: {
-  readonly entry: ReachedThrough;
+  /** How the environment is saved, while its connection has not said. */
+  readonly entry?: ReachedThrough;
   readonly connection: Option.Option<ReachedThrough>;
   readonly canShareAccess: boolean;
   readonly canOperatePreviews: boolean;
 }): PairingBlock | null => {
   if (!isReachableByExternalBrowser(input.connection)) {
-    return input.entry.target._tag === "SshConnectionTarget" ? "ssh" : "relay";
+    const { target } = input.entry ?? Option.getOrElse(input.connection, () => UNKNOWN_CONNECTION);
+    return target._tag === "SshConnectionTarget" ? "ssh" : "relay";
   }
   return input.canShareAccess && input.canOperatePreviews ? null : "access";
 };
