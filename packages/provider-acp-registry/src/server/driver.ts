@@ -113,6 +113,8 @@ interface AcpRegistryEnrichmentCache {
     readonly expiresAt: number;
     /** Consecutive probes that found at most one model; drives the backoff. */
     readonly provisionalProbes?: number;
+    /** The probe finished with nothing left for a later one to read. */
+    readonly settled?: boolean;
   } | null;
 }
 
@@ -123,8 +125,10 @@ export function isAcpRegistryCacheValid(
   now: number,
   inspectedLaunchIdentity?: string,
 ): boolean {
+  // Starting an agent only to read an unchanged catalog again can cut off its sign-in refresh.
+  const settled = entry.settled === true && !hasProvisionalCatalog(entry.provider);
   return (
-    entry.expiresAt > now &&
+    (settled || entry.expiresAt > now) &&
     ((local && inspectedVersion === null) || entry.provider.version === inspectedVersion) &&
     (inspectedLaunchIdentity === undefined || entry.launchIdentity === inspectedLaunchIdentity)
   );
@@ -599,6 +603,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
                     buildCheckedAcpRegistrySnapshot({ ...input, checkedAt, inspection, probe }),
                   ),
                 onDiscovered: modelDiscovery.onDiscovered,
+                onTimedOut: modelDiscovery.onTimedOut,
               },
             }),
       }),
@@ -879,6 +884,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ) => Effect.Effect<void>,
     ) {
       const modelsFromSelectRef = yield* Ref.make(false);
+      const discoveryTimedOut = yield* Ref.make(false);
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
@@ -901,6 +907,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 ? Effect.void
                 : learnedModelOptions.learn(discovered.modelId, discovered.options, "discovered");
             },
+            onTimedOut: Ref.set(discoveryTimedOut, true),
           },
         },
         (input) =>
@@ -918,7 +925,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       );
-      return { provider, modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef) };
+      return {
+        provider,
+        modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef),
+        settled: !(yield* Ref.get(discoveryTimedOut)),
+      };
     });
     const hasRegistryAgent =
       effectiveConfig.enabled &&
@@ -1001,6 +1012,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           inspectedVersion !== baseSnapshot.version);
       const remember = Effect.fn("AcpRegistryDriver.rememberEnrichment")(function* (
         enriched: ServerProvider,
+        settled: boolean,
       ) {
         if (effectiveConfig.source === "local" && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
@@ -1024,6 +1036,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       ? {}
                       : { launchIdentity: inspectedLaunchIdentity }),
                     provisionalProbes,
+                    settled,
                     expiresAt: completedAt + acpRegistryProbeTtlMs(enriched, provisionalProbes),
                   },
                 }
@@ -1031,22 +1044,25 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           );
         }
       });
-      const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
-        (provider, fromSelect) =>
-          remember(provider).pipe(
-            Effect.andThen(
-              publish({
-                provider,
-                generation: cacheState.generation,
-                fresh: true,
-                probeStartLiveRevision,
-                modelsFromModelSelect: fromSelect,
-                runtimeChanged,
-              }),
-            ),
+      const {
+        provider: enriched,
+        modelsFromModelSelect,
+        settled,
+      } = yield* enrichProvider((provider, fromSelect) =>
+        remember(provider, false).pipe(
+          Effect.andThen(
+            publish({
+              provider,
+              generation: cacheState.generation,
+              fresh: true,
+              probeStartLiveRevision,
+              modelsFromModelSelect: fromSelect,
+              runtimeChanged,
+            }),
           ),
+        ),
       );
-      yield* remember(enriched);
+      yield* remember(enriched, settled);
       return {
         provider: enriched,
         generation: cacheState.generation,
@@ -1064,8 +1080,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
-      // A short-lived probe can interrupt an agent's sign-in refresh during startup.
-      refreshOnInterval: (current) => current.status !== "ready" || hasProvisionalCatalog(current),
       // Inspection may fetch the registry when its disk cache is missing; creation must not wait on that.
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,

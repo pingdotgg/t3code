@@ -394,6 +394,8 @@ export interface AcpRegistryModelDiscovery {
     result: AcpRegistryConfigurationProbeResult,
   ) => Effect.Effect<ReadonlyArray<string>>;
   readonly onDiscovered: (configuration: AcpRegistryLiveConfiguration) => Effect.Effect<void>;
+  /** The agent was too slow for a batch, so models are left for a later probe. */
+  readonly onTimedOut: Effect.Effect<void>;
 }
 
 export interface AcpRegistryConfigurationProbeInput {
@@ -457,8 +459,7 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
             ),
           { discard: true },
         ).pipe(Effect.timeoutOption(MODEL_DISCOVERY_BATCH_TIMEOUT));
-        // An agent too slow for one batch is left for a later probe.
-        if (Option.isNone(finished)) return;
+        if (Option.isNone(finished)) return yield* discovery.onTimedOut;
       }
     });
     yield* discoverBatches.pipe(
