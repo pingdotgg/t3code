@@ -24,7 +24,12 @@ import * as Stream from "effect/Stream";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's realPath keeps the requested letter case on macOS.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeUtil from "node:util";
-import { type ProjectId, type ThreadId, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import {
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+  trimAsciiWhitespace,
+} from "@t3tools/contracts/baseSchemas";
 import {
   GitActionProgressEvent,
   GitActionProgressPhase,
@@ -1026,19 +1031,32 @@ export const make = Effect.gen(function* () {
       });
       // A thread can switch models mid-way, and a fork inherits its ancestors' history; credit
       // every model behind a turn still visible here. Ancestor runs are best-effort.
-      const visibleRunIds = new Set(visibleItems.flatMap((item) => item.runId ?? []));
-      const ancestorRuns = yield* Effect.forEach(
-        new Set(visibleItems.flatMap((item) => (item.threadId === threadId ? [] : item.threadId))),
-        (ancestorId) =>
-          threads.getThreadRecords(ancestorId, ["runs"]).pipe(
-            Effect.map((records) => records.runs),
-            Effect.orElseSucceed(() => []),
-          ),
+      const visibleRunIdsByThread = new Map<ThreadId, Set<RunId>>();
+      for (const { threadId: sourceThreadId, runId } of visibleItems) {
+        let runIds = visibleRunIdsByThread.get(sourceThreadId);
+        if (runIds === undefined) {
+          runIds = new Set();
+          visibleRunIdsByThread.set(sourceThreadId, runIds);
+        }
+        if (runId !== null) runIds.add(runId);
+      }
+      const localRunIds = visibleRunIdsByThread.get(threadId);
+      visibleRunIdsByThread.delete(threadId);
+      const ancestorRuns = yield* Effect.forEach(visibleRunIdsByThread, ([ancestorId, runIds]) =>
+        runIds.size === 0
+          ? Effect.succeed([])
+          : threads.getThreadRecords(ancestorId, ["runs"], { runIds: [...runIds] }).pipe(
+              Effect.map((records) => records.runs),
+              Effect.orElseSucceed(() => []),
+            ),
       );
       // Visibility already hides local rollbacks; an ancestor's later rollback leaves the fork's
       // inherited work in place. A queued run shows its message before it starts.
-      const runSelections = [...runs, ...ancestorRuns.flat()]
-        .filter((run) => visibleRunIds.has(run.id) && run.startedAt !== null)
+      const runSelections = [
+        ...runs.filter((run) => localRunIds?.has(run.id)),
+        ...ancestorRuns.flat(),
+      ]
+        .filter((run) => run.startedAt !== null)
         .map((run) => run.modelSelection);
       const providers = yield* providerRegistry.getProviders;
       const producedBy = Arr.dedupeWith(
