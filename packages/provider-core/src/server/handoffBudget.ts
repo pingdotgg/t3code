@@ -433,16 +433,11 @@ export function selectHistory(input: {
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   const isUserInstruction = (message: OrchestrationV2HistoricalMessage) =>
     !message.automatedPrompt && isInstruction(message);
-  const latestUser = messages.findLastIndex(isUserInstruction);
-  const latest = messages.findLastIndex(isInstruction);
-  tryAdd(latestUser);
-  // An automated prompt may be the thread's brief: it yields to typed instructions, not to a reply.
-  if (latest !== latestUser) {
-    tryAdd(messages.findIndex(isUserInstruction));
-    tryAdd(latest);
-  }
-  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  tryAdd(messages.findLastIndex(isUserInstruction));
   tryAdd(messages.findIndex(isUserInstruction));
+  // An automated prompt may carry the thread's brief when no one typed one.
+  tryAdd(messages.findLastIndex(isInstruction));
+  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
   tryAdd(
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
