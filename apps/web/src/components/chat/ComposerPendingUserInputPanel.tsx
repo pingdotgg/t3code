@@ -24,13 +24,10 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Kbd } from "../ui/kbd";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isEditableFocused } from "~/lib/editableFocus";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { ComposerBanner } from "./ComposerBanner";
-import {
-  eventPathContainsSelector,
-  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
-} from "./composerFocusRedirect";
+import { eventPathContainsSelector, ESCAPE_LAYER_SELECTOR } from "./composerFocusRedirect";
 import ChatMarkdown from "../ChatMarkdown";
 
 const TARGET_OVERLAY_SELECTOR =
@@ -234,7 +231,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (!option) return;
       if (
         isCommandPaletteOpen(ownerWindow) ||
-        ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+        ownerDocument.querySelector(ESCAPE_LAYER_SELECTOR) !== null ||
         eventPathContainsSelector(event, TARGET_OVERLAY_SELECTOR)
       ) {
         return;
