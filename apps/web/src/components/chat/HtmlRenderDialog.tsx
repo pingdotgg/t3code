@@ -35,6 +35,17 @@ export function HtmlRenderDialog(props: {
   const [opener] = useState(() => document.activeElement);
   const popupRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLIFrameElement>(null);
+  // Safari types at the text cursor, not at the focus, so a cursor left in the message box would
+  // take the keys pressed here. It goes back on close, unless something else was selected since.
+  const holdPopup = (popup: HTMLDivElement) => {
+    popupRef.current = popup;
+    const selection = document.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    selection?.removeAllRanges();
+    return () => {
+      if (range && selection?.rangeCount === 0) selection.addRange(range);
+    };
+  };
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   // A callback ref, since the popup can mount after this component's first commit.
   const measureBox = (box: HTMLDivElement) => {
@@ -55,12 +66,8 @@ export function HtmlRenderDialog(props: {
         showCloseButton={false}
         bottomStickOnMobile={false}
         className="row-start-1"
-        ref={popupRef}
-        initialFocus={() => {
-          // Safari types at the text cursor, not at the focus, and would leave it in the message box.
-          document.getSelection()?.removeAllRanges();
-          return popupRef.current;
-        }}
+        ref={holdPopup}
+        initialFocus={popupRef}
       >
         <DialogTitle className="sr-only">{gt`Expanded ${{ title }} preview`}</DialogTitle>
         {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
