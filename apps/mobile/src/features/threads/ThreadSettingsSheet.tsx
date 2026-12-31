@@ -1404,12 +1404,15 @@ export function ExistingThreadSettingsRouteScreen({
     selectedThreadCwd,
   );
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
-  const lockedProviderInstanceId = threadAllowsProviderSwitch({
-    thread: selectedThread,
-    projection: structure?.projection,
-  })
-    ? undefined
-    : modelSelection.instanceId;
+  // A queued message hands off when its own turn starts, so the running turn never locks its edit.
+  const lockedProviderInstanceId =
+    draftKey !== threadKey ||
+    threadAllowsProviderSwitch({
+      thread: selectedThread,
+      projection: structure?.projection,
+    })
+      ? undefined
+      : modelSelection.instanceId;
   const modelOptions = buildModelOptions(
     serverConfig,
     modelSelection,
