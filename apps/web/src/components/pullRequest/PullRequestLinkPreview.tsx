@@ -1,6 +1,6 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { T, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t3tools/shared/pullRequestAnchor";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
@@ -26,7 +26,6 @@ import { pullRequestLinkSubject, pullRequestReviewOutcome } from "./pullRequestD
 import {
   PullRequestActorAvatar,
   PullRequestReviewOutcomeBadge,
-  pullRequestMergeQueueLabel,
   resolvePullRequestState,
 } from "./pullRequestPresentation";
 
@@ -59,6 +58,7 @@ export function PullRequestLinkPreview({
   onOpenFallback?: (url: string) => Promise<void>;
   fallback?: ReactNode;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const [open, setOpen] = useState(false);
   const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
@@ -125,7 +125,7 @@ export function PullRequestLinkPreview({
     card === null
       ? null
       : resolvePullRequestState({ state: card.state, isDraft: card.isDraft ?? false }, messages);
-  const queue = card?.state === "open" && !card.isDraft ? card.mergeQueue : undefined;
+  const queued = card?.state === "open" && !card.isDraft && card.mergeQueue !== undefined;
   const authorLabel =
     card?.author === null
       ? "ghost"
@@ -163,7 +163,7 @@ export function PullRequestLinkPreview({
                   {state === null ? null : (
                     <span className="inline-flex shrink-0 items-center gap-1">
                       <state.Icon aria-hidden className={`size-3 ${state.toneClassName}`} />
-                      {queue ? pullRequestMergeQueueLabel(queue, messages) : state.label}
+                      {queued ? gt({ context: "pull request state" })`Queued` : state.label}
                     </span>
                   )}
                 </div>

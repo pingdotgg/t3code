@@ -7425,6 +7425,7 @@
   "4ffd62e969e2e7f8": "Ce dépôt n’a aucun label.",
   "3c355b596708d642": "Ce dépôt a plus de labels que ceux listés ici. Appliquez les autres sur l’hôte.",
   "943e62f113ba6444": "Appliqué",
+  "bca9de000ab247aa": "En file d’attente",
   "67a25c6e94bff34b": [{ "i": 1, "v": "v" }, " ", { "t": "span", "i": 2, "c": "a commenté" }],
   "40aef797726fc7a7": ["Recherche de « ", ["query"], " » sur tous les hôtes"],
   "8797da8e9b2e9e27": [["error"], " ", ["count", "plural", { "one": [["count"], " autre projet n’a pas pu être parcouru."], "other": [["count"], " autres projets n’ont pas pu être parcourus."] }]],

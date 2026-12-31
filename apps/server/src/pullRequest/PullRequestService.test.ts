@@ -2254,14 +2254,10 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
   }),
 );
 
-it.effect.each([
-  { listingsOmitMergeQueue: false, previewReads: 0 },
-  { listingsOmitMergeQueue: true, previewReads: 1 },
-])(
-  "previews a listed pull request as queued (listingsOmitMergeQueue: $listingsOmitMergeQueue)",
-  ({ listingsOmitMergeQueue, previewReads }) =>
+it.effect(
+  "asks the host whether a listed pull request is queued when its listings do not say",
+  () =>
     Effect.gen(function* () {
-      let reads = 0;
       const mergeQueue = { state: "queued" as const, position: 1 };
       const row = changeRequest(1, "2026-07-02T00:00:00Z");
       const service = yield* makeService({
@@ -2270,18 +2266,10 @@ it.effect.each([
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            listingsOmitMergeQueue,
+            listingsOmitMergeQueue: true,
             listChangeRequests: () =>
-              Effect.succeed({
-                items: [listingsOmitMergeQueue ? row : { ...row, mergeQueue }],
-                truncated: false,
-                continues: false,
-              }),
-            getChangeRequestPreview: () =>
-              Effect.sync(() => {
-                reads += 1;
-                return { ...row, mergeQueue };
-              }),
+              Effect.succeed({ items: [row], truncated: false, continues: false }),
+            getChangeRequestPreview: () => Effect.succeed({ ...row, mergeQueue }),
           }),
         ],
       });
@@ -2292,7 +2280,6 @@ it.effect.each([
         number: 1,
       });
       assert.deepStrictEqual(preview.mergeQueue, mergeQueue);
-      assert.strictEqual(reads, previewReads);
     }),
 );
 

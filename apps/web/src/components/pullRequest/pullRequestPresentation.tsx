@@ -7,7 +7,6 @@ import type {
   PullRequestChecksState,
   PullRequestLabel,
   PullRequestMergeability,
-  PullRequestMergeQueueEntry,
   PullRequestReviewDecision,
   PullRequestState,
 } from "@t3tools/contracts/pullRequest";
@@ -23,7 +22,7 @@ import {
   UserRoundIcon,
   UserRoundXIcon,
 } from "lucide-react";
-import { mSource, msg, T, useGT, useMessages, plural, part, select, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -136,15 +135,6 @@ export function resolvePullRequestState(
   const key = input.state === "open" && input.isDraft ? "draft" : input.state;
   const presentation = PULL_REQUEST_STATE_PRESENTATION[key];
   return { ...presentation, label: resolve(presentation.label) };
-}
-
-export function pullRequestMergeQueueLabel(
-  queue: PullRequestMergeQueueEntry,
-  resolve: MessageResolver,
-): string {
-  return resolve(
-    msg`Queued (#${{ position: queue.position }}, ${select({ state: queue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
-  );
 }
 
 export interface PullRequestConflictPresentation {

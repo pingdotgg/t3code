@@ -62,7 +62,6 @@ import {
   PullRequestSearchLegacy,
   PullRequestRowChecks,
   PullRequestRowDotCom,
-  PullRequestRowMergeQueue,
   PullRequestSearch,
   PullRequestSearchMoved,
   PullRequestSearchWithStacks,
@@ -447,7 +446,6 @@ export interface GitHubPullRequestListItem {
   readonly hasTeamReviewRequest: boolean;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly checksState: PullRequestChecksState | null;
-  readonly mergeQueue?: PullRequestMergeQueueEntry;
 }
 
 export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
@@ -462,6 +460,7 @@ export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
+  readonly mergeQueue?: PullRequestMergeQueueEntry;
 }
 
 export interface GitHubWorkflowRunApproval {
@@ -1000,7 +999,6 @@ const decodeFileEntry = Schema.decodeUnknownExit(RawPullRequestFileSchema);
 const decodeRow = Schema.decodeUnknownExit(PullRequestRow);
 const decodeLegacyRow = Schema.decodeUnknownExit(PullRequestRowLegacy);
 const decodeRowDotCom = Schema.decodeUnknownExit(PullRequestRowDotCom);
-const decodeRowMergeQueue = Schema.decodeUnknownExit(PullRequestRowMergeQueue);
 const decodeRowChecks = Schema.decodeUnknownExit(PullRequestRowChecks);
 
 /** Decode rows individually so one invalid node cannot blank the entire listing. */
@@ -1089,7 +1087,6 @@ function toRow(
   const dotCom = decodeRowDotCom(entry);
   const stack = Exit.isSuccess(dotCom) ? toStackMembership(dotCom.value) : undefined;
   const checks = decodeRowChecks(entry);
-  const queue = decodeRowMergeQueue(entry);
   const reviewRequests = nodesOf(node.reviewRequests).flatMap(
     (request): ReadonlyArray<ReviewRequestFields> => {
       const reviewer = request.requestedReviewer;
@@ -1115,7 +1112,6 @@ function toRow(
             : [],
       }),
       ...(stack === undefined ? {} : { stack }),
-      ...(Exit.isSuccess(queue) ? mergeQueueFields(queue.value.mergeQueueEntry) : {}),
     },
     repository: trimmed(node.repository.nameWithOwner),
   };

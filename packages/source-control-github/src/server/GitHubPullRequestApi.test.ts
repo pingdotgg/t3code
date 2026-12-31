@@ -4629,27 +4629,4 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(queryAt(mockedExecute.mock.calls.length - 1)).not.toContain("mergeQueueEntry");
     }),
   );
-
-  it.effect("lists a queued pull request with its place in the queue", () =>
-    Effect.gen(function* () {
-      const row = {
-        ...searchItem(1, "acme/web", "2026-07-02T00:00:00Z"),
-        mergeQueueEntry: { state: "QUEUED", position: 3 },
-      };
-      mockedExecute.mockReturnValue(Effect.succeed(searchPage([row])));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const { items } = yield* cli.searchPullRequests({
-        cwd: "/w",
-        host: "github.com",
-        repositories: ["acme/web"],
-        state: "open",
-        involvement: "all",
-        viewer: "bilal",
-        limit: 10,
-      });
-
-      expect(items[0]?.mergeQueue).toEqual({ state: "queued", position: 3 });
-      expect(queryAt(0)).toContain("mergeQueueEntry");
-    }),
-  );
 });

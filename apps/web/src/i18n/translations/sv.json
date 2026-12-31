@@ -7145,6 +7145,7 @@
   "4ffd62e969e2e7f8": "Det här repot har inga etiketter.",
   "3c355b596708d642": "Det här repot har fler etiketter än som listas här. Lägg till resten på värden.",
   "943e62f113ba6444": "Tillagd",
+  "bca9de000ab247aa": "I kö",
   "67a25c6e94bff34b": [{ "i": 1, "v": "v" }, " ", { "t": "span", "i": 2, "c": "kommenterade" }],
   "40aef797726fc7a7": ["Söker på alla värdar efter ”", ["query"], "”"],
   "8797da8e9b2e9e27": [["error"], " ", ["count", "plural", { "one": [["count"], " projekt till kunde inte genomsökas."], "other": [["count"], " projekt till kunde inte genomsökas."] }]],

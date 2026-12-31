@@ -7384,6 +7384,7 @@
   "4ffd62e969e2e7f8": "Este repositorio no tiene etiquetas.",
   "3c355b596708d642": "Este repositorio tiene más etiquetas de las que aparecen aquí. Aplica el resto en el host.",
   "943e62f113ba6444": "Aplicada",
+  "bca9de000ab247aa": "En cola",
   "67a25c6e94bff34b": [{ "i": 1, "v": "v" }, " ", { "t": "span", "i": 2, "c": "comentó" }],
   "40aef797726fc7a7": ["Buscando «", ["query"], "» en todos los hosts"],
   "8797da8e9b2e9e27": [["error"], " ", ["count", "plural", { "one": [["count"], " proyecto más no se pudo buscar."], "other": [["count"], " proyectos más no se pudieron buscar."] }]],

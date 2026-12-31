@@ -1,3 +1,4 @@
+import "~/index.css";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { expect, it, vi } from "vite-plus/test";
@@ -56,7 +57,7 @@ function setup(next: Partial<typeof state> = {}) {
   Object.assign(state, { restoredPreview: null, activity: null }, next);
 }
 
-function renderPreview() {
+function renderPreview(locale?: string) {
   return render(
     <PullRequestLinkPreview
       link={<a href={known.url}>#1</a>}
@@ -66,6 +67,7 @@ function renderPreview() {
         input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
       }}
     />,
+    locale === undefined ? {} : { locale },
   );
 }
 
@@ -115,3 +117,31 @@ it("says a pull request waiting in the merge queue is queued", async () => {
   await expect.element(page.getByText(/^Queued/)).toBeVisible();
   expect(page.getByText("Open", { exact: true }).query()).toBeNull();
 });
+
+it.each(["de", "fr"])(
+  "keeps the repository readable beside the queue status in %s",
+  async (locale) => {
+    setup({
+      restoredPreview: {
+        projectId: "project",
+        repository: "acme/web",
+        number: 70242,
+        title: "Waiting title",
+        url: known.url,
+        author: { login: "octocat" },
+        state: "open",
+        isDraft: false,
+        createdAt: "2026-08-01T00:00:00Z",
+        mergeQueue: { state: "awaiting-checks", position: 1 },
+      },
+    });
+    await using screen = await renderPreview(locale);
+
+    await userEvent.hover(screen.getByRole("link"));
+
+    const repository = page.getByText("acme/web");
+    await expect.element(repository).toBeVisible();
+    const { clientWidth, scrollWidth } = repository.element();
+    expect(clientWidth).toBeGreaterThanOrEqual(scrollWidth);
+  },
+);

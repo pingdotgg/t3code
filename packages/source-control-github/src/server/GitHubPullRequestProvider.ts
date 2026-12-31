@@ -477,6 +477,7 @@ export const make = Effect.gen(function* () {
     // What works differs per host, so the error's own detail says it.
     unavailableRequirement: {},
     readsPublicHostWithoutCheckout: true,
+    listingsOmitMergeQueue: true,
     batchesReads: true,
     mergeMessageRewrite: removeAgentCredits,
     readersMayComment: true,

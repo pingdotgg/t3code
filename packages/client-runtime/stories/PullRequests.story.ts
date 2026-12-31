@@ -954,7 +954,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
                     mergeQueue: { position: 1, state: "queued" as const },
                     autoMergeMethod: "squash" as const,
                   }
-                : { mergeQueue: undefined };
+                : {};
             const summaryFixture = makeSummary({
               state: from,
               isDraft: action === "ready",
@@ -975,11 +975,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
                   autoMergeEnabled: action === "disable-auto-merge",
                   ...autoMergeFields,
                 }),
-                preview: makePreview({
-                  state: from,
-                  isDraft: action === "ready",
-                  mergeQueue: autoMergeFields.mergeQueue,
-                }),
+                preview: makePreview({ state: from, isDraft: action === "ready" }),
                 listRow: makeListEntry({ state: from, isDraft: action === "ready" }),
                 actionReply: {
                   ...summaryFixture,
@@ -1021,8 +1017,6 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
                   {},
                   { absentProperties: ["mergeQueue", "autoMergeMethod"] },
                 ),
-              action === "disable-auto-merge" &&
-                PullRequests.expectAtom("preview", {}, { absentProperties: ["mergeQueue"] }),
               PullRequests.expectHostStats(ORIGIN_HOST, {
                 totalReads: action === "reopen" ? 1 : 0,
               }),

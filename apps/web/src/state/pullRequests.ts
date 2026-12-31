@@ -112,7 +112,6 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
     ...(entry.reviewDecision === undefined ? {} : { reviewDecision: entry.reviewDecision }),
     ...(entry.checksState === undefined ? {} : { checksState: entry.checksState }),
     mergeability: entry.mergeability,
-    ...(entry.mergeQueue === undefined ? {} : { mergeQueue: entry.mergeQueue }),
   };
 }
 

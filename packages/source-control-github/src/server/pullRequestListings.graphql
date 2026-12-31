@@ -138,14 +138,6 @@ fragment PullRequestRowDotCom on PullRequest {
   }
 }
 
-# Not in the legacy documents: Enterprise Server before 3.12 refuses it.
-fragment PullRequestRowMergeQueue on PullRequest {
-  mergeQueueEntry {
-    state
-    position
-  }
-}
-
 # Every repository of a host in one read, which is what makes a listing one request rather than
 # one per repository. `$first` is at most 100: `search` refuses anything larger with
 # EXCESSIVE_PAGINATION.
@@ -164,7 +156,6 @@ query PullRequestSearch(
     nodes {
       ...PullRequestRow
       ...PullRequestRowChecks
-      ...PullRequestRowMergeQueue
     }
   }
 }
@@ -213,7 +204,6 @@ query PullRequestList(
       nodes {
         ...PullRequestRow
         ...PullRequestRowChecks
-        ...PullRequestRowMergeQueue
       }
     }
   }
@@ -262,7 +252,6 @@ query PullRequestSearchWithStacks(
     nodes {
       ...PullRequestRow
       ...PullRequestRowDotCom
-      ...PullRequestRowMergeQueue
     }
   }
 }
@@ -279,7 +268,6 @@ query PullRequestSearchMoved($q: String!, $first: Int!, $after: String, $brief: 
     nodes {
       ...PullRequestRowFields
       ...PullRequestRowDotCom
-      ...PullRequestRowMergeQueue
     }
   }
   moved: search(query: $q, type: ISSUE, first: 49, after: $after) {
