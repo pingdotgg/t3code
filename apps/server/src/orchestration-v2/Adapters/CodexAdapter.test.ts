@@ -1248,11 +1248,16 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         assert.isTrue(failedOnDeadline(yield* Fiber.join(retry)));
       }
       yield* answer("/workspace-a");
-      // An overload error is no answer.
+      // Neither an overload error nor another load's miss hides the miss that a retry follows.
+      const first = yield* start("/workspace-c");
+      yield* TestClock.adjust("60 seconds");
+      yield* start("/workspace-c");
+      yield* TestClock.adjust("61 seconds");
+      assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
       overloaded = true;
-      yield* load("/workspace-b");
+      yield* load("/workspace-c");
       overloaded = false;
-      yield* miss("/workspace-b");
+      yield* miss("/workspace-c");
       assert.isTrue(Exit.isFailure(yield* harness.awaitStreamExit()));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

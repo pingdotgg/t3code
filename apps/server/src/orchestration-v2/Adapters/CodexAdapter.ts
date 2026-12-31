@@ -2920,7 +2920,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
-        // The latest unanswered load of each kind, until one is answered.
+        // The first unanswered load of each kind, until one is answered.
         const unansweredLoads = new Map<string, unknown>();
         // Fails only this load while the app-server is alive. Codex can also be stuck on this kind of
         // load and only that, so a retry with no answer either retires the app-server.
@@ -2931,11 +2931,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const earlier = unansweredLoads.get(key);
               return effect.pipe(
                 withAppServerDeadline(method, (cause) => {
-                  // Another one can have been answered, or missed, since this one started.
+                  // Another one can have been answered since this one started.
                   if (earlier !== undefined && unansweredLoads.get(key) === earlier) {
                     return retireAppServer(cause);
                   }
-                  unansweredLoads.set(key, cause);
+                  if (!unansweredLoads.has(key)) unansweredLoads.set(key, cause);
                   return retireIfUnresponsive(cause);
                 }),
               );
