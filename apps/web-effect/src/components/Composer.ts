@@ -13051,8 +13051,18 @@ export const ComposerNoDeps = ComposerDef.make({
               return ComposerMessage.PressedStashShortcutBehindModal();
             }
             // apps/web's isComposerBehindModal: no composer shortcut acts behind a modal, unless
-            // this composer sits in it, as a side chat in the narrow right panel does.
-            if (press.modal && !composerInModalOf(active, props)) return undefined;
+            // this composer sits in it, as a side chat in the narrow right panel does. A dictation
+            // already running still stops, and the composer's own voice setup takes the press.
+            if (
+              press.modal &&
+              !composerInModalOf(active, props) &&
+              !(
+                command === "composer.dictation" &&
+                (model.voice !== "idle" || model.voiceSetup?.open === true)
+              )
+            ) {
+              return undefined;
+            }
             // apps/web: Mod+S typed in a field outside the composer and its popups is not a stash.
             if (
               command === "composer.stash" &&
