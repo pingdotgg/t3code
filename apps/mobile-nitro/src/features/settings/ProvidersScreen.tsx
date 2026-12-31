@@ -240,6 +240,7 @@ export function ProviderAccount(props: {
   const m = useMessages();
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
   const state = AsyncResult.getOrElse(authResult, () => null);
   const authError =
@@ -401,7 +402,7 @@ export function ProviderAccount(props: {
           ? install.status
           : providerAccountStatus(provider, state, { discovering }, m);
   const methods = signInChoices(state?.methods ?? []);
-  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider) : null;
+  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider, settings) : null;
   const footer =
     showCallback && !callbackIsCode
       ? m(msg("After signing in, paste the address of the page your browser ends on."))

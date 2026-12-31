@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -103,6 +104,7 @@ export function ProviderAuthenticationSection({
   const m = useMessages();
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
@@ -282,7 +284,7 @@ export function ProviderAuthenticationSection({
 
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
-  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider) : null;
+  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider, settings) : null;
 
   return (
     <SettingsRow
