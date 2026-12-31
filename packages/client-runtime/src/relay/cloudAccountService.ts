@@ -128,6 +128,10 @@ export function createCloudAccountService<S extends CloudAccountSource>(
 ): CloudAccountService<S> {
   let attached: { readonly source: S; readonly unsubscribe: () => void } | null = null;
   let state: CloudAccountState = { _tag: "Unobserved" };
+  let pendingCleanUp: {
+    readonly accountId: string | null;
+    readonly wasActive: boolean;
+  } | null = null;
   // Bumped on every account change so a superseded activation never applies.
   let generation = 0;
   let tail: Promise<void> = Promise.resolve();
@@ -152,15 +156,24 @@ export function createCloudAccountService<S extends CloudAccountSource>(
     }
   };
 
-  const activate = (source: S, step: CloudAccountSignIn, wasActive: boolean) => {
+  const activate = (
+    source: S,
+    step: CloudAccountSignIn,
+    wasActive: boolean,
+    cleanUp: { readonly accountId: string | null; readonly wasActive: boolean } | null,
+  ) => {
     const activation = generation;
     const isCurrent = () => activation === generation;
     state = { _tag: "Activating", accountId: step.accountId };
-    if (step.switchFromAccountId !== null) handlers.deactivate();
+    if (cleanUp !== null) {
+      pendingCleanUp ??= cleanUp;
+      handlers.deactivate();
+    }
     enqueue("cloud account activation", async () => {
       try {
-        if (step.switchFromAccountId !== null) {
-          await handlers.cleanUp({ source, accountId: step.switchFromAccountId, wasActive });
+        if (cleanUp !== null && pendingCleanUp === cleanUp) {
+          await handlers.cleanUp({ source, ...cleanUp });
+          if (pendingCleanUp === cleanUp) pendingCleanUp = null;
         }
         if (!isCurrent()) return;
         await handlers.prepare?.({ source, accountId: step.accountId, isCurrent });
@@ -182,7 +195,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
     const previousState = state;
     if (previousState._tag === "Failed" && previousState.accountId === next) {
       generation += 1;
-      activate(source, previousState.step, previousState.wasActive);
+      activate(source, previousState.step, previousState.wasActive, pendingCleanUp);
       return;
     }
     const step = planCloudAccountStep(observedAccount(), next);
@@ -194,19 +207,34 @@ export function createCloudAccountService<S extends CloudAccountSource>(
       state = { _tag: "SignedOut" };
       if (step.isAccountTransition) handlers.onSignOutTransition?.();
       handlers.deactivate();
-      enqueue("cloud account cleanup", () =>
-        handlers.cleanUp({ source, accountId: step.previousAccountId, wasActive }),
-      );
+      const cleanUp = pendingCleanUp ?? {
+        accountId: step.previousAccountId,
+        wasActive,
+      };
+      if (cleanUp.accountId !== null) pendingCleanUp ??= cleanUp;
+      enqueue("cloud account cleanup", async () => {
+        if (cleanUp.accountId !== null && pendingCleanUp !== cleanUp) return;
+        await handlers.cleanUp({ source, ...cleanUp });
+        if (pendingCleanUp === cleanUp) pendingCleanUp = null;
+      });
       return;
     }
 
-    activate(source, step, wasActive);
+    const cleanUp =
+      previousState._tag === "Failed"
+        ? pendingCleanUp
+        : (pendingCleanUp ??
+          (step.switchFromAccountId === null
+            ? null
+            : { accountId: step.switchFromAccountId, wasActive }));
+    activate(source, step, wasActive, cleanUp);
   };
 
   const detach = () => {
     if (!attached) return;
     attached.unsubscribe();
     attached = null;
+    pendingCleanUp = null;
     generation += 1;
     state = { _tag: "Unobserved" };
     handlers.detach();
