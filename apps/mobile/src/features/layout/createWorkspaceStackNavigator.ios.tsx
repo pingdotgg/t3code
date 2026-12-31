@@ -40,7 +40,7 @@ import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
 import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
-import { selectedIssueKeyOf } from "../issues/issueParams";
+import { selectedIssueKeyOf } from "@t3tools/client-runtime/change-request-routes";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";

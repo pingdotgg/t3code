@@ -11,7 +11,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import * as Dialog from "../../components/ui/Dialog";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
-import { selectedIssueKeyOf } from "../issues/issueParams";
+import { selectedIssueKeyOf } from "@t3tools/client-runtime/change-request-routes";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";

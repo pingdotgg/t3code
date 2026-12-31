@@ -8,6 +8,7 @@ import {
   matchingIssueLabels,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
+import { issueParamsKey } from "@t3tools/client-runtime/change-request-routes";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import type { IssueLabelCandidate } from "@t3tools/contracts/issue";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
@@ -21,7 +22,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestLabelDot } from "../pull-requests/PullRequestLabelDot";
 import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
 import { IssueCandidatesSheet } from "./IssueCandidatesSheet";
-import { issueParamsKey, issueTarget, type IssueParams } from "./issueParams";
+import { issueTarget, type IssueParams } from "./issueParams";
 import { issueLabelPicksFamily } from "./issuePicks";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 

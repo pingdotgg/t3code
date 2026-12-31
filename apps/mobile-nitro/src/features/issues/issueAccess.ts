@@ -39,17 +39,6 @@ export function issueIdentity({
   return identity;
 }
 
-/** apps/mobile's issueParamsKey: one issue's identity, for keyed picks. */
-export function issueParamsKey(params: IssueParams) {
-  return [
-    params.environmentId,
-    params.projectId,
-    (params.host ?? "").toLowerCase(),
-    params.scope.toLowerCase(),
-    params.issueKey,
-  ].join("\u0000");
-}
-
 export function useIssueConnected(environmentId: IssueParams["environmentId"]) {
   return (
     useAtomValue(forgeEnvironmentsAtom).find(

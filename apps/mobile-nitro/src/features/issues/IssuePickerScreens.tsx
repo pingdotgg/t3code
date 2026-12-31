@@ -5,6 +5,7 @@ import {
   matchingIssueAssignees,
   matchingIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
+import { issueParamsKey } from "@t3tools/client-runtime/change-request-routes";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
@@ -18,7 +19,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { labelColor } from "../forge/ForgeUI.tsx";
-import { issueAssigneePicksFamily, issueLabelPicksFamily, issueParamsKey } from "./issueAccess.ts";
+import { issueAssigneePicksFamily, issueLabelPicksFamily } from "./issueAccess.ts";
 import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
 import { useIssuePicker } from "./useIssuePicker.ts";
 

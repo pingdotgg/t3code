@@ -1,4 +1,5 @@
 import type { NavigationState } from "@react-navigation/native";
+import { selectedIssueKeyOf } from "@t3tools/client-runtime/change-request-routes";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind, type IssueListEntry, type IssueRef } from "@t3tools/contracts/issue";
 
@@ -30,46 +31,6 @@ export function issueTarget(params: IssueParams) {
 /** The params without the list row, for the screens an issue opens. */
 export function issueIdentity({ initialSummary: _, ...identity }: IssueParams) {
   return identity;
-}
-
-/** The identity the Issues tab remembers and the list marks as selected. */
-export function issueParamsKey(
-  params: Pick<IssueParams, "environmentId" | "projectId" | "host" | "scope" | "issueKey">,
-) {
-  return [
-    params.environmentId,
-    params.projectId,
-    (params.host ?? "").toLowerCase(),
-    params.scope.toLowerCase(),
-    params.issueKey,
-  ].join("\u0000");
-}
-
-/** Whether a list row is the selected issue. A key without a host names the issue on its public host. */
-export function isSelectedIssueRow(
-  selectedKey: string | null | undefined,
-  row: Readonly<Record<"environmentId" | "projectId" | "host" | "scope" | "key", string>>,
-) {
-  return [row.host, ""].some(
-    (host) => selectedKey === issueParamsKey({ ...row, issueKey: row.key, host }),
-  );
-}
-
-/** The selected issue's key from a route's params, when they name one. */
-export function selectedIssueKeyOf(params: object | undefined) {
-  const value = params as Partial<Record<keyof IssueParams, unknown>> | undefined;
-  return typeof value?.environmentId === "string" &&
-    typeof value.projectId === "string" &&
-    typeof value.scope === "string" &&
-    typeof value.issueKey === "string"
-    ? issueParamsKey({
-        environmentId: value.environmentId,
-        projectId: value.projectId,
-        scope: value.scope,
-        issueKey: value.issueKey,
-        ...(typeof value.host === "string" ? { host: value.host } : {}),
-      })
-    : null;
 }
 
 /** The issue the detail pane shows, for marking its row in the Android sidebar. */

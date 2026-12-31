@@ -12,7 +12,6 @@ import {
   continueIssuePage,
   groupIssues,
   holdIssuePages,
-  isSelectedIssueEntry,
   issueCursorsForHost,
   issueFilterScopes,
   rereadIssuePage,
@@ -301,112 +300,5 @@ describe("groupIssues", () => {
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
     expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
-  });
-});
-
-describe("isSelectedIssueEntry", () => {
-  it("distinguishes rows sharing environment, scope, and key across hosts and projects", () => {
-    const githubTracker = {
-      tracker: "github",
-      host: "github.com",
-      projectCount: 1,
-      capabilities: { labels: true, assignees: true },
-      configured: true,
-      detail: null,
-    } as IssueTrackerSummary;
-    const enterpriseTracker = { ...githubTracker, host: "ghe.example.test" };
-    const linearTracker = {
-      ...githubTracker,
-      tracker: "linear" as IssueTrackerKind,
-      host: "linear.app",
-    };
-
-    const githubEntry = entry({ key: "42", host: "github.com", projectId: api });
-    const enterpriseEntry = entry({
-      key: "42",
-      host: "ghe.example.test",
-      projectId: "enterprise-api" as ProjectId,
-      url: "https://ghe.example.test/acme/api/issues/42",
-    });
-    const linearProdEntry = entry({
-      tracker: "linear" as IssueTrackerKind,
-      host: "linear.app",
-      scope: "ENG",
-      key: "ENG-1",
-      projectId: "linear-prod" as ProjectId,
-      url: "https://linear.app/prod/issue/ENG-1",
-    });
-    const linearStagingEntry = {
-      ...linearProdEntry,
-      projectId: "linear-staging" as ProjectId,
-      url: "https://linear.app/staging/issue/ENG-1",
-    };
-
-    const held = holdIssuePages(
-      [
-        [
-          environmentId,
-          answer({
-            trackers: [githubTracker, enterpriseTracker, linearTracker],
-            entries: [githubEntry, enterpriseEntry, linearProdEntry, linearStagingEntry],
-          }),
-        ],
-      ],
-      new Map(),
-    );
-    const rows = groupIssues(held, "", []).flatMap((group) => group.rows);
-    expect(rows).toHaveLength(4);
-
-    const githubRow = rows.find((row) => row.host === "github.com")!;
-    const enterpriseRow = rows.find((row) => row.host === "ghe.example.test")!;
-    const linearProd = rows.find((row) => row.projectId === "linear-prod")!;
-    const linearStaging = rows.find((row) => row.projectId === "linear-staging")!;
-    const sameProjectOtherHost = {
-      ...githubRow,
-      host: "ghe.example.test",
-      url: "https://ghe.example.test/acme/api/issues/42",
-    };
-
-    const selectedEnterprise = {
-      environmentId,
-      projectId: enterpriseRow.projectId,
-      host: "GHE.EXAMPLE.TEST",
-      scope: "Acme/Api",
-      issueKey: "42",
-    };
-    expect(rows.filter((row) => isSelectedIssueEntry(selectedEnterprise, row))).toEqual([
-      enterpriseRow,
-    ]);
-
-    const selectedGithub = {
-      environmentId,
-      projectId: githubRow.projectId,
-      host: githubRow.host,
-      scope: githubRow.scope,
-      issueKey: githubRow.key,
-    };
-    expect(isSelectedIssueEntry(selectedGithub, githubRow)).toBe(true);
-    expect(isSelectedIssueEntry(selectedGithub, sameProjectOtherHost)).toBe(false);
-
-    const selectedLinearProd = {
-      environmentId,
-      projectId: linearProd.projectId,
-      host: linearProd.host,
-      scope: linearProd.scope,
-      issueKey: linearProd.key,
-    };
-    expect(rows.filter((row) => isSelectedIssueEntry(selectedLinearProd, row))).toEqual([
-      linearProd,
-    ]);
-
-    const hostlessLink = {
-      environmentId,
-      projectId: linearProd.projectId,
-      scope: "eng",
-      issueKey: "ENG-1",
-    };
-    expect(isSelectedIssueEntry(hostlessLink, linearProd)).toBe(true);
-    expect(isSelectedIssueEntry(hostlessLink, linearStaging)).toBe(false);
-    expect(isSelectedIssueEntry(null, githubRow)).toBe(false);
   });
 });

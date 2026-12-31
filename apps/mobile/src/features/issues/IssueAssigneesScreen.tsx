@@ -9,6 +9,7 @@ import {
   issueWriteAfterPicks,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
+import { issueParamsKey } from "@t3tools/client-runtime/change-request-routes";
 import type { IssueAssigneeCandidate } from "@t3tools/contracts/issue";
 import { useMessages, msg, useGT } from "gt-react-native";
 import { useEffectEvent, useEffect, useState } from "react";
@@ -20,7 +21,7 @@ import { useDebouncedValue } from "../../state/queries";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import { IssueCandidatesSheet } from "./IssueCandidatesSheet";
-import { issueParamsKey, issueTarget, type IssueParams } from "./issueParams";
+import { issueTarget, type IssueParams } from "./issueParams";
 import { issueAssigneePicksFamily } from "./issuePicks";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
