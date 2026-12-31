@@ -1667,7 +1667,7 @@ export const layer: Layer.Layer<
         const { worktreePath } = projection.thread;
         // Git can refuse the checkout, e.g. while the branch is checked out in the project folder.
         // A folder still missing gets the same recovery as one the provider finds missing.
-        // Not when a failed restore kept its copy: removing that is what brings the folder back.
+        // Not when a failed restore kept its copy: moving that away is what brings the folder back.
         const stillMissing =
           worktreePath !== null &&
           !("keptFolder" in recreateResult.failure && recreateResult.failure.keptFolder) &&

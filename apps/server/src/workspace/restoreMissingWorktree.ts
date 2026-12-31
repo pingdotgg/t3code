@@ -31,15 +31,17 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
     worktreePath: Schema.String,
     /** Null when only the commit Git held for this folder could come back. */
     branch: Schema.NullOr(Schema.String),
-    /** The unfinished copy a failed restore left beside the worktree. */
+    /** Has to be moved away before the next try: a failed restore's copy, or files put there. */
     keptFolder: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    if (this.branch === null)
-      return `Could not recreate the worktree at ${this.worktreePath} with all of its files. Move anything you need out of ${this.keptFolder ?? "that folder"} and delete it, then send a message to try again.`;
-    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
+    const branch = this.branch === null ? "" : ` for branch '${this.branch}'`;
+    const failed = `Could not recreate the worktree${branch} at ${this.worktreePath}.`;
+    return this.keptFolder === undefined
+      ? failed
+      : `${failed} Move ${this.keptFolder} somewhere else, then send a message to try again.`;
   }
 }
 
@@ -54,6 +56,8 @@ class WorktreeRecreateNoBaseError extends Schema.TaggedError<WorktreeRecreateNoB
 
 // `git worktree remove` skips pnpm junctions on Windows, leaving these behind without a checkout.
 const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
+
+const isUuid = Schema.is(Schema.String.check(Schema.isUUID(4)));
 
 // A stopped turn can interrupt recovery after `git worktree add` and before the submodules are in.
 // Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree.
@@ -499,14 +503,24 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         .pipe(Effect.orElseSucceed(() => null));
       if (saved === null) return;
       const cause = "The folder has files but no checkout.";
-      return yield* new WorktreeRecreateError({ worktreePath, branch: null, cause });
+      return yield* new WorktreeRecreateError({
+        worktreePath,
+        branch,
+        keptFolder: worktreePath,
+        cause,
+      });
     }
     if (branch === null) {
       const parent = path.dirname(worktreePath);
       const stagedPrefix = worktreePath + GitVcsDriver.STAGED_RESTORE;
       const findKeptFolder = fileSystem.readDirectory(parent).pipe(
         Effect.map((names) => names.map((name) => path.join(parent, name))),
-        Effect.map((all) => all.find((folder) => folder.startsWith(stagedPrefix))),
+        Effect.map((all) =>
+          all.find(
+            (folder) =>
+              folder.startsWith(stagedPrefix) && isUuid(folder.slice(stagedPrefix.length)),
+          ),
+        ),
         Effect.orElseSucceed(() => undefined),
       );
       const restored = yield* findKeptFolder.pipe(

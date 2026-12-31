@@ -613,12 +613,12 @@ it.effect("brings a branchless worktree deleted by hand back on the commit Git h
     assert.deepEqual(others, []);
     const keptFolder = path.join(parent, left ?? "");
     const refused = yield* Effect.flip(restore.restore(moved));
-    assert.include(refused.message, `out of ${keptFolder} and delete it`);
+    assert.include(refused.message, `Move ${keptFolder} somewhere else`);
     assert.deepEqual(yield* fs.readDirectory(parent), [left]);
     yield* fs.remove(keptFolder, { recursive: true });
 
     // Someone else's worktree next to it stays.
-    const beside = `${worktreePath}.t3-restore`;
+    const beside = `${worktreePath}.t3-restore-notes`;
     yield* git(workspaceRoot, ["worktree", "add", "--detach", beside]);
     yield* restore.restore(moved);
     assert.lengthOf(yield* fs.readDirectory(parent), 2);
