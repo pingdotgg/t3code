@@ -2352,6 +2352,14 @@ export function createNewTaskDraft(
   return draftKey;
 }
 
+export function discardNewTaskDraft(draftKey: string): void {
+  abortComposerDraftOperations(draftKey);
+  clearComposerDraftContent(draftKey, {
+    clearModelSelection: true,
+    clearWorkspaceSelection: true,
+  });
+}
+
 /** The branch a new worktree starts from, when the draft chose one. */
 export function newWorktreeBase(selection: ComposerDraftWorkspaceSelection | undefined) {
   return selection?.mode === "worktree" &&
