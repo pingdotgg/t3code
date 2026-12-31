@@ -2409,10 +2409,6 @@ export const makeClaudeQueryRunner = (
 
       const failedStdio = () =>
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
-      // getSettings exists at runtime but is missing from the SDK's Query type.
-      const { getSettings } = queryRuntime as {
-        getSettings?: () => Promise<{ effective: ClaudeSdkSettings }>;
-      };
       return {
         ...(stdio && { failedStdio, lostStdioRoute: stdio.lostStdioRoute }),
         retriedMcpServers: background.map(([name]) => name),
@@ -2691,25 +2687,22 @@ export const makeClaudeQueryRunner = (
               }),
             catch: (cause) => queryRunnerError(cause, "callMcpTool"),
           }),
-        // Ask only on auth failure. Claude merges managed policy and live edits into its settings.
-        hasOAuthToken: Effect.tryPromise({
+        // Claude reports this once, at startup. An API key outranks the token, so it is what failed.
+        usesOAuthToken: Effect.tryPromise({
           try: async () => {
-            if (!getSettings) return false;
-            const { effective } = await getSettings.call(queryRuntime);
-            const token =
-              effective.env?.CLAUDE_CODE_OAUTH_TOKEN ??
-              (sdkOptions.env ?? hostEnvironment).CLAUDE_CODE_OAUTH_TOKEN;
-            return Boolean(token?.trim());
+            const { account } = await queryRuntime.initializationResult();
+            return account.tokenSource === "CLAUDE_CODE_OAUTH_TOKEN" && !account.apiKeySource;
           },
-          catch: (cause) => queryRunnerError(cause, "getSettings"),
-        }).pipe(
-          Effect.timeout("1 second"),
-          Effect.orElseSucceed(() => false),
-        ),
-        // Only let T3 prepare a paid summary after disabling Claude's own precompute for this query.
+          catch: (cause) => queryRunnerError(cause, "initializationResult"),
+        }).pipe(Effect.orElseSucceed(() => false)),
+        // getSettings exists at runtime but is missing from the SDK's Query type. Only let
+        // T3 prepare a paid summary after disabling Claude's own precompute for this query.
         claimBackgroundCompaction: yield* Effect.cached(
           Effect.tryPromise({
             try: async () => {
+              const { getSettings } = queryRuntime as {
+                getSettings?: () => Promise<{ effective: ClaudeSdkSettings }>;
+              };
               if (!getSettings) return false;
               const { effective } = await getSettings.call(queryRuntime);
               if (effective.precomputeCompactionEnabled === false) return false;
@@ -6616,7 +6609,7 @@ interface ActiveClaudeTurnContext {
   compaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | null;
   readonly ignoredTaskIds: Set<string>;
   readonly announcedUsageLimits: Set<string>;
-  authenticationFailed: boolean;
+  authenticationFailureMessage: string | undefined;
   readonly rejectedRateLimitTypes: Set<string>;
   readonly rateLimitResetTimes: Map<string, string | null>;
   latestAssistantRateLimit: {
@@ -14878,7 +14871,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
               }
               if (message.error === "authentication_failed") {
-                context.authenticationFailed = true;
+                const usesOAuthToken = yield* (
+                  liveQuery.query.usesOAuthToken ?? Effect.succeed(false)
+                );
+                context.authenticationFailureMessage = usesOAuthToken
+                  ? "Claude could not authenticate with `CLAUDE_CODE_OAUTH_TOKEN`, and signing in won't replace it. Update or remove it where you set it (provider environment, `settings.json` or `--settings`), then start a new thread. For managed settings, contact your administrator."
+                  : claudeSignedOutMessage({
+                      configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
+                      cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
+                    });
               }
             }
           }
@@ -16023,7 +16024,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const creditsRequired = isClaudeCreditsRequiredResult(message);
             const usageLimited =
               !creditsRequired &&
-              !context.authenticationFailed &&
+              context.authenticationFailureMessage === undefined &&
               (context.rejectedRateLimitTypes.size > 0 ||
                 context.latestAssistantRateLimit !== null) &&
               (message.subtype !== "success" ||
@@ -16054,20 +16055,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               endpointHost === undefined
                 ? undefined
                 : `The custom API endpoint ${endpointHost} reported Claude Code ${rewrittenVersion}, but this session runs Claude Code ${liveQuery.claudeCodeVersion}. Running claude update will not fix this; the endpoint or a proxy behind it rewrote the version.`;
-            let authenticationFailureMessage: string | undefined;
-            if (context.authenticationFailed && !showResultText && !interrupted) {
-              authenticationFailureMessage = (yield* (
-                liveQuery.query.hasOAuthToken ?? Effect.succeed(false)
-              ))
-                ? "Claude could not authenticate. Signing in won't replace `CLAUDE_CODE_OAUTH_TOKEN`. If you use this token, update or remove it where you set it (provider environment, `settings.json` or `--settings`). For managed settings, contact your administrator."
-                : claudeSignedOutMessage({
-                    configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
-                    cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
-                  });
-            }
             const failureHint = showResultText
               ? message.result
-              : (authenticationFailureMessage ??
+              : (context.authenticationFailureMessage ??
                 (usageLimited
                   ? "Claude usage limit reached. Send the message again once the limit resets."
                   : rewrittenVersionError));
@@ -18298,7 +18288,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               compaction: null,
               ignoredTaskIds: new Set(),
               announcedUsageLimits: new Set(),
-              authenticationFailed: false,
+              authenticationFailureMessage: undefined,
               rejectedRateLimitTypes: new Set(),
               rateLimitResetTimes: new Map(),
               latestAssistantRateLimit: null,

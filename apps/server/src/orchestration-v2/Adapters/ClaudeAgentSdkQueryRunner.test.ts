@@ -400,6 +400,32 @@ it.effect.each([
   }),
 );
 
+it.effect.each([
+  { account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" }, expected: true },
+  {
+    account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "ANTHROPIC_API_KEY" },
+    expected: false,
+  },
+  { account: { tokenSource: "ANTHROPIC_AUTH_TOKEN" }, expected: false },
+])("blames the OAuth token only when Claude uses it: $account", ({ account, expected }) =>
+  Effect.gen(function* () {
+    const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+      Effect.provide(
+        makeTestQueryRunner({
+          query: () =>
+            ({
+              initializationResult: async () => ({ account }),
+              close: () => {},
+            }) as unknown as ClaudeSdk.Query,
+        }),
+      ),
+    );
+    const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+    const session = yield* runner.open({ ...resumedMcpQueryInput, options });
+    assert.equal(yield* session.usesOAuthToken ?? Effect.succeed(false), expected);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("starts the next CLI of a session once the closed one has exited", () =>
   Effect.gen(function* () {
     const clis: Array<NodeEvents.EventEmitter & { pid: number | undefined }> = [];
