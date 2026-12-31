@@ -465,6 +465,16 @@ export function pullRequestRepositoryKey(value: string): string | null {
   return link === undefined ? null : `${link.host}/${link.repository}`;
 }
 
+// Hosting CLIs may target upstream; the PR URL identifies its actual repository. Projects are
+// keyed by their remote, so a same-repo PR keeps that name after a rename or transfer.
+function branchPullRequestRepositoryKey(pr: PullRequestInfo, head: BranchHeadContext) {
+  const urlKey = pullRequestRepositoryKey(pr.url);
+  const remoteKey = head.remoteName === null ? null : head.headRemoteUrlKey;
+  const isSameRepository = !head.isCrossRepository && pr.isCrossRepository === false;
+  const isSameHost = remoteKey?.split("/")[0] === urlKey?.split("/")[0];
+  return isSameRepository && isSameHost ? remoteKey : urlKey;
+}
+
 /** Null when the host did not name the repository the head lives in. */
 function resolveHeadRepositoryNameWithOwner(pullRequest: PullRequestHeadRemoteInfo): string | null {
   return normalizeOptionalString(pullRequest.headRepositoryNameWithOwner);
@@ -598,11 +608,11 @@ export function matchesBranchHeadContext(
   const expectedHead = resolveExpectedHeadIdentity(headContext);
   const pullRequestHead = resolvePullRequestHeadIdentity(pr);
   // A same-repo PR's head is the repository the host listed it from; the remote URL may
-  // still carry that repository's name from before a rename.
-  const isSameRepository = !headContext.isCrossRepository && pr.isCrossRepository === false;
+  // still carry that repository's name or owner from before a rename or transfer.
+  if (!headContext.isCrossRepository && pr.isCrossRepository === false) return true;
 
   if (expectedHead.repositoryNameWithOwner) {
-    if (pullRequestHead.repositoryNameWithOwner && !isSameRepository) {
+    if (pullRequestHead.repositoryNameWithOwner) {
       if (expectedHead.repositoryNameWithOwner !== pullRequestHead.repositoryNameWithOwner) {
         return false;
       }
@@ -4229,8 +4239,7 @@ export const make = Effect.gen(function* () {
       closedAt: latest.closedAt ?? null,
       mergedAt: latest.mergedAt ?? null,
       headSha: latest.headSha ?? null,
-      // Hosting CLIs may target upstream; the PR URL identifies its actual repository.
-      repositoryKey: pullRequestRepositoryKey(latest.url),
+      repositoryKey: branchPullRequestRepositoryKey(latest, cached.headContext),
     };
   }, withBranchPullRequestGitReads);
 
