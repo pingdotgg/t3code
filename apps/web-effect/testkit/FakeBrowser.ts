@@ -207,7 +207,7 @@ export const layerUploadTransport = (fetch: typeof globalThis.fetch) =>
               ? Effect.sync(() => upload.onProgress(1))
               : Effect.fail(
                   new AttachmentUploadError({
-                    ...translatableMessage(msg`Upload rejected (${{ status: response.status }})`),
+                    ...translatableMessage(UploadTransport.uploadRejection(response.status)),
                     cause: null,
                   }),
                 ),
