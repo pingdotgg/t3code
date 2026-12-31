@@ -62,6 +62,13 @@ export const config: VercelConfig = {
       has: [matchers.host(ROUTER_HOST)],
       dest: `${LATEST_ORIGIN}/$1`,
     },
+    // Build files have a hash or version in their path. "hit" skips missing files, which get index.html.
+    { handle: "hit" },
+    {
+      src: "/assets/(.*)",
+      headers: { "Cache-Control": "public, max-age=31536000, immutable" },
+      continue: true,
+    },
   ],
   rewrites: [
     // Apple fetches it without an extension; the .json file is served as application/json.

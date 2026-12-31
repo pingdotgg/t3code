@@ -73,6 +73,12 @@ export function useWorkingThreadPopout(): ThreadPopout | undefined {
   );
 }
 
+/** `useWorkingThreadPopout` for code outside render. */
+export function workingThreadPopout(): ThreadPopout | undefined {
+  const { popouts, workingKey } = useThreadPopoutStore.getState();
+  return popouts.find((popout) => popout.key === workingKey);
+}
+
 let watchingMainWindowFocus = false;
 function watchMainWindowFocus(): void {
   if (watchingMainWindowFocus) return;
@@ -109,6 +115,52 @@ export function focusedThreadPopout(): ThreadPopout | undefined {
   return useThreadPopoutStore
     .getState()
     .popouts.find((popout) => popout.window.document.hasFocus());
+}
+
+let inputWindow: Window | null = typeof window === "undefined" ? null : window;
+const inputWindowListeners = new Set<() => void>();
+
+/** Records presses and keys in a window; a thread pop-out's must be tracked as well as this page's. */
+function trackInputWindow(view: Window): void {
+  const record = () => {
+    if (inputWindow === view) return;
+    inputWindow = view;
+    for (const listener of inputWindowListeners) listener();
+  };
+  // Assistive technology can click or open a menu without a press or key before it.
+  for (const type of ["pointerdown", "keydown", "click", "contextmenu"]) {
+    view.addEventListener(type, record, { capture: true });
+  }
+}
+
+if (typeof window !== "undefined") trackInputWindow(window);
+
+/** Runs `listener` when the user presses or types in another window than the last time. */
+export function onInputWindowChange(listener: () => void): () => void {
+  inputWindowListeners.add(listener);
+  return () => inputWindowListeners.delete(listener);
+}
+
+/**
+ * Runs `listener` when a drag that started in any of the app's windows ends. `dragend` fires only in
+ * the window the drag started in, which need not be the one that shows the drop highlight. Call it
+ * once a drag is under way: a window opened later cannot be the drag's source.
+ */
+export function onDragEndInAnyWindow(listener: () => void): () => void {
+  const views = [window, ...useThreadPopoutStore.getState().popouts.map((popout) => popout.window)];
+  for (const view of views) view.addEventListener("dragend", listener);
+  return () => {
+    for (const view of views) view.removeEventListener("dragend", listener);
+  };
+}
+
+/**
+ * The pop-out the user last pressed or typed in, if that was not the main window. On macOS a
+ * right-click in an inactive window leaves the keyboard in the active one, so focus can name a
+ * window the user did not click.
+ */
+export function lastInputThreadPopout(): ThreadPopout | undefined {
+  return useThreadPopoutStore.getState().popouts.find((popout) => popout.window === inputWindow);
 }
 
 /**
@@ -228,6 +280,11 @@ function makeNodesWithThisDocument(child: Document): void {
   });
 }
 
+// Preload only guards the main window; Blink pastes PRIMARY on an uncancelled middle mouseup.
+function suppressPrimaryPaste(event: MouseEvent): void {
+  if (event.button === 1) event.preventDefault();
+}
+
 function createPopoutContainer(child: Document): HTMLElement {
   const container = document.createElement("div");
   child.body.appendChild(container);
@@ -291,6 +348,10 @@ export async function openThreadPopout(
     if (child === null) return false;
     makeNodesWithThisDocument(child.document);
     trackPenPresses(child.document);
+    trackInputWindow(child);
+    if (window.desktopBridge?.getPrimaryPasteEnabled?.() === false) {
+      child.addEventListener("mouseup", suppressPrimaryPaste, true);
+    }
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
     const stopMirroringStyles = () => {
