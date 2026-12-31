@@ -3913,7 +3913,11 @@ export default function ChatView(props: ChatViewProps) {
           isSavingEdit={queuedRunEdit.isSaving}
           workspaceMissing={missingWorkspace !== null}
           editBlockedReason={queuedRunEditBlockedReason(
-            { openQuestionCount: pendingUserInputs.length },
+            {
+              openQuestionCount: pendingUserInputs.length,
+              // The edited message's own row offers Cancel instead of Edit.
+              otherEditOpen: queuedRunEdit.isEditing,
+            },
             messages,
           )}
           onEditQueuedRun={queuedRunEdit.beginEdit}
