@@ -65,7 +65,7 @@ export type OrderRow = Pick<
 > &
   // A group member's move is dated, so it does not drag members created before it.
   Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
-  Partial<Pick<EnvironmentThreadShell, "group">>;
+  Partial<Pick<EnvironmentThreadShell, "group" | "latestRun" | "latestUserAuthoredMessageAt">>;
 
 /**
  * The list keeps a group's members together at its first member's place, so
