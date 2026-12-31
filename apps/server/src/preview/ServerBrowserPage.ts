@@ -1108,18 +1108,20 @@ export const orDialog = async <A, B>(
   }
 };
 
+const stopForDialog = () => {
+  throw new BrowserControlInterrupted({
+    message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
+    reason: "dialogPending",
+  });
+};
+
 const interruptedPresses = new WeakMap<Page, Promise<void>>();
 
 /** A press a dialog interrupted holds its modifiers until the page resumes; later input would inherit them. */
 const interruptedPressReleased = async (page: Page, remaining: () => number) => {
   const released = interruptedPresses.get(page);
   if (released === undefined) return;
-  await orDialog(page, pageAnswer(released, remaining()), () => {
-    throw new BrowserControlInterrupted({
-      message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
-      reason: "dialogPending",
-    });
-  });
+  await orDialog(page, pageAnswer(released, remaining()), stopForDialog);
   interruptedPresses.delete(page);
 };
 
@@ -1140,16 +1142,20 @@ export const click = async (
   try {
     // With less time left the click's own auto-wait already covers a missing target.
     if (locator !== null && failFastOnMissing && remaining() > MISSING_TARGET_MS) {
-      try {
-        await locator.waitFor({ state: "attached", timeout: MISSING_TARGET_MS });
-      } catch (cause) {
-        if (!isTimeout(cause)) throw cause;
-        // A busy page times out too, even when the target exists.
-        if ((await countMatches(locator)) === 0) {
-          missingAfterMs = MISSING_TARGET_MS;
-          throw cause;
+      const attached = async () => {
+        try {
+          await locator.waitFor({ state: "attached", timeout: MISSING_TARGET_MS });
+        } catch (cause) {
+          if (!isTimeout(cause)) throw cause;
+          // A busy page times out too, even when the target exists.
+          if ((await countMatches(locator)) === 0) {
+            missingAfterMs = MISSING_TARGET_MS;
+            throw cause;
+          }
         }
-      }
+      };
+      // The click's own dialog listener would miss a dialog that opened during this wait.
+      await orDialog(page, attached(), stopForDialog);
     }
     await clickTarget(page, locator, input, remaining, pointer);
   } catch (cause) {
@@ -1190,7 +1196,7 @@ const namedTargetTimeout = async (
         : `After the timeout, ${matches} element${matches === 1 ? "" : "s"} matched.`;
   const message = withActionabilityReason(
     missingAfterMs !== undefined
-      ? `No elements matched after ${missingAfterMs}ms, so nothing was clicked. Take a fresh snapshot and use its locator.`
+      ? `No elements matched after ${missingAfterMs}ms, so nothing was clicked. Take a fresh snapshot and use its locator, or set timeoutMs to wait longer.`
       : warning + reason,
     cause,
   );

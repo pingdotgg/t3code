@@ -317,6 +317,16 @@ describe("server browser element refs", () => {
     expect(missing).not.toHaveProperty("detail.timeoutMs");
   });
 
+  it("ends a click at once when a dialog opens before its target appears", async () => {
+    const opened = page.waitForEvent("dialog");
+    await page.setContent("<script>setTimeout(() => alert('Saved'), 100)</script>");
+    const outcome = await ServerBrowserPage.click(page, { selector: "#late" }).catch(
+      (error: unknown) => error,
+    );
+    await (await opened).dismiss();
+    expect(outcome).toMatchObject({ reason: "dialogPending" });
+  });
+
   it("still waits for a click target that appears later or is not yet visible", async () => {
     await page.setContent(
       `<button id="hidden" style="display: none">hidden</button><script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", '<button id="late" onclick="this.textContent = \\'clicked\\'">late</button>'), 100)</script>`,
