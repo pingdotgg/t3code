@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
+  parseGoalCommand,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -260,24 +261,28 @@ const followsThreadModel = (message: Message | undefined) =>
  * another. That pin outlives the message ahead, so Nitro, which never had it, does not use this.
  */
 export function messageModelSelection(input: {
+  readonly message: Parameters<typeof parseGoalCommand>[0];
   readonly selection: ModelSelection;
   readonly thread: ModelSelection;
   readonly projection: Pick<Projection, "runs" | "messages"> | null | undefined;
   /** Earlier messages of this client that `projection` does not show yet. */
   readonly unsent?: ReadonlyArray<{ readonly modelSelection?: ModelSelection }>;
 }): ModelSelection | undefined {
-  const { selection, thread, projection, unsent = [] } = input;
+  const { message, selection, thread, projection, unsent = [] } = input;
+  // `/goal resume` and the like act on one provider's goal, wherever the queue is moved to later.
+  const goalCommand = parseGoalCommand(message);
+  if (goalCommand !== null && goalCommand.type !== "set") return selection;
   if (!draftModelPickMatchesThread(selection, thread)) return selection;
   const movesThread = (pinned: ModelSelection | undefined) =>
     pinned !== undefined && !draftModelPickMatchesThread(selection, pinned);
   const movedAhead =
-    unsent.some((message) => movesThread(message.modelSelection)) ||
+    unsent.some((earlier) => movesThread(earlier.modelSelection)) ||
     projection?.runs.some(
       (run) =>
         run.status === "queued" &&
         movesThread(run.modelSelection) &&
         !followsThreadModel(
-          projection.messages.find((message) => message.id === run.userMessageId),
+          projection.messages.find((candidate) => candidate.id === run.userMessageId),
         ),
     );
   return movedAhead ? selection : undefined;

@@ -207,6 +207,38 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect("a goal control keeps its provider when a switch is moved ahead of it", () => {
+    const story = Story.make({
+      name: "queue-goal-reordered",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+    });
+    const { codex, claude } = story.providers;
+    const t1 = Thread.ref("goal-reordered");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "/goal resume", { modelSelection: codexModel }),
+        Thread.queue(t1, "ask claude", { modelSelection: claudeModel }),
+      ),
+      Story.when(Thread.reorderQueued(t1, 1, 0)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.call(claude.startTurn, { threadId: t1, text: /ask claude/ }),
+      Story.succeed(claude.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(claude.unloadThread, { threadId: t1 }),
+      Story.succeed(claude.unloadThread),
+      Story.call(codex.startTurn, { threadId: t1, text: /\/goal resume/ }),
+      Story.succeed(codex.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "completed"]),
+    );
+  });
+
   const usageLimitReached = {
     message: "Usage limit reached",
     class: "usage_limit",

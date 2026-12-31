@@ -51,7 +51,14 @@ describe("thread workflows", () => {
       selection: typeof old,
       projection: OrchestrationV2ThreadProjection | null,
       unsent: ReadonlyArray<{ readonly modelSelection?: typeof old }> = [],
-    ) => messageModelSelection({ selection, thread: old, projection, unsent });
+    ) =>
+      messageModelSelection({
+        message: { text: "follow up" },
+        selection,
+        thread: old,
+        projection,
+        unsent,
+      });
 
     expect(named(old, null)).toBeUndefined();
     expect(named(other, null)).toBe(other);
@@ -64,6 +71,18 @@ describe("thread workflows", () => {
     expect(named(old, null, [{ modelSelection: other }, {}])).toBe(old);
     expect(named(old, null, [{ modelSelection: other }, { modelSelection: old }])).toBe(old);
     expect(named(old, null, [{ modelSelection: old }])).toBeUndefined();
+  });
+
+  it("keeps the model on a goal control, which only its own provider can run", () => {
+    const selection = { instanceId: ProviderInstanceId.make("codex"), model: "current" };
+    const named = (text: string) =>
+      messageModelSelection({ message: { text }, selection, thread: selection, projection: null });
+    expect(["/goal pause", "/goal resume", "/goal clear"].map(named)).toEqual([
+      selection,
+      selection,
+      selection,
+    ]);
+    expect(named("/goal ship it")).toBeUndefined();
   });
 
   it.each([

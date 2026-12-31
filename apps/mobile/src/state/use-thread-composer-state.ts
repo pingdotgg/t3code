@@ -981,6 +981,7 @@ export function useThreadComposerState(input: {
       followUpDispatchMode === "steer" || followUpDispatchMode === "restart"
         ? modelSelection
         : messageModelSelection({
+            message: { text, attachments },
             selection: modelSelection,
             thread: thread.modelSelection,
             projection: selectedThreadProjection?.projection,
@@ -1097,12 +1098,6 @@ export function useThreadComposerState(input: {
     }
     const metadata = makeQueuedMessageMetadata();
     const messageId = MessageId.make(metadata.messageId);
-    const namedModel = messageModelSelection({
-      selection: modelSelection,
-      thread: thread.modelSelection,
-      projection: selectedThreadProjection?.projection,
-      unsent: [...selectedThreadPendingAcknowledgedMessages, ...selectedThreadQueuedMessages],
-    });
     await enqueueThreadOutboxMessage({
       environmentId: thread.environmentId,
       threadId: thread.id,
@@ -1111,7 +1106,7 @@ export function useThreadComposerState(input: {
       text,
       restoreToDraft: false,
       attachments: [],
-      ...(namedModel ? { modelSelection: namedModel } : {}),
+      modelSelection,
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,

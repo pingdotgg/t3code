@@ -1189,6 +1189,7 @@ export function useComposerSend(input: ComposerSendInput) {
         : undefined;
     const namedModel = queuedOn
       ? messageModelSelection({
+          message: { text: messageTextForSend, attachments: composerAttachmentsSnapshot },
           selection: ctxSelectedModelSelection,
           thread: queuedOn.thread.modelSelection,
           projection: queuedOn,
