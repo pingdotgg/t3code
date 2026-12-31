@@ -41,7 +41,9 @@ function getFillerPattern(baseLanguage: string | undefined, cuePattern: string |
     ];
     const cue = `(?:${cuePattern || "(?!)"})(?!${WORD_CHARACTER})`;
     // A filler inside hmm.ai, hmm@example.com, x-uh or src/hmm is part of that name.
-    const filler = `(?!${cue})(?:${words.map(escapeRegex).join("|")})(?![-.@/\\\\]?${WORD_CHARACTER})`;
+    const word = `(?!${cue})(?:${words.map(escapeRegex).join("|")})`;
+    // A stuttered um-um goes as one filler, while uh-uh means no.
+    const filler = `(?!uh-uh(?!${WORD_CHARACTER}))${word}(?:-${word})*(?![-.@/\\\\]?${WORD_CHARACTER})`;
     const notCue = `(?!(?<!${WORD_CHARACTER})${cue})`;
     const comma = `${notCue}[${COMMA}]`;
     // An ASCII mark glued to what follows starts the next token: !important, :root, !=, :).
@@ -49,7 +51,7 @@ function getFillerPattern(baseLanguage: string | undefined, cuePattern: string |
     // One full stop, or several marks such as "?!" and "...". French puts a space before "?".
     const ending = `(?:${SPACE}+(?!\\.))?(?:${notCue}${nextToken}(?![${COMMA}])[\\p{Terminal_Punctuation}…])+`;
     pattern = new RegExp(
-      `(?<!${WORD_CHARACTER})(${cue})|(?<!${SPACE})((?:${SPACE}*${comma}){0,3}${SPACE}*)(?<!${WORD_CHARACTER}|[-@/\\\\])${filler}(?:(?:${comma}|${SPACE})+${filler})*(?:${comma})?(${ending}|\\s*$)?`,
+      `(?<!${WORD_CHARACTER})(${cue})|(?<!${SPACE})((?:${SPACE}*${comma}){0,3}${SPACE}*)(?<!${WORD_CHARACTER}-?|[@/\\\\])${filler}(?:(?:${comma}|${SPACE})+${filler})*(?:${comma})?(${ending}|\\s*$)?`,
       "giu",
     );
     if (fillerRegexCache.size >= FILLER_REGEX_CACHE_MAX) fillerRegexCache.clear();
