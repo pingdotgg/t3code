@@ -92,7 +92,7 @@ import {
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import {
   activeComposerDraftKey,
-  observeQueuedRunEditUsageLimit,
+  queuedEditDisplayModelSelection,
   useQueuedRunEdit,
 } from "../../state/queued-run-edit";
 import { selectThreadModel } from "../../state/thread-model-selection";
@@ -1395,20 +1395,10 @@ export function ExistingThreadSettingsRouteScreen({
   const queuedRunEdit = useQueuedRunEdit(threadKey);
   const usageLimitObserved =
     queuedRunEdit !== null &&
-    structure?.projection.messages.some(
-      (message) => message.id === queuedRunEdit.messageId && message.usageLimitObserved === true,
-    ) === true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the external composer draft aligned with a usage-limit marker received while its queued edit remains open.
-  useEffect(() => {
-    if (
-      queuedRunEdit?.followsThreadSelectionOnUsageLimit &&
-      usageLimitObserved &&
-      !queuedRunEdit.usageLimitObserved &&
-      structure?.projection.thread.modelSelection
-    ) {
-      observeQueuedRunEditUsageLimit(threadKey, structure.projection.thread.modelSelection);
-    }
-  }, [queuedRunEdit, structure, threadKey, usageLimitObserved]);
+    (queuedRunEdit.usageLimitObserved === true ||
+      structure?.projection.messages.some(
+        (message) => message.id === queuedRunEdit.messageId && message.usageLimitObserved === true,
+      ) === true);
   // A queued edit can end while the sheet is open; the prompt then belongs to the thread's draft.
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
   const draftSettings = useComposerDraftSettings(draftKey);
@@ -1423,7 +1413,14 @@ export function ExistingThreadSettingsRouteScreen({
     selectedEnvironmentRuntime?.serverConfig ?? null,
     selectedThreadCwd,
   );
-  const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
+  const modelSelection =
+    queuedEditDisplayModelSelection({
+      edit: queuedRunEdit,
+      usageLimitObserved,
+      draftModelSelection: draftSettings.modelSelection,
+      threadModelSelection:
+        structure?.projection.thread.modelSelection ?? selectedThread.modelSelection,
+    }) ?? selectedThread.modelSelection;
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,
     projection: structure?.projection,

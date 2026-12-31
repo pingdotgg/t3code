@@ -206,6 +206,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
             threadId: activeThread.id,
           },
           composerDraftTarget,
+          shownSelection,
         );
       // Re-picking the shown model keeps its options and saves it again if that save failed.
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);

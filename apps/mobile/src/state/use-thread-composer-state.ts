@@ -110,6 +110,7 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
+import { queuedEditDisplayModelSelection } from "./queued-run-edit";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -386,7 +387,20 @@ export function useThreadComposerState(input: {
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
-  const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
+  const liveThreadModelSelection =
+    selectedThreadProjection?.projection.thread.modelSelection ?? threadModelSelection;
+  const queuedEditLimitObserved =
+    queuedRunEdit !== null &&
+    (queuedRunEdit.usageLimitObserved === true ||
+      selectedThreadProjection?.projection.messages.some(
+        (message) => message.id === queuedRunEdit.messageId && message.usageLimitObserved === true,
+      ) === true);
+  const modelSelection = queuedEditDisplayModelSelection({
+    edit: queuedRunEdit,
+    usageLimitObserved: queuedEditLimitObserved,
+    draftModelSelection: selectedDraft.modelSelection,
+    threadModelSelection: liveThreadModelSelection,
+  });
   const providers = serverConfig?.providers;
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.

@@ -99,8 +99,8 @@ type TraitsPersistence =
       onModelOptionsChange?: never;
     }
   | {
-      threadRef?: undefined;
-      onDraftModelOptionsChange?: never;
+      threadRef?: ScopedThreadRef;
+      onDraftModelOptionsChange?: () => void;
       onModelOptionsChange: (nextOptions: ProviderOptions | undefined) => void;
     };
 
@@ -332,7 +332,7 @@ export function useTraitsSelection({
       persistence.onModelOptionsChange(nextOptions);
       return;
     }
-    const threadTarget = persistence.threadRef ?? persistence.draftId;
+    const threadTarget = persistence.draftId ?? persistence.threadRef;
     if (!threadTarget) {
       return;
     }

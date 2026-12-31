@@ -196,7 +196,11 @@ export function resolveComposerTraitsInput(
     input.modelOptions,
     input.includePlanAgent,
   );
-  const persistence = threadRef ? { threadRef } : draftId ? { draftId } : null;
+  const persistence = threadRef
+    ? { threadRef, ...(draftId ? { draftId } : {}) }
+    : draftId
+      ? { draftId }
+      : null;
   if (!persistence) return null;
   return { ...rest, ...persistence, modelOptions: selections };
 }

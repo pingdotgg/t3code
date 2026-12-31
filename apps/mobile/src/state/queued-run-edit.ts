@@ -71,27 +71,33 @@ export function recordQueuedRunEditModelPick(threadKey: string): void {
   queuedRunEdits.update(threadKey, (edit) => ({ ...edit, modelSelectionPicked: true }));
 }
 
-export function observeQueuedRunEditUsageLimit(
-  threadKey: string,
-  threadModelSelection: ModelSelection,
-): void {
+export function observeQueuedRunEditUsageLimit(threadKey: string): void {
   const edit = queuedRunEdits.get(threadKey);
   if (!edit?.followsThreadSelectionOnUsageLimit || edit.usageLimitObserved) return;
-  const followsThread = edit.modelSelectionPicked !== true;
-  if (followsThread) {
-    updateComposerDraftSettings(queuedEditDraftKey(threadKey, edit.runId), {
-      modelSelection: threadModelSelection,
-    });
-  }
   queuedRunEdits.update(threadKey, (current) =>
-    current?.runId === edit.runId
-      ? {
-          ...current,
-          usageLimitObserved: true,
-          ...(followsThread ? { modelSelection: threadModelSelection } : {}),
-        }
-      : current,
+    current?.runId === edit.runId ? { ...current, usageLimitObserved: true } : current,
   );
+}
+
+export function queuedEditDisplayModelSelection(input: {
+  readonly edit: QueuedRunEdit | null;
+  readonly usageLimitObserved: boolean;
+  readonly draftModelSelection?: ModelSelection;
+  readonly threadModelSelection?: ModelSelection | null;
+}): ModelSelection | null {
+  const followsLiveThread =
+    input.edit?.modelSelectionPicked !== true &&
+    (input.edit?.followsThreadSelection === true ||
+      (input.edit?.followsThreadSelectionOnUsageLimit === true && input.usageLimitObserved));
+  return followsLiveThread
+    ? (input.threadModelSelection ??
+        input.draftModelSelection ??
+        input.edit?.modelSelection ??
+        null)
+    : (input.draftModelSelection ??
+        input.edit?.modelSelection ??
+        input.threadModelSelection ??
+        null);
 }
 
 export function shouldSendQueuedEditModelSelection(input: {

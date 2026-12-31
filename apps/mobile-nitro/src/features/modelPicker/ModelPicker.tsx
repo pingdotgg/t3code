@@ -11,6 +11,7 @@ import {
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import {
   queuedEditModelForDisplay,
+  queuedEditModelSelectionAfterPick,
   shouldApplyQueuedEditModelReselection,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -924,7 +925,14 @@ function ModelPickerContent() {
         if (!option || target === null) return;
         if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
         if (key !== current?.key || shouldApplyQueuedEditModelReselection(threadPicks.queuedEdit)) {
-          applySelection(restoreOptions(option));
+          applySelection(
+            queuedEditModelSelectionAfterPick({
+              sameModel: key === current?.key,
+              currentSelection: selection ?? restoreOptions(option),
+              restoredSelection: restoreOptions(option),
+              queuedEdit: threadPicks.queuedEdit,
+            }),
+          );
         }
         uikit().dismissSheet();
       },

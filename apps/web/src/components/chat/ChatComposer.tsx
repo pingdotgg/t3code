@@ -418,7 +418,11 @@ import {
   type LocalFilePathFallbackEntry,
   useComposerAttachmentIntake,
 } from "./useComposerAttachmentIntake";
-import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
+import {
+  isQueuedFileAttachment,
+  isQueuedImageAttachment,
+  recordQueuedEditModelPick,
+} from "./queuedMessageEdit";
 import {
   cancelHeldComposerSend,
   composerAttachmentCancelGeneration,
@@ -4843,6 +4847,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           m,
         );
         if (!change) return;
+        recordQueuedEditModelPick(routeThreadRef, composerDraftTarget);
         useComposerDraftStore
           .getState()
           .setProviderModelOptions(composerDraftTarget, selectedProvider, change.modelOptions, {

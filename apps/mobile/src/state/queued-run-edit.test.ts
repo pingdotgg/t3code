@@ -16,6 +16,7 @@ import {
   beginQueuedRunEdit,
   getQueuedRunEdit,
   observeQueuedRunEditUsageLimit,
+  queuedEditDisplayModelSelection,
   queuedEditDraftKey,
   recordQueuedRunEditModelPick,
   resolveQueuedEditPayload,
@@ -116,10 +117,6 @@ it("updates an open usage-limit-following edit when the marker arrives without o
     instanceId: ProviderInstanceId.make("provider"),
     model: "model-a",
   };
-  const current: ModelSelection = {
-    instanceId: ProviderInstanceId.make("provider"),
-    model: "model-b",
-  };
   const queuedEdit = {
     ...edit([]),
     followsThreadSelectionOnUsageLimit: true,
@@ -131,11 +128,14 @@ it("updates an open usage-limit-following edit when the marker arrives without o
     Atom.make([{ id: queuedEdit.runId, status: "queued" }]),
   );
 
-  observeQueuedRunEditUsageLimit(threadKey, current);
+  observeQueuedRunEditUsageLimit(threadKey);
   expect(getQueuedRunEdit(threadKey)).toMatchObject({
     usageLimitObserved: true,
-    modelSelection: current,
+    modelSelection: original,
   });
+  expect(
+    getComposerDraftSnapshot(queuedEditDraftKey(threadKey, queuedEdit.runId)).modelSelection,
+  ).toEqual(original);
 
   const pickedThreadKey = "thread-model-observed-picked";
   beginQueuedRunEdit(
@@ -144,7 +144,7 @@ it("updates an open usage-limit-following edit when the marker arrives without o
     Atom.make([{ id: RunId.make("run-picked"), status: "queued" }]),
   );
   recordQueuedRunEditModelPick(pickedThreadKey);
-  observeQueuedRunEditUsageLimit(pickedThreadKey, current);
+  observeQueuedRunEditUsageLimit(pickedThreadKey);
   expect(getQueuedRunEdit(pickedThreadKey)).toMatchObject({
     usageLimitObserved: true,
     modelSelection: original,
@@ -161,6 +161,43 @@ it("keeps usage-limit follow intent for text-only edits and pins changed or expl
   expect(shouldSendQueuedEditModelSelection(base)).toBe(false);
   expect(shouldSendQueuedEditModelSelection({ ...base, modelSelectionChanged: true })).toBe(true);
   expect(shouldSendQueuedEditModelSelection({ ...base, modelSelectionPicked: true })).toBe(true);
+});
+
+it("displays the live thread model after observation while preserving an explicit pick", () => {
+  const modelA: ModelSelection = {
+    instanceId: ProviderInstanceId.make("provider"),
+    model: "model-a",
+  };
+  const modelB = { ...modelA, model: "model-b" };
+  const queuedEdit = {
+    ...edit([]),
+    followsThreadSelectionOnUsageLimit: true,
+    modelSelection: modelA,
+  };
+  expect(
+    queuedEditDisplayModelSelection({
+      edit: queuedEdit,
+      usageLimitObserved: false,
+      draftModelSelection: modelA,
+      threadModelSelection: modelB,
+    }),
+  ).toEqual(modelA);
+  expect(
+    queuedEditDisplayModelSelection({
+      edit: { ...queuedEdit, usageLimitObserved: true },
+      usageLimitObserved: true,
+      draftModelSelection: modelA,
+      threadModelSelection: modelB,
+    }),
+  ).toEqual(modelB);
+  expect(
+    queuedEditDisplayModelSelection({
+      edit: { ...queuedEdit, modelSelectionPicked: true, usageLimitObserved: true },
+      usageLimitObserved: true,
+      draftModelSelection: modelA,
+      threadModelSelection: modelB,
+    }),
+  ).toEqual(modelA);
 });
 
 function context(attachmentIds: ReadonlyArray<string>): OrchestrationMessageContext {

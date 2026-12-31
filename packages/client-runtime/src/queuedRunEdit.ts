@@ -109,6 +109,18 @@ export function shouldApplyQueuedEditModelReselection(
   return edit?.followsThreadSelectionOnUsageLimit === true;
 }
 
+/** Keeps the visible options when a conditional queued edit explicitly re-picks its model. */
+export function queuedEditModelSelectionAfterPick<T>(input: {
+  readonly sameModel: boolean;
+  readonly currentSelection: T;
+  readonly restoredSelection: T;
+  readonly queuedEdit: { readonly followsThreadSelectionOnUsageLimit?: boolean } | null;
+}): T {
+  return input.sameModel && shouldApplyQueuedEditModelReselection(input.queuedEdit)
+    ? input.currentSelection
+    : input.restoredSelection;
+}
+
 /**
  * Why a queued message can't be opened in the composer now, or null when it can. An open
  * question takes the composer over, so an edit could be sent before it is seen. Another

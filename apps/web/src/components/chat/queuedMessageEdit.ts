@@ -102,8 +102,10 @@ export const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
 export function recordQueuedEditModelPick(
   threadRef: ScopedThreadRef,
   draftTarget: ComposerThreadTarget,
+  modelSelection?: ModelSelection,
 ): void {
   const key = scopedThreadKey(threadRef);
+  let recorded = false;
   queuedRunEdits.update(key, (edit) => {
     if (
       !edit.followsThreadSelectionOnUsageLimit ||
@@ -113,8 +115,15 @@ export function recordQueuedEditModelPick(
     ) {
       return edit;
     }
+    recorded = true;
     return { ...edit, modelSelectionPicked: true };
   });
+  if (recorded && modelSelection !== undefined) {
+    useComposerDraftStore.getState().setModelSelection(draftTarget, modelSelection, {
+      explicit: true,
+      replaceOptions: true,
+    });
+  }
 }
 
 export function observeQueuedEditUsageLimit(
@@ -123,22 +132,31 @@ export function observeQueuedEditUsageLimit(
 ): void {
   const key = scopedThreadKey(threadRef);
   const edit = queuedRunEdits.get(key);
-  if (!edit?.followsThreadSelectionOnUsageLimit || edit.usageLimitObserved) return;
-  const followsThread = edit.modelSelectionPicked !== true;
-  if (followsThread) {
-    useComposerDraftStore
-      .getState()
-      .setModelSelection(queuedRunEditDraftId(threadRef, edit.runId), threadModelSelection, {
-        explicit: true,
-        replaceOptions: true,
-      });
-  }
+  if (!edit?.followsThreadSelectionOnUsageLimit || edit.modelSelectionPicked === true) return;
+  const draft = useComposerDraftStore
+    .getState()
+    .getComposerDraft(queuedRunEditDraftId(threadRef, edit.runId));
+  const displayedSelection = draft?.activeProvider
+    ? draft.modelSelectionByProvider[draft.activeProvider]
+    : undefined;
+  if (
+    edit.usageLimitObserved &&
+    Equal.equals(edit.originalModelSelection, threadModelSelection) &&
+    Equal.equals(displayedSelection, threadModelSelection)
+  )
+    return;
+  useComposerDraftStore
+    .getState()
+    .setModelSelection(queuedRunEditDraftId(threadRef, edit.runId), threadModelSelection, {
+      explicit: false,
+      replaceOptions: true,
+    });
   queuedRunEdits.update(key, (current) =>
     current?.runId === edit.runId
       ? {
           ...current,
           usageLimitObserved: true,
-          ...(followsThread ? { originalModelSelection: threadModelSelection } : {}),
+          originalModelSelection: threadModelSelection,
         }
       : current,
   );

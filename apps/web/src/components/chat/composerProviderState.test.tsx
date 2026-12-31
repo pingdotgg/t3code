@@ -2,7 +2,14 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DraftId } from "../../composerDraftStore";
+import {
+  getComposerProviderState,
+  getComposerReasoningStep,
+  resolveComposerTraitsInput,
+} from "./composerProviderState";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -134,6 +141,28 @@ describe("getComposerProviderState", () => {
 
     expect(state.modelOptionsForDispatch).toEqual(selections(["fastMode", false]));
   });
+});
+
+it("keeps the route thread and queued draft targets for trait option changes", () => {
+  const threadRef: ScopedThreadRef = {
+    environmentId: EnvironmentId.make("env-queued-edit"),
+    threadId: ThreadId.make("thread-queued-edit"),
+  };
+  const draftId = "queued-edit:run-1" as DraftId;
+  const onDraftModelOptionsChange = () => {};
+  const traits = resolveComposerTraitsInput({
+    provider: PROVIDER,
+    instanceId: ProviderInstanceId.make("codex"),
+    threadRef,
+    draftId,
+    onDraftModelOptionsChange,
+    model: MODEL,
+    models: modelWith([]),
+    modelOptions: undefined,
+    promptUltrathink: "none",
+    onPromptEdit: () => {},
+  });
+  expect(traits).toMatchObject({ threadRef, draftId, onDraftModelOptionsChange });
 });
 
 describe("getComposerReasoningStep", () => {

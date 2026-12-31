@@ -2,6 +2,7 @@ import { useLayoutEffect } from "react";
 import { type StoreApi, useStore } from "zustand";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
+import { recordQueuedEditModelPick } from "./queuedMessageEdit";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
@@ -160,7 +161,13 @@ export function ComposerControlsBar(props: {
     ...(routeKind === "server"
       ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
       : {}),
-    ...(routeKind === "draft" && draftId ? { draftId } : {}),
+    ...(routeKind === "draft" && draftId
+      ? {
+          threadRef: routeThreadRef,
+          draftId,
+          onDraftModelOptionsChange: () => recordQueuedEditModelPick(routeThreadRef, draftId),
+        }
+      : {}),
     model: selectedModel,
     models: selectedProviderModels,
     modelOptions: composerModelOptions?.[selectedInstanceId],

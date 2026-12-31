@@ -39,7 +39,7 @@ import {
   threadContextReference,
 } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
-import { recordQueuedEditModelPick } from "./queuedMessageEdit";
+import { queuedRunEdits, recordQueuedEditModelPick } from "./queuedMessageEdit";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
@@ -139,14 +139,18 @@ const RUN = RunId.make("run-1");
 
 type HookResult = ReturnType<typeof useQueuedRunEdit>;
 
-function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<unknown>) {
+function projection(
+  runs: ReadonlyArray<RunStatus>,
+  messages: ReadonlyArray<unknown>,
+  threadModelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "current-model" },
+) {
   return {
     runs,
     messages,
     runtimeRequests: [],
     turnItems: [],
     thread: {
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "current-model" },
+      modelSelection: threadModelSelection,
     },
   } as unknown as ThreadStructure;
 }
@@ -166,6 +170,7 @@ function Harness(props: {
   readonly hookRef: RefObject<HookResult | null>;
   readonly messages: ReadonlyArray<unknown>;
   readonly composer?: ComposerRefs | undefined;
+  readonly threadModelSelection?: ReturnType<typeof savedContent>["modelSelection"];
 }) {
   const threadKey = scopedThreadKey(props.threadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(threadKey);
@@ -191,6 +196,7 @@ function Harness(props: {
         },
       ],
       props.messages,
+      props.threadModelSelection,
     ),
     openQuestionCount: 0,
     promptRef: props.composer?.promptRef ?? { current: "" },
@@ -230,6 +236,7 @@ function view(
   hook: { current: HookResult | null },
   messages: ReadonlyArray<unknown> = [],
   composer?: ComposerRefs,
+  threadModelSelection?: ReturnType<typeof savedContent>["modelSelection"],
 ) {
   return (
     <AppAtomRegistryProvider>
@@ -239,6 +246,7 @@ function view(
         hookRef={hook}
         messages={messages}
         composer={composer}
+        {...(threadModelSelection ? { threadModelSelection } : {})}
       />
     </AppAtomRegistryProvider>
   );
@@ -951,7 +959,7 @@ it.each([false, true])(
     expect(draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")]?.model).toBe(
       usageLimitObserved ? "current-model" : "gpt-5.4",
     );
-    expect(draft?.modelSelectionExplicit).toBe(true);
+    expect(draft?.modelSelectionExplicit).toBeUndefined();
 
     const displayedSelection =
       draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")] ??
@@ -969,10 +977,10 @@ it.each([false, true])(
   },
 );
 
-it("updates a live queued edit when the usage-limit marker arrives", async () => {
+it("updates a live queued edit from the thread after the usage-limit marker arrives", async () => {
   const { hook } = setup();
   mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
-  const screen = await render(
+  await using screen = await render(
     view(THREAD_A, "queued", hook, [
       {
         id: MessageId.make("message-1"),
@@ -983,19 +991,28 @@ it("updates a live queued edit when the usage-limit marker arrives", async () =>
   await beginChangedEdit(hook);
 
   await screen.rerender(
-    view(THREAD_A, "queued", hook, [
-      {
-        id: MessageId.make("message-1"),
-        followsThreadSelectionOnUsageLimit: true,
-        usageLimitObserved: true,
-      },
-    ]),
+    view(
+      THREAD_A,
+      "queued",
+      hook,
+      [
+        {
+          id: MessageId.make("message-1"),
+          text: "original",
+          attachments: [],
+          followsThreadSelectionOnUsageLimit: true,
+          usageLimitObserved: true,
+        },
+      ],
+      undefined,
+      { ...savedContent("").modelSelection, model: "model-b" },
+    ),
   );
   const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
   const displayedSelection =
     draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")] ??
     savedContent("").modelSelection;
-  expect(displayedSelection.model).toBe("current-model");
+  expect(displayedSelection.model).toBe("model-b");
   await requireHook(hook).saveEdit(
     { ...savedContent("changed"), modelSelection: displayedSelection },
     () => {},
@@ -1006,7 +1023,6 @@ it("updates a live queued edit when the usage-limit marker arrives", async () =>
       input: expect.not.objectContaining({ modelSelection: expect.anything() }),
     }),
   );
-  await screen.unmount();
 });
 
 it("does not pin a mobile-queued model for web's implicit fast-mode off value", async () => {
@@ -1052,7 +1068,17 @@ it("pins an explicitly reselected queued model even when it matches the original
     ]),
   );
   await beginChangedEdit(hook);
-  await act(() => recordQueuedEditModelPick(THREAD_A, queuedRunEditDraftId(THREAD_A, RUN)));
+  await act(() =>
+    recordQueuedEditModelPick(
+      THREAD_A,
+      queuedRunEditDraftId(THREAD_A, RUN),
+      savedContent("").modelSelection,
+    ),
+  );
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget)
+      ?.modelSelectionExplicit,
+  ).toBe(true);
 
   await requireHook(hook).saveEdit(savedContent("changed"), () => {});
 
@@ -1061,6 +1087,62 @@ it("pins an explicitly reselected queued model even when it matches the original
       input: expect.objectContaining({
         modelSelection: savedContent("").modelSelection,
       }),
+    }),
+  );
+});
+
+it("does not pin a text-only queued edit resumed after the usage-limit model changed", async () => {
+  const { hook } = setup();
+  mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+  await using screen = await render(
+    view(THREAD_A, "queued", hook, [
+      {
+        id: MessageId.make("message-1"),
+        followsThreadSelectionOnUsageLimit: true,
+      },
+    ]),
+  );
+  await beginChangedEdit(hook);
+  const target = requireHook(hook).draftTarget;
+  const beforeReload = useComposerDraftStore.getState().getComposerDraft(target);
+  expect(beforeReload?.modelSelectionByProvider[ProviderInstanceId.make("codex")]?.model).toBe(
+    "gpt-5.4",
+  );
+  expect(beforeReload?.modelSelectionExplicit).toBeUndefined();
+
+  queuedRunEdits.end(scopedThreadKey(THREAD_A));
+  await screen.rerender(
+    view(
+      THREAD_A,
+      "queued",
+      hook,
+      [
+        {
+          id: MessageId.make("message-1"),
+          text: "original",
+          attachments: [],
+          followsThreadSelectionOnUsageLimit: true,
+          usageLimitObserved: true,
+        },
+      ],
+      undefined,
+      { ...savedContent("").modelSelection, model: "model-b" },
+    ),
+  );
+  await vi.waitFor(() => expect(requireHook(hook).isEditing).toBe(true));
+
+  const resumedDraft = useComposerDraftStore.getState().getComposerDraft(target);
+  expect(resumedDraft?.modelSelectionByProvider[ProviderInstanceId.make("codex")]?.model).toBe(
+    "model-b",
+  );
+  expect(resumedDraft?.modelSelectionExplicit).toBeUndefined();
+  await requireHook(hook).saveEdit(
+    { ...savedContent("changed"), modelSelection: savedContent("").modelSelection },
+    () => {},
+  );
+  expect(mocks.editQueuedRun.mock.calls[0]?.[0]).toEqual(
+    expect.objectContaining({
+      input: expect.not.objectContaining({ modelSelection: expect.anything() }),
     }),
   );
 });

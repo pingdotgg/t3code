@@ -8,6 +8,7 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   pinnedQueuedEditModel,
+  queuedEditModelSelectionAfterPick,
   queuedEditModelForDisplay,
   resolveQueuedEditExit,
   shouldApplyQueuedEditModelReselection,
@@ -109,6 +110,27 @@ describe("queuedEditModelForDisplay", () => {
       }),
     ).toBe(true);
     expect(shouldApplyQueuedEditModelReselection(null)).toBe(false);
+  });
+
+  it("preserves displayed options when a conditional edit reselects its current model", () => {
+    const displayed = { ...MODEL, options: [{ id: "effort", value: "high" }] };
+    const restored = { ...MODEL, options: [{ id: "effort", value: "low" }] };
+    expect(
+      queuedEditModelSelectionAfterPick({
+        sameModel: true,
+        currentSelection: displayed,
+        restoredSelection: restored,
+        queuedEdit: { followsThreadSelectionOnUsageLimit: true },
+      }),
+    ).toEqual(displayed);
+    expect(
+      queuedEditModelSelectionAfterPick({
+        sameModel: false,
+        currentSelection: displayed,
+        restoredSelection: restored,
+        queuedEdit: { followsThreadSelectionOnUsageLimit: true },
+      }),
+    ).toEqual(restored);
   });
 });
 
