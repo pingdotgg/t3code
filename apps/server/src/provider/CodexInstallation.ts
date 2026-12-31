@@ -179,7 +179,6 @@ export class CodexInstallation extends Context.Service<
       return yield* makeCodexInstallation({
         baseDir: config.baseDir,
         deleteUnusedReleases: yield* makeDeleteUnusedReleases,
-        initializeInBackground: true,
       });
     }),
   ).pipe(Layer.provide(ProcessRunner.layer));
@@ -189,8 +188,6 @@ export interface CodexInstallationOptions {
   /** Checks for other users before deleting superseded releases; without it only leases count, at startup. */
   readonly deleteUnusedReleases?: Effect.Success<typeof makeDeleteUnusedReleases>;
   readonly releaseAsset?: CodexReleaseAsset | null;
-  /** Returns before the startup check of the local Codex ends; operations wait for it instead. */
-  readonly initializeInBackground?: boolean;
   readonly validate?: (
     executable: CodexExecutable,
     expectedVersion: string,
@@ -1053,9 +1050,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     Effect.andThen((current) => (isRunning(current) ? Effect.void : pruneInactiveReleases)),
     Effect.forkIn(serviceScope),
   );
-  // Operations wait for this. `start` does so only for callers, because `initialize` runs it too.
+  // Startup does not wait for this, only operations do. `start` does so only for callers, because `initialize` runs it too.
   const initialized = Fiber.join(initialization);
-  if (!options.initializeInBackground) yield* initialized;
 
   return CodexInstallation.of({
     managedDirectory,

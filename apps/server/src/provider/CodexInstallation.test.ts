@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import * as Layer from "effect/Layer";
 import * as ModelManifest from "./ModelManifest.ts";
 import { expect, it } from "@effect/vitest";
@@ -162,7 +163,7 @@ it.effect.each(["0.156.0"])(
 );
 /** Starts with an installed Codex whose checks run for real, but only once `release` is done. */
 const startWithHeldChecks = Effect.fn("test.startWithHeldChecks")(function* (
-  input: Parameters<typeof makeHarness>[0],
+  input: Parameters<typeof makeHarness>[0] = {},
 ) {
   const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const started = yield* Deferred.make<void>();
@@ -194,13 +195,20 @@ it.effect("server startup does not wait for the local Codex check, and shutdown 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("callers during the startup check share it and get what a finished check reports", () =>
+it.effect("callers during the startup check share it, and subscribers keep following changes", () =>
   Effect.gen(function* () {
-    const h = yield* startWithHeldChecks({ options: { initializeInBackground: true } });
+    const h = yield* startWithHeldChecks();
+    const firstChange = yield* Deferred.make<ProviderInstallState>();
+    const subscriber = yield* h.installation.changes.pipe(
+      Stream.tap((state) => Deferred.succeed(firstChange, state)),
+      Stream.takeUntil((state) => state.source === "managed"),
+      Stream.runCollect,
+      Effect.forkScoped({ startImmediately: true }),
+    );
     const callers = yield* Effect.all(
       {
         state: h.installation.state,
-        firstChange: h.installation.changes.pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
+        firstChange: Deferred.await(firstChange),
         started: h.installation.start,
         resolved: h.installation.resolve(),
         acquired: Effect.scoped(h.installation.acquire()),
@@ -209,23 +217,33 @@ it.effect("callers during the startup check share it and get what a finished che
     ).pipe(Effect.forkScoped({ startImmediately: true }));
     yield* Deferred.succeed(h.release, undefined);
     const answers = yield* Fiber.join(callers);
+    expect(answers.state).toMatchObject({
+      phase: "succeeded",
+      source: "local",
+      installedVersion: "0.156.1",
+      executablePath: h.localBinaryPath,
+    });
+    expect(answers.firstChange).toEqual(answers.state);
+    expect(answers.started).toEqual(answers.state);
+    expect(answers.resolved).toMatchObject({ source: "local", executablePath: h.localBinaryPath });
+    expect(answers.acquired).toEqual(answers.resolved);
     expect((yield* h.fs.readFileString(h.probeLog)).trim().split("\n")).toEqual([
       "--version",
       "app-server --help",
     ]);
     expect(h.downloads()).toBe(0);
 
-    const eager = yield* makeHarness({ baseDir: h.baseDir, local: { version: "0.156.1" } });
-    const state = yield* eager.installation.state;
-    const executable = yield* eager.installation.resolve();
-    expect(state).toMatchObject({ source: "local", installedVersion: "0.156.1" });
-    expect(answers).toEqual({
-      state,
-      firstChange: state,
-      started: state,
-      resolved: executable,
-      acquired: executable,
+    yield* h.fs.remove(h.localBinaryPath);
+    const install = yield* h.installation.start;
+    expect(install).toMatchObject({ phase: "downloading", operationId: expect.any(String) });
+    const changes = yield* Fiber.join(subscriber);
+    expect(changes).toContainEqual(install);
+    expect(changes.at(-1)).toMatchObject({
+      phase: "succeeded",
+      source: "managed",
+      operationId: install.operationId,
     });
+    expect(changes.at(-1)).toEqual(yield* h.installation.state);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -387,6 +405,8 @@ it.effect("rechecks a cached local executable when the shared manifest policy ch
 it.effect("preserves the invoked name of launcher symlinks", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness({ local: { version: "0.156.1" } });
+    // Startup must finish with the original binary before the shim replaces it.
+    yield* h.installation.state;
     const launcher = `${h.baseDir}/volta-shim`;
     yield* h.fs.writeFileString(
       launcher,
@@ -422,8 +442,8 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-/** Restarts on a home whose managed install is `version` instead of the pinned release. */
-const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* (version: string) {
+/** Makes a home whose managed install is `version` instead of the pinned release. */
+const homeWithOlderInstall = Effect.fn("test.homeWithOlderInstall")(function* (version: string) {
   const { installation, fs, baseDir } = yield* makeHarness();
   yield* installation.start;
   yield* terminalState(installation);
@@ -441,12 +461,12 @@ const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* 
     `${installation.managedDirectory}/active.json`,
     JSON.stringify({ version }),
   );
-  return yield* makeHarness({ baseDir });
+  return baseDir;
 });
 
 it.effect("requires an update before running an older activated managed installation", () =>
   Effect.gen(function* () {
-    const restarted = yield* restartOnOlderInstall("0.155.1");
+    const restarted = yield* makeHarness({ baseDir: yield* homeWithOlderInstall("0.155.1") });
     expect((yield* Effect.flip(restarted.installation.resolve())).detail).toContain(
       "outside the supported range",
     );
@@ -459,8 +479,24 @@ it.effect("requires an update before running an older activated managed installa
 
 it.effect("updates an older supported managed installation to the pinned release on startup", () =>
   Effect.gen(function* () {
-    const restarted = yield* restartOnOlderInstall("0.156.0");
-    expect((yield* restarted.installation.state).operationId).not.toBeNull();
+    const finishDownload = yield* Deferred.make<void>();
+    const restarted = yield* startWithHeldChecks({
+      baseDir: yield* homeWithOlderInstall("0.156.0"),
+      local: { version: "0.155.9" },
+      body: Stream.fromEffect(Effect.as(Deferred.await(finishDownload), archive)),
+    });
+    // The update takes the same lock as this caller, which must not hold it during the check.
+    const acquiring = yield* restarted.installation
+      .acquire()
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(restarted.release, undefined);
+    expect(yield* Fiber.join(acquiring)).toMatchObject({ source: "managed", version: "0.156.0" });
+    expect(yield* restarted.installation.state).toMatchObject({
+      phase: "downloading",
+      operationId: expect.any(String),
+      installedVersion: "0.156.0",
+    });
+    yield* Deferred.succeed(finishDownload, undefined);
     expect((yield* terminalState(restarted.installation)).phase).toBe("succeeded");
     expect((yield* restarted.installation.resolve()).version).toBe("0.156.1");
     expect(restarted.downloads()).toBe(1);
@@ -579,11 +615,11 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
 
     // Without upstream information the older pin is not offered as a reinstall.
     const restarted = yield* makeHarness({ baseDir: h.baseDir });
-    expect(yield* h.fs.exists(previous.managedVersionDirectory!)).toBe(false);
     expect(yield* restarted.installation.state).toMatchObject({
       installedVersion: upstreamVersion,
       version: upstreamVersion,
     });
+    expect(yield* h.fs.exists(previous.managedVersionDirectory!)).toBe(false);
     yield* restarted.installation.start;
     expect(yield* terminalState(restarted.installation)).toMatchObject({
       phase: "succeeded",
