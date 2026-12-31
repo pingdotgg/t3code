@@ -91,3 +91,27 @@ it("keeps a refreshing preview's state and title over an older known summary", a
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
   expect(page.getByText("Known title").query()).toBeNull();
 });
+
+it("says a pull request waiting in the merge queue is queued", async () => {
+  setup({
+    restoredPreview: {
+      projectId: "project",
+      repository: "owner/repo",
+      number: 1,
+      title: "Waiting title",
+      url: known.url,
+      author: { login: "octocat" },
+      state: "open",
+      isDraft: false,
+      createdAt: "2026-08-01T00:00:00Z",
+      mergeQueue: { state: "awaiting-checks", position: 1 },
+    },
+  });
+  await using screen = await renderPreview();
+
+  await userEvent.hover(screen.getByRole("link"));
+
+  await expect.element(page.getByText("Waiting title")).toBeVisible();
+  await expect.element(page.getByText(/^Queued/)).toBeVisible();
+  expect(page.getByText("Open", { exact: true }).query()).toBeNull();
+});
