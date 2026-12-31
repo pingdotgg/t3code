@@ -216,8 +216,17 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   const clearLeftovers = (worktreePath: string, leftovers: ReadonlyArray<string>) =>
     Effect.forEach(
       leftovers,
-      (entry) =>
-        fileSystem.remove(path.join(worktreePath, entry), { recursive: true, force: true }),
+      (entry) => {
+        const target = path.join(worktreePath, entry);
+        // Git ran since the check: a file that took the name is the user's.
+        return fileSystem.stat(target).pipe(
+          Effect.map((info) => info.type === "Directory"),
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((isDirectory) =>
+            isDirectory ? fileSystem.remove(target, { recursive: true, force: true }) : Effect.void,
+          ),
+        );
+      },
       { discard: true },
     );
   // A failed hook can leave a usable checkout. Record its pending setup even if the turn stops.
