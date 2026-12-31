@@ -936,16 +936,32 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
     .join(": ");
   return summary;
 }
+const DOTNET_LANGUAGES = new Map(
+  Object.entries({ csharp: "C#", fsharp: "F#", pwsh: "PowerShell" }),
+);
+/** .NET notebooks mix languages, so each code cell saves the name of the kernel that runs it. */
+function dotnetCellLanguage(cell: Record<string, unknown>) {
+  const { polyglot_notebook, dotnet_interactive } = record(cell.metadata);
+  const saved = record(polyglot_notebook).kernelName ?? record(dotnet_interactive).language;
+  if (cell.cell_type !== "code" || !saved || typeof saved !== "string") return undefined;
+  // A connected database is a kernel of its own, such as "sql-sales".
+  return DOTNET_LANGUAGES.get(saved) ?? saved.replace(/^(kql|sql)-.+/, "$1").slice(0, 40);
+}
 export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells) || notebook.cells.length > 500)
     throw new PreviewError({ code: "notebook-unsupported" });
   const metadata = record(notebook.metadata);
   const kernelspec = record(metadata.kernelspec);
-  const explicitLanguage = [record(metadata.language_info).name, kernelspec.language].find(
-    (value): value is string => typeof value === "string" && value !== "",
-  );
   const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
+  const isDotnet = kernelName.startsWith(".net-");
+  const explicitLanguage = [
+    // VS Code can save "polyglot-notebook" or "python" as a .NET notebook's language_info.
+    isDotnet && kernelspec.language,
+    !kernelName && notebook.cells.map((cell) => dotnetCellLanguage(record(cell))).find(Boolean),
+    record(metadata.language_info).name,
+    kernelspec.language,
+  ].find((value): value is string => typeof value === "string" && value !== "");
   // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
   const language =
     (
@@ -964,6 +980,8 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
     return {
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       source: notebookText(cell.source),
+      // A notebook moved to another kernel, such as Python, can keep stale .NET languages.
+      language: isDotnet || !kernelName ? dotnetCellLanguage(cell) : undefined,
       images:
         cell.cell_type === "markdown"
           ? notebookAttachedImages(cell.attachments, base64ImageFits)
