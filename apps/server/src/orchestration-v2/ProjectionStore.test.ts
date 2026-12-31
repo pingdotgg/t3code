@@ -4363,6 +4363,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       runOrdinal: number,
       rows: number,
       offset: number,
+      padding = "",
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
@@ -4419,7 +4420,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
               ...item(index),
               type: "assistant_message",
               messageId: MessageId.make(`message:${runId}:${index}`),
-              text: `Step ${index}`,
+              text: `Step ${index}${padding}`,
               streaming: false,
             },
             at,
@@ -4481,6 +4482,15 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       [...before, prompt!.sourceItemId, ...between, ...tail.map((row) => row.sourceItemId)],
       full,
     );
+
+    // Under the row limit, a turn can still outgrow the byte budget.
+    const heavyRun = RunId.make("run:prompt-gap:heavy");
+    yield* turn(heavyRun, 3, 300, 1_000, "x".repeat(8_000));
+    const heavy = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
+    );
+    assert.equal(heavy.projection.visibleTurnItems[0]?.sourceItemId, `turn-item:${heavyRun}:0`);
+    assert.isDefined(heavy.historyGapCursor);
   }).pipe(Effect.provide(layerTest)),
 );
 
