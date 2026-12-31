@@ -37,28 +37,6 @@ export const GetByCommandIdInput = Schema.Struct({
 });
 export type GetByCommandIdInput = typeof GetByCommandIdInput.Type;
 
-const nativeUpserts = new WeakSet<
-  (
-    receipt: OrchestrationCommandReceipt,
-  ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>
->();
-export const usesNativeUpsert = (
-  upsert: (
-    receipt: OrchestrationCommandReceipt,
-  ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>,
-) => nativeUpserts.has(upsert);
-
-const nativeInserts = new WeakSet<
-  (
-    receipt: OrchestrationCommandReceipt,
-  ) => Effect.Effect<boolean, OrchestrationCommandReceiptRepositoryError>
->();
-export const usesNativeInsert = (
-  insertIfAbsent: (
-    receipt: OrchestrationCommandReceipt,
-  ) => Effect.Effect<boolean, OrchestrationCommandReceiptRepositoryError>,
-) => nativeInserts.has(insertIfAbsent);
-
 export class OrchestrationCommandReceiptRepository extends Context.Service<
   OrchestrationCommandReceiptRepository,
   {
@@ -70,15 +48,13 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       receipt: OrchestrationCommandReceipt,
     ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
 
-    readonly prepareUpsert?: (
-      receipt: OrchestrationCommandReceipt,
-    ) => Effect.Effect<Statement.Statement<unknown>, OrchestrationCommandReceiptRepositoryError>;
+    readonly prepareUpsert: (receipt: OrchestrationCommandReceipt) => Statement.Statement<unknown>;
 
     /**
      * Statements around a command's writes, sent as one transaction: `reserve` fails with a
      * constraint error when the id is taken, `settle` stores the newest event's sequence.
      */
-    readonly prepareCommit?: (receipt: OrchestrationCommandReceipt) => {
+    readonly prepareCommit: (receipt: OrchestrationCommandReceipt) => {
       readonly reserve: Statement.Statement<unknown>;
       readonly settle: Statement.Statement<unknown>;
     };
@@ -95,8 +71,7 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
 const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  const encodeReceipt = Schema.encodeEffect(OrchestrationCommandReceipt);
-  const upsertStatement = (receipt: typeof OrchestrationCommandReceipt.Encoded) => sql`
+  const insertReceipt = (receipt: typeof OrchestrationCommandReceipt.Encoded) => sql`
     INSERT INTO orchestration_command_receipts (
       command_id,
       aggregate_kind,
@@ -117,6 +92,9 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ${receipt.status},
       ${receipt.error}
     )
+  `;
+  const prepareUpsert = (receipt: typeof OrchestrationCommandReceipt.Encoded) => sql`
+    ${insertReceipt(receipt)}
     ON CONFLICT (command_id)
     DO UPDATE SET
       aggregate_kind = excluded.aggregate_kind,
@@ -129,15 +107,8 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
   `;
   const upsertReceiptRow = SqlSchema.void({
     Request: OrchestrationCommandReceipt,
-    execute: upsertStatement,
+    execute: prepareUpsert,
   });
-  const prepareUpsert: NonNullable<
-    OrchestrationCommandReceiptRepository["Service"]["prepareUpsert"]
-  > = (receipt) =>
-    encodeReceipt(receipt).pipe(
-      Effect.map(upsertStatement),
-      Effect.mapError(toPersistenceSqlError("OrchestrationCommandReceiptRepository.upsert:encode")),
-    );
 
   const findReceiptByCommandId = SqlSchema.findOneOption({
     Request: GetByCommandIdInput,
@@ -163,29 +134,6 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       Effect.mapError(toPersistenceSqlError("OrchestrationCommandReceiptRepository.upsert:query")),
     );
 
-  const insertReceipt = (receipt: OrchestrationCommandReceipt) => sql`
-      INSERT INTO orchestration_command_receipts (
-        command_id,
-        aggregate_kind,
-        aggregate_id,
-        command_type,
-        accepted_at,
-        result_sequence,
-        status,
-        error
-      )
-      VALUES (
-        ${receipt.commandId},
-        ${receipt.aggregateKind},
-        ${receipt.aggregateId},
-        ${receipt.commandType},
-        ${receipt.acceptedAt},
-        ${receipt.resultSequence},
-        ${receipt.status},
-        ${receipt.error}
-      )
-    `;
-
   const insertIfAbsent: OrchestrationCommandReceiptRepository["Service"]["insertIfAbsent"] = (
     receipt,
   ) =>
@@ -210,9 +158,9 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ),
     );
 
-  const prepareCommit: NonNullable<
-    OrchestrationCommandReceiptRepository["Service"]["prepareCommit"]
-  > = (receipt) => ({
+  const prepareCommit: OrchestrationCommandReceiptRepository["Service"]["prepareCommit"] = (
+    receipt,
+  ) => ({
     reserve: insertReceipt(receipt),
     settle: sql`
       UPDATE orchestration_command_receipts
@@ -221,8 +169,6 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
     `,
   });
 
-  nativeUpserts.add(upsert);
-  nativeInserts.add(insertIfAbsent);
   return {
     insertIfAbsent,
     upsert,

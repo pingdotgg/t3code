@@ -1004,11 +1004,12 @@ export interface ProjectionStoreV2Shape {
     event: OrchestrationV2DomainEvent,
   ) => Effect.Effect<void, ProjectionStoreV2Error>;
   /** `payloadJson` must be the payload of the event inserted right before these statements. */
-  readonly prepareProgress?: (
+  readonly prepareProgress: (
     event: OrchestrationV2DomainEvent,
-    payloadJson?: string,
+    payloadJson: string,
     ordinal?: Statement.Fragment,
   ) => Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>, ProjectionStoreV2Error>;
+  /** `trailingWrites` run last, in the same round trip. */
   readonly applyStoredEvents: (
     events: ReadonlyArray<OrchestrationV2StoredEvent>,
     trailingWrites?: ReadonlyArray<Statement.Statement<unknown>>,
@@ -1463,14 +1464,6 @@ type ProjectionWindow = Omit<
   readonly forkRunIdsJson?: string | undefined;
   readonly historyAnchor?: { readonly threadId: ThreadId; readonly itemId: TurnItemId } | undefined;
 };
-
-const nativeApplyStoredEvents = new WeakSet<ProjectionStoreV2Shape["applyStoredEvents"]>();
-export const usesNativeApplyStoredEvents = (
-  applyStoredEvents: ProjectionStoreV2Shape["applyStoredEvents"],
-) => nativeApplyStoredEvents.has(applyStoredEvents);
-const nativeGetThreads = new WeakSet<ProjectionStoreV2Shape["getThread"]>();
-export const usesNativeGetThread = (getThread: ProjectionStoreV2Shape["getThread"]) =>
-  nativeGetThreads.has(getThread);
 
 export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
   "t3/orchestration-v2/ProjectionStore/ProjectionStoreV2",
@@ -4472,10 +4465,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
             `;
-              if (
-                canRepeatPayload(payload) &&
-                (event.payload.type !== "subagent" || canRepeatPayload(payloadJson))
-              ) {
+              if (canRepeatPayload(event.payload.type === "subagent" ? payloadJson : payload)) {
                 // Consecutive tool updates can alternate between running and pending. Write the
                 // new status directly so the fallback doesn't rewrite unchanged identity indexes.
                 const keepStatus =
@@ -4751,7 +4741,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // The enclosing write traces the projection and its sequence update in the same transaction.
     const applyStoredEvents: ProjectionStoreV2Shape["applyStoredEvents"] = Effect.fnUntraced(
-      function* (events, trailingWrites) {
+      function* (events, trailingWrites = []) {
         const last = events.at(-1);
         const writes: Array<Statement.Statement<unknown>> = [];
         if (last) {
@@ -4760,9 +4750,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (batch !== undefined) batch.projectedSequence = last.sequence;
           else writes.push(yield* recordProjectedSequence(sql, last.sequence));
         }
-        if (trailingWrites !== undefined && trailingWrites.length > 0) {
-          writes.push(...trailingWrites);
-        }
+        writes.push(...trailingWrites);
         if (writes.length === 0) return;
         yield* sql.batch(writes).pipe(
           Effect.mapError(
@@ -4770,7 +4758,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               new ProjectionStoreApplyEventError({
                 eventType: [
                   ...events.map(({ event }) => event.type),
-                  ...(trailingWrites?.length ? ["trailing outbox/receipt writes"] : []),
+                  ...(trailingWrites.length > 0 ? ["trailing outbox/receipt writes"] : []),
                 ].join(", "),
                 cause,
               }),
@@ -4778,7 +4766,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         );
       },
     );
-    nativeApplyStoredEvents.add(applyStoredEvents);
 
     const oversizedRuns = (threadIds: Statement.Fragment) => sql`
       SELECT run_key FROM orchestration_v2_projection_turn_item_counts
@@ -15627,9 +15614,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (...args: Args): Effect.Effect<A, E, R> =>
         method(...args).pipe(NodeSqliteClient.readOnly);
 
-    const getThreadOnReader = readOnReader(getThread);
-    nativeGetThreads.add(getThreadOnReader);
-
     return {
       apply: (event) => apply(event),
       prepareProgress: Effect.fnUntraced(function* (event, payloadJson, ordinal) {
@@ -15656,7 +15640,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
       listGuestShares: readOnReader(listGuestShares),
-      getThread: getThreadOnReader,
+      getThread: readOnReader(getThread),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),

@@ -68,9 +68,6 @@ export interface PreparedAppend {
   ) => ReadonlyArray<OrchestrationV2StoredEvent>;
 }
 
-const nativeAppends = new WeakSet<object>();
-export const usesNativeAppend = (append: object) => nativeAppends.has(append);
-
 export class OrchestrationEventStore extends Context.Service<
   OrchestrationEventStore,
   {
@@ -98,7 +95,7 @@ export class OrchestrationEventStore extends Context.Service<
      * The inserts of `appendAgentEvents`, for a caller that sends them with its own statements.
      * Undefined when one insert needs the sequence of another; such events must be appended.
      */
-    readonly prepareAppend?: (input: {
+    readonly prepareAppend: (input: {
       readonly commandId?: CommandId;
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
       /** Replaces the ordinal of the event at the same index. */
@@ -768,40 +765,39 @@ const makeEventStore = Effect.gen(function* () {
     }
   };
 
-  const prepareAppend: NonNullable<OrchestrationEventStore["Service"]["prepareAppend"]> =
-    Effect.fnUntraced(
-      function* ({ commandId, events, ordinals }) {
-        const prompts = new Set<string>();
-        const inserts: Array<NonNullable<Effect.Success<ReturnType<typeof prepareInsert>>>> = [];
-        for (const [i, event] of events.entries()) {
-          const insert = yield* prepareInsert(event, commandId, prompts, ordinals?.[i]);
-          if (insert === undefined) return undefined;
-          inserts.push(insert);
-        }
-        return {
-          inserts,
-          stored: (rows: ReadonlyArray<ReadonlyArray<unknown>>) =>
-            inserts.map((insert, i) => {
-              const row = rows[i]![0] as {
-                readonly sequence: number;
-                readonly stores_full_prompt?: number;
-                readonly ordinal?: number;
-              };
-              rememberPrompt(insert, row);
-              const { event } = insert;
-              return {
-                sequence: row.sequence,
-                commandId: commandId ?? null,
-                event:
-                  event.type === "turn-item.updated" && row.ordinal !== undefined
-                    ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
-                    : event,
-              };
-            }),
-        };
-      },
-      Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareAppend")),
-    );
+  const prepareAppend: OrchestrationEventStore["Service"]["prepareAppend"] = Effect.fnUntraced(
+    function* ({ commandId, events, ordinals }) {
+      const prompts = new Set<string>();
+      const inserts: Array<NonNullable<Effect.Success<ReturnType<typeof prepareInsert>>>> = [];
+      for (const [i, event] of events.entries()) {
+        const insert = yield* prepareInsert(event, commandId, prompts, ordinals?.[i]);
+        if (insert === undefined) return undefined;
+        inserts.push(insert);
+      }
+      return {
+        inserts,
+        stored: (rows: ReadonlyArray<ReadonlyArray<unknown>>) =>
+          inserts.map((insert, i) => {
+            const row = rows[i]![0] as {
+              readonly sequence: number;
+              readonly stores_full_prompt?: number;
+              readonly ordinal?: number;
+            };
+            rememberPrompt(insert, row);
+            const { event } = insert;
+            return {
+              sequence: row.sequence,
+              commandId: commandId ?? null,
+              event:
+                event.type === "turn-item.updated" && row.ordinal !== undefined
+                  ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
+                  : event,
+            };
+          }),
+      };
+    },
+    Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareAppend")),
+  );
 
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] =
     /* Each append runs under the EventStoreV2.append span. */
@@ -1065,7 +1061,6 @@ const makeEventStore = Effect.gen(function* () {
     input,
   ) => streamProjectedApplicationEvents({ ...input, project: (event) => event });
 
-  nativeAppends.add(appendAgentEvents);
   return {
     appendProjectEvent,
     prepareProgressInsert: Effect.fnUntraced(

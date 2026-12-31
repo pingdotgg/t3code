@@ -37,10 +37,6 @@ export interface TurnItemPositionStoreV2Shape {
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
 }
 
-const nativeNormalizes = new WeakSet<TurnItemPositionStoreV2Shape["normalize"]>();
-export const usesNativeNormalize = (normalize: TurnItemPositionStoreV2Shape["normalize"]) =>
-  nativeNormalizes.has(normalize);
-
 export class TurnItemPositionStoreV2 extends Context.Service<
   TurnItemPositionStoreV2,
   TurnItemPositionStoreV2Shape
@@ -155,20 +151,14 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           ),
       );
 
-    // Per-event normalization shares the enclosing orchestration span.
-    const normalize: TurnItemPositionStoreV2Shape["normalize"] = Effect.fnUntraced(function* (
-      item,
-      runOrdinal,
-      moveToEnd = false,
-    ) {
-      return yield* allocate(positionInput(item, runOrdinal, moveToEnd)).pipe(
-        Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })),
-      );
-    });
-    nativeNormalizes.add(normalize);
     return TurnItemPositionStoreV2.of({
       allocate,
-      normalize,
+      // Per-event normalization shares the enclosing orchestration span.
+      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
+        return yield* allocate(positionInput(item, runOrdinal, moveToEnd)).pipe(
+          Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })),
+        );
+      }),
     });
   }),
 );

@@ -300,7 +300,8 @@ export interface EffectOutboxV2Shape {
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
   ) => Effect.Effect<void, EffectOutboxError>;
-  readonly prepareEnqueue?: (
+  /** The statements of `enqueue`, for a caller that sends them with its own. */
+  readonly prepareEnqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
   ) => Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>, EffectOutboxError>;
   readonly get: (
@@ -375,10 +376,6 @@ export interface EffectOutboxV2Shape {
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly pruneSettled: Effect.Effect<number, EffectOutboxError>;
 }
-
-const nativeEnqueues = new WeakSet<EffectOutboxV2Shape["enqueue"]>();
-export const usesNativeEnqueue = (enqueue: EffectOutboxV2Shape["enqueue"]) =>
-  nativeEnqueues.has(enqueue);
 
 export class EffectOutboxV2 extends Context.Service<EffectOutboxV2, EffectOutboxV2Shape>()(
   "t3/orchestration-v2/EffectOutbox/EffectOutboxV2",
@@ -615,7 +612,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
 
     const prepareEnqueue = Effect.fnUntraced(
       function* (effects: ReadonlyArray<PendingOrchestrationEffectV2>) {
-        if (effects.length === 0) return [] as ReadonlyArray<Statement.Statement<unknown>>;
         const now = yield* DateTime.now;
         const nowIso = DateTime.formatIso(now);
         const statements: Array<Statement.Statement<unknown>> = effects.map(
@@ -666,20 +662,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
     );
 
-    const enqueue: EffectOutboxV2Shape["enqueue"] = Effect.fn("EffectOutbox.enqueue")(
-      function* (effects) {
-        const statements = yield* prepareEnqueue(effects);
-        if (statements.length === 0) return;
-        if (statements.length === 1) yield* statements[0]!;
-        else yield* sql.batch(statements);
-        // EventSink owns the corresponding post-commit notification.
-      },
-      Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
-    );
-    nativeEnqueues.add(enqueue);
-
     const service: EffectOutboxV2Shape = {
-      enqueue,
+      enqueue: Effect.fn("EffectOutbox.enqueue")(
+        function* (effects) {
+          yield* sql.batch(yield* prepareEnqueue(effects));
+          // EventSink owns the corresponding post-commit notification.
+        },
+        Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
+      ),
       prepareEnqueue,
       get: (effectId) =>
         sql<EffectRow>`

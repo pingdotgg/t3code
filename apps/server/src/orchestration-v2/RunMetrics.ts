@@ -43,8 +43,8 @@ export interface RunOutcome {
 /**
  * Finished runs can change again; deduplicate outcomes and use lineage for first subagent runs.
  * A failed lineage lookup must not block commit or publication.
- * `prepare` must read inside the write transaction or before it; `record` must do no I/O under the
- * publish lane, or it can deadlock with a writer holding the connection while waiting for that lane.
+ * `prepare` must read inside the write transaction; `record` must do no I/O under the publish lane,
+ * or it can deadlock with a writer holding the connection while waiting for that lane.
  */
 export const makeRunOutcomeRecorder = <E>(
   isSubagentThread: (threadId: ThreadId) => Effect.Effect<boolean, E>,
