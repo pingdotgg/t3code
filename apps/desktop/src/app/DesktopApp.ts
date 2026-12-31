@@ -508,8 +508,7 @@ const scopedProgram = Effect.scoped(
     );
 
     yield* startup;
-    // Hand POSIX signals to coordinated shutdown only once shutdown.awaitRequest can observe it;
-    // before this point, makeRunMain interrupts startup so a blocked boot cannot hang on SIGTERM.
+    // Until here a signal interrupts startup, which could not observe a shutdown request.
     yield* lifecycle.takeOverSignals;
     yield* shutdown.awaitRequest;
   }),

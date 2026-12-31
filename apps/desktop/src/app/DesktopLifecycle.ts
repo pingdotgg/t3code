@@ -65,11 +65,7 @@ export class DesktopLifecycle extends Context.Service<
     readonly register: (
       isInstallActive: Effect.Effect<boolean>,
     ) => Effect.Effect<void, never, Scope.Scope | DesktopLifecycleRegistrationServices>;
-    readonly takeOverSignals: Effect.Effect<
-      void,
-      never,
-      Scope.Scope | DesktopLifecycleRegistrationServices
-    >;
+    readonly takeOverSignals: Effect.Effect<void, never, DesktopLifecycleRegistrationServices>;
   }
 >()("@t3tools/desktop/app/DesktopLifecycle") {}
 
@@ -210,6 +206,7 @@ function handleBeforeQuit(
 }
 
 type ProcessSignal = "SIGINT" | "SIGTERM";
+type SignalHandler = (signal: ProcessSignal) => void;
 
 function quitFromSignal(
   signal: ProcessSignal,
@@ -258,15 +255,14 @@ function reinstallProcessSignalListeners(signal: ProcessSignal): void {
 }
 
 /**
- * Runs the desktop main program with NodeRuntime-style SIGINT/SIGTERM interruption
- * during startup and on Windows, routing signals to DesktopLifecycle on POSIX once
- * startup completes while keeping the process listeners installed until the main fiber finishes.
+ * NodeRuntime.runMain, except that `takeOverSignals` can redirect later signals from interrupting
+ * the main fiber. The listeners stay until that fiber ends, after the backends have stopped.
  */
 export function makeRunMain(options?: { readonly exit?: (code: number) => void }) {
   const exitProcess = options?.exit ?? ((code: number) => process.exit(code));
-  let signalHandler: ((signal: ProcessSignal) => void) | undefined;
+  let signalHandler: SignalHandler | undefined;
 
-  const takeOverSignals = (handler: (signal: ProcessSignal) => void): void => {
+  const takeOverSignals = (handler: SignalHandler): void => {
     signalHandler = handler;
   };
 
@@ -287,7 +283,6 @@ export function makeRunMain(options?: { readonly exit?: (code: number) => void }
     process.on("SIGTERM", onSigterm);
 
     fiber.addObserver((exit) => {
-      signalHandler = undefined;
       process.removeListener("SIGINT", onSigint);
       process.removeListener("SIGTERM", onSigterm);
       teardown(exit, (code) => {
@@ -303,7 +298,7 @@ export function makeRunMain(options?: { readonly exit?: (code: number) => void }
 
 const make = (
   quit: QuitState,
-  onSignalTakeover?: (handler: (signal: ProcessSignal) => void) => void,
+  onSignalTakeover: (handler: SignalHandler) => void,
 ): DesktopLifecycle["Service"] => ({
   relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason, channelSwitch) {
     const electronApp = yield* ElectronApp.ElectronApp;
@@ -461,25 +456,13 @@ const make = (
     if (environment.platform === "win32") return;
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
-    const handleSignal = (signal: ProcessSignal) => {
-      quitFromSignal(signal, runEffect, quit);
-    };
-    if (onSignalTakeover !== undefined) {
-      yield* Effect.sync(() => {
-        onSignalTakeover(handleSignal);
-      });
-    } else {
-      yield* addScopedListener(process, "SIGINT", () => {
-        handleSignal("SIGINT");
-      });
-      yield* addScopedListener(process, "SIGTERM", () => {
-        handleSignal("SIGTERM");
-      });
-    }
+    yield* Effect.sync(() => {
+      onSignalTakeover((signal) => quitFromSignal(signal, runEffect, quit));
+    });
   }).pipe(Effect.withSpan("desktop.lifecycle.takeOverSignals")),
 });
 
-export const layer = (onSignalTakeover?: (handler: (signal: ProcessSignal) => void) => void) =>
+export const layer = (onSignalTakeover: (handler: SignalHandler) => void) =>
   Layer.sync(DesktopLifecycle, () =>
     make({ phase: "running", waitingSinceNanos: 0n }, onSignalTakeover),
   );
