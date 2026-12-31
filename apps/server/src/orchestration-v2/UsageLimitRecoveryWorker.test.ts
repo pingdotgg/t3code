@@ -34,6 +34,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { AccountFallback } from "./CommandPolicy.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -552,34 +553,61 @@ describe("limitRecoveryCommand arming", () => {
           yield* Fiber.join(childFailed);
           yield* worker.drain();
           if (switches) {
-            const continued = yield* turnRunning();
-            yield* sweep;
-            yield* worker.drain();
-            yield* Fiber.join(continued);
-            const next = turns.findLast((entry) => entry.turn.threadId === childThreadId)!;
-            assert.equal(next.turn.modelSelection.instanceId, spareId);
-            const projection = yield* orchestrator.getThreadProjection(childThreadId);
-            const nextTurn = projection.providerTurns.find(
-              (turn) => turn.runAttemptId === next.turn.attemptId,
-            )!;
-            const finished = yield* watch(
-              (event) =>
-                event.type === "run.updated" &&
-                event.payload.id === next.turn.runId &&
-                event.payload.status === "completed",
-            );
-            yield* Queue.offer(next.events, {
-              type: "turn.terminal",
-              driver,
-              providerThreadId: nextTurn.providerThreadId,
-              providerTurnId: nextTurn.id,
-              runOrdinal: next.turn.runOrdinal,
-              status: "completed",
-              failure: null,
-              threadDisposition: "reusable",
+            const startTurn = Effect.fnUntraced(function* <E, R>(
+              start: Effect.Effect<unknown, E, R>,
+            ) {
+              const running = yield* turnRunning();
+              yield* start;
+              yield* worker.drain();
+              yield* Fiber.join(running);
+              return turns.findLast((entry) => entry.turn.threadId === childThreadId)!;
             });
-            yield* Fiber.join(finished);
-            yield* worker.drain();
+            const endTurn = Effect.fnUntraced(function* (
+              { turn, events }: McpToolkitSupport.ScriptedStartedTurn,
+              status: "completed" | "failed",
+            ) {
+              const providerTurn = (yield* orchestrator.getThreadProjection(
+                childThreadId,
+              )).providerTurns.find((item) => item.runAttemptId === turn.attemptId)!;
+              const ended = yield* watch(
+                (event) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === turn.runId &&
+                  event.payload.status === status,
+              );
+              const terminal = {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: providerTurn.providerThreadId,
+                providerTurnId: providerTurn.id,
+                runOrdinal: turn.runOrdinal,
+                threadDisposition: "reusable",
+              } as const;
+              yield* Queue.offer(
+                events,
+                status === "completed"
+                  ? { ...terminal, status, failure: null }
+                  : {
+                      ...terminal,
+                      status,
+                      failureItemOrdinal: 1,
+                      failure: {
+                        class: "usage_limit",
+                        message: "Limit reached",
+                        resetAt: DateTime.formatIso(
+                          DateTime.add(yield* DateTime.now, { minutes: 1 }),
+                        ),
+                        code: null,
+                        retryable: null,
+                      },
+                    },
+              );
+              yield* Fiber.join(ended);
+              yield* worker.drain();
+            });
+            const next = yield* startTurn(sweep);
+            assert.equal(next.turn.modelSelection.instanceId, spareId);
+            yield* endTurn(next, "completed");
             // The parent already heard about the limit, so the work done since is a new result.
             const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
             assert.deepEqual(
@@ -592,6 +620,80 @@ describe("limitRecoveryCommand arming", () => {
             const run = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1);
             assert.equal(run?.manualContinuationOfRunId, child.turn.runId);
             assert.equal(run?.delegatedTaskId, subagents[1]!.id);
+            // Another agent's follow-up stays quiet, and one still open keeps its task.
+            yield* TestClock.adjust("2 minutes");
+            const taskOf = Effect.fnUntraced(function* (runId: RunId) {
+              const { runs } = yield* orchestrator.getThreadProjection(childThreadId);
+              const id = runs.find((item) => item.id === runId)?.delegatedTaskId;
+              const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+              return subagents.find((item) => item.id === id)!;
+            });
+            for (const [open, accountId] of [
+              [false, instanceId],
+              [true, spareId],
+            ] as const) {
+              const followup = yield* startTurn(
+                orchestrator.dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make(`peer-follow-up:${open}`),
+                  threadId: childThreadId,
+                  messageId: MessageId.make(`message:peer-follow-up:${open}`),
+                  senderThreadId: ThreadId.make("thread:peer"),
+                  text: "One more question",
+                  attachments: [],
+                  dispatchMode: { type: "start_immediately" },
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                }),
+              );
+              const limitedRunId = followup.turn.runId!;
+              assert.isUndefined((yield* taskOf(limitedRunId)).completionWake);
+              if (open) {
+                // Work the follow-up delegated itself keeps its task waiting.
+                yield* orchestrator.dispatch({
+                  ...delegation,
+                  commandId: CommandId.make("delegate-nested"),
+                  parentThreadId: childThreadId,
+                  parentRunId: limitedRunId,
+                  parentNodeId: followup.turn.rootNodeId,
+                });
+                yield* worker.drain();
+              }
+              yield* endTurn(followup, "failed");
+              const limitedTask = yield* taskOf(limitedRunId);
+              assert.equal(limitedTask.result === null, open);
+              const commandId = CommandId.make(`switch-follow-up:${open}`);
+              const { modelSelection: threadSelection } = (yield* orchestrator.getThreadProjection(
+                childThreadId,
+              )).thread;
+              const switched = yield* startTurn(
+                orchestrator
+                  .dispatch({
+                    type: "message.dispatch",
+                    commandId,
+                    threadId: childThreadId,
+                    messageId: MessageId.make(commandId),
+                    manualContinuationOfRunId: limitedRunId,
+                    modelSelection: { ...threadSelection, instanceId: accountId },
+                    text: "Continue where you left off.",
+                    attachments: [],
+                    dispatchMode: { type: "start_immediately" },
+                    createdBy: "agent",
+                    creationSource: "server",
+                  })
+                  .pipe(
+                    Effect.provideService(AccountFallback, {
+                      commandId,
+                      threadSelection,
+                      requestedSelection: undefined,
+                    }),
+                  ),
+              );
+              const task = yield* taskOf(switched.turn.runId!);
+              assert.equal(task.id === limitedTask.id, open);
+              assert.isUndefined(task.completionWake);
+              yield* endTurn(switched, "completed");
+            }
             return;
           }
           if (cancel === "never") {

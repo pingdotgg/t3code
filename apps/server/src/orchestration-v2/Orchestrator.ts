@@ -12908,7 +12908,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.senderThreadId === child.id)
     )
       return;
-    const startedByPeer =
+    const sentByPeer =
       command.notification === undefined &&
       command.createdBy !== "user" &&
       command.usageLimitContinuationOfRunId === undefined &&
@@ -12924,11 +12924,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
         .at(-1) ?? (yield* projectionStore.getRun(command.threadId, message.runId));
     if (run === undefined || run.delegatedTaskId !== undefined) return;
-    // An answer to a recovered question continues the task of the run that asked it.
-    const answeredTaskId =
-      answeredRunId === undefined
+    // An answer to a recovered question continues the task of the run that asked it, and an
+    // account switch continues the task of the run that hit the limit.
+    const sourceRunId =
+      answeredRunId ??
+      (command.createdBy === "user" ? undefined : command.manualContinuationOfRunId);
+    const sourceTaskId =
+      sourceRunId === undefined
         ? undefined
-        : (yield* projectionStore.getRun(command.threadId, answeredRunId))?.delegatedTaskId;
+        : (yield* projectionStore.getRun(command.threadId, sourceRunId))?.delegatedTaskId;
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
         // Every run followUpOwnerRun can pick, so a long parent's history stays unread.
@@ -12936,7 +12940,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         includeLatestExecutedRun: true,
         subagentIds: [
           ...(child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : []),
-          ...(answeredTaskId === undefined ? [] : [answeredTaskId]),
+          ...(sourceTaskId === undefined ? [] : [sourceTaskId]),
         ],
       })
       .pipe(mapDispatchError(command));
@@ -12947,10 +12951,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.id === (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined),
     );
     if (original === undefined || original.result === null) return;
+    const sourceTask =
+      answeredRunId === undefined
+        ? parent.subagents.find((task) => task.id === sourceTaskId)
+        : undefined;
+    // A switched run stays as quiet as the peer's follow-up it continues.
+    const startedByPeer =
+      sentByPeer || (sourceTask !== undefined && isQuietFollowup(sourceTask, child));
     // A follow-up that a child run names always ends with a result, so one still missing its
     // result has an open status and this filter skips nothing a wake can join.
     const { subagents: followupTasks } =
-      command.notification === undefined || answeredRunId !== undefined
+      command.notification === undefined || sourceRunId !== undefined
         ? parent
         : yield* projectionStore
             .getThreadRecords(parentThreadId, ["subagents"], {
@@ -12967,8 +12978,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // A wake continues the follow-up whose run started the held work, else the latest, while it
     // is open, as it continues the original task.
-    let latestFollowupId = answeredTaskId;
-    if (answeredRunId === undefined && openFollowups.length > 0) {
+    let latestFollowupId = sourceTaskId;
+    if (sourceRunId === undefined && openFollowups.length > 0) {
       const records = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs", "providerThreads"])
         .pipe(mapDispatchError(command));
