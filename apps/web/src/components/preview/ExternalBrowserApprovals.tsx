@@ -12,6 +12,7 @@ import { previewEnvironment, useExternalBrowserSnapshot } from "~/state/preview"
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { ComposerBanner } from "../chat/ComposerBanner";
 import { Button } from "../ui/button";
 
 type ExternalBrowserApproval = ExternalBrowserThreadState["pendingApprovals"][number];
@@ -40,21 +41,20 @@ function ExternalBrowserApprovalList({
     setAnswering((current) => new Set([...current].filter((id) => id !== approval.approvalId)));
   };
   return approvals.map((approval) => (
-    <div
-      key={approval.approvalId}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/8 px-2.5 py-1.5 text-xs"
-    >
-      <span className="min-w-0 break-words text-foreground">
-        <T>
-          The agent wants to open{" "}
-          <code className="font-mono">
-            <Var>{approval.origin}</Var>
-          </code>{" "}
-          in <Var>{approval.browserLabel}</Var>.
-        </T>
-      </span>
+    <ComposerBanner.Row key={approval.approvalId} layout="wrap-actions">
+      <ComposerBanner.Content>
+        <span className="min-w-0 break-words">
+          <T>
+            The agent wants to open{" "}
+            <code className="font-mono">
+              <Var>{approval.origin}</Var>
+            </code>{" "}
+            in <Var>{approval.browserLabel}</Var>.
+          </T>
+        </span>
+      </ComposerBanner.Content>
       {canAnswer ? (
-        <span className="flex shrink-0 items-center gap-1.5">
+        <ComposerBanner.Actions>
           <Button
             size="xs"
             disabled={answering.has(approval.approvalId)}
@@ -70,9 +70,9 @@ function ExternalBrowserApprovalList({
           >
             {gt({ context: "verb, refuses to let the agent open a site" })`Deny`}
           </Button>
-        </span>
+        </ComposerBanner.Actions>
       ) : null}
-    </div>
+    </ComposerBanner.Row>
   ));
 }
 
@@ -105,12 +105,16 @@ export function ExternalBrowserApprovals({ threadRef }: { readonly threadRef: Sc
   const { state, canOperate, answer } = useExternalBrowserThread(threadRef);
   if (state.pendingApprovals.length === 0) return null;
   return (
-    <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
-      <ExternalBrowserApprovalList
-        approvals={state.pendingApprovals}
-        canAnswer={canOperate}
-        onAnswer={answer}
-      />
-    </div>
+    <ComposerBanner.Root variant="warning" density="comfortable" detached className="mb-2">
+      <ComposerBanner.Scroll>
+        <div className="grid gap-1.5">
+          <ExternalBrowserApprovalList
+            approvals={state.pendingApprovals}
+            canAnswer={canOperate}
+            onAnswer={answer}
+          />
+        </div>
+      </ComposerBanner.Scroll>
+    </ComposerBanner.Root>
   );
 }

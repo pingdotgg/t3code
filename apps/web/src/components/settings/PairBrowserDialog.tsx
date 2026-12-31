@@ -1,9 +1,17 @@
 import {
+  addBrowserExtensionExtraLinks,
+  resolveBrowserExtensionPairingUrl,
+} from "@t3tools/client-runtime/environment-access";
+import {
   type BrowserConnection,
   type BrowserEntry,
   isConnectedHost,
   type PairedHost,
-  productOf,
+  type PairingBlock,
+  type PairingEnvironment,
+  planBrowserPairing,
+  safariReconnectDeadline,
+  searchEnvironmentRows,
 } from "@t3tools/client-runtime/preview/external-browsers";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
@@ -28,23 +36,10 @@ import {
 } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { toastManager } from "../ui/toast";
-import { addBrowserExtensionExtraLinks, resolveBrowserExtensionPairingUrl } from "./pairingUrls";
-
-export const isSafariBrowser = (name: string) => /^safari\b/i.test(name);
-
-// Safari unloads its extension when idle; its one-minute alarm reconnects it.
-const SAFARI_RECONNECT_WINDOW_MS = 120_000;
 
 /** Whether a Safari among these offline hosts went away recently enough to come back on its own. */
 function useSafariReconnecting(hosts: ReadonlyArray<PairedHost>): boolean {
-  const until = Math.max(
-    -Infinity,
-    ...hosts.flatMap((host) =>
-      isConnectedHost(host) || !isSafariBrowser(productOf(host))
-        ? []
-        : [Date.parse(host.lastSeenAt) + SAFARI_RECONNECT_WINDOW_MS],
-    ),
-  );
+  const until = safariReconnectDeadline(hosts);
   const [now, setNow] = useState(() => Date.now());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the clock again when Safari's reconnect window ends
   useEffect(() => {
@@ -63,13 +58,19 @@ export function OfflineSummary({ hosts }: { readonly hosts: ReadonlyArray<Paired
     : gt`Paired · not running`;
 }
 
-export interface PairingEnvironment {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly local: boolean;
-  /** Why a browser cannot pair here from this app, or null when it can. */
-  readonly blocked: string | null;
-  readonly canRevoke: boolean;
+/** Why a browser cannot pair with an environment from this app. */
+export function usePairingBlockText() {
+  const gt = useGT();
+  return (blocked: PairingBlock) => {
+    switch (blocked) {
+      case "ssh":
+        return gt`Not available over SSH yet.`;
+      case "relay":
+        return gt`Not available over T3 Connect yet.`;
+      case "access":
+        return gt`You need access to share and to operate previews here. Ask its owner for a pairing link, then paste it in the extension's popup.`;
+    }
+  };
 }
 
 /**
@@ -174,12 +175,7 @@ export function BrowserEnvironmentsDialog({
         <BrowserEnvironmentsPopup
           browser={browser}
           environments={environments}
-          // The page that pairs the others pairs this computer first, so it takes access here too.
-          launchable={
-            launchable &&
-            browser.source !== null &&
-            environments.some((environment) => environment.local && environment.blocked === null)
-          }
+          launchable={launchable}
           busy={busy}
           setBusy={setBusy}
           onDone={() => onOpenChange(false)}
@@ -195,7 +191,7 @@ export function BrowserEnvironmentsDialog({
 function BrowserEnvironmentsPopup({
   browser,
   environments,
-  launchable,
+  launchable: canLaunch,
   busy,
   setBusy,
   onDone,
@@ -217,44 +213,24 @@ function BrowserEnvironmentsPopup({
   readonly renderPairingLink: (environmentId: EnvironmentId) => ReactNode;
 }) {
   const gt = useGT();
+  const blockText = usePairingBlockText();
   const [query, setQuery] = useState("");
   // Only what the user changed; the rest follows each environment's state as it arrives.
   const [picked, setPicked] = useState<ReadonlyMap<EnvironmentId, boolean>>(new Map());
   const [disconnecting, setDisconnecting] = useState<ReadonlySet<string>>(new Set());
 
-  const rows = environments.map((environment) => {
-    const connections = browser.connections.filter(
-      (connection) => connection.environmentId === environment.environmentId,
-    );
-    const connected = connections.length > 0;
-    const online = connections.filter((connection) => isConnectedHost(connection.host));
-    const pairable = launchable && environment.blocked === null && !connected;
-    // The page opens from this computer, so it always pairs here. Set up offers every other
-    // environment it may pair; once the browser is paired somewhere, the user picks additions.
-    const checked =
-      pairable &&
-      (environment.local ||
-        (picked.get(environment.environmentId) ?? browser.connections.length === 0));
-    return { environment, connections, connected, online, pairable, checked };
-  });
-  const localRow = rows.find((row) => row.environment.local);
-  const extra = rows.filter((row) => !row.environment.local && row.checked);
-  const canPair = launchable && (localRow?.checked === true || extra.length > 0);
-  const offersPair = launchable && rows.some((row) => row.pairable);
-  const needle = query.trim().toLowerCase();
-  const visible =
-    needle === ""
-      ? rows
-      : rows.filter((row) => row.environment.label.toLowerCase().includes(needle));
+  const { launchable, rows, extra, canPair, offersPair } = planBrowserPairing(
+    browser,
+    environments,
+    { launchable: canLaunch, picked },
+  );
+  const visible = searchEnvironmentRows(rows, query);
   const name = browser.detail === null ? browser.name : `${browser.name} · ${browser.detail}`;
 
   const pair = async () => {
     if (busy || !canPair || browser.source === null) return;
     setBusy(true);
-    const opened = await onPair(
-      browser.source,
-      extra.map((row) => row.environment),
-    );
+    const opened = await onPair(browser.source, extra);
     setBusy(false);
     if (opened) onDone();
   };
@@ -333,7 +309,7 @@ function BrowserEnvironmentsPopup({
                     ) : connected ? (
                       <OfflineSummary hosts={connections.map((connection) => connection.host)} />
                     ) : environment.blocked !== null ? (
-                      environment.blocked
+                      blockText(environment.blocked)
                     ) : environment.local && launchable ? (
                       <T>This computer. The pairing page opens from here.</T>
                     ) : null}

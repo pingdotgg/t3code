@@ -40,6 +40,7 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
+        <ExternalBrowsersRow />
         <BackgroundCompactionRow />
         {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
         <DeleteOldToolCallsRow />
@@ -306,6 +307,31 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
+        />
+      }
+    />
+  );
+}
+
+function ExternalBrowsersRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("external-browsers-beta")}
+      settingKeys={["externalBrowsersEnabled"]}
+      description={gt`Agents can use Chrome, Firefox or Safari with your sign-ins, through the T3 Code extension.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["externalBrowsersEnabled"]}
+          checked={settings.externalBrowsersEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ externalBrowsersEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Your own browsers`}
         />
       }
     />

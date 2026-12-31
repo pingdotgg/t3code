@@ -26,7 +26,9 @@ import { environmentSession, serverEnvironment } from "./server.ts";
 // apps/mobile's state/preview.ts and state/previewTunnel.ts: the thread's server browser tabs, the
 // stream's access and the local preview's tunnel URL.
 
-export const previewEnvironment = createPreviewEnvironmentAtoms(connectionAtomRuntime);
+export const previewEnvironment = createPreviewEnvironmentAtoms(connectionAtomRuntime, {
+  externalBrowsersEnabledAtom: serverEnvironment.externalBrowsersEnabledAtom,
+});
 
 interface ThreadPreviewTabs {
   readonly serverEpoch: string | null;

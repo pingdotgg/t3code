@@ -38,6 +38,7 @@ interface LabsEnvironment {
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
+  | "externalBrowsersEnabled"
   | "backgroundCompactionEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
@@ -105,6 +106,25 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="deleteOldToolCalls"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="external-browsers"
+          title={m(msg`Beta: ${{ feature: m(msg("Your own browsers")) }}`)}
+          footer={m(
+            msg(
+              "Agents can use Chrome, Firefox or Safari with your sign-ins, through the T3 Code extension.",
+            ),
+          )}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="externalBrowsersEnabled"
             />
           ))}
         </GroupedSection>

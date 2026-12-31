@@ -1266,6 +1266,12 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
     ),
   );
+  /** Whether the environment's Labs → Your own browsers setting is on. Off until its config loads. */
+  const externalBrowsersEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) => get(settingsValueAtom(environmentId))?.externalBrowsersEnabled === true,
+    ).pipe(Atom.withLabel(`environment-data:server:external-browsers-enabled:${environmentId}`)),
+  );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
@@ -1614,6 +1620,7 @@ export function createServerEnvironmentAtoms<R, E>(
     settingsValueAtom,
     hiddenThreadTagsAtom,
     threadGroupsEnabledAtom,
+    externalBrowsersEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */

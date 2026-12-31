@@ -55,6 +55,7 @@ import {
   SourceControlWritingSections,
   type WritingInstructions,
 } from "./components/SourceControlWritingSections";
+import { ExternalBrowsersSection } from "./ExternalBrowsersSection";
 import { InstructionsSheet } from "./InstructionsSheet";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { ModelSettingRow } from "./ModelSetting";
@@ -559,6 +560,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
+                <ExternalBrowsersSection />
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 <SettingsSection
                   separated
