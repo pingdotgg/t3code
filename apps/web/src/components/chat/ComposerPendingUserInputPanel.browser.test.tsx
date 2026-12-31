@@ -1,5 +1,5 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import { compileResolvedKeybindingsConfig, isMacPlatform } from "@t3tools/shared/keybindings";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -97,8 +97,9 @@ it("ignores a bare digit while the command palette is opening", async () => {
   _commands.defer(
     installCommandPaletteCommands(screen.router!, { keybindings: () => keybindings }),
   );
+  const modKey = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
   document.body.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }),
+    new KeyboardEvent("keydown", { key: "k", ...modKey, bubbles: true, cancelable: true }),
   );
   expect(useCommandPaletteStore.getState().open).toBe(true);
   const bareDigit = new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true });
