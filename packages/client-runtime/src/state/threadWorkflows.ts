@@ -255,10 +255,9 @@ const followsThreadModel = (message: Message | undefined) =>
   (message?.notification?.source.kind === "monitor" && message.creationSource !== "provider");
 
 /**
- * The model a message to an existing thread names. A named model is pinned: a queued message
- * starts on it and moves the thread back to it. So a message on the thread's own model names none
- * and follows later picks, unless a message ahead of it is pinned to another model. Any such
- * message counts, whichever the server delivers last.
+ * The model a message to an existing thread names. A named one is pinned and moves the thread back
+ * when the message starts, so the thread's own is left out unless a message ahead is pinned to
+ * another. That pin outlives the message ahead, so Nitro, which never had it, does not use this.
  */
 export function messageModelSelection(input: {
   readonly selection: ModelSelection;

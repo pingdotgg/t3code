@@ -183,6 +183,30 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("a follow-up that names no model follows a pick after the pin ahead is removed", () => {
+    const picked = { ...codexModel, model: "gpt-5.5" };
+    const story = Story.make({ name: "queue-pin-removed", defaultModel: codexModel });
+    const t1 = Thread.ref("pin-removed");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "pinned", { modelSelection: picked }),
+        Thread.queue(t1, "follow-up"),
+      ),
+      Story.when(Thread.cancelQueued(t1, 0)),
+      Story.when(Thread.setModel(t1, picked)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.applyModelSelection, { threadId: t1 }),
+      Story.succeed(Provider.applyModelSelection),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(p.runs[2]?.modelSelection, picked);
+        assert.deepEqual(p.thread.modelSelection, picked);
+      }),
+    );
+  });
+
   const usageLimitReached = {
     message: "Usage limit reached",
     class: "usage_limit",
