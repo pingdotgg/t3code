@@ -8742,5 +8742,8 @@
   "52e6b006b1dede88": "In Worktree wird verschoben",
   "3db70727fe49e7da": "In neuen Worktree verschoben",
   "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen",
-  "c7af90c204e2faee": "Setup-Skript fehlgeschlagen."
+  "c7af90c204e2faee": "Setup-Skript fehlgeschlagen.",
+  "66bd8e1d719144da": "Nicht committete Änderungen und nicht gepushte Commits bleiben im Projektordner",
+  "41a8cd7bc438c2e1": "Nicht committete Änderungen bleiben im Projektordner",
+  "fed0ae969ff3b6c2": "Nicht gepushte Commits bleiben im Projektordner"
 }

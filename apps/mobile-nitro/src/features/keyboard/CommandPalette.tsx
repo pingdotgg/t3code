@@ -2,6 +2,7 @@ import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   canPromoteThreadToWorktree,
   threadRuntimeCanArchive,
+  worktreePromotionLeavesBehind,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
@@ -442,6 +443,17 @@ function OpenCommandPaletteContent() {
     (activeThreadVcsStatus?.isRepo === true ||
       (activeThreadProject.trackedFolders?.length ?? 0) > 0);
 
+  const activeServerSettings = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
+    (config) => config?.settings,
+  );
+  const worktreeLeftBehind = canPromoteWorktree
+    ? worktreePromotionLeavesBehind({
+        status: activeThreadVcsStatus,
+        settings: activeServerSettings,
+        project: activeThreadProject,
+      })
+    : null;
   const contentMatchByKey = useMemo(
     () =>
       new Map(
@@ -665,6 +677,7 @@ function OpenCommandPaletteContent() {
           key: "moveToNewWorktree",
           kind: "action",
           title: m(msg("Move to new worktree")),
+          ...(worktreeLeftBehind ? { detail: m(worktreeLeftBehind) } : {}),
           searchTerms: [
             "move",
             "worktree",
@@ -760,6 +773,7 @@ function OpenCommandPaletteContent() {
     boringSidebarEnabled,
     canMoveWorkspace,
     canPromoteWorktree,
+    worktreeLeftBehind,
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,

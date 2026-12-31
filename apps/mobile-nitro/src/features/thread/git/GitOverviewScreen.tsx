@@ -232,7 +232,10 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             <GroupedRow
               icon="square.split.2x1"
               title={m(msg("Move to new worktree"))}
-              subtitle={m(msg("Isolate this thread on a new worktree branch"))}
+              subtitle={
+                git.worktreePromotionDetail() ??
+                m(msg("Isolate this thread on a new worktree branch"))
+              }
               disabled={busy}
               onPress={() => {
                 void promoteThreadToWorktree(target).then((result) => {

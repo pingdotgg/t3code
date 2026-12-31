@@ -12758,5 +12758,8 @@
   "3db70727fe49e7da": "Moved to new worktree",
   "1233bc04fbbaaf15": "Failed to move to new worktree",
   "4f86e8bdea30ccbe": "Worktree setup script failed",
-  "ab9142991cdd8544": "Some repositories were left out"
+  "ab9142991cdd8544": "Some repositories were left out",
+  "66bd8e1d719144da": "Uncommitted changes and unpushed commits stay in the project folder",
+  "41a8cd7bc438c2e1": "Uncommitted changes stay in the project folder",
+  "fed0ae969ff3b6c2": "Unpushed commits stay in the project folder"
 }

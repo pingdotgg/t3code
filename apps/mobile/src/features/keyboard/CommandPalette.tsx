@@ -26,6 +26,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   canPromoteThreadToWorktree,
   threadRuntimeCanArchive,
+  worktreePromotionLeavesBehind,
 } from "@t3tools/client-runtime/state/models";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
@@ -382,6 +383,13 @@ export function CommandPalette(props: {
     !activeThreadVcsActionState.isRunning &&
     (activeThreadVcsStatus.data?.isRepo === true ||
       (activeThreadProject.trackedFolders?.length ?? 0) > 0);
+  const worktreeLeftBehind = canPromoteWorktree
+    ? worktreePromotionLeavesBehind({
+        status: activeThreadVcsStatus.data,
+        settings: serverConfigs.get(activeThreadProject.environmentId)?.settings,
+        project: activeThreadProject,
+      })
+    : null;
   const contentMatchByKey = useMemo(
     () =>
       new Map(
@@ -579,6 +587,7 @@ export function CommandPalette(props: {
           key: "moveToNewWorktree",
           kind: "action",
           title: gt`Move to new worktree`,
+          ...(worktreeLeftBehind ? { detail: m(worktreeLeftBehind) } : {}),
           searchTerms: [
             "move",
             "worktree",
@@ -762,6 +771,7 @@ export function CommandPalette(props: {
     canMoveThreads,
     canMoveWorkspace,
     canPromoteWorktree,
+    worktreeLeftBehind,
     m,
     navigation,
     projects,

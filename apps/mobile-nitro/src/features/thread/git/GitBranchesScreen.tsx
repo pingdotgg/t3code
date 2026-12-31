@@ -110,6 +110,8 @@ export function GitBranchesScreen() {
     ? !git.canPromoteToWorktree || busy || target === null
     : !allowed || baseBranch.length === 0 || newWorktreeBranch.length === 0;
 
+  const worktreeDetail = git.worktreePromotionDetail(baseBranch || undefined);
+
   const finish = (result: unknown) => {
     if (result !== null && navigation.isFocused()) returnToThread(navigation, threadRef);
   };
@@ -142,7 +144,10 @@ export function GitBranchesScreen() {
           />
         </View>
         <View key="worktree" layout={{ gap: 12 }}>
-          <GroupedSection title={m(msg("New worktree"))}>
+          <GroupedSection
+            title={m(msg("New worktree"))}
+            {...(worktreeDetail === null ? {} : { footer: worktreeDetail })}
+          >
             <FieldRow
               key={defaultBaseBranch}
               placeholder="main"

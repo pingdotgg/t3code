@@ -13032,5 +13032,8 @@
   "3db70727fe49e7da": "Flyttad till ny worktree",
   "1233bc04fbbaaf15": "Kunde inte flytta till ny worktree",
   "4f86e8bdea30ccbe": "Konfigurationsskriptet för worktree misslyckades",
-  "ab9142991cdd8544": "Vissa repon utelämnades"
+  "ab9142991cdd8544": "Vissa repon utelämnades",
+  "66bd8e1d719144da": "Ej committade ändringar och opushade commits stannar i projektmappen",
+  "41a8cd7bc438c2e1": "Ej committade ändringar stannar i projektmappen",
+  "fed0ae969ff3b6c2": "Opushade commits stannar i projektmappen"
 }

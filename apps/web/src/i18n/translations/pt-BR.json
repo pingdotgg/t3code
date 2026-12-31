@@ -13246,5 +13246,8 @@
   "3db70727fe49e7da": "Movido para novo worktree",
   "1233bc04fbbaaf15": "Falha ao mover para novo worktree",
   "4f86e8bdea30ccbe": "Falha no script de setup do worktree",
-  "ab9142991cdd8544": "Alguns repositórios foram omitidos"
+  "ab9142991cdd8544": "Alguns repositórios foram omitidos",
+  "66bd8e1d719144da": "As alterações sem commit e os commits não enviados ficam na pasta do projeto",
+  "41a8cd7bc438c2e1": "As alterações sem commit ficam na pasta do projeto",
+  "fed0ae969ff3b6c2": "Os commits não enviados ficam na pasta do projeto"
 }

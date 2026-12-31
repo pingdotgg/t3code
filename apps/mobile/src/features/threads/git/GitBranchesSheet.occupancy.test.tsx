@@ -8,6 +8,7 @@ const checkout = vi.hoisted(() => ({
   branches: [] as Array<{ name: string; worktreePath: string | null; current?: boolean }>,
 }));
 
+vi.mock("../../../components/ui/AppText", () => ({ AppText: () => null }));
 vi.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
   useNavigation: () => ({}),
@@ -54,10 +55,13 @@ vi.mock("../../../state/queries", () => ({
   usePaginatedBranches: () => ({ data: null, refs: [], isPending: false }),
 }));
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
-  useSelectedThreadGitActions: () => ({ canChangeThreadBranch: true }),
+  useSelectedThreadGitActions: () => ({
+    canChangeThreadBranch: true,
+    worktreePromotionDetail: () => null,
+  }),
 }));
 vi.mock("../../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
-vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { branch: () => null } }));
+vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
 
 import { GitBranchesSheet } from "./GitBranchesSheet";
 

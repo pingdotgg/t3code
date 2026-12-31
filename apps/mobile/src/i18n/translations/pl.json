@@ -9224,5 +9224,8 @@
   "52e6b006b1dede88": "Przenoszenie do worktree",
   "3db70727fe49e7da": "Przeniesiono do nowego worktree",
   "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree",
-  "c7af90c204e2faee": "Skrypt konfiguracji zakończył się błędem."
+  "c7af90c204e2faee": "Skrypt konfiguracji zakończył się błędem.",
+  "66bd8e1d719144da": "Niezacommitowane zmiany i niewypchnięte commity zostają w folderze projektu",
+  "41a8cd7bc438c2e1": "Niezacommitowane zmiany zostają w folderze projektu",
+  "fed0ae969ff3b6c2": "Niewypchnięte commity zostają w folderze projektu"
 }

@@ -532,7 +532,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               <ListRow
                 icon="square.split.2x1"
                 label={gt`Move to new worktree`}
-                description={gt`Isolate this thread on a new worktree branch`}
+                description={
+                  gitActions.worktreePromotionDetail(gitStatus.data) ??
+                  gt`Isolate this thread on a new worktree branch`
+                }
                 disabled={busy}
                 onPress={() => {
                   void gitActions.onCreateSelectedThreadWorktree().then((result) => {

@@ -13345,5 +13345,8 @@
   "3db70727fe49e7da": "Déplacé vers un nouveau worktree",
   "1233bc04fbbaaf15": "Échec du déplacement vers un nouveau worktree",
   "4f86e8bdea30ccbe": "Échec du script de configuration du worktree",
-  "ab9142991cdd8544": "Certains dépôts ont été omis"
+  "ab9142991cdd8544": "Certains dépôts ont été omis",
+  "66bd8e1d719144da": "Les modifications non commitées et les commits non poussés restent dans le dossier du projet",
+  "41a8cd7bc438c2e1": "Les modifications non commitées restent dans le dossier du projet",
+  "fed0ae969ff3b6c2": "Les commits non poussés restent dans le dossier du projet"
 }

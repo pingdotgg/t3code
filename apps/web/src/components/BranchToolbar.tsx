@@ -66,6 +66,7 @@ import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSele
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
+import { MoveToWorktreeItemContent } from "./MoveToWorktreeItemContent";
 import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 import { useWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
@@ -220,6 +221,7 @@ interface RunContextSelectorProps {
   envLocked: boolean;
   envModeLocked: boolean;
   environmentId: EnvironmentId;
+  projectId: ProjectId;
   availableEnvironments: readonly EnvironmentOption[] | undefined;
   showEnvironmentPicker: boolean;
   showEnvironmentIndicator: boolean;
@@ -247,6 +249,7 @@ const RunContextSelector = memo(function RunContextSelector({
   envLocked,
   envModeLocked,
   environmentId,
+  projectId,
   availableEnvironments,
   showEnvironmentPicker,
   showEnvironmentIndicator: showToolbarMachine,
@@ -565,12 +568,11 @@ const RunContextSelector = memo(function RunContextSelector({
                 </MenuRadioGroup>
                 <MenuSeparator />
                 <MenuItem disabled={isPromotingToWorktree} onClick={() => onPromoteToWorktree()}>
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <FolderGit2Icon className="size-3 shrink-0" />
-                    <span className="min-w-0 truncate">
-                      {isPromotingToWorktree ? promotingLabel : gt`Move to new worktree`}
-                    </span>
-                  </span>
+                  <MoveToWorktreeItemContent
+                    environmentId={environmentId}
+                    projectId={projectId}
+                    isMoving={isPromotingToWorktree}
+                  />
                 </MenuItem>
               </>
             ) : (
@@ -902,6 +904,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     envLocked,
     envModeLocked,
     environmentId,
+    projectId,
     availableEnvironments,
     showEnvironmentPicker,
     showEnvironmentIndicator,
@@ -1005,6 +1008,8 @@ export const BranchToolbar = memo(function BranchToolbar({
           )}
           {showGitControls ? (
             <BranchToolbarEnvModeSelector
+              environmentId={environmentId}
+              projectId={projectId}
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}
               effectiveEnvMode={effectiveEnvMode}

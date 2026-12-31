@@ -22,6 +22,9 @@ import type {
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -273,6 +276,33 @@ export function canPromoteThreadToWorktree(input: {
     input.thread != null &&
     isThreadIdleForWorktreePromotion(input.thread)
   );
+}
+
+/** What a move to a new worktree leaves in the project folder; null when nothing stays there. */
+export function worktreePromotionLeavesBehind(input: {
+  readonly status:
+    | Pick<VcsStatusResult, "hasWorkingTreeChanges" | "hasUpstream" | "aheadCount" | "refName">
+    | null
+    | undefined;
+  readonly settings: ServerSettings | null | undefined;
+  readonly project: EnvironmentProject | null | undefined;
+  /** The base picked for the worktree; the checked out branch when absent. */
+  readonly baseRef?: string | undefined;
+}): string | null {
+  const { status, settings, project, baseRef } = input;
+  if (status == null || settings == null || project == null) return null;
+  // Without an upstream, aheadCount compares with the base branch, not with what was pushed.
+  const unpushed =
+    status.hasUpstream &&
+    status.aheadCount > 0 &&
+    (baseRef === undefined || baseRef === status.refName) &&
+    resolveProjectSettings(settings, project.id, project).settings.newWorktreesStartFromOrigin;
+  if (status.hasWorkingTreeChanges) {
+    return unpushed
+      ? msg("Uncommitted changes and unpushed commits stay in the project folder")
+      : msg("Uncommitted changes stay in the project folder");
+  }
+  return unpushed ? msg("Unpushed commits stay in the project folder") : null;
 }
 
 export interface EnvironmentThreadShell {

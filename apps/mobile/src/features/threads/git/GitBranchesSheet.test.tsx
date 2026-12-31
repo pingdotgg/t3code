@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   gitResult: Promise.resolve<object | null>(null),
 }));
 
+vi.mock("../../../components/ui/AppText", () => ({ AppText: () => null }));
 vi.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
   useNavigation: () => ({
@@ -74,6 +75,7 @@ vi.mock("../../../state/queries", () => ({
 }));
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
+    worktreePromotionDetail: () => null,
     canChangeThreadBranch: true,
     onCreateSelectedThreadBranch: () => state.gitResult,
     onCheckoutSelectedThreadBranch: () => state.gitResult,
@@ -83,7 +85,7 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     },
   }),
 }));
-vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { branch: () => null } }));
+vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
 vi.mock("./gitSheetComponents", () => ({
   SheetActionButton: (props: ActionProps) => {
     state.actions.set(props.label, props);

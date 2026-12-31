@@ -14159,5 +14159,8 @@
   "3db70727fe49e7da": "Przeniesiono do nowego worktree",
   "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree",
   "4f86e8bdea30ccbe": "Skrypt konfiguracji worktree zakończył się błędem",
-  "ab9142991cdd8544": "Pominięto niektóre repozytoria"
+  "ab9142991cdd8544": "Pominięto niektóre repozytoria",
+  "66bd8e1d719144da": "Niezacommitowane zmiany i niewypchnięte commity zostają w folderze projektu",
+  "41a8cd7bc438c2e1": "Niezacommitowane zmiany zostają w folderze projektu",
+  "fed0ae969ff3b6c2": "Niewypchnięte commity zostają w folderze projektu"
 }

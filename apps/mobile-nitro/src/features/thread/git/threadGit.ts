@@ -3,6 +3,7 @@ import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-r
 import {
   canPromoteThreadToWorktree,
   supportsThreadWorktreePromotion,
+  worktreePromotionLeavesBehind,
 } from "@t3tools/client-runtime/state/models";
 import {
   type AtomCommandResult,
@@ -152,6 +153,17 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
     scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
     worktreePath,
   });
+  const worktreePromotionDetail = (baseRef?: string) => {
+    const leftBehind = supportsWorktreePromotion
+      ? worktreePromotionLeavesBehind({
+          status,
+          settings: serverConfig?.settings,
+          project,
+          baseRef,
+        })
+      : null;
+    return leftBehind === null ? null : m(leftBehind);
+  };
   return {
     target,
     shell,
@@ -164,6 +176,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
     canChangeBranch: canWrite && canOperate,
     supportsWorktreePromotion,
     canPromoteToWorktree,
+    worktreePromotionDetail,
     hasTrackedFolders: (project?.trackedFolders?.length ?? 0) > 0,
   };
 }

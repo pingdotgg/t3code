@@ -1,6 +1,7 @@
 import { ComposerControl, ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -11,6 +12,7 @@ import {
   type EnvMode,
 } from "./BranchToolbar.logic";
 import { useComposerMenuProps } from "./chat/composerEventScope";
+import { MoveToWorktreeItemContent } from "./MoveToWorktreeItemContent";
 import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
 import {
   Menu,
@@ -39,6 +41,8 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const PREVIOUS_WORKTREE_SELECT_VALUE = "previous-worktree";
 
 interface BranchToolbarEnvModeSelectorProps {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
   forceNewWorktree?: boolean;
   envLocked: boolean;
   effectiveEnvMode: EnvMode;
@@ -52,6 +56,8 @@ interface BranchToolbarEnvModeSelectorProps {
 }
 
 export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSelector({
+  environmentId,
+  projectId,
   forceNewWorktree = false,
   envLocked,
   effectiveEnvMode,
@@ -126,12 +132,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
             </MenuRadioGroup>
             <MenuSeparator />
             <MenuItem disabled={isPromotingToWorktree} onClick={() => onPromoteToWorktree()}>
-              <span className="flex min-w-0 items-center gap-1.5">
-                <FolderGit2Icon className="size-3 shrink-0" />
-                <span className="min-w-0 truncate">
-                  {isPromotingToWorktree ? promotingLabel : gt`Move to new worktree`}
-                </span>
-              </span>
+              <MoveToWorktreeItemContent
+                environmentId={environmentId}
+                projectId={projectId}
+                isMoving={isPromotingToWorktree}
+              />
             </MenuItem>
           </MenuGroup>
         </MenuPopup>

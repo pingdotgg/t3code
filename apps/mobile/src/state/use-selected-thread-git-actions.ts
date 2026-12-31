@@ -4,6 +4,7 @@ import {
   canPromoteThreadToWorktree,
   isThreadIdleForWorktreePromotion,
   supportsThreadWorktreePromotion,
+  worktreePromotionLeavesBehind,
 } from "@t3tools/client-runtime/state/models";
 
 import { EnvironmentProject, EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -23,7 +24,7 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
 } from "@t3tools/contracts/auth";
-import type { GitRunStackedActionResult } from "@t3tools/contracts/git";
+import type { GitRunStackedActionResult, VcsStatusResult } from "@t3tools/contracts/git";
 import type { ThreadPromoteToWorktreeResult } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
 import { type M, useMessages, msg } from "gt-react-native";
@@ -142,6 +143,17 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
       canOperateThread,
       scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
     });
+  const worktreePromotionDetail = (status: VcsStatusResult | null, baseRef?: string) => {
+    const leftBehind = supportsWorktreePromotion
+      ? worktreePromotionLeavesBehind({
+          status,
+          settings: serverConfig?.settings,
+          project: selectedThreadProject,
+          baseRef,
+        })
+      : null;
+    return leftBehind === null ? null : m(leftBehind);
+  };
   const canCreateFeatureBranch = followsThreadBranch
     ? canChangeThreadBranch
     : canWriteSourceControl;
@@ -560,6 +572,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     canCreateFeatureBranch,
     supportsWorktreePromotion,
     canPromoteToWorktree,
+    worktreePromotionDetail,
     refreshSelectedThreadGitStatus,
     refreshSelectedThreadBranches,
     onCheckoutSelectedThreadBranch,

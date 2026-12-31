@@ -8582,5 +8582,8 @@
   "52e6b006b1dede88": "Moviendo a worktree",
   "3db70727fe49e7da": "Movido a un nuevo worktree",
   "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree",
-  "c7af90c204e2faee": "Error en el script de configuración."
+  "c7af90c204e2faee": "Error en el script de configuración.",
+  "66bd8e1d719144da": "Los cambios sin commit y los commits sin enviar se quedan en la carpeta del proyecto",
+  "41a8cd7bc438c2e1": "Los cambios sin commit se quedan en la carpeta del proyecto",
+  "fed0ae969ff3b6c2": "Los commits sin enviar se quedan en la carpeta del proyecto"
 }

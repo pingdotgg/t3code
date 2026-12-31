@@ -46,7 +46,10 @@ import {
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
 } from "@t3tools/client-runtime/state/filesystem";
-import { canPromoteThreadToWorktree } from "@t3tools/client-runtime/state/models";
+import {
+  canPromoteThreadToWorktree,
+  worktreePromotionLeavesBehind,
+} from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -1897,11 +1900,17 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread !== null && canPromoteActiveThreadToWorktree) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    const leftBehind = worktreePromotionLeavesBehind({
+      status: activeThreadVcsStatusQuery.data,
+      settings: serverConfigs.get(activeThread.environmentId)?.settings,
+      project: activeThreadProject,
+    });
     actionItems.push({
       kind: "action",
       value: "action:move-thread-to-new-worktree",
       searchTerms: ["move", "worktree", "branch", "isolate", "checkout", "workspace", "promote"],
       title: gt`Move to new worktree`,
+      ...(leftBehind ? { description: messages(leftBehind), descriptionBelow: true } : {}),
       disabled: isPromotingActiveThreadToWorktree,
       icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
       run: async () => {
