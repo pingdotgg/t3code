@@ -1683,7 +1683,8 @@ code {
 }
 
 /* The quote a comment is being written on, while its editor is open (apps/web). */
-:root[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
+[data-citation-comment-highlights]::highlight(t3-assistant-citation-comment),
+[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
   background-color: color-mix(
     in oklab,
     var(--assistant-citation-highlight-color) var(--assistant-citation-highlight-peak),

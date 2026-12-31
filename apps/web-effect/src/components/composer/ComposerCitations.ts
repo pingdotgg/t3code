@@ -252,7 +252,7 @@ const commentEditor = (
 };
 
 const COMMENT_HIGHLIGHT = "t3-assistant-citation-comment";
-/** On the root while a comment quote is painted; its `::highlight` rule matches only under it. */
+/** On the quoted message, not an ancestor: its `::highlight` rule restyles everything under it. */
 const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";
 
 /**
@@ -293,17 +293,18 @@ export const TrackCitationSource = Mount.makeStream(
             const existing = registry.get(COMMENT_HIGHLIGHT);
             highlight = existing ?? new Highlight();
             highlight.add(range);
-            if (existing === undefined) {
-              registry.set(COMMENT_HIGHLIGHT, highlight);
-              node.ownerDocument.documentElement.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
-            }
+            if (existing === undefined) registry.set(COMMENT_HIGHLIGHT, highlight);
+            source.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
           }
           const unhighlight = () => {
             if (highlight === null || range === null) return;
             highlight.delete(range);
+            // Another comment editor can still be open on this message.
+            if (![...highlight].some((other) => source.contains(other.startContainer))) {
+              source.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
+            }
             if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT) === highlight) {
               registry.delete(COMMENT_HIGHLIGHT);
-              node.ownerDocument.documentElement.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
             }
             highlight = null;
           };
@@ -349,6 +350,8 @@ export const TrackCitationSource = Mount.makeStream(
               if (range !== null) highlight?.delete(range);
               highlight?.add(repaired);
               range = repaired;
+              // Closing another comment while this range was out of place can have removed it.
+              if (highlight !== null) source.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
             }
             place();
           };
