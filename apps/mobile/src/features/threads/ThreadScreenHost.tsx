@@ -56,12 +56,13 @@ function createThreadScreenStore() {
         const shownProps = (shown?.props ?? {}) as Record<string, unknown>;
         // Controllers rebuild arrays and records with the same contents on most renders; the
         // screen keeps the ones it has, so its memoized feed and composer skip the update.
+        // Stop compares the background task array by identity, so that one always passes through.
         const props = Object.fromEntries(
           Object.entries(latest).map(([key, value]) => [
             key,
             typeof value === "function"
               ? handler(key)
-              : sameContents(shownProps[key], value)
+              : key !== "backgroundTasks" && sameContents(shownProps[key], value)
                 ? shownProps[key]
                 : value,
           ]),

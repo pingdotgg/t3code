@@ -29,6 +29,7 @@ function Controller(props: {
   readonly feed: ReadonlyArray<string>;
   readonly onSendMessage: () => string;
   readonly threadId?: string;
+  readonly tasks?: ReadonlyArray<string>;
 }) {
   return (
     <ThreadScreenBinding
@@ -37,6 +38,7 @@ function Controller(props: {
         selectedThread: { environmentId: "env", id: props.threadId ?? "a" },
         selectedThreadFeed: props.feed,
         onSendMessage: props.onSendMessage,
+        backgroundTasks: props.tasks,
       } as unknown as ThreadDetailScreenProps)}
     />
   );
@@ -49,11 +51,16 @@ describe("ThreadScreenHost", () => {
     const container = document.createElement("div");
     const root = createRoot(container);
     using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    const render = (title: string, feed: ReadonlyArray<string>, reply: string) =>
+    const render = (
+      title: string,
+      feed: ReadonlyArray<string>,
+      reply: string,
+      tasks?: ReadonlyArray<string>,
+    ) =>
       act(() =>
         root.render(
           <ThreadScreenHost>
-            <Controller title={title} feed={feed} onSendMessage={() => reply} />
+            <Controller title={title} feed={feed} onSendMessage={() => reply} tasks={tasks} />
           </ThreadScreenHost>,
         ),
       );
@@ -77,6 +84,15 @@ describe("ThreadScreenHost", () => {
     expect(screen.renders).toBe(2);
     expect(screen.props?.selectedThreadFeed).not.toBe(firstFeed);
     expect(screen.props?.selectedThreadFeed).toEqual(["a", "b", "c"]);
+
+    // Stop refuses a task array that is not the current one, even with the same tasks in it.
+    render("Renamed", ["a", "b", "c"], "second", ["task"]);
+    const tasks = ["task"];
+    render("Renamed", ["a", "b", "c"], "second", tasks);
+    expect(screen.props?.backgroundTasks).toBe(tasks);
+    expect(screen.renders).toBe(4);
+    render("Renamed", ["a", "b", "c"], "second", tasks);
+    expect(screen.renders).toBe(4);
   });
 
   it("keeps a handler taken on one thread bound to that thread", () => {
