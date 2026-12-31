@@ -20,7 +20,7 @@ import { getMessages, msg } from "gt-react";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { loadSystemVoices, readAloudController } from "../speech/readAloud";
+import { loadSystemVoices, primeReadAloud, readAloudController } from "../speech/readAloud";
 import type { VoiceInputSession } from "../speech/voiceInputSession";
 import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
@@ -418,6 +418,7 @@ export function voiceModeSessionChanged(session: VoiceInputSession | null) {
 export function enableVoiceMode(ref: ScopedThreadRef) {
   const next = hosts.get(hostKey(ref))?.at(-1);
   if (!next) return;
+  primeReadAloud();
   if (state.phase !== "off") dispatch({ type: "disable" });
   startWatching(next);
   const shell = appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref));

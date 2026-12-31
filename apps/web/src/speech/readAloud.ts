@@ -122,6 +122,17 @@ function primeAudio() {
   void audio.play().catch(() => {});
 }
 
+/** Called in the tap that will later lead to a reading, so Safari lets that reading play. */
+export function primeReadAloud() {
+  primeAudio();
+  if (!isAppleWebKit(navigator.userAgent) || !("speechSynthesis" in window)) return;
+  if (speechSynthesis.speaking) return;
+  // iPhone and iPad Safari drop speak() without any event until one call was made inside a tap.
+  // The cancel keeps the empty utterance from holding up the queue.
+  speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  speechSynthesis.cancel();
+}
+
 export const readAloudController = createReadAloudController(
   async (text, settings, signal, from) => {
     if (settings.provider === "system")
