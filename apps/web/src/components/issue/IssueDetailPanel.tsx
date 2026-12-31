@@ -76,7 +76,7 @@ import {
   PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
-import { useOpenMarkdownEdit } from "../pullRequest/openMarkdownEdits";
+import { useOpenMarkdownEdit } from "../pullRequest/useOpenMarkdownEdit";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
@@ -502,13 +502,17 @@ export function IssueDetailPanel({
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const openLink = useOpenLink(threadRef);
   const [editing, setEditing] = useState<{ readonly field: "title" } | null>(null);
-  const bodyEditKey = `${environmentId}:${detail?.url ?? ""}:issue-description`;
-  const bodyEdit = useOpenMarkdownEdit(bodyEditKey);
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
+  const bodyEdit = useOpenMarkdownEdit({
+    environmentId,
+    panelRef,
+    url: detail?.url ?? "",
+    field: "issue-description",
+  });
   const scrollKey =
     detail === null
       ? null
@@ -899,7 +903,7 @@ export function IssueDetailPanel({
           title={gt`Description`}
           keepMounted
           actions={
-            canEdit && bodyEdit.body === null ? (
+            canEdit && bodyEdit.edit === null ? (
               <PullRequestEditButton
                 ref={editDescriptionButtonRef}
                 aria-label={gt`Edit description`}
@@ -913,10 +917,11 @@ export function IssueDetailPanel({
         >
           <div className="flex flex-col gap-2">
             <PullRequestMarkdownContext value={markdownContext}>
-              {bodyEdit.body !== null ? (
+              {bodyEdit.edit !== null ? (
                 <PullRequestMarkdownEditor
+                  key={bodyEdit.edit.key}
                   value={detail.body}
-                  editKey={bodyEditKey}
+                  edit={bodyEdit.edit}
                   autoFocus={bodyEdit.autoFocus}
                   cwd={cwd}
                   environmentId={environmentId}

@@ -4,6 +4,10 @@ import { flushSync } from "react-dom";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  typeMarkdownEdit,
+  type OpenMarkdownEdit,
+} from "@t3tools/client-runtime/state/open-markdown-edits";
 
 import { cn } from "~/lib/utils";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -11,7 +15,6 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { isCommentCancelShortcut, isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { keepMarkdownEditText, readMarkdownEditText } from "./openMarkdownEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import {
   PullRequestMarkdownTextarea,
@@ -32,7 +35,7 @@ export function PullRequestMarkdownEditor({
   onSave,
   onCancel,
   onDraftChange,
-  editKey,
+  edit,
   autoFocus = true,
 }: {
   readonly value: string;
@@ -48,15 +51,13 @@ export function PullRequestMarkdownEditor({
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
   readonly onDraftChange?: (next: string) => void;
-  /** The `useOpenMarkdownEdit` key that keeps the typed text while the editor is unmounted. */
-  readonly editKey?: string;
+  /** Keeps the typed text while the editor is unmounted. */
+  readonly edit?: OpenMarkdownEdit;
   readonly autoFocus?: boolean;
 }) {
   const gt = useGT();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const [draft, setDraft] = useState(
-    () => (editKey === undefined ? undefined : readMarkdownEditText(editKey)) ?? value,
-  );
+  const [draft, setDraft] = useState(edit?.text ?? value);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);
@@ -140,7 +141,7 @@ export function PullRequestMarkdownEditor({
           aria-label={label}
           onValueChange={(next) => {
             setDraft(next);
-            if (editKey !== undefined) keepMarkdownEditText(editKey, next);
+            if (edit) typeMarkdownEdit(edit, next);
             onDraftChange?.(next);
           }}
         />

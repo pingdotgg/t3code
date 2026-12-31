@@ -1,8 +1,11 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -11,6 +14,7 @@ const state = vi.hoisted(() => ({
   canUpdate: true,
   timestampFormat: "locale" as "locale" | "12-hour" | "24-hour",
   openLink: vi.fn(async () => {}),
+  registry: null as AtomRegistry.AtomRegistry | null,
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
@@ -54,12 +58,11 @@ function setup() {
   state.canUpdate = true;
   state.timestampFormat = "locale";
   state.openLink.mockClear();
-  useOpenMarkdownEdits.setState({}, true);
+  state.registry = AtomRegistry.make();
 }
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
-import { useOpenMarkdownEdits } from "./openMarkdownEdits";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {
@@ -116,12 +119,17 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail, revealUrl?: string, activityPending = false) => (
+const tab = (
+  value = detail,
+  revealUrl?: string,
+  activityPending = false,
+  threadRef: ScopedThreadRef | null = null,
+) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
     revealUrl={revealUrl}
     environmentId={EnvironmentId.make("environment")}
-    threadRef={null}
+    threadRef={threadRef}
     reference={value}
     detail={value}
     observedAt={value.observedAt}
@@ -132,7 +140,9 @@ const tab = (value = detail, revealUrl?: string, activityPending = false) => (
 );
 
 async function render(value = detail) {
-  const screen = await renderUi(tab(value));
+  const screen = await renderUi(
+    <RegistryContext value={state.registry!}>{tab(value)}</RegistryContext>,
+  );
   const { container } = screen;
   const heading = (title: string) => {
     const section = container.querySelector(`section[aria-label="${title}"]`);
@@ -178,6 +188,31 @@ it("keeps an unsaved description when the panel unmounts and opens again", async
   }
   await using screen = await render();
   await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+});
+
+it("keeps an unsaved description when another thread's panel edits the same pull request", async () => {
+  setup();
+  const panel = (thread: string) => (
+    <section aria-label={thread}>
+      {tab(detail, undefined, false, {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make(thread),
+      })}
+    </section>
+  );
+  await using screen = await renderUi(
+    <RegistryContext value={state.registry!}>
+      {panel("popped-out")}
+      {panel("main")}
+    </RegistryContext>,
+  );
+  const poppedOut = screen.getByRole("region", { name: "popped-out" });
+  const main = screen.getByRole("region", { name: "main" });
+  await userEvent.click(poppedOut.getByRole("button", { name: "Edit description" }));
+  await userEvent.fill(poppedOut.getByRole("textbox"), "Unsaved description");
+  await userEvent.click(main.getByRole("button", { name: "Edit description" }));
+  await userEvent.click(main.getByRole("button", { name: "Cancel" }));
+  await expect.element(poppedOut.getByRole("textbox")).toHaveValue("Unsaved description");
 });
 
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
