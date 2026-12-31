@@ -346,4 +346,17 @@ describe("VS Code theme import", () => {
     expect(numbered.map((theme) => theme.label)).toEqual(["Dracula", "Dracula 2"]);
     expect(numbered.map((theme) => theme.css)).toEqual([css, css]);
   });
+
+  it("keeps reserved file names when telling same-named variants apart", () => {
+    const unnamed = (type: "light" | "dark", bg: string) =>
+      parseVsCodeThemeFile({ type, colors: { "editor.background": bg } });
+    const themes = resolveThemeLabelCollisions([
+      { theme: unnamed("light", "#ffffff"), sourceName: "Light.json" },
+      { theme: unnamed("dark", "#101014"), sourceName: "Dark.json" },
+    ]);
+    expect(themes.map((theme) => [theme.id, theme.label])).toEqual([
+      ["light-vscode", "Light"],
+      ["dark-vscode", "Dark"],
+    ]);
+  });
 });
