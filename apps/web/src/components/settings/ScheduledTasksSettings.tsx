@@ -1785,12 +1785,9 @@ function ScheduledTaskEditorForm({
     query: "",
   });
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
-  // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
+  // Until the project's refs load, the automatic base would save as `main`. A failed lookup is retried.
   const automaticBaseRefLoading =
-    automaticBaseRef &&
-    selectedProject !== undefined &&
-    automaticBaseRefs.data === null &&
-    automaticBaseRefs.error === null;
+    automaticBaseRef && selectedProject !== undefined && automaticBaseRefs.data === null;
   const instanceEntries = providerInstanceEntriesFor(
     providers,
     settings,
