@@ -116,6 +116,8 @@ let initialReconcileTimer: ReturnType<typeof setTimeout> | null = null;
 let liveActivityRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let widgetSnapshotReads = 0;
 let liveActivityTokenListenerInstalled = false;
+let pendingFilterChange: Promise<void> | null = null;
+let activityTokenQueue: Promise<unknown> = Promise.resolve();
 const registeredActivityPushTokens = new Map<string, number>();
 
 function setState(next: PushRegistrationState): void {
@@ -258,7 +260,27 @@ function registerInOrder(overrideLiveActivities?: boolean): Promise<boolean> {
   return next;
 }
 
-async function registerLiveActivityTokenWithRelay(activityPushToken: string): Promise<boolean> {
+// The relay stores one token per device. A late write for the old card must finish first.
+function registerLiveActivityTokenWithRelay(
+  activityId: string,
+  activityPushToken: string,
+): Promise<boolean> {
+  const expected = generation;
+  const next = activityTokenQueue.then(() => {
+    if (
+      expected !== generation ||
+      pendingFilterChange ||
+      !t3Platform().getActiveAgentLiveActivityIds().includes(activityId)
+    ) {
+      return false;
+    }
+    return sendLiveActivityToken(activityPushToken);
+  });
+  activityTokenQueue = next.catch(() => undefined);
+  return next;
+}
+
+async function sendLiveActivityToken(activityPushToken: string): Promise<boolean> {
   const current = session;
   if (current === null || !activityPushToken) return false;
   const acceptedAt = registeredActivityPushTokens.get(activityPushToken);
@@ -293,8 +315,10 @@ function ensureLiveActivityTokenListener(): void {
   if (liveActivityTokenListenerInstalled || Platform.OS !== "ios") return;
   liveActivityTokenListenerInstalled = true;
   try {
-    t3Platform().setLiveActivityPushTokenListener((_activityId, pushToken) => {
-      if (pushToken) void registerLiveActivityTokenWithRelay(pushToken).catch(() => undefined);
+    t3Platform().setLiveActivityPushTokenListener((activityId, pushToken) => {
+      if (pushToken) {
+        void registerLiveActivityTokenWithRelay(activityId, pushToken).catch(() => undefined);
+      }
     });
   } catch {
     liveActivityTokenListenerInstalled = false;
@@ -332,6 +356,18 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
   if (current === null) return;
   const isCurrent = () => session === current && generation === expected;
 
+  const change = pendingFilterChange;
+  if (change) {
+    await change;
+    if (change !== pendingFilterChange) return;
+    const registered = await refreshPushRegistration();
+    if (change !== pendingFilterChange) return;
+    if (!registered || appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
+      scheduleLiveActivityRetry();
+      return;
+    }
+    pendingFilterChange = null;
+  }
   const environmentId =
     Platform.OS === "ios" ? appAtomRegistry.get(liveActivityEnvironmentAtom) : null;
   const refreshWidget = async () => {
@@ -403,7 +439,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
       needsRetry = true;
       continue;
     }
-    const ok = await registerLiveActivityTokenWithRelay(token).catch(() => false);
+    const ok = await registerLiveActivityTokenWithRelay(activityId, token).catch(() => false);
     if (!ok) needsRetry = true;
   }
   if (needsRetry && isCurrent()) scheduleLiveActivityRetry();
@@ -460,7 +496,7 @@ export function armLiveActivityForLocalWork(input: {
       if (!activityId) return;
       const token = platform.getAgentLiveActivityPushToken(activityId);
       if (token) {
-        await registerLiveActivityTokenWithRelay(token);
+        await registerLiveActivityTokenWithRelay(activityId, token);
       } else {
         scheduleLiveActivityRetry();
       }
@@ -521,19 +557,6 @@ export async function readPushSessionClerkToken(): Promise<string | null> {
   return session.readClerkToken().catch(() => null);
 }
 
-async function refreshLiveActivityEnvironment(): Promise<void> {
-  const current = session;
-  const environmentId = appAtomRegistry.get(liveActivityEnvironmentAtom);
-  await t3Platform().endAllAgentLiveActivities();
-  if (
-    (await refreshPushRegistration()) &&
-    current === session &&
-    environmentId === appAtomRegistry.get(liveActivityEnvironmentAtom)
-  ) {
-    await reconcileAgentActivityAndLiveActivities();
-  }
-}
-
 /** Follows the T3 Connect session: registers on sign-in, stops on sign-out. */
 export function setPushRegistrationSession(next: PushRegistrationSession | null): void {
   const sameAccount = next !== null && session !== null && next.accountId === session.accountId;
@@ -545,6 +568,7 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     return;
   }
   generation++;
+  pendingFilterChange = null;
   acceptedSignature = null;
   registeredActivityPushTokens.clear();
   if (initialReconcileTimer !== null) {
@@ -577,7 +601,10 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   if (Platform.OS === "ios") {
     stopEnvironmentListener ??= appAtomRegistry.subscribe(liveActivityEnvironmentAtom, () => {
       widgetSnapshotReads++;
-      void refreshLiveActivityEnvironment().catch(() => undefined);
+      pendingFilterChange = t3Platform()
+        .endAllAgentLiveActivities()
+        .catch(() => undefined);
+      void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
     });
   }
   publishAgentActivityWidget({ kind: "loading" });

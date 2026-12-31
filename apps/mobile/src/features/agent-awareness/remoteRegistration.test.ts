@@ -374,7 +374,9 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     environmentConfigsMock.selected = null;
   });
 
-  it.effect("registers a Live Activity push token that rotates after registration", () => {
+  it.effect("serializes token rotations with card replacement and drops late events", () => {
+    const rotating = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const registeredTokens: Array<string> = [];
     vi.stubGlobal("fetch", async (request: RequestInfo | URL, init?: RequestInit) => {
       const url = request instanceof Request ? request.url : String(request);
@@ -389,9 +391,12 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }
       if (url.endsWith("/v1/mobile/live-activities")) {
         const body = request instanceof Request ? await request.text() : String(init?.body);
-        registeredTokens.push(
-          (JSON.parse(body) as { readonly activityPushToken: string }).activityPushToken,
-        );
+        const { activityPushToken } = JSON.parse(body) as { readonly activityPushToken: string };
+        if (activityPushToken === "rotated-activity-token") {
+          rotating.resolve();
+          await release.promise;
+        }
+        registeredTokens.push(activityPushToken);
       }
       return Response.json({ ok: true });
     });
@@ -412,9 +417,32 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       expect(yield* registerLiveActivityPushToken({ activity: activity as never })).toBe(true);
 
       tokenListener?.({ pushToken: "rotated-activity-token" });
-      yield* runBackgroundOperations();
+      const rotation = yield* Effect.forkChild(runBackgroundOperations());
+      yield* Effect.promise(() => rotating.promise);
 
-      expect(registeredTokens).toEqual(["activity-token", "rotated-activity-token"]);
+      // Change the filter while the previous card's token write is still in flight.
+      environmentConfigsMock.selected = "env-2" as EnvironmentId;
+      environmentConfigsMock.listener?.(environmentConfigsMock.selected);
+      yield* runBackgroundOperations();
+      const replacement = {
+        getId: () => "activity-2",
+        getPushToken: vi.fn(() => Promise.resolve("new-card-token")),
+        addPushTokenListener: vi.fn(),
+      };
+      const registration = yield* registerLiveActivityPushToken({
+        activity: replacement as never,
+      }).pipe(Effect.forkChild({ startImmediately: true }));
+      expect(replacement.getPushToken).not.toHaveBeenCalled();
+      release.resolve();
+      yield* Fiber.join(rotation);
+      yield* Fiber.join(registration);
+      tokenListener?.({ pushToken: "ended-card-token" });
+      yield* runBackgroundOperations();
+      expect(registeredTokens).toEqual([
+        "activity-token",
+        "rotated-activity-token",
+        "new-card-token",
+      ]);
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
       Effect.provide(layerRelayTest),
@@ -586,7 +614,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   });
 
   it.effect(
-    "replaces the old card and updates registration on selecting and clearing a filter",
+    "retries a failed filter change before re-arming the card and restores all environments on clear",
     () => {
       stubRelayFetch();
       Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
@@ -597,16 +625,32 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         const original = registrationRecordStore.current?.signature;
         const end = vi.fn(() => Promise.resolve());
         widgetMocks.getInstances.mockReturnValueOnce([{ end }] as never);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValueOnce(
+          new Error("transient failure"),
+        );
         environmentConfigsMock.selected = "env-2" as EnvironmentId;
         environmentConfigsMock.listener?.(environmentConfigsMock.selected);
         yield* runBackgroundOperations();
         expect(end).toHaveBeenCalledWith("immediate");
+        expect(registrationRecordStore.current?.signature).toBe(original);
+        publishWidgetMock.mockClear();
+        vi.advanceTimersByTime(15_000);
+        yield* runBackgroundOperations();
         expect(registrationRecordStore.current?.signature).toContain("env-2");
+        expect(publishWidgetMock).toHaveBeenCalled();
         environmentConfigsMock.selected = null;
         environmentConfigsMock.listener?.(null);
         yield* runBackgroundOperations();
         expect(registrationRecordStore.current?.signature).toBe(original);
-      }).pipe(Effect.provide(layerRelayTest));
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            vi.useRealTimers();
+          }),
+        ),
+        Effect.provide(layerRelayTest),
+      );
     },
   );
 

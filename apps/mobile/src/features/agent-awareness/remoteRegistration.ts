@@ -90,8 +90,10 @@ export type AgentAwarenessRegistrationServices =
   | MobileStorage.MobileStorage
   | MobilePreferencesStore;
 
-// ActivityKit returns new wrappers per id; serialize by id to prevent stale-token registration.
-const activityPushTokenLocks = new Map<string, Semaphore.Semaphore>();
+// The relay stores one token per device, even when the replacement card has a new ID.
+const activityPushTokenLock = Semaphore.makeUnsafe(1);
+const observedActivityIds = new Set<string>();
+let pendingFilterChange: Promise<void> | null = null;
 // Each accepted registration replays the relay aggregate, repairing drifted or orphaned activities.
 const ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS = 60_000;
 // Match the relay's STALE_AFTER_SECONDS so activities expire even if registration fails.
@@ -226,6 +228,8 @@ export function setAgentAwarenessRelayTokenProvider(
     activeDeviceRegistration = null;
     pendingDeviceRegistration = null;
     registeredActivityPushTokens.clear();
+    observedActivityIds.clear();
+    pendingFilterChange = null;
   }
   relayTokenProvider = provider;
   relayTokenProviderIdentity = provider ? (identity ?? null) : null;
@@ -259,8 +263,10 @@ export function setAgentAwarenessRelayTokenProvider(
       previous = next;
       if (next === undefined || (loading && next === null)) return;
       widgetSnapshotReads++;
+      observedActivityIds.clear();
+      pendingFilterChange = endLocalLiveActivities("live activity filter cleanup failed");
       runRegistrationInBackground(
-        refreshLiveActivityEnvironment(),
+        refreshActiveLiveActivityRemoteRegistration(),
         "live activity filter refresh failed",
       );
     });
@@ -961,7 +967,8 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   nativePushTokenRotations = 0;
   registrationStatusListeners.clear();
   registeredActivityPushTokens.clear();
-  activityPushTokenLocks.clear();
+  observedActivityIds.clear();
+  pendingFilterChange = null;
   widgetSnapshotReads = 0;
 }
 
@@ -1002,8 +1009,9 @@ export const registerLiveActivityPushToken = Effect.fn(
     return false;
   }
 
-  const lock = observeLiveActivityPushTokens(input.activity);
-  return yield* lock.withPermit(
+  const activityId = input.activity.getId();
+  observeLiveActivityPushTokens(input.activity);
+  return yield* activityPushTokenLock.withPermit(
     Effect.gen(function* () {
       const activityPushToken = yield* Effect.tryPromise({
         try: () => input.activity.getPushToken(),
@@ -1017,35 +1025,34 @@ export const registerLiveActivityPushToken = Effect.fn(
         return false;
       }
 
-      return yield* registerLiveActivityPushTokenValue({ activityPushToken });
+      return yield* registerLiveActivityPushTokenValue({ activityId, activityPushToken });
     }),
   );
 });
 
 // Observe every token replacement: the relay otherwise keeps pushing to the old token until APNs rejects it.
-function observeLiveActivityPushTokens(
-  activity: LiveActivity<AgentActivityProps>,
-): Semaphore.Semaphore {
+function observeLiveActivityPushTokens(activity: LiveActivity<AgentActivityProps>): void {
   const activityId = activity.getId();
-  const existing = activityPushTokenLocks.get(activityId);
-  if (existing) return existing;
-  const lock = Semaphore.makeUnsafe(1);
-  activityPushTokenLocks.set(activityId, lock);
+  if (observedActivityIds.has(activityId)) return;
+  observedActivityIds.add(activityId);
   activity.addPushTokenListener((event) => {
     if (!event.pushToken) return;
     runRegistrationInBackground(
-      lock.withPermit(registerLiveActivityPushTokenValue({ activityPushToken: event.pushToken })),
+      activityPushTokenLock.withPermit(
+        registerLiveActivityPushTokenValue({ activityId, activityPushToken: event.pushToken }),
+      ),
       "live activity token listener registration failed",
     );
   });
-  return lock;
 }
 
 const registerLiveActivityPushTokenValue = Effect.fn(
   "remoteRegistration.registerLiveActivityPushTokenValue",
 )(function* (input: {
+  readonly activityId: string;
   readonly activityPushToken: string;
 }): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
+  if (pendingFilterChange || !observedActivityIds.has(input.activityId)) return false;
   const acceptedAt = registeredActivityPushTokens.get(input.activityPushToken);
   if (
     acceptedAt !== undefined &&
@@ -1103,18 +1110,6 @@ function scheduleActiveLiveActivityRegistrationRetry(): void {
   }, REMOTE_ACTIVITY_REGISTRATION_RETRY_MS);
 }
 
-const refreshLiveActivityEnvironment = Effect.fn(
-  "remoteRegistration.refreshLiveActivityEnvironment",
-)(function* () {
-  const generation = deviceRegistrationGeneration;
-  const environmentId = selectedEnvironment();
-  yield* Effect.promise(() => endLocalLiveActivities("live activity filter cleanup failed"));
-  yield* registerDevice(undefined, generation);
-  if (generation === deviceRegistrationGeneration && environmentId === selectedEnvironment()) {
-    yield* refreshActiveLiveActivityRemoteRegistration();
-  }
-});
-
 export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
   "remoteRegistration.refreshActiveLiveActivityRemoteRegistration",
 )(function* (): Effect.fn.Return<void, never, AgentAwarenessRegistrationServices> {
@@ -1129,6 +1124,27 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
   const generation = deviceRegistrationGeneration;
   const isCurrentAccount = () =>
     relayTokenProvider !== null && deviceRegistrationGeneration === generation;
+  // A retry must commit the new scope before a replacement card can receive pushes.
+  const change = pendingFilterChange;
+  if (change) {
+    yield* Effect.promise(() => change);
+    if (change !== pendingFilterChange) return;
+    const registered = yield* registerDevice(undefined, generation).pipe(
+      Effect.match({
+        onFailure: (error) => {
+          logRegistrationError("live activity filter registration failed", error);
+          return false;
+        },
+        onSuccess: () => registrationStatus === "registered",
+      }),
+    );
+    if (change !== pendingFilterChange) return;
+    if (!registered) {
+      scheduleActiveLiveActivityRegistrationRetry();
+      return;
+    }
+    pendingFilterChange = null;
+  }
   let read = 0;
   const isNewestRead = () => isCurrentAccount() && read === widgetSnapshotReads;
   const environmentId = selectedEnvironment();
