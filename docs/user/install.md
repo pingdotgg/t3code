@@ -92,4 +92,6 @@ If a working CLI times out, set `T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` on the ser
 
 Open **Settings → Projects → Import projects and their threads** on the right environment, or **Settings → About → Welcome page → Open**. Choose **Review all** for Claude Code, Codex and Pi sessions active in the last 30 days. Enable Pi under **Add more agents** first. For your home, Downloads or temp directory, add the folder as a project first.
 
+Newly imported conversations start in [**Settled**](./thread-sidebar.md), so **Active** can still be empty after a successful import. Reopen a conversation from **Settled** or search for its title on the same environment.
+
 Repeat for more than 100 conversations or 4 GiB per project. Import skips duplicates and inactive sessions older than 30 days. It also skips sessions over 4 GiB, 100,000 records or 32 MiB of retained history. Imported threads keep the first prompt and recent messages (200 total), omitting attachments and tool activity. For an old T3 database, see [V1 recovery](./updating.md#recover-v1-threads).
