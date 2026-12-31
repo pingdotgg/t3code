@@ -1127,14 +1127,15 @@ const make = Effect.gen(function* () {
 
   const listWorkspaceProjects = (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    skipArchived = false,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
-      if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      if (shared === null || !shared.open) return readWorkspaceProjects(filter, skipArchived);
+      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host, skipArchived]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(
-        readWorkspaceProjects(filter).pipe(
+        readWorkspaceProjects(filter, skipArchived).pipe(
           // Drop a failed read before any waiter sees it, so the next lookup reads again.
           Effect.tapCause(() => Effect.sync(() => shared.reads.delete(key))),
         ),
@@ -1143,6 +1144,12 @@ const make = Effect.gen(function* () {
         Effect.flatten,
       );
     });
+
+  // Archived projects leave the all-projects list; one asked for by id is still read.
+  const listInboxProjects = (
+    input: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+  ) =>
+    listWorkspaceProjects(input, input.projectId === undefined && input.projectIds === undefined);
 
   const withSharedProjectReads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(sharedProjectReads, (outer) => {
@@ -1235,6 +1242,7 @@ const make = Effect.gen(function* () {
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    skipArchived: boolean,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
@@ -1318,14 +1326,18 @@ const make = Effect.gen(function* () {
       if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
         continue;
       }
-      if (host !== sourceControlDefinitions.changeRequestHost(identity, identity.provider)) {
+      const skipped = skipArchived && project.archivedAt != null;
+      if (
+        !skipped &&
+        host !== sourceControlDefinitions.changeRequestHost(identity, identity.provider)
+      ) {
         const projectIds = refinedProjectIdsByHost.get(host);
         if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
         else projectIds.push(project.id);
       }
       const registered = yield* registry.get(kind);
       const api = registered?.servesHost?.(host) === false ? null : registered;
-      if (api !== null) {
+      if (api !== null && !skipped) {
         const roots = viewerRoots.get(host);
         if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
         else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
@@ -1347,7 +1359,8 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
-      if (seen.has(key)) continue;
+      // Skipped only after indexing: refreshes still have to reach an archived project's repositories.
+      if (skipped || seen.has(key)) continue;
       seen.add(key);
       if (api === null) {
         const counted = unimplemented.get(host);
@@ -1850,7 +1863,7 @@ const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    } = yield* listInboxProjects(input);
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3354,7 +3367,7 @@ const make = Effect.gen(function* () {
   const filterOptions: PullRequestService["Service"]["filterOptions"] = Effect.fn(
     "PullRequestService.filterOptions",
   )(function* (input) {
-    const { supported } = yield* listWorkspaceProjects(input);
+    const { supported } = yield* listInboxProjects(input);
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
       ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
@@ -4000,7 +4013,7 @@ const make = Effect.gen(function* () {
         brief,
         cursorEntries,
       ] = JSON.parse(key) as [
-        number,
+        string,
         string,
         string | null,
         ReadonlyArray<string | ReadonlyArray<string> | null> | null,
@@ -4039,9 +4052,9 @@ const make = Effect.gen(function* () {
           : Duration.zero,
     },
   );
-  const list: PullRequestService["Service"]["list"] = (input) => {
-    const key = JSON.stringify([
-      listingsEpoch,
+  const listCacheKey = (input: Parameters<typeof listUncached>[0], topologyRevision: number) =>
+    JSON.stringify([
+      `${listingsEpoch}:${topologyRevision}`,
       input.state,
       input.involvement ?? null,
       input.filters === undefined
@@ -4066,14 +4079,17 @@ const make = Effect.gen(function* () {
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
     ]);
-    // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
-      Effect.catchCauseIf(
-        (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listCache, key),
-      ),
-    );
-  };
+  const list: PullRequestService["Service"]["list"] = (input) =>
+    Effect.flatMap(projects.topologyRevision, (topologyRevision) => {
+      const key = listCacheKey(input, topologyRevision);
+      // A replacement reader can join a lookup still finishing its previous reader's cancellation.
+      return Cache.get(listCache, key).pipe(
+        Effect.catchCauseIf(
+          (cause) => Cause.hasInterruptsOnly(cause),
+          (_cause) => Cache.get(listCache, key),
+        ),
+      );
+    });
 
   /** `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`. */
   type HeldChecks = PullRequestChecks & {

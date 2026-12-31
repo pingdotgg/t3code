@@ -176,7 +176,12 @@ export function usePullRequestScope(
       : null;
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
-    for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
+    const expected = scopedProject
+      ? [scopedProject]
+      : scopedProjectId
+        ? []
+        : projects.filter((project) => project.archivedAt == null);
+    for (const project of expected) {
       const kind = project.repositoryIdentity?.provider;
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);

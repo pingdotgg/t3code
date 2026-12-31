@@ -144,6 +144,7 @@ export function mergePullRequestLists(
 export interface AssignableProject {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
+  readonly archivedAt?: string | null | undefined;
   readonly repositoryIdentity?:
     | Partial<Pick<RepositoryIdentity, "canonicalKey" | "provider" | "locator">>
     | null
@@ -319,6 +320,7 @@ export function assignProjectsToEnvironments(
  * The reads a list across environments makes, each project
  * on its one environment. An environment that reads all its projects asks for all of them; one
  * that reads some names them, at most a hundred per read; one that reads none is not asked.
+ * Archived projects are not read, so another environment's active copy is.
  */
 export function pullRequestProjectQueries(
   projects: ReadonlyArray<AssignableProject>,
@@ -329,15 +331,23 @@ export function pullRequestProjectQueries(
   readonly environmentId: EnvironmentId;
   readonly projectIds?: ReadonlyArray<ProjectId>;
 }> {
+  const active = projects.filter((project) => project.archivedAt == null);
+  if (active.length === 0) {
+    // Still asked, so the empty answer replaces rows held from before the last one was archived.
+    const holders = new Set(projects.map((project) => project.environmentId));
+    return environmentIds.flatMap((environmentId) =>
+      holders.has(environmentId) ? [{ environmentId }] : [],
+    );
+  }
   const assignment = assignProjectsToEnvironments(
-    projects,
+    active,
     environmentIds,
     environmentIds[0],
     hostAvailability,
     unreachableEnvironmentIds,
   );
   const totals = new Map<EnvironmentId, number>();
-  for (const project of projects)
+  for (const project of active)
     totals.set(project.environmentId, (totals.get(project.environmentId) ?? 0) + 1);
   return environmentIds.flatMap((environmentId) => {
     const projectIds = assignment.get(environmentId);

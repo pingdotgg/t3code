@@ -227,8 +227,9 @@ describe("mobile PR scan and filters", () => {
     expect(pick(new Set())).toEqual(["laptop"]);
 
     // An offline environment's cached rows for a repository a connected environment listed are
-    // stale (merged or closed PRs linger). Repositories that failed, live only offline, or sit in
-    // another Azure DevOps organization under the same short name keep their offline rows.
+    // stale (merged or closed PRs linger). Repositories that failed, are archived there, live only
+    // offline, or sit in another Azure DevOps organization under the same short name keep their
+    // offline rows.
     const connected = new Set(["desktop"]);
     const covered = pullRequestListCoveredRepositories(
       [
@@ -280,6 +281,12 @@ describe("mobile PR scan and filters", () => {
           environmentId: "desktop",
           repositoryIdentity: { canonicalKey: "dev.azure.com/org-a/project/_git/web" },
         },
+        {
+          id: "desktop-archived",
+          environmentId: "desktop",
+          archivedAt: "2026-07-01T00:00:00.000Z",
+          repositoryIdentity: { canonicalKey: "github.com/org/archived" },
+        },
       ],
       connected,
     );
@@ -299,6 +306,7 @@ describe("mobile PR scan and filters", () => {
       { ...entry(4, { repository: "org/only-laptop" }), environmentId: "laptop" },
       azure(5, "org-a"),
       azure(6, "org-b"),
+      { ...entry(7, { repository: "org/archived" }), environmentId: "laptop" },
     ];
     expect(
       filterPullRequestList(
@@ -310,7 +318,7 @@ describe("mobile PR scan and filters", () => {
         connected,
         covered,
       ).map((row) => row.number),
-    ).toEqual([6, 4, 3, 1]);
+    ).toEqual([7, 6, 4, 3, 1]);
 
     // "Authored by me" depends on who the offline environment is signed in as: only rows for the
     // same viewer are covered by the connected environment's answer.

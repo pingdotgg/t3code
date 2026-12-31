@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestProviderSummary } from "@t3tools/contracts/pullRequest";
 import {
   assignProjectsToEnvironments,
+  pullRequestProjectQueries,
   rememberPullRequestHosts,
   type AssignableProject,
 } from "@t3tools/client-runtime/pull-request-list-merge";
@@ -149,6 +150,36 @@ const connected = (...ids: ReadonlyArray<string>) =>
 const on = (environmentId: string, projectId: string) => ({
   environmentId: environmentId as EnvironmentId,
   projectId: projectId as ProjectId,
+});
+
+describe("archived projects", () => {
+  const archived = (...input: Parameters<typeof project>) => ({
+    ...project(...input),
+    archivedAt: "2026-07-01T00:00:00.000Z",
+  });
+
+  it("reads a repository through the server where it is still active", () => {
+    expect(
+      pullRequestProjectQueries(
+        [
+          archived("a1", "env-1", "github.com/acme/app"),
+          project("b1", "env-1", "github.com/acme/tools"),
+          project("a2", "env-2", "github.com/acme/app"),
+          archived("c3", "env-3", "github.com/acme/site"),
+        ],
+        envs("env-1", "env-2", "env-3"),
+      ),
+    ).toEqual([{ environmentId: "env-1" }, { environmentId: "env-2" }]);
+  });
+
+  it("still asks a server whose projects are all archived when nothing else is active", () => {
+    expect(
+      pullRequestProjectQueries(
+        [archived("a1", "env-1", "github.com/acme/app")],
+        envs("env-1", "env-2"),
+      ),
+    ).toEqual([{ environmentId: "env-1" }]);
+  });
 });
 
 describe("where a pull request can be acted on", () => {

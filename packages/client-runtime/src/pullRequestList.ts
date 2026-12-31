@@ -212,6 +212,7 @@ export function pullRequestListCoveredRepositories(
     readonly id: string;
     readonly environmentId: string;
     readonly isScratch?: true;
+    readonly archivedAt?: string | null | undefined;
     readonly repositoryIdentity?: { readonly canonicalKey?: string | null } | null;
   }[],
   connectedEnvironmentIds: ReadonlySet<string>,
@@ -254,6 +255,7 @@ export function pullRequestListCoveredRepositories(
     );
     for (const project of projects) {
       if (project.isScratch || project.environmentId !== source.environmentId) continue;
+      if (source.projectId === undefined && project.archivedAt != null) continue;
       if (source.projectId !== undefined && project.id !== source.projectId) continue;
       if (source.projectIds !== undefined && !source.projectIds.includes(project.id)) continue;
       if (failedProjectIds.has(project.id)) continue;

@@ -480,6 +480,7 @@ export const make = Effect.gen(function* () {
               (planned.success.type === "project.created" ||
                 planned.success.type === "project.deleted" ||
                 planned.success.payload.workspaceRoot !== undefined ||
+                planned.success.payload.archivedAt !== undefined ||
                 planned.success.payload.trackedFolders !== undefined)
             ) {
               topologyRevision += 1;
