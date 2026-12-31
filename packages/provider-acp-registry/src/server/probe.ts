@@ -394,7 +394,7 @@ export interface AcpRegistryModelDiscovery {
     result: AcpRegistryConfigurationProbeResult,
   ) => Effect.Effect<ReadonlyArray<string>>;
   readonly onDiscovered: (configuration: AcpRegistryLiveConfiguration) => Effect.Effect<void>;
-  /** A switch failed or the agent was too slow, so models are left for a later probe. */
+  /** A switch failed or did not land, or the agent was too slow, so models are left for a later probe. */
   readonly onIncomplete: Effect.Effect<void>;
 }
 
@@ -452,7 +452,7 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
                 );
                 return configuration.currentModelId === modelId
                   ? discovery.onDiscovered(configuration)
-                  : Effect.void;
+                  : discovery.onIncomplete;
               }),
               // A model the agent refuses keeps no options; the rest still count.
               Effect.catch(() => discovery.onIncomplete),
