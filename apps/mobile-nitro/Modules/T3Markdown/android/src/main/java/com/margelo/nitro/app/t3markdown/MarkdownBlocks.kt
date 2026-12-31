@@ -787,9 +787,7 @@ private class TableGridView(context: Context) : View(context) {
 
   fun unbind() {
     clearTarget()
-    setOnCreateContextMenuListener(null)
     grid = null
-    tableStyle = null
     callbacks = null
   }
 
@@ -833,7 +831,7 @@ private class TableGridView(context: Context) : View(context) {
         downY = event.y
         clearTarget()
         findTargetAt(event.x, event.y)
-        if (activeLinkUrl != null && callbacks?.onLinkLongClick != null) {
+        if (activeLinkUrl != null) {
           postDelayed(linkLongPress, ViewConfiguration.getLongPressTimeout().toLong())
         }
         return hasTarget()
@@ -849,7 +847,6 @@ private class TableGridView(context: Context) : View(context) {
         // JavaScript shares the main thread, so a busy app can take the release before the timer.
         if (
           activeLinkUrl != null &&
-            callbacks?.onLinkLongClick != null &&
             event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
         ) {
           linkLongPress.run()

@@ -3,11 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
-import {
-  buildMessageImageGallery,
-  resolveInlineImagePressHref,
-  resolveMessageMedia,
-} from "./messageImageSource.ts";
+import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
 
 const baseContext = {
   environmentId: EnvironmentId.make("env-1"),
@@ -221,22 +217,6 @@ describe("buildMessageImageGallery", () => {
     ]);
     expect(gallery.indexByUrl.get("/Users/julius/before.png")).toBe(0);
     expect(gallery.indexByUrl.get("https://example.com/after.png")).toBe(1);
-  });
-
-  it("maps rewritten signed inline image URLs back to authored hrefs for gallery lookup", () => {
-    const signedByHref = new Map([
-      ["screenshots/demo.png", "http://10.0.2.2:16480/api/assets/signed?token=abc"],
-      ["screenshots/other.png", "http://10.0.2.2:16480/api/assets/signed?token=def"],
-    ]);
-    expect(
-      resolveInlineImagePressHref(
-        "http://10.0.2.2:16480/api/assets/signed?token=abc",
-        signedByHref,
-      ),
-    ).toBe("screenshots/demo.png");
-    expect(resolveInlineImagePressHref("https://example.com/direct.png", signedByHref)).toBe(
-      "https://example.com/direct.png",
-    );
   });
 });
 

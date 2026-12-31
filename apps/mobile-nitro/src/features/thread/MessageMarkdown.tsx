@@ -11,6 +11,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
+import { resolveInlineImagePressHref } from "@t3tools/client-runtime/markdown-images";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import {
@@ -125,7 +126,6 @@ import {
   type MessageImageContext,
   type MessageImageGallery,
   type ResolvedMessageMedia,
-  resolveInlineImagePressHref,
   resolveMessageMedia,
 } from "./messageImageSource.ts";
 import {

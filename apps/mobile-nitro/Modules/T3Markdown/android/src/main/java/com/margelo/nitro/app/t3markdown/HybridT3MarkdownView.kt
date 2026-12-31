@@ -276,6 +276,8 @@ private constructor(
     }
     anchor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     anchor.showContextMenu(x, y)
+    // The menu is built by now, and the anchor goes back to a pool shared by every document.
+    anchor.setOnCreateContextMenuListener(null)
   }
 
   /** What is drawn of `markdown`: while it streams, not a table row that is still arriving. */
@@ -2613,7 +2615,6 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
   /** Lets go of the document before the view waits in the pool. */
   fun unbind() {
     clearTarget()
-    setOnCreateContextMenuListener(null)
     callbacks = null
     segment = null
     boundStyle = null
