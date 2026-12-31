@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -302,6 +303,44 @@ NodeV8.setFlagsFromString("--expose-gc");
 const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
 
 describe("Regressions: Provider turn startup", () => {
+  it.effect("a pull request wake tells the agent its thread stays snoozed with no end", () => {
+    const thread = Thread.ref("snoozed-wake");
+    const wake = Thread.queue(thread, "Pull request #7 has a conflict", {
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: {
+          kind: "monitor",
+          pullRequest: {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 7,
+            watchStartedAt: "2026-07-24T09:00:00.000Z",
+            headSha: null,
+          },
+        },
+        outcome: "failed",
+        summary: "#7: merge conflict",
+      },
+    });
+    return Story.make({ name: "snoozed-pr-wake" })(
+      Story.runningTurn(thread, "Watch the PR"),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      Story.when(Thread.snooze(thread, "2099-07-25T09:00:00.000Z")),
+      Story.when(wake),
+      Story.turnStarts(thread, /has a conflict$/),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      Story.when(Thread.snooze(thread, INDEFINITE_SNOOZE_UNTIL)),
+      Story.when(wake),
+      Story.turnStarts(thread, /has a conflict\n\nThis thread is snoozed[\s\S]*unsnooze/),
+      Story.projection(thread, (projection) => {
+        assert.isNotNull(projection.thread.snoozedUntil);
+      }),
+    );
+  });
+
   it.effect("a turn started after a provider switch lets go of earlier handoffs", () => {
     const thread = Thread.ref("switch-back-release");
     const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };

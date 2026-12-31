@@ -89,7 +89,7 @@ import {
 import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { Pressable, useTouchStart } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -376,6 +376,7 @@ function OpenCommandPaletteContent() {
     query.startsWith(">") ? "" : query,
     environmentLabels ? { environmentLabels } : {},
   );
+  const touchRecognizers = useTouchStart(search.holdOrder);
 
   const draftEnvironmentId = activeRoute.name === "NewChat" ? (draft?.environmentId ?? null) : null;
   const triageEnvironmentId = pickTriageEnvironment({
@@ -1039,13 +1040,15 @@ function OpenCommandPaletteContent() {
             layout={{ flex: 1, height: Platform.OS === "android" ? 48 : 34 }}
           />
         </View>
-        <List
-          dataSource={dataSource}
-          renderers={renderers}
-          estimatedItemSize={ROW_MIN_HEIGHT}
-          contentPadding={{ top: 0, bottom: 8, left: 0, right: 0 }}
-          layout={{ flex: 1 }}
-        />
+        <View gestureRecognizers={touchRecognizers} layout={{ flex: 1 }}>
+          <List
+            dataSource={dataSource}
+            renderers={renderers}
+            estimatedItemSize={ROW_MIN_HEIGHT}
+            contentPadding={{ top: 0, bottom: 8, left: 0, right: 0 }}
+            layout={{ flex: 1 }}
+          />
+        </View>
       </View>
     </PaletteHandlersContext.Provider>
   );
