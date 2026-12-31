@@ -34,7 +34,7 @@ Opening a link on `app.t3.codes` asks whether to use the desktop/mobile app, the
 - **`pr`**: Opens the thread linked to that PR, or prepares a new worktree draft on the PR branch after you confirm checkout.
 - **Thread prompt link** (`https://app.t3.codes/<environment>/<thread>?prompt=…`): Prefills that thread's composer (asks before overwriting an existing draft).
 
-`repo` and `pr` URLs work on any source control host T3 Code supports, such as GitLab or Bitbucket Cloud. Links to other hosts are refused, and a repository off GitHub is always shown with its host.
+`repo` and `pr` URLs work on any source control host T3 Code supports, such as GitLab or Bitbucket Cloud. On a self-hosted server whose address T3 Code does not recognize, they open only a repository you already have as a project. Links to other hosts are refused, and a repository off GitHub is always shown with its host.
 
 T3 Code strips invisible characters (such as zero-width and hidden tag characters) and warns you if a prompt contained them.
 

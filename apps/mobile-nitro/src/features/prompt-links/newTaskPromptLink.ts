@@ -335,7 +335,8 @@ function cloneRepository(
 
 function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
-  const parsed = parseNewThreadLink(linkSearch, m);
+  const allProjects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const parsed = parseNewThreadLink(linkSearch, m, undefined, allProjects);
   if (!parsed.ok) {
     alert(m(msg("Could not open link")), parsed.error);
     return;
@@ -367,9 +368,7 @@ function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
   const activityOf = (project: EnvironmentProject) =>
     lastActivity.get(`${project.environmentId}:${project.id}`) ?? "";
   const projects = findPromptLinkProjects(
-    [...appAtomRegistry.get(environmentProjects.projectsAtom)].sort((left, right) =>
-      activityOf(right).localeCompare(activityOf(left)),
-    ),
+    [...allProjects].sort((left, right) => activityOf(right).localeCompare(activityOf(left))),
     repository,
   );
   const project = projects[0] && readNewThreadProject(projects[0]);

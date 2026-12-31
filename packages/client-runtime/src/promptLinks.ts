@@ -72,7 +72,16 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
   );
 }
 
-function readRepository(value: string): PromptLinkRepository | null {
+interface PromptLinkProject {
+  readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+  readonly archivedAt?: string | null | undefined;
+}
+
+/** `projects` is null while the reader's projects are not known yet. */
+function readRepository(
+  value: string,
+  projects: ReadonlyArray<PromptLinkProject> | null,
+): PromptLinkRepository | null {
   // An issue's page reduces to its repository on some hosts; a link naming one is a mistake.
   if (sourceControlClients.parseIssueUrl(value) !== null) return null;
   let url: URL;
@@ -83,9 +92,7 @@ function readRepository(value: string): PromptLinkRepository | null {
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (url.hostname.toLowerCase() === "www.github.com") url.hostname = "github.com";
-  // A link may only clone from a host T3 Code knows.
   const kind = sourceControlClients.recognizeRemote(url.href)?.kind ?? "unknown";
-  if (kind === "unknown") return null;
   const written = url.pathname.replace(/\/+$/u, "").replace(/^\/+/u, "");
   // Most hosts drop a trailing `.git`; one whose repository keys keep it (Azure) names it literally.
   const keepsGitSuffix = /\.git$/iu.test(
@@ -97,7 +104,14 @@ function readRepository(value: string): PromptLinkRepository | null {
   const host = url.hostname.toLowerCase();
   // A link may say http, but the clone it offers always goes over https.
   const webUrl = `https://${url.host}/${path}`;
-  return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
+  const repository = { host, path, url: webUrl };
+  // A link may only clone from a host T3 Code knows. A self-hosted server's name can say nothing,
+  // so there the link must name a repository the reader already has.
+  const readable =
+    kind === "unknown"
+      ? projects === null || findPromptLinkProjects(projects, repository).length > 0
+      : isRepositoryRoot(kind, host, path, webUrl);
+  return readable ? repository : null;
 }
 
 // Bitbucket Data Center clones from another path than its web page. An address above the page is a
@@ -110,16 +124,18 @@ function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
 }
 
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
-const promptLinkSourceControl: PromptLinkSourceControl = {
+const promptLinkSourceControl = (
+  projects: ReadonlyArray<PromptLinkProject> | null,
+): PromptLinkSourceControl => ({
   repository: (value) => {
-    const repository = readRepository(value);
+    const repository = readRepository(value, projects);
     return repository && withCloneUrl(repository);
   },
   pullRequest: (value) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(value);
     if (parsed === null) return null;
     const { definition, link } = parsed;
-    const repository = readRepository(value);
+    const repository = readRepository(value, projects);
     if (repository === null) return null;
     const url = definition.changeRequestUrl({
       host: link.host,
@@ -129,7 +145,7 @@ const promptLinkSourceControl: PromptLinkSourceControl = {
     });
     return { repository: withCloneUrl(repository), number: link.number, url: url ?? value };
   },
-};
+});
 
 const sshRemoteOf = (identity: RepositoryIdentity): boolean =>
   isSshRemoteUrl((identity.origin ?? identity.locator).remoteUrl ?? "");
@@ -171,26 +187,44 @@ function mountedRepositoryOf(identity: RepositoryIdentity) {
   return { host, authority: web.host.toLowerCase(), path, url: `${web.origin}/${path}` };
 }
 
+/** Whether the server found which forge serves the checkout's own repository, whatever its name. */
+function isOnIdentifiedHost(identity: RepositoryIdentity): boolean {
+  return (
+    identity.provider !== undefined &&
+    identity.provider !== "unknown" &&
+    parseUrl(identity.webUrl ?? "")?.hostname.toLowerCase() ===
+      repositoryGroupingKeyOf(identity).split("/")[0]
+  );
+}
+
 /** The repository a link to work in this checkout names, or null when no link can name it. */
 export function promptLinkRepositoryOf(
   identity: RepositoryIdentity | null | undefined,
 ): PromptLinkRepository | null {
   if (identity == null) return null;
+  const sourceControl = promptLinkSourceControl(
+    isOnIdentifiedHost(identity) ? [{ repositoryIdentity: identity }] : [],
+  );
   const mounted = mountedRepositoryOf(identity);
   if (mounted !== null) {
-    const repository = promptLinkSourceControl.repository(mounted.url);
+    const repository = sourceControl.repository(mounted.url);
     if (repository?.path === mounted.path) return repository;
   }
   const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
-  return promptLinkSourceControl.repository(`https://${key}`);
+  return sourceControl.repository(`https://${key}`);
 }
 
+/**
+ * `projects` are the reader's own: a link to a host T3 Code does not recognize is read only when
+ * one of them has its repository. Pass null while they are not known, which refuses no such link.
+ */
 export function parseNewThreadLink(
   search: string,
   resolve: M = mSource,
   options?: PromptLinkFormatOptions,
+  projects: ReadonlyArray<PromptLinkProject> | null = [],
 ): PromptLinkResult<NewThreadLink> {
-  return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve, options);
+  return parseNewThreadLinkWith(search, promptLinkSourceControl(projects), resolve, options);
 }
 
 // GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from
@@ -206,12 +240,10 @@ const repositoryKey = (key: string) =>
  * The repository's projects in the order given. Callers pass projects most recently active
  * first and open the first, so the user lands where they last worked.
  */
-export function findPromptLinkProjects<
-  P extends {
-    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
-    readonly archivedAt?: string | null | undefined;
-  },
->(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
+export function findPromptLinkProjects<P extends PromptLinkProject>(
+  projects: ReadonlyArray<P>,
+  repository: PromptLinkRepository,
+): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   const linked = parseUrl(repository.url);

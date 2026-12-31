@@ -210,6 +210,37 @@ describe("parseNewThreadLink", () => {
       expect(parse({ pr }).ok).toBe(false);
     }
   });
+
+  it("reads an unrecognized host's repository only when a project has it or none are known yet", () => {
+    const web = { repositoryIdentity: identity("git.example.com/acme/web") };
+    const archived = {
+      repositoryIdentity: identity("git.example.com/acme/old"),
+      archivedAt: "2026-12-01T00:00:00.000Z",
+    };
+    const read = (params: Record<string, string>, projects: Array<typeof web> | null) =>
+      parseNewThreadLink(new URLSearchParams(params).toString(), undefined, undefined, projects);
+    const repository = {
+      host: "git.example.com",
+      path: "acme/web",
+      url: "https://git.example.com/acme/web",
+    };
+    const pr = `${repository.url}/pulls/1`;
+    for (const projects of [[archived, web], null]) {
+      expect(read({ prompt: "x", repo: `${repository.url}.git` }, projects)).toMatchObject({
+        ok: true,
+        value: { repository },
+      });
+      expect(read({ pr }, projects)).toMatchObject({
+        ok: true,
+        value: { pullRequest: { repository, number: 1, url: pr } },
+      });
+    }
+    for (const path of ["acme/other", "acme/old", "acme/web/issues/9"]) {
+      const repo = `https://git.example.com/${path}`;
+      expect(read({ prompt: "x", repo }, [archived, web]).ok, path).toBe(false);
+    }
+    expect(read({ pr: "https://git.example.com/acme/other/pulls/1" }, [web]).ok).toBe(false);
+  });
 });
 
 const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => ({
@@ -423,6 +454,16 @@ describe("promptLinkRepositoryOf", () => {
       path: "acme/web",
       url: "https://git.example.com/acme/web",
     });
+  });
+
+  it("names no fork on another host the server did not identify", () => {
+    expect(
+      promptLinkRepositoryOf({
+        ...identity("git.example.com/acme/web", "code.example.com/me/web"),
+        provider: SourceControlProviderKind.make("forgejo"),
+        webUrl: "https://git.example.com/acme/web",
+      }),
+    ).toBeNull();
   });
 });
 

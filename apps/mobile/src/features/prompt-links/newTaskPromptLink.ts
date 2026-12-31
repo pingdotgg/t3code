@@ -390,7 +390,8 @@ async function resolveLink(linkSearch: string) {
   )
     return;
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
-  const parsed = parseNewThreadLink(linkSearch, m);
+  const allProjects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const parsed = parseNewThreadLink(linkSearch, m, undefined, allProjects);
   if (!parsed.ok) {
     Dialog.alert(m(msg("Could not open link")), parsed.error);
     return;
@@ -422,9 +423,7 @@ async function resolveLink(linkSearch: string) {
   const activityOf = (project: EnvironmentProject) =>
     lastActivity.get(`${project.environmentId}:${project.id}`) ?? "";
   const projects = findPromptLinkProjects(
-    [...appAtomRegistry.get(environmentProjects.projectsAtom)].sort((left, right) =>
-      activityOf(right).localeCompare(activityOf(left)),
-    ),
+    [...allProjects].sort((left, right) => activityOf(right).localeCompare(activityOf(left))),
     repository,
   );
   const project = projects[0] && readNewThreadProject(projects[0]);

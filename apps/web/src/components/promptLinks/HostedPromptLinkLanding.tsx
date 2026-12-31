@@ -89,7 +89,8 @@ function summarize(
             },
     };
   }
-  const link = parseNewThreadLink(url.search, resolve, { locale });
+  // The app this page opens may hold projects this browser does not, so it decides on their hosts.
+  const link = parseNewThreadLink(url.search, resolve, { locale }, null);
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
     const { repository, number } = link.value.pullRequest;
