@@ -529,6 +529,27 @@ it.effect(
     }).pipe(Effect.provide(queueApp())),
 );
 
+it.effect(
+  "an open queued edit keeps its typed text when another queued message asks to be edited, as apps/web (#69525)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(
+        Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Edit queued message" })),
+      );
+      yield* play.expect(Locator.text("Editing in the composer", { exact: false })).toExist();
+      yield* play.mounted(MountPromptEditor, edited("changed"));
+      yield* play
+        .expect(
+          Locator.inside(queuedRow(2), HtmlLocator.role("button", { name: "Edit queued message" })),
+        )
+        .toBeDisabled();
+      // The edit-last shortcut leaves the open edit alone too.
+      yield* play.press("ArrowUp", { alt: true });
+      assert.strictEqual(yield* editorValue, "changed");
+    }).pipe(Effect.provide(queueApp())),
+);
+
 /** The queued message also carries terminal output and a preview note on its picture. */
 const queuedContext: { readonly version: 1; readonly records: Array<ComposerContextRecord> } = {
   version: 1,

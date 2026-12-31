@@ -277,7 +277,11 @@ import {
   queuedRunEditBlockedReason,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
-import { modelMentionLabels, QueuedMessages } from "./thread/queuedMessages.ts";
+import {
+  modelMentionLabels,
+  otherQueuedEditOpen,
+  QueuedMessages,
+} from "./thread/queuedMessages.ts";
 import { markdownMentionsOf } from "../lib/markdown/mentions.ts";
 import { CodexFeedbackSubmissions, withFeedbackRows } from "./composer/codexFeedback.ts";
 import {
@@ -3933,7 +3937,7 @@ const ThreadViewBase = Html.component({
         const newest = snapshotOf($.queries.thread)?.meta.queued.findLast(
           (entry) => entry.editable,
         );
-        return newest === undefined
+        return newest === undefined || otherQueuedEditOpen($.model.editingQueuedRunId, newest.runId)
           ? $
           : $.evolve({ editingQueuedRunId: newest.runId, showAllQueued: true }).run(
               LoadQueuedEdit.make({
@@ -3946,14 +3950,16 @@ const ThreadViewBase = Html.component({
       },
       ToggledShowAllQueued: ($) => $.evolve({ showAllQueued: (value) => !value }),
       PressedEditQueued: ($, { runId, text }) =>
-        $.evolve({ editingQueuedRunId: runId }).run(
-          LoadQueuedEdit.make({
-            threadId: $.props.threadId,
-            runId,
-            text,
-            environmentId: $.props.environmentId,
-          }),
-        ),
+        otherQueuedEditOpen($.model.editingQueuedRunId, runId)
+          ? $
+          : $.evolve({ editingQueuedRunId: runId }).run(
+              LoadQueuedEdit.make({
+                threadId: $.props.threadId,
+                runId,
+                text,
+                environmentId: $.props.environmentId,
+              }),
+            ),
       LoadedQueuedEdit: ($, { runId, attachments, previews, ...loaded }) =>
         $.model.editingQueuedRunId !== runId
           ? $
@@ -4777,7 +4783,11 @@ const ThreadViewBase = Html.component({
               context: { composerFocus: true },
             }),
             editBlockedReason: queuedRunEditBlockedReason(
-              { openQuestionCount: meta.pendingQuestions.length },
+              {
+                openQuestionCount: meta.pendingQuestions.length,
+                // The edited message's own row offers Cancel instead of Edit.
+                otherEditOpen: model.editingQueuedRunId !== null,
+              },
               m,
             ),
             on: {

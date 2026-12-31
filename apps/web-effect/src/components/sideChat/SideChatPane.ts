@@ -97,7 +97,7 @@ import {
 import { ServerFindMatch } from "../thread/messages.ts";
 import { PoppedOutThreadAction, PoppedOutThreadState } from "../thread/PoppedOutThreadState.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { QueuedMessages } from "../thread/queuedMessages.ts";
+import { otherQueuedEditOpen, QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { PanelStop, SubagentPane } from "../../domain/thread/subagentsOverview.ts";
 import { AgentElapsed } from "../thread/AgentElapsed.ts";
@@ -910,13 +910,15 @@ const SideChatPaneBase = Html.component({
       ),
     ToggledShowAllQueued: ($) => $.evolve({ showAllQueued: (value) => !value }),
     PressedEditQueued: ($, { runId, text }) =>
-      askComposer(
-        $.evolve({ editingQueuedRunId: runId }),
-        ComposerAsk.Replace({ id: runId, text }),
-      ),
+      otherQueuedEditOpen($.model.editingQueuedRunId, runId)
+        ? $.model
+        : askComposer(
+            $.evolve({ editingQueuedRunId: runId }),
+            ComposerAsk.Replace({ id: runId, text }),
+          ),
     PressedEditNewestQueued: ($) => {
       const newest = snapshotOf($.queries.thread)?.meta.queued.findLast((entry) => entry.editable);
-      return newest === undefined
+      return newest === undefined || otherQueuedEditOpen($.model.editingQueuedRunId, newest.runId)
         ? $.model
         : askComposer(
             $.evolve({ editingQueuedRunId: newest.runId, showAllQueued: true }),
@@ -1601,7 +1603,10 @@ const SideChatPaneBase = Html.component({
                         context: { composerFocus: true },
                       }),
                       editBlockedReason: queuedRunEditBlockedReason(
-                        { openQuestionCount: snapshot.meta.pendingQuestions.length },
+                        {
+                          openQuestionCount: snapshot.meta.pendingQuestions.length,
+                          otherEditOpen: model.editingQueuedRunId !== null,
+                        },
                         m,
                       ),
                       on: {

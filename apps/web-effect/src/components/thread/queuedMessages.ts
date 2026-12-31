@@ -58,6 +58,10 @@ const queuedPreviewText = (text: string, models: ReadonlyMap<string, string>) =>
 
 const NO_MODELS: ReadonlyMap<string, string> = new Map();
 
+/** apps/web useQueuedRunEdit: only Save or Cancel ends an edit; opening another would drop what was typed. */
+export const otherQueuedEditOpen = (editing: RunId | null, runId: RunId): boolean =>
+  editing !== null && editing !== runId;
+
 type MentionedModel = {
   readonly instanceId: string;
   readonly model: string;
