@@ -3883,8 +3883,6 @@ export const make = Effect.gen(function* () {
           };
           for (const run of yield* listCandidateRuns(approval)) {
             const current = yield* listCandidateRuns(approval);
-            // The last read before the approval, so no other read can hide a push. A push can also
-            // cancel the run, so check the head even when the run is gone.
             yield* requireUniqueHead(approval);
             if (!current.some(({ id }) => id === run.id)) continue;
             yield* api.rest({
