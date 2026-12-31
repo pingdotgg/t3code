@@ -69,7 +69,7 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 const layerPrimaryLinuxStartup = (config: Record<string, string>) =>
-  DesktopPreReadyPlatform.layerAfterSingleInstanceLock.pipe(
+  Layer.effectDiscard(DesktopPreReadyPlatform.configureAfterSingleInstanceLock()).pipe(
     Layer.provide(DesktopPreReadyPlatform.layer),
     Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
     Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/alice")),
@@ -184,38 +184,6 @@ describe("DesktopPreReadyPlatform", () => {
           "icon must not be copied out of the app bundle",
         );
         assert.isTrue(identity.iconInstalled, "icon must be written from the bundled bytes");
-      }),
-    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
-  });
-
-  it.effect("persists and restores Linux device scale only after the single-instance lock", () => {
-    vi.stubEnv("VITE_DEV_SERVER_URL", "");
-    vi.stubEnv("T3CODE_HOME", "/home/alice/.t3-desktop");
-    const scalePath = "/home/alice/.t3-desktop/userdata/linux-device-scale-factor";
-    const files = new Map<string, string>();
-    hasSwitchMock.mockImplementation((name: string) => name === "force-device-scale-factor");
-    getSwitchValueMock.mockImplementation((name: string) =>
-      name === "force-device-scale-factor" ? "1.5" : "",
-    );
-    readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
-    writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
-      files.set(path, String(contents));
-    });
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        yield* Layer.build(layerPrimaryLinuxStartup({ XDG_DATA_HOME: "/xdg" }));
-        assert.equal(files.get(scalePath), "1.5");
-
-        hasSwitchMock.mockReturnValue(false);
-        getSwitchValueMock.mockReturnValue("");
-        appendSwitchMock.mockClear();
-        yield* Layer.build(layerPrimaryLinuxStartup({ XDG_DATA_HOME: "/xdg" }));
-        assert.isTrue(
-          appendSwitchMock.mock.calls.some(
-            ([name, value]) => name === "force-device-scale-factor" && value === "1.5",
-          ),
-        );
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });

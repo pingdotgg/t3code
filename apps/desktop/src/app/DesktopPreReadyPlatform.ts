@@ -204,22 +204,24 @@ export const make = Effect.gen(function* () {
   });
 }).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
 
-// Complete scheme privileges and read-only switches before single-instance lock acquisition.
+// Complete scheme privileges and switches before later layers can observe app readiness. A launch that
+// loses the single-instance lock builds this too, so it must not write files the running app uses.
 export const layer = Layer.mergeAll(
   ElectronProtocol.layerSchemePrivileges,
   Layer.effect(DesktopPreReadyElectronOptions, make),
 );
 
-// Build only once the single-instance lock is held: a second launch that lost the lock exits at
-// once, must not overwrite the running instance's Linux desktop entry, icon, URL handler, or scale
-// factor, and exiting while the Wayland worker loads crashes Node. Must not yield before ready.
-export const layerAfterSingleInstanceLock = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const { linux } = yield* DesktopPreReadyElectronOptions;
-    if (linux === null) return;
-    const homeDirectory = yield* HostProcess.HomeDirectory;
-    const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
-    yield* Effect.sync(() => {
+// Run only once the single-instance lock is held: a launch that lost it must not overwrite the running
+// app's files, and exiting while the Wayland worker is still loading crashes inside Node. Must not
+// yield, or Chromium starts first.
+export const configureAfterSingleInstanceLock = Effect.fn(
+  "desktop.electron.configureAfterSingleInstanceLock",
+)(function* () {
+  const { linux } = yield* DesktopPreReadyElectronOptions;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
+  yield* Effect.sync(() => {
+    if (linux !== null) {
       if (readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland") {
         watchForWaylandWithoutOutputs(linux.isDevelopment);
       }
@@ -347,6 +349,6 @@ export const layerAfterSingleInstanceLock = Layer.effectDiscard(
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
-    });
-  }).pipe(Effect.withSpan("desktop.electron.configureAfterSingleInstanceLock")),
-);
+    }
+  });
+});

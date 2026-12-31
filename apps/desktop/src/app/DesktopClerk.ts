@@ -146,9 +146,7 @@ export const make = Effect.gen(function* () {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
-  if (preReady.linux !== null) {
-    yield* Layer.build(DesktopPreReadyPlatform.layerAfterSingleInstanceLock);
-  }
+  yield* DesktopPreReadyPlatform.configureAfterSingleInstanceLock();
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,
