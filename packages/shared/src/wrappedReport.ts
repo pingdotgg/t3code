@@ -44,9 +44,21 @@ export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
 export const retiredVendorName = (driver: string | null) =>
   driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
-/** The provider that ran a prompt, regardless of the model's vendor. */
-export function wrappedProviderFamilyOf(driver: string | null): WrappedFamily {
-  return driver !== null && Object.hasOwn(DRIVER_FAMILY, driver) ? DRIVER_FAMILY[driver]! : "other";
+const driverFamilyOf = (driver: string | null): WrappedFamily =>
+  driver !== null && Object.hasOwn(DRIVER_FAMILY, driver) ? DRIVER_FAMILY[driver]! : "other";
+
+/**
+ * The provider that ran a prompt, regardless of the model's vendor. Without a `driver`, nothing
+ * tells what a removed instance was unless its id is a driver's, so the model is the best guess.
+ */
+export function wrappedPromptFamilyOf(
+  driver: string | null | undefined,
+  instanceId: string | null,
+  modelFamily: WrappedFamily,
+): WrappedFamily {
+  if (driver) return driverFamilyOf(driver);
+  const family = driverFamilyOf(instanceId);
+  return family === "other" ? modelFamily : family;
 }
 
 /** The model's family for model rankings and handoffs. */
@@ -56,7 +68,7 @@ export function wrappedFamilyOf(driver: string | null, model: string): WrappedFa
   if (/gpt|codex/i.test(model)) return "codex";
   if (/grok/i.test(model)) return "cursor";
   if (/muse/i.test(model)) return "muse";
-  return wrappedProviderFamilyOf(driver);
+  return driverFamilyOf(driver);
 }
 
 /**

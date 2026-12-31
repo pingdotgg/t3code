@@ -15,7 +15,7 @@ import {
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
-  wrappedProviderFamilyOf,
+  wrappedPromptFamilyOf,
 } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -96,6 +96,8 @@ function makeModels(providers: ServerConfig["providers"]) {
   const indexes = new Map<string, number>();
   return {
     models,
+    familyOf,
+    listedDriver: (instanceId: string) => drivers.get(instanceId),
     // A retired provider is only listed while its settings are, and by default its id is its driver.
     driverOf: (instanceId: string) => drivers.get(instanceId) ?? instanceId,
     indexOf: (driver: string, id: string) => {
@@ -119,7 +121,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
     concurrency: 2,
   });
-  const { models, driverOf, indexOf } = makeModels(providers);
+  const { models, driverOf, familyOf, indexOf, listedDriver } = makeModels(providers);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
     const index = threads.get(id) ?? threads.size;
@@ -160,19 +162,20 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
     // An instance can be removed or given another driver later. This keeps the one that ran.
     const ranBy = new Map(projection.providerThreads.map(({ id, driver }) => [id, driver]));
-    const runDriver = (run: (typeof projection.runs)[number]) =>
-      (run.providerThreadId === null ? undefined : ranBy.get(run.providerThreadId)) ??
-      driverOf(run.providerInstanceId);
     for (const run of projection.runs) {
       addTurn(id, run.startedAt, run.completedAt);
       const at = DateTime.toEpochMillis(run.requestedAt);
       if (!CLIENT_MESSAGE_ID.test(run.userMessageId) || !within(at, FROM)) continue;
-      const driver = runDriver(run);
-      const m = indexOf(driver, run.modelSelection.model);
+      const { providerInstanceId, providerThreadId } = run;
+      const { model } = run.modelSelection;
+      const driver =
+        (providerThreadId === null ? undefined : ranBy.get(providerThreadId)) ??
+        listedDriver(providerInstanceId);
+      const m = indexOf(driver ?? providerInstanceId, model);
       prompts.push({
         t: thread(id),
         at,
-        f: wrappedProviderFamilyOf(driver),
+        f: wrappedPromptFamilyOf(driver, providerInstanceId, familyOf(providerInstanceId, model)),
         ...(m === undefined ? {} : { m }),
       });
     }

@@ -9,7 +9,7 @@ import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrap
 import {
   QUARTER_HOUR_MS,
   wrappedFamilyOf,
-  wrappedProviderFamilyOf,
+  wrappedPromptFamilyOf,
 } from "@t3tools/shared/wrappedReport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -186,8 +186,8 @@ const make = Effect.gen(function* () {
     const drivers = new Map<string, string>(
       providerList.map(({ instanceId, driver }) => [instanceId, driver]),
     );
-    const driverOf = (instanceId: string | null) =>
-      instanceId === null ? null : (drivers.get(instanceId) ?? instanceId);
+    const listedDriver = (instanceId: string | null) =>
+      instanceId === null ? undefined : drivers.get(instanceId);
     const [promptRows, settledRows, turnRows, taskRows, rateTable] = yield* Effect.all([
       readPrompts.pipe(readOnly, Effect.mapError(readFailed)),
       readSettledThreads.pipe(readOnly, Effect.mapError(readFailed)),
@@ -314,8 +314,8 @@ const make = Effect.gen(function* () {
     const prompts = promptRows
       .map((row): WrappedHistory["prompts"][number] => {
         // A driver can share its name with an instance of another one, so only instances are looked up.
-        const driver = row.ranDriver ?? driverOf(row.instanceId);
-        const named = model(row.instanceId, row.model, driver);
+        const driver = row.ranDriver ?? listedDriver(row.instanceId);
+        const named = model(row.instanceId, row.model, driver ?? row.instanceId);
         const typed =
           !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
           !row.messageId.startsWith("async-answer:") &&
@@ -323,7 +323,13 @@ const make = Effect.gen(function* () {
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f: wrappedProviderFamilyOf(driver),
+          f: wrappedPromptFamilyOf(
+            driver,
+            row.instanceId,
+            named === undefined
+              ? wrappedFamilyOf(row.instanceId, row.model ?? "")
+              : models[named]!.family,
+          ),
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
@@ -337,7 +343,11 @@ const make = Effect.gen(function* () {
       settled: settledRows.map((row) => [thread(row.threadId), Date.parse(row.settledAt)] as const),
       turns,
       tasks: taskRows.map((row) => {
-        const from = model(row.fromDriver, row.fromModel, driverOf(row.fromDriver));
+        const from = model(
+          row.fromDriver,
+          row.fromModel,
+          listedDriver(row.fromDriver) ?? row.fromDriver,
+        );
         const to = model(row.toDriver, row.toModel);
         return {
           t: thread(row.threadId),
