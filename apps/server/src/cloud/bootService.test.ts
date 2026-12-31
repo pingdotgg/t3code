@@ -1565,4 +1565,22 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect((yield* service.status).current).toBe(true);
     }),
   );
+
+  it.effect("re-encodes a legacy UTF-8 Windows task XML to UTF-16LE with BOM on restart", () =>
+    Effect.gen(function* () {
+      const { service, fs } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const utf8Task = decodeServiceUnit(yield* fs.readFile(plan.unitPath)).replace(
+        "<UserId>PC\\theo</UserId>",
+        "<UserId>CÔTE\\théo</UserId>",
+      );
+      yield* fs.writeFileString(plan.unitPath, utf8Task);
+      expect([...(yield* fs.readFile(plan.unitPath)).subarray(0, 2)]).not.toEqual([0xff, 0xfe]);
+
+      expect(yield* service.restart).toBe("restarted");
+      const raw = yield* fs.readFile(plan.unitPath);
+      expect([...raw.subarray(0, 2)]).toEqual([0xff, 0xfe]);
+      expect(decodeServiceUnit(raw)).toContain("<UserId>CÔTE\\théo</UserId>");
+    }),
+  );
 });

@@ -29,6 +29,7 @@ import {
   decodeServiceUnit,
   disabledServiceTask,
   encodeServiceTask,
+  ensureUtf16ServiceTask,
   parseServiceState,
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf,
@@ -164,6 +165,8 @@ export async function registerServiceTask(
   const register = (xmlPath: string) => schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
   const registered = await schtasks("/Query", "/TN", taskName, "/XML");
   if (!serviceTaskIsDisabled(registered.stdout)) {
+    const encoded = ensureUtf16ServiceTask(await NodeFSP.readFile(unitPath));
+    if (encoded !== undefined) await NodeFSP.writeFile(unitPath, encoded);
     await register(unitPath);
     return;
   }

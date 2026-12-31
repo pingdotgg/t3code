@@ -399,6 +399,7 @@ setInterval(() => {}, 1_000);
       task = unit.replace("1.1.0", "1.0.0");
       yield* Effect.promise(() => registerServiceTask(unitPath, "t3code-PC-theo", schtasks));
       assert.equal(task, unit);
+      assert.deepEqual([...(yield* fs.readFile(unitPath)).subarray(0, 2)], [0xff, 0xfe]);
     }),
   );
 

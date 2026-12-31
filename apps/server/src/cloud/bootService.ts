@@ -50,6 +50,7 @@ import {
   decodeServiceUnit,
   disabledServiceTask,
   encodeServiceTask,
+  ensureUtf16ServiceTask,
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
@@ -1121,6 +1122,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     return deleted.code === 0;
   }).pipe(Effect.orElseSucceed(() => false));
   const registerWindowsTask = (xmlPath: string) => {
+    const upgradeTaskEncoding = Effect.gen(function* () {
+      if (xmlPath !== unitPath) return;
+      const encoded = ensureUtf16ServiceTask(yield* fs.readFile(xmlPath));
+      if (encoded !== undefined) yield* fs.writeFile(xmlPath, encoded);
+    }).pipe(Effect.ignore);
     const create = runStep("registering the scheduled task", schtasks, [
       "/Create",
       "/XML",
@@ -1128,7 +1134,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       ...windowsTask,
       "/F",
     ]);
-    return create.pipe(
+    return upgradeTaskEncoding.pipe(
+      Effect.andThen(create),
       Effect.catch((error) =>
         Effect.flatMap(deleteUnloadableWindowsTask, (deleted) =>
           deleted ? create : Effect.fail(error),

@@ -53,6 +53,13 @@ export const decodeServiceUnit = (bytes: Uint8Array): string =>
     ? Buffer.from(bytes.buffer, bytes.byteOffset + 2, bytes.byteLength - 2).toString("utf16le")
     : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
 
+/**
+ * Re-encodes a legacy UTF-8 task XML file as UTF-16LE with a BOM for `schtasks /Create /XML`,
+ * or returns `undefined` when it is already BOM-encoded.
+ */
+export const ensureUtf16ServiceTask = (bytes: Uint8Array): Uint8Array | undefined =>
+  bytes[0] === 0xff && bytes[1] === 0xfe ? undefined : encodeServiceTask(decodeServiceUnit(bytes));
+
 /** A task as Task Scheduler should hold it while its service must stay stopped. */
 export const disabledServiceTask = (taskXml: string): string =>
   serviceTaskIsDisabled(taskXml)
