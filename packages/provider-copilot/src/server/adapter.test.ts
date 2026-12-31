@@ -157,6 +157,38 @@ describe("copilotCall", () => {
   );
 });
 
+describe("CopilotSdk.open", () => {
+  // A real shell process: its startup and cleanup deadlines need real time.
+  it.live("reports a missing CLI when a real copilot-shim prints its hint and exits", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const directory = yield* fileSystem.makeTempDirectoryScoped();
+        const shim = (yield* Path.Path).join(directory, "copilot");
+        // What VS Code's copilot-shim does when the Copilot CLI is not installed.
+        yield* fileSystem.writeFileString(
+          shim,
+          "#!/bin/sh\necho 'GitHub Copilot CLI was not found. Run copilot in a terminal to install it.' >&2\nexit 1\n",
+        );
+        yield* fileSystem.chmod(shim, 0o755);
+        // The SDK sometimes rejects with a bare EPIPE before the shim's stderr arrives.
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const failure = yield* Effect.flip(
+            Effect.scoped(
+              (yield* CopilotSdk).open({ binaryPath: shim, environment: {}, cwd: directory }),
+            ),
+          );
+          assert.equal(
+            failure.reason,
+            "not_installed",
+            `attempt ${attempt}: ${String(failure.cause)}`,
+          );
+        }
+      }),
+    ).pipe(Effect.provide(COPILOT_TEST_LAYER)),
+  );
+});
+
 describe("copilotEnvironmentProvider", () => {
   it("takes the provider and model the CLI would, unless a providers file is named", () => {
     const environment = {
@@ -1248,35 +1280,6 @@ describe("CopilotAdapter", () => {
           assert.equal(current, "gateway/team/large");
           yield* Effect.promise(() => opened.switchModel("gateway/small", {}));
           assert.equal(current, "gateway/small");
-        }),
-      ),
-    );
-
-    it.effect("reports a missing CLI when a real copilot-shim prints its hint and exits", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const directory = yield* fileSystem.makeTempDirectoryScoped();
-          const shim = (yield* Path.Path).join(directory, "copilot");
-          // What VS Code's copilot-shim does when the Copilot CLI is not installed.
-          yield* fileSystem.writeFileString(
-            shim,
-            "#!/bin/sh\necho 'GitHub Copilot CLI was not found. Run copilot in a terminal to install it.' >&2\nexit 1\n",
-          );
-          yield* fileSystem.chmod(shim, 0o755);
-          // The SDK sometimes rejects with a bare EPIPE before the shim's stderr arrives.
-          for (let attempt = 0; attempt < 12; attempt++) {
-            const failure = yield* Effect.flip(
-              Effect.scoped(
-                (yield* CopilotSdk).open({ binaryPath: shim, environment: {}, cwd: directory }),
-              ),
-            );
-            assert.equal(
-              failure.reason,
-              "not_installed",
-              `attempt ${attempt}: ${String(failure.cause)}`,
-            );
-          }
         }),
       ),
     );
