@@ -303,10 +303,7 @@ const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
 // Pre-ready setup and Clerk must not yield before Clerk registers its scheme.
 const layerDesktopRuntime = layerDesktopClerk.pipe(
   Layer.flatMap((clerkContext) =>
-    layerDesktopApplicationRuntime.pipe(
-      Layer.provideMerge(Layer.succeedContext(clerkContext)),
-      Layer.provide(DesktopPreReadyPlatform.layerAfterSingleInstanceLock),
-    ),
+    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(clerkContext))),
   ),
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );
