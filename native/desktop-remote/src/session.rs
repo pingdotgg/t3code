@@ -366,15 +366,17 @@ impl Waiting {
     }
 
     /// The viewer let go of the host: what it sent the host to do is dropped. Its text stays,
-    /// up to the first press. Past one, the text was meant for whatever that click would have
-    /// picked. Frame caps stay where they are: they are about what the viewer sees, not what
-    /// it did. Returns the bytes dropped.
+    /// up to the first press or the drop of a drag. Past one, the text was meant for whatever
+    /// that click or drop would have picked. Frame caps stay where they are: they are about
+    /// what the viewer sees, not what it did. Returns the bytes dropped.
     fn let_go(&mut self) -> usize {
         let mut bytes = 0;
         let mut pressed = false;
         // What an earlier letting go left is not gone over again.
         for (command, size) in self.commands.split_off(self.kept) {
-            pressed |= command.as_ref().is_some_and(presses);
+            pressed |= command
+                .as_ref()
+                .is_some_and(|command| presses(command) || is_button_up(command));
             let stays = match command {
                 Some(Command::Text { .. }) => !pressed,
                 Some(Command::FrameCap { .. }) => true,
@@ -677,13 +679,15 @@ mod tests {
             // Let go of by now, and not to move the pointer once its turn comes.
             key("up", "Shift"),
             mouse("up", "left"),
+            // Meant for wherever that drop would have landed.
+            text("for the drop"),
             mouse("down", "left"),
             mouse("up", "left"),
             // Meant for the window that click was on.
             text("for the second"),
             cap(2),
         ]);
-        assert_eq!(queue.let_go(), 6);
+        assert_eq!(queue.let_go(), 7);
         // Letting go again finds nothing more to drop, and nothing to go over again.
         assert_eq!(queue.let_go(), 0);
         assert_eq!((queue.kept, queue.eased), (4, 4));

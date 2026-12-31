@@ -3,7 +3,7 @@
 //! The tests pass without running anything where Xvfb is not installed.
 #![cfg(target_os = "linux")]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -546,15 +546,18 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
 
     // Giving up control lets go of the rest where it is, and the text keeps coming.
     helper.send(&[r#"{"type":"releaseControl"}"#]);
-    let released = Cell::new(None);
-    typed += heard.until("the buttons come up with control", |event| {
+    let released = RefCell::new(Vec::new());
+    typed += heard.until("both buttons come up with control", |event| {
         let Event::ButtonRelease(button) = event else {
             return false;
         };
-        released.set(Some((button.root_x, button.root_y)));
-        true
+        let mut released = released.borrow_mut();
+        released.push((button.detail, button.root_x, button.root_y));
+        released.len() == 2
     });
-    assert_eq!(released.take(), Some((20, 20)));
+    let mut released = released.into_inner();
+    released.sort_unstable();
+    assert_eq!(released, [(1, 20, 20), (3, 20, 20)]);
     typed += 1 + heard.until("the text goes on", |event| {
         matches!(event, Event::KeyPress(_))
     });
