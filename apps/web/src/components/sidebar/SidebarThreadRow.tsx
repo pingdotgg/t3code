@@ -1278,6 +1278,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
+    // The Working count moves focus here, so a key still held down must not open the thread.
+    if (event.repeat) return;
     onThreadActivate(threadRef);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {

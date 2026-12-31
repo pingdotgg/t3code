@@ -78,6 +78,10 @@ function WorkingThreadsPreview(
           setOpen(false);
           props.onReveal(props.group, event);
         }}
+        onContextMenu={() => {
+          clicked.current = true;
+          setOpen(false);
+        }}
       >
         {props.children}
       </PreviewCardTrigger>

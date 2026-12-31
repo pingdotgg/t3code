@@ -1422,11 +1422,19 @@ function ChatsContent() {
     },
     [toggleShelf],
   );
-  // The list holds an anchored row in place until a drag, so let go once it has jumped there.
+  // The list holds an anchored row in place until a drag, so let go once it has jumped there. The
+  // row itself is submitted only when no list scrolls.
   useEffect(() => {
     if (workingAnchorKey === null) return;
-    const timer = setTimeout(() => setWorkingAnchorKey(null), 400);
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    void waitForScrollIdle().then(() => {
+      if (!cancelled) timer = setTimeout(() => setWorkingAnchorKey(null), 400);
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [workingAnchorKey]);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
