@@ -145,3 +145,26 @@ it("shows the composer's rewrite of the draft to a value the editor reported bef
     editor.remove();
   }
 });
+
+it("redo with Caps Lock on and nothing to redo keeps the last edit, as apps/web (#69652)", async () => {
+  const editor = mounted("thread-f-redo", "");
+  const mac = navigator.platform.includes("Mac");
+  try {
+    await editor.type("kept");
+    // Caps Lock turns Shift+Z into a lowercase z.
+    document.querySelector("[contenteditable]")?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "z",
+        code: "KeyZ",
+        shiftKey: true,
+        metaKey: mac,
+        ctrlKey: !mac,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert.strictEqual(editor.controller.current().value, "kept");
+  } finally {
+    editor.remove();
+  }
+});
