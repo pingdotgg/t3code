@@ -41,7 +41,7 @@ function revealThreadFindMatch(
     readonly state: RevealState;
     readonly listRef: RefObject<LegendListRef | null>;
     readonly readInputs: () => RevealInputs;
-    /** Runs before each scroll to a match, so follow lets go of the end. */
+    /** Runs before each scroll to a match, so it can stop a scroll to the end. */
     readonly onJump: () => void;
   },
 ): void {

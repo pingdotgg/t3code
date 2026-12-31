@@ -2580,20 +2580,25 @@ describe("MessagesTimeline thread find", () => {
     const routeThreadKey = `environment-local:thread-find-end-${Math.random().toString(36).slice(2)}`;
     const entries = Array.from({ length: 24 }, (_, index) =>
       message(
-        `${index === 2 ? "Needle match" : `Reply ${index}`}\n\n${"detail line\n\n".repeat(4)}`,
+        `${index === 2 ? "Needle match" : `Reply ${index}`}\n\n${"detail line\n\n".repeat(4)}${index === 23 ? "Needle at the end" : ""}`,
         { role: "assistant" },
         `find-end-${index}`,
       ),
     );
-    const timeline = (timelineEntries: Entry[]) => (
+    const timeline = (timelineEntries: Entry[], navigationId = 1, footerHeight = 0) => (
       <CitationFollowTimeline
         entries={timelineEntries}
         routeThreadKey={routeThreadKey}
         findOpen
         findExpanded
         findQuery="Needle"
-        activeFindMatch={{ entryId: "entry-find-end-2", runId: null, occurrence: 0 }}
-        findNavigationId={1}
+        activeFindMatch={{
+          entryId: `entry-find-end-${navigationId === 2 ? 23 : 2}`,
+          runId: null,
+          occurrence: 0,
+        }}
+        findNavigationId={navigationId}
+        footer={footerHeight > 0 ? <div style={{ height: footerHeight }}>Queued turn</div> : null}
       />
     );
     await using screen = await renderElement(timeline(entries));
@@ -2609,13 +2614,40 @@ describe("MessagesTimeline thread find", () => {
     });
     await expect.element(button).not.toBeInTheDocument();
 
+    // A match that leaves the view at the end keeps following, so a queued turn stays in view.
+    await screen.rerender(timeline(entries, 2));
+    await vi.waitFor(() =>
+      expect(
+        [...(CSS.highlights.get("t3-thread-find-active") ?? [])].some(
+          (range) =>
+            range.startContainer.parentElement?.closest(
+              '[data-timeline-row-id="entry-find-end-23"]',
+            ) != null,
+        ),
+      ).toBe(true),
+    );
+    await screen.rerender(timeline(entries, 2, 80));
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("Queued turn");
+      expect(distance()).toBeLessThanOrEqual(2);
+    });
+
+    // Away from the end again, then back by hand.
+    await screen.rerender(timeline(entries, 3, 80));
+    await expect.element(button).toBeVisible();
+    await vi.waitFor(() => {
+      viewport.scrollTop = viewport.scrollHeight;
+      expect(distance()).toBeLessThanOrEqual(2);
+    });
+    await expect.element(button).not.toBeInTheDocument();
+
     const end = viewport.scrollTop;
     const reply = message(
       `Streamed\n\n${"line\n\n".repeat(20)}`,
       { role: "assistant", streaming: true },
       "find-end-stream",
     );
-    await screen.rerender(timeline([...entries, reply]));
+    await screen.rerender(timeline([...entries, reply], 3, 80));
     await expect.element(button).toBeVisible();
     expect(Math.abs(viewport.scrollTop - end)).toBeLessThanOrEqual(2);
 

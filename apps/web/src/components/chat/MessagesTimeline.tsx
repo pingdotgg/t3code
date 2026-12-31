@@ -1806,7 +1806,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
     listRef,
     contentInsetEndAdjustment,
-    onJump: navigateTimeline,
+    // A jump can land at the end, so leaving it releases follow. A sent turn's anchor hides that.
+    onJump: () => viewportRef.current?.navigate({ releasesFollow: anchorMessageId !== null }),
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.
