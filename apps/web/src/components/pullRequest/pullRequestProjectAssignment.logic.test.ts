@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestProviderSummary } from "@t3tools/contracts/pullRequest";
 import {
   assignProjectsToEnvironments,
+  pullRequestProjectQueries,
   rememberPullRequestHosts,
   type AssignableProject,
 } from "@t3tools/client-runtime/pull-request-list-merge";
@@ -127,6 +128,33 @@ describe("one server per repository", () => {
       new Map([["env-1" as EnvironmentId, hostAvailability(new Map([["bitbucket.org", false]]))]]),
     );
     expect(plain(assignment)).toEqual({ "env-1": ["b1"], "env-2": ["a2"] });
+  });
+
+  it("lets a server list a repository that another one holds only archived", () => {
+    const archive = (item: AssignableProject) => ({ ...item, archivedAt: "2026-07-01T00:00:00Z" });
+    const archived = archive(project("a1", "env-1", "github.com/acme/app"));
+    expect(
+      pullRequestProjectQueries(
+        [
+          archived,
+          project("b1", "env-1", "github.com/acme/site"),
+          project("a2", "env-2", "github.com/acme/app"),
+        ],
+        envs("env-1", "env-2"),
+      ),
+    ).toEqual([{ environmentId: "env-1" }, { environmentId: "env-2" }]);
+    // Asked even with nothing active left, or the rows on screen would stay. Never by name, which
+    // lists an archived project.
+    expect(
+      pullRequestProjectQueries(
+        [
+          archived,
+          archive(project("a2", "env-2", "github.com/acme/app")),
+          archive(project("b2", "env-2", "github.com/acme/site")),
+        ],
+        envs("env-1", "env-2"),
+      ),
+    ).toEqual([{ environmentId: "env-1" }, { environmentId: "env-2" }]);
   });
 
   it("keeps a server's own worktrees of the repository it lists", () => {
