@@ -123,6 +123,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # macos-15: macos-14's runner configuration is no longer supported.
+  # cli_archive stays on for every platform, as upstream: the Windows
+  # package embeds the Linux CLI archive for its WSL backend and waits
+  # for that artifact unconditionally.
   desktop_mac_arm64:
     name: Desktop macOS arm64
     if: inputs.macos
@@ -138,13 +142,13 @@ jobs:
       clerk_cli_oauth_client_id: ${{ needs.preflight.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.preflight.outputs.relay_url }}
       label: macOS arm64
-      runner: macos-14
+      runner: macos-15
       platform: mac
       target: dmg
       arch: arm64
       rust_target: aarch64-apple-darwin
       resource_key: darwin-arm64
-      cli_archive: false
+      cli_archive: true
       launch_check: false
 
   desktop_linux_x64:
@@ -168,7 +172,7 @@ jobs:
       arch: x64
       rust_target: x86_64-unknown-linux-gnu
       resource_key: linux-x64
-      cli_archive: false
+      cli_archive: true
       launch_check: false
 
   # Upstream packages Windows on Linux and verifies on Windows; same here.
@@ -194,7 +198,7 @@ jobs:
       arch: x64
       rust_target: x86_64-pc-windows-msvc
       resource_key: win32-x64
-      cli_archive: false
+      cli_archive: true
       launch_check: false
 
   publish:
