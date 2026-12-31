@@ -57,6 +57,7 @@ import {
   pullRequestContextKindLabel,
   reviewCommentContextLabel,
 } from "~/lib/composerContextRecords";
+import { isGuestPage } from "~/guestPage";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
 import { createContextPresentationRegistry } from "../contextPresentationRegistry";
@@ -415,7 +416,14 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "thread",
       render: (record, context) =>
         record.kind === "thread" ? (
-          <ThreadContextChip record={record} copyMarkdown={context.copyMarkdown} />
+          // The chip links to the thread, which a guest cannot open.
+          isGuestPage() ? (
+            <span data-markdown-copy={context.copyMarkdown} dir={textDirection(record.title)}>
+              {record.title}
+            </span>
+          ) : (
+            <ThreadContextChip record={record} copyMarkdown={context.copyMarkdown} />
+          )
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),
