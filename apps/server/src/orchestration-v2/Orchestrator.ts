@@ -3347,7 +3347,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
-        readonly replayed?: boolean;
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) {
@@ -3372,8 +3371,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Nothing is stored as active here, so the active run only awaits its checkpoint capture.
       if (projection.runs.some(isActiveRun)) {
         const first = firstQueuedMessage(projection);
-        // A retried Send now must not bring back a pick that a Stop cleared.
-        if (first !== undefined && first.id === options?.queuedRunId && !options.replayed) {
+        if (first !== undefined && first.id === options?.queuedRunId) {
           captureStarts.set(threadId, first.id);
         }
         return;
@@ -20990,13 +20988,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: true,
-          replayed: true,
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      // A retried Send now must not override a newer pick or bring back one that a Stop cleared.
+      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId, { userStarted: true }));
     }
     // Archive refusal receipts outlive their events. A queued continuation already
     // has a message even while the failed run is still the latest executed run.
@@ -21477,17 +21470,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   }, withCommandMetrics);
 
   // Before releasing the thread lock, an accepted Stop must invalidate waiting retries, and a
-  // committed move must drop the launch failure of the workspace it left.
+  // committed move must drop the launch failure of the workspace it left. A saved Send now must also
+  // reach its start when the connection drops.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
     const dispatch = dispatchCommandWithReceipt(...args);
     const holdsQueue = command.type === "run.interrupt" && command.holdQueue === true;
-    if (command.type !== "thread.stop" && command.type !== "thread.workspace.move" && !holdsQueue) {
+    if (
+      command.type !== "thread.stop" &&
+      command.type !== "thread.workspace.move" &&
+      command.type !== "queued-run.start" &&
+      !holdsQueue
+    ) {
       return dispatch;
     }
     return dispatch.pipe(
       Effect.tap((result) => {
-        if (result.replayed) return Effect.void;
+        if (result.replayed || command.type === "queued-run.start") return Effect.void;
         if (command.type === "thread.workspace.move") {
           return worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
         }
