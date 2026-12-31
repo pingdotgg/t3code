@@ -105,13 +105,15 @@ export function ExternalBrowserApprovals({ threadRef }: { readonly threadRef: Sc
   const { state, canOperate, answer } = useExternalBrowserThread(threadRef);
   if (state.pendingApprovals.length === 0) return null;
   return (
-    <ComposerBanner.Root variant="warning" detached className="mb-2">
+    <ComposerBanner.Root variant="warning" density="comfortable" detached className="mb-2">
       <ComposerBanner.Scroll>
-        <ExternalBrowserApprovalList
-          approvals={state.pendingApprovals}
-          canAnswer={canOperate}
-          onAnswer={answer}
-        />
+        <div className="grid gap-1.5">
+          <ExternalBrowserApprovalList
+            approvals={state.pendingApprovals}
+            canAnswer={canOperate}
+            onAnswer={answer}
+          />
+        </div>
       </ComposerBanner.Scroll>
     </ComposerBanner.Root>
   );
