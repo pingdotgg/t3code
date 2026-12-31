@@ -778,7 +778,7 @@ function ThreadRouteContent(
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
-    workspaceMissing: missingWorkspace !== null,
+    workspaceMissing: missingWorkspace?.blocksSend === true,
   });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
@@ -1149,7 +1149,7 @@ function ThreadRouteContent(
   });
 
   const handleResumeQueue = async () => {
-    if (!selectedThread || missingWorkspace) return;
+    if (!selectedThread || missingWorkspace?.blocksSend) return;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
@@ -1770,7 +1770,9 @@ function ThreadRouteContent(
         serverConfig={serverConfig}
         onStopThread={handleRequestStopThread}
         missingWorkspace={missingWorkspace}
-        onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
+        onResumeQueue={
+          composer.canResume && !missingWorkspace?.blocksSend ? handleResumeQueue : null
+        }
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}

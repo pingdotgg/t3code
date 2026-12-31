@@ -542,7 +542,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   };
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
-    if (missingWorkspace !== null) return;
+    if (missingWorkspace?.blocksSend) return;
     const result = await resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
@@ -1531,7 +1531,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <Composer
             threadRef={threadRef}
             bottomInset={bottomInset}
-            workspaceMissing={missingWorkspace !== null}
+            workspaceMissing={missingWorkspace?.blocksSend === true}
             run={composerRun}
             accessory={composerAccessory}
           />

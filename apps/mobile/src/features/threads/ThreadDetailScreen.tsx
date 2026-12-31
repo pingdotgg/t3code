@@ -2363,7 +2363,7 @@ function ThreadDetailBody(
                         sendBlockedReason={
                           props.draftMode
                             ? props.draftMode.sendBlockedReason
-                            : props.missingWorkspace && props.queuedRunEdit === null
+                            : props.missingWorkspace?.blocksSend && props.queuedRunEdit === null
                               ? gt`Workspace folder missing`
                               : props.creationState?.kind === "preparing" &&
                                   !props.creationState.serverOwned

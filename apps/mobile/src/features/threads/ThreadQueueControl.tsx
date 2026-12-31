@@ -153,7 +153,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
   const threadShell = useQuietThreadShell(target);
-  const workspaceMissing = useMissingWorkspace(threadShell) !== null;
+  const workspaceMissing = useMissingWorkspace(threadShell)?.blocksSend === true;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);

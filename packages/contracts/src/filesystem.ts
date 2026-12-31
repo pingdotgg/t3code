@@ -24,6 +24,8 @@ export type FilesystemEntryMetadata = typeof FilesystemEntryMetadata.Type;
 // Entries follow request order; null means missing, unreadable, or unsupported.
 export const FilesystemGetMetadataResult = Schema.Struct({
   entries: Schema.Array(Schema.NullOr(FilesystemEntryMetadata)),
+  /** The only requested path is a thread's missing worktree that its next message tries to restore. */
+  restorable: Schema.optionalKey(Schema.Boolean),
 });
 export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Type;
 

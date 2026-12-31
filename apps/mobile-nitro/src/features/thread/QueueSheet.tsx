@@ -123,7 +123,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
-  const workspaceMissing = useMissingWorkspace(shell) !== null;
+  const workspaceMissing = useMissingWorkspace(shell)?.blocksSend === true;
   const editing = useQueuedRunEdit(target);
   const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
