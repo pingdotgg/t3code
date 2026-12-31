@@ -653,10 +653,24 @@ export function useThreadComposerState(input: {
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });
+    // The lock may have arrived or lifted during the upload.
+    const canSwitchProvider = threadSupportsProviderHandoff(
+      (
+        appAtomRegistry.get(
+          environmentThreadDetails.threadOutlineAtom({
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+          }),
+        ) ?? selectedThreadProjection
+      )?.projection,
+    );
     const pick = resolveDraftModelPick(
       serverConfig,
       draft.modelSelection,
-      lockedProviderInstanceId,
+      canSwitchProvider
+        ? undefined
+        : ((edit.followsThreadSelection ? undefined : edit.modelSelection) ?? thread.modelSelection)
+            .instanceId,
     );
     const result = await editQueuedRun({
       environmentId: thread.environmentId,
