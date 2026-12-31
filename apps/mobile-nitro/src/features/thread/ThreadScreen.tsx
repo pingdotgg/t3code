@@ -54,6 +54,7 @@ import {
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
   type ThreadFeedCache,
+  type ThreadFeedDisplay,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
   feedReplyIsInProgress,
@@ -1451,7 +1452,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
           hasSubagents={hasSubagents}
-          agentsPillLiveCount={agentsSegment?.liveCount}
+          agentsPill={agentsSegment}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
           openAgents={openAgents}
@@ -1550,7 +1551,7 @@ interface ThreadTimelinePaneProps {
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
   readonly hasSubagents: boolean;
-  readonly agentsPillLiveCount: number | undefined;
+  readonly agentsPill: ThreadFeedDisplay["agentsPill"];
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
   readonly openAgents: () => void;
@@ -1575,7 +1576,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     runlessWorkStartedAt,
     activeWorkStartedAt,
     hasSubagents,
-    agentsPillLiveCount,
+    agentsPill,
     cwd,
     canQuoteBase,
     openAgents,
@@ -1793,7 +1794,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         windowsHost,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
         hasSubagents,
-        agentsPillLiveCount,
+        agentsPill,
         environmentId,
         childThreadInputs,
       },
@@ -2120,7 +2121,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasMoreHistory,
     childThreadInputs,
     hasSubagents,
-    agentsPillLiveCount,
+    agentsPill,
     historyError,
     historyLoading,
     items,

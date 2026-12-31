@@ -2037,14 +2037,14 @@ describe("buildThreadFeed", () => {
       undefined,
       {
         hasSubagents: true,
-        agentsPillLiveCount: 3,
+        agentsPill: { liveCount: 3, label: "3 agents", accessibilityLabel: "3 active agents" },
         toolCallVisibility: "showAll",
         revealedMessageId: null,
       },
     );
     expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
       agents: { active: 1 },
-      threadActiveAgents: 3,
+      agentsPill: { liveCount: 3 },
     });
   });
 

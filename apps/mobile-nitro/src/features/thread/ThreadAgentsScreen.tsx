@@ -107,16 +107,16 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
     };
   }, [descendantShells, familySettled, hasRunningSubagent, m, subagentsSource, threadRef.threadId]);
   // Progress updates with the same pill text must not invalidate the composer accessory.
-  const { label, accessibilityLabel, liveCount } = agentsSegment ?? {};
+  const { label, accessibilityLabel, liveCount, settledRunId } = agentsSegment ?? {};
   return useMemo(
     () => ({
       hasSubagents,
       agentsSegment:
         label !== undefined && accessibilityLabel !== undefined && liveCount !== undefined
-          ? { label, accessibilityLabel, liveCount }
+          ? { label, accessibilityLabel, liveCount, settledRunId }
           : null,
     }),
-    [hasSubagents, label, accessibilityLabel, liveCount],
+    [hasSubagents, label, accessibilityLabel, liveCount, settledRunId],
   );
 }
 

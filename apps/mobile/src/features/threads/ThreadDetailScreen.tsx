@@ -1842,7 +1842,7 @@ function ThreadDetailBody(
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
     childThreadInputs,
-    agentsPillLiveCount: agentsSegment?.liveCount,
+    agentsPill: agentsSegment,
     onOpenAgents: hasSubagents ? openAgents : undefined,
     statusLines,
     footer: props.missingWorkspace ? (

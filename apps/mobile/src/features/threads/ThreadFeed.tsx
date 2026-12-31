@@ -491,7 +491,7 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
-  readonly agentsPillLiveCount?: number | undefined;
+  readonly agentsPill?: ThreadFeedDisplay["agentsPill"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -3556,7 +3556,7 @@ function useThreadFeedPresentation(
       feedCache,
       {
         hasSubagents: props.onOpenAgents !== undefined,
-        agentsPillLiveCount: props.agentsPillLiveCount,
+        agentsPill: props.agentsPill,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
@@ -5301,7 +5301,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         if (
           entry.agents ||
           entry.agentsOnly ||
-          entry.threadActiveAgents ||
+          entry.agentsPill ||
           entry.deferredWorkItemIds?.length
         ) {
           return undefined;

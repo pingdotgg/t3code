@@ -1,3 +1,4 @@
+import type { SubagentPillSegment } from "../state/threadSubagents.ts";
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
@@ -322,8 +323,7 @@ type ThreadFeedEntryContent =
       readonly workingSince?: string;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
-      /** Every agent running in the thread, on the latest fold only. */
-      readonly threadActiveAgents?: number;
+      readonly agentsPill?: ThreadFeedDisplay["agentsPill"];
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -2181,8 +2181,7 @@ function presentationRestart(
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
     previous.display.hasSubagents !== display.hasSubagents ||
-    (previous.display.agentsPillLiveCount === undefined) !==
-      (display.agentsPillLiveCount === undefined) ||
+    (previous.display.agentsPill == null) !== (display.agentsPill == null) ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -2444,8 +2443,7 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
-  /** Undefined when there is no pill. A visible pill can have zero running agents. */
-  readonly agentsPillLiveCount?: number | undefined;
+  readonly agentsPill?: SubagentPillSegment | null | undefined;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -2980,7 +2978,7 @@ export function deriveThreadFeedPresentation(
   // Zen and pruned histories can have an agent family without a visible work fold.
   if (
     display.hasSubagents &&
-    display.agentsPillLiveCount === undefined &&
+    display.agentsPill == null &&
     !result.some((row) => row.type === "run-fold" && row.agents)
   ) {
     const last = result.at(-1);
@@ -3043,16 +3041,25 @@ export function deriveThreadFeedPresentation(
       failedRunIds,
     };
   }
-  // Only the latest fold gets the thread count. The cache keeps its original for later turns.
-  const count = display.agentsPillLiveCount;
-  if (count === undefined) return result;
-  const index = result.findLastIndex((row) => row.type === "run-fold");
+  // Live work belongs on the latest fold. A finished workflow belongs to its own turn.
+  const pill = display.agentsPill;
+  if (!pill) return result;
+  const index = result.findLastIndex(
+    (row) => row.type === "run-fold" && (pill.liveCount > 0 || row.runId === pill.settledRunId),
+  );
   const fold = result[index];
-  if (fold?.type !== "run-fold" || (fold.agents?.active ?? 0) === count) return result;
-  let counted = threadActiveAgentRows.get(fold);
-  if (counted?.threadActiveAgents !== count) {
-    counted = { ...fold, threadActiveAgents: count };
-    threadActiveAgentRows.set(fold, counted);
+  if (
+    fold?.type !== "run-fold" ||
+    (pill.liveCount ? fold.agents?.active === pill.liveCount : !fold.agents)
+  )
+    return result;
+  let counted = pillRows.get(fold);
+  if (
+    counted?.agentsPill?.liveCount !== pill.liveCount ||
+    counted.agentsPill.label !== pill.label
+  ) {
+    counted = { ...fold, agentsPill: pill };
+    pillRows.set(fold, counted);
   }
   const rows = result.slice();
   rows[index] = counted;
@@ -3060,7 +3067,7 @@ export function deriveThreadFeedPresentation(
 }
 
 type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
-const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
+const pillRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
 
 /** Keep the link on an open fold when its entries don't cover the live count, including workflow members. */
 export function runFoldAgentsLink(
@@ -3068,14 +3075,14 @@ export function runFoldAgentsLink(
   resolve: M,
 ): { readonly label: string; readonly active: boolean } | null {
   const own = fold.agents?.active ?? 0;
-  const running = fold.threadActiveAgents ?? own;
+  const running = fold.agentsPill?.liveCount ?? own;
   if (running > (fold.expanded ? own : 0)) {
     return { label: subagentCountLabel(running, resolve, true), active: true };
   }
   if (fold.agentsOnly) return { label: fold.label, active: false };
   const count = fold.agents?.total ?? 0;
   if (fold.expanded || count === 0) return null;
-  return { label: subagentCountLabel(count, resolve), active: false };
+  return { label: fold.agentsPill?.label ?? subagentCountLabel(count, resolve), active: false };
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();

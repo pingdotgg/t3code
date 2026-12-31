@@ -40,6 +40,7 @@ export interface ThreadTurnSubagents {
 }
 
 export interface SubagentPillSegment {
+  readonly settledRunId?: RunId | null | undefined;
   readonly label: string;
   readonly accessibilityLabel: string;
   /** Agents running now. The label counts finished ones when this is 0. */
@@ -197,6 +198,7 @@ export function resolveSubagentPillSegment(
       )}`,
     ),
     liveCount: 0,
+    settledRunId: turn.runId,
   };
 }
 
