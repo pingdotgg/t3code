@@ -19221,8 +19221,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const kept = counter.result();
             // Another compaction or message can have settled it during the read.
             if (kept === undefined || budget.recount !== recount) return;
-            budget.committed.pages -= Math.max(0, recount.pages - kept.pagesUsed);
-            budget.committed.bytes -= Math.max(0, recount.bytes - kept.bytesUsed);
+            const pages = Math.max(0, recount.pages - kept.pagesUsed);
+            const bytes = Math.max(0, recount.bytes - kept.bytesUsed);
+            budget.committed.pages -= pages;
+            budget.committed.bytes -= bytes;
+            // A compaction running now subtracts its snapshot, which still holds these files.
+            if (budget.compacting !== null) {
+              budget.compacting.pages -= pages;
+              budget.compacting.bytes -= bytes;
+            }
             budget.recount = undefined;
           },
           Effect.ignore({ log: "Warn" }),

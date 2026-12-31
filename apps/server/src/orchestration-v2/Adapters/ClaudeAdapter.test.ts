@@ -3538,14 +3538,26 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             yield* encodeProviderThreadJson(compactedThread),
           ),
         });
-        yield* resumed.startTurn("And these?", {
-          providerThread,
-          attachments: [image, image],
-          nativeThreadHasTurns: true,
-        });
+        const options = { providerThread, nativeThreadHasTurns: true };
+        if (trigger === "manual") {
+          yield* resumed.startTurn("And these?", { ...options, attachments: [image, image] });
+        } else {
+          const turn = yield* resumed.startTurn("Continue.", options);
+          yield* resumed.claude.emitAndWait(F.status("compacting"));
+          yield* resumed.steerTurn(turn, "And these?", { attachments: [image, image] });
+        }
         const content = resumed.claude.offers().at(-1)?.message.content;
         // One kept image and one new one fit.
         assert.lengthOf(Array.isArray(content) ? content.filter((b) => b.type === "image") : [], 1);
+        if (trigger === "auto") {
+          // The running compaction must not take the recounted files out a second time.
+          yield* resumed.claude.emitAndWait(
+            F.compactBoundary({ trigger, pre_tokens: 1500, post_tokens: 400 }),
+          );
+          yield* resumed.finishTurn("Done.");
+          const left = resumed.lastProviderThread().nativeMetadata?.claudeAttachmentBudget;
+          assert.isAbove(left?.bytesUsed ?? 0, image.sizeBytes);
+        }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
