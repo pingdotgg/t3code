@@ -5376,6 +5376,49 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("only retries a rejected thinking interrupt for a new steer", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          onInterrupt: (cli) =>
+            cli.interrupts() === 1
+              ? Effect.fail(claudeRunnerError("interrupt", "rejected"))
+              : Effect.void,
+        },
+      });
+      const turn = yield* h.startTurn("Plan the migration.");
+      const progress = () =>
+        h.claude
+          .emitAndWait(
+            F.streamDelta({
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "thinking_delta", thinking: "Planning" },
+            }),
+          )
+          .pipe(Effect.andThen(TestClock.adjust("100 millis")));
+
+      yield* h.steerTurn(turn, "Just review the schema.");
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "queued"));
+      yield* h.claude.emit(F.streamDelta({ type: "message_start", message: { id: "plan" } }));
+      yield* h.claude.emit(
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        }),
+      );
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 1);
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 1);
+      yield* h.steerTurn(turn, "Only review the indexes.");
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(2), "queued"));
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 2);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {

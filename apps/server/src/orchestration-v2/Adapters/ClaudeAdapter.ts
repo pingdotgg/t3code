@@ -6585,7 +6585,8 @@ interface ActiveClaudeTurnContext {
   };
   readonly reasoning: {
     messageId: string | null;
-    steer?: { readonly block: string; readonly uuid: string; scheduled: boolean };
+    // A direct steer can target the open thought or the first one about to start.
+    steer?: { readonly uuid: string; state: "offered" | "queued" | "scheduled" } | undefined;
     readonly streamBlocks: Map<number, string>;
     readonly nextBlockIndex: Map<string, number>;
     readonly snapshotBlockIndex: Map<string, number>;
@@ -6665,7 +6666,6 @@ interface ActiveClaudeTurnContext {
       /** The orchestrator requeues this steer if it stays unread, so nobody is asked to resend it. */
       readonly requeuedIfUnread: boolean;
       readonly direct: boolean;
-      readonly thinkingBlock: string | undefined;
       readonly liveQuery: ClaudeLiveQueryContext;
       readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
       readonly appContextOffered: ReadonlyMap<string, string> | undefined;
@@ -12527,23 +12527,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
-        const interruptibleThinkingBlock = (context: ActiveClaudeTurnContext) =>
-          context.reasoning.messageId !== null &&
+        const canSteerThinking = (context: ActiveClaudeTurnContext) =>
           context.assistant.streamBlocks.size === 0 &&
           context.unresolvedToolUseBatches.size === 0 &&
-          context.toolCalls.size === 0
-            ? context.reasoning.streamBlocks.values().next().value
-            : undefined;
+          context.toolCalls.size === 0;
 
         // A final thinking delta and the first tool frame can arrive together. Give Claude
         // one reasoning flush interval to finish the block, then check the live state.
-        const interruptThinking = Effect.fnUntraced(function* (
+        const interruptThinking = Effect.fn("ClaudeAdapter.interruptThinking")(function* (
           context: ActiveClaudeTurnContext,
           uuid: string,
+          block: string,
         ) {
           yield* Effect.sleep(CLAUDE_REASONING_FLUSH_MS);
           const steer = context.pendingSteers.get(uuid);
-          if (steer?.thinkingBlock === undefined) return;
+          if (!steer || context.reasoning.steer?.uuid !== uuid) return;
+          // A skipped or rejected interrupt leaves the next steer free to try.
+          // More thinking deltas alone must not retry the same request.
+          const release = () => {
+            if (context.reasoning.steer?.uuid === uuid) context.reasoning.steer = undefined;
+          };
           const live = steer.liveQuery;
           if (
             context.steersClosed ||
@@ -12551,12 +12554,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (yield* Ref.get(activeTurn)) !== context ||
             (yield* Ref.get(queryContext)) !== live ||
             (yield* Ref.get(interruptedTurns)).has(context.providerTurnId) ||
-            interruptibleThinkingBlock(context) !== steer.thinkingBlock ||
+            !canSteerThinking(context) ||
+            context.reasoning.messageId === null ||
+            context.reasoning.streamBlocks.values().next().value !== block ||
             // A CLI interrupt also stops background agents.
             (yield* liveProcessRunsBackgroundWork(live))
           )
-            return;
-          yield* live.query.interrupt("steer").pipe(Effect.ignore);
+            return release();
+          yield* live.query.interrupt("steer").pipe(Effect.tapError(() => Effect.sync(release)));
         });
 
         const markSteersAccepted = Effect.fnUntraced(function* (
@@ -12568,9 +12573,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const lifecycle = claudePromptLifecycle(message);
           // Wait for Claude to queue the steer before interrupting. It is still unread.
           if (lifecycle?.state === "queued") {
-            const block = context.pendingSteers.get(lifecycle.uuid)?.thinkingBlock;
-            if (block !== undefined && context.reasoning.steer?.block !== block) {
-              context.reasoning.steer = { block, uuid: lifecycle.uuid, scheduled: false };
+            const steer = context.reasoning.steer;
+            if (steer?.uuid === lifecycle.uuid && steer.state === "offered") {
+              steer.state = "queued";
             }
             return;
           }
@@ -14641,6 +14646,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
             const reasoning = context.reasoning;
+            // An unread steer must not carry over into a later block or a replacement reply.
+            if (
+              event.type === "content_block_stop" ||
+              event.type === "message_stop" ||
+              (event.type === "message_start" && reasoning.messageId !== null) ||
+              (event.type === "content_block_start" && event.content_block.type !== "thinking")
+            ) {
+              reasoning.steer = undefined;
+            }
             if (event.type === "message_start") {
               if (input.replayed !== true) {
                 yield* clearPinnedConversationHead(context);
@@ -14699,9 +14713,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 // A tool can start while a steer is in transit. Require fresh progress on
                 // the same thought after Claude queues it.
                 const steer = reasoning.steer;
-                if (!input.replayed && steer?.block === itemId && !steer.scheduled) {
-                  steer.scheduled = true;
-                  yield* interruptThinking(context, steer.uuid).pipe(Effect.forkIn(sessionScope));
+                if (!input.replayed && steer?.state === "queued") {
+                  steer.state = "scheduled";
+                  yield* interruptThinking(context, steer.uuid, itemId).pipe(
+                    Effect.ignore,
+                    Effect.forkIn(sessionScope),
+                  );
                 }
                 yield* reasoningDeltas.append({
                   turnId: context.nativeTurnId,
@@ -19066,12 +19083,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               // Register before offering: Claude can start the steer and end the turn before offer returns.
               currentTurn.steerUuids.add(steerUuid);
+              const previous = currentTurn.reasoning.steer;
+              if (
+                direct &&
+                canSteerThinking(currentTurn) &&
+                (!previous || !currentTurn.pendingSteers.has(previous.uuid))
+              ) {
+                currentTurn.reasoning.steer = { uuid: steerUuid, state: "offered" };
+              }
               currentTurn.pendingSteers.set(steerUuid, {
                 messageId,
                 text: turnInput.message.text,
                 requeuedIfUnread,
                 direct,
-                thinkingBlock: direct ? interruptibleThinkingBlock(currentTurn) : undefined,
                 liveQuery: existing,
                 pdfReservation,
                 appContextOffered,
