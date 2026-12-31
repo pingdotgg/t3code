@@ -42,7 +42,7 @@ it("context file labels the CLI version as the CLI's, not the user's build", () 
     context,
     "- Provider credentials dir (NEVER read this): /home/u/.t3/userdata/providers",
   );
-  assert.notInclude(context, "runs inside T3 Code");
+  assert.notInclude(context, "runs inside AgentVela");
 });
 
 it("in-app context warns the agent off its own server and points at the clone in progress", () => {
@@ -60,7 +60,7 @@ it("in-app context warns the agent off its own server and points at the clone in
   });
   assert.notInclude(context, "Triage CLI version");
   assert.include(context, "- Started from: T3 Code Desktop version 0.1.1 on macos (");
-  assert.include(context, "## This session runs inside T3 Code");
+  assert.include(context, "## This session runs inside AgentVela");
   assert.include(context, "/home/u/.t3/source/abc123  (v0.1.1, commit abc123)");
   assert.include(context, "Wait for it instead of\ncloning again.");
 });

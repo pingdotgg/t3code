@@ -1324,9 +1324,9 @@ describe("CursorAdapterV2", () => {
         ).length;
         const sent = sentMessages.at(-1)!;
         return {
-          orchestration: sent.includes("## T3 Code orchestration"),
-          devices: sent.includes("## T3 Code devices"),
-          browser: sent.includes("## T3 Code browser"),
+          orchestration: sent.includes("## AgentVela orchestration"),
+          devices: sent.includes("## AgentVela devices"),
+          browser: sent.includes("## AgentVela browser"),
           runtime: sent.includes("<runtime_info>"),
         };
       });

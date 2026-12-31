@@ -303,7 +303,7 @@ export function pendingStoppedPullRequestWatches(input: {
 export function stoppedPullRequestWatchesNote(links: ReadonlyArray<ThreadPullRequestLink>): string {
   const omitted = links.length - MAX_NOTE_ENTRIES;
   return [
-    "Note: Stop on this thread also stopped watching these pull requests. T3 Code will not wake you on their changes unless you call watch_pull_request again:",
+    "Note: Stop on this thread also stopped watching these pull requests. AgentVela will not wake you on their changes unless you call watch_pull_request again:",
     ...links.slice(0, MAX_NOTE_ENTRIES).map((link) => `- #${link.number} (${link.url})`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
@@ -332,7 +332,7 @@ export function previousTurnInterruptedOnFailure(input: {
 }
 
 export const SERVER_FAILURE_INTERRUPT_NOTE =
-  "Note: T3 Code stopped your previous turn because of a server error, not because of the user. A tool call reported as rejected or interrupted by the user in that turn was cut short by that error; no person asked you to stop.";
+  "Note: AgentVela stopped your previous turn because of a server error, not because of the user. A tool call reported as rejected or interrupted by the user in that turn was cut short by that error; no person asked you to stop.";
 
 type ProviderTurnState = Pick<
   OrchestrationV2ProviderTurn,

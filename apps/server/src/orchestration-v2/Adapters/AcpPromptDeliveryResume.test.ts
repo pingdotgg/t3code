@@ -211,7 +211,7 @@ describe("AntigravityAdapterV2 persisted prompt delivery across session resume",
           appContext: appContextV1,
         });
         const planPrompt = sentPrompts.at(2) ?? "";
-        assert.include(planPrompt, "T3 Code interaction mode: Plan");
+        assert.include(planPrompt, "AgentVela interaction mode: Plan");
         assert.notInclude(planPrompt, "<runtime_info>");
         assert.notInclude(planPrompt, "<external_notes>");
 
