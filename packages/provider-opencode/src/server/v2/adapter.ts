@@ -247,7 +247,7 @@ interface ActiveTurn {
   readonly takenSentMessages: Map<string, string | null>;
   heldEnd: (TurnTerminal & { readonly marker?: ExecutionMarker }) | undefined;
   awaitingStart: boolean;
-  /** Prefixes tool IDs, which some models repeat in other turns, threads and subagents. */
+  /** Prefixes tool keys, as some models repeat call IDs in other turns, threads and subagents. */
   readonly scope: string;
   usedSubagents: boolean;
 }
@@ -668,6 +668,9 @@ const agentPaths = (rules: ReadonlyArray<Rule>) =>
       entry.resource !== "*" &&
       (entry.action === "edit" || entry.action === "external_directory"),
   );
+
+/** Some model servers restart their call IDs in every reply, so a call is known by both. */
+const toolKey = (assistantMessageId: string, callId: string) => `${assistantMessageId}:${callId}`;
 
 const ref = (nativeId: string, strength: "strong" | "weak" = "strong") => ({
   driver: OPENCODE_PROVIDER,
@@ -3619,7 +3622,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
       const asker = threads.get(data.sessionID);
-      const tool = data.source === undefined ? undefined : asker?.active?.tools.get(data.source.id);
+      const toolId =
+        data.source === undefined ? undefined : toolKey(data.source.messageID, data.source.id);
+      const tool = toolId === undefined ? undefined : asker?.active?.tools.get(toolId);
       const toolName = tool?.name;
       // OpenCode names the folder, not the file, and every thread's attachments are in that folder.
       const asksForAttachments =
@@ -3657,9 +3662,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           resources: data.resources,
           save,
           tool:
-            data.source === undefined || asker?.active === undefined
+            toolId === undefined || asker?.active === undefined
               ? undefined
-              : { id: data.source.id, turn: asker.active },
+              : { id: toolId, turn: asker.active },
         },
         {
           type: "approval_request",
@@ -3817,15 +3822,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             "delta" in data ? text + data.delta : "text" in data ? data.text : text,
           );
         }
-        case "session.tool.input.started":
+        case "session.tool.input.started": {
+          const toolId = toolKey(event.data.assistantMessageID, event.data.id);
           turn.closingText = undefined;
           if (event.data.name === "question") return;
-          if (event.data.name === "subagent") return yield* startCall(state, turn, event.data.id);
-          turn.tools.set(event.data.id, { name: event.data.name, input: {} });
-          turn.startedAt.set(event.data.id, yield* DateTime.now);
-          return yield* emitTool(state, turn, event.data.id, "running");
+          if (event.data.name === "subagent") return yield* startCall(state, turn, toolId);
+          turn.tools.set(toolId, { name: event.data.name, input: {} });
+          turn.startedAt.set(toolId, yield* DateTime.now);
+          return yield* emitTool(state, turn, toolId, "running");
+        }
         case "session.tool.called": {
-          const call = state.calls.get(`${turn.scope}${event.data.id}`);
+          const toolId = toolKey(event.data.assistantMessageID, event.data.id);
+          const call = state.calls.get(`${turn.scope}${toolId}`);
           if (call !== undefined) {
             const { input } = event.data;
             call.prompt = stringField(input, "prompt") ?? call.prompt;
@@ -3835,12 +3843,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             call.background = input["background"] === true;
             return yield* emitSubagent(call);
           }
-          const tool = turn.tools.get(event.data.id);
+          const tool = turn.tools.get(toolId);
           if (tool !== undefined) tool.input = event.data.input;
-          return yield* emitTool(state, turn, event.data.id, "running");
+          return yield* emitTool(state, turn, toolId, "running");
         }
         case "session.tool.progress": {
-          const tool = turn.tools.get(event.data.id);
+          const toolId = toolKey(event.data.assistantMessageID, event.data.id);
+          const tool = turn.tools.get(toolId);
           // OpenCode ignores a move requested before the job exists, which this event announces.
           if (tool?.name === "shell" || tool?.name === "execute") {
             const { metadata } = event.data;
@@ -3853,13 +3862,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             else if (started) tool.canBackground = true;
             if (started) yield* backgroundForSteers(state, turn);
           }
-          const call = state.calls.get(`${turn.scope}${event.data.id}`);
+          const call = state.calls.get(`${turn.scope}${toolId}`);
           const childId = stringField(event.data.metadata, "sessionID");
           if (call !== undefined && childId !== undefined) yield* attachChild(call, childId);
           return;
         }
         case "session.tool.success": {
-          const call = state.calls.get(`${turn.scope}${event.data.id}`);
+          const toolId = toolKey(event.data.assistantMessageID, event.data.id);
+          const call = state.calls.get(`${turn.scope}${toolId}`);
           if (call !== undefined) {
             const childId = stringField(event.data.metadata, "sessionID");
             if (childId !== undefined) yield* attachChild(call, childId);
@@ -3872,7 +3882,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* settleCall(call, "completed", subagentOutput(textOf(event.data.content)));
           }
           const shellId = stringField(event.data.metadata, "shellID");
-          const tool = turn.tools.get(event.data.id);
+          const tool = turn.tools.get(toolId);
           if (tool !== undefined) tool.canBackground = false;
           if (
             shellId !== undefined &&
@@ -3891,7 +3901,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               directoryUnconfirmed:
                 startedIn === undefined && recovered?.directoryUnconfirmed === true,
               turn,
-              toolId: event.data.id,
+              toolId,
               tool,
               command: stringField(tool.input, "command") ?? "Shell command",
               ...(tool.movedForSteer === true || replaying?.awaited.has(shellId) === true
@@ -3927,22 +3937,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           if (shellId !== undefined) shellInfo.delete(shellId);
           const output = textOf(event.data.content);
-          yield* emitTool(state, turn, event.data.id, "completed", {
+          yield* emitTool(state, turn, toolId, "completed", {
             output,
             files: event.data.content.flatMap((part) => (part.type === "file" ? [part] : [])),
             metadata: event.data.metadata,
           });
           if (
-            ![...state.imageJobs.values()].some(
-              (job) => job.turn === turn && job.toolId === event.data.id,
-            )
+            ![...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === toolId)
           )
-            turn.tools.delete(event.data.id);
+            turn.tools.delete(toolId);
           return;
         }
         case "session.tool.failed": {
+          const toolId = toolKey(event.data.assistantMessageID, event.data.id);
           const aborted = event.data.error.type === "aborted";
-          const call = state.calls.get(`${turn.scope}${event.data.id}`);
+          const call = state.calls.get(`${turn.scope}${toolId}`);
           if (call !== undefined) {
             return yield* settleCall(
               call,
@@ -3950,11 +3959,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               event.data.error.message,
             );
           }
-          yield* emitTool(state, turn, event.data.id, aborted ? "interrupted" : "failed", {
+          yield* emitTool(state, turn, toolId, aborted ? "interrupted" : "failed", {
             output: event.data.error.message,
             metadata: event.data.metadata,
           });
-          turn.tools.delete(event.data.id);
+          turn.tools.delete(toolId);
           return;
         }
         case "session.compaction.started":
@@ -4979,7 +4988,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 (id) =>
                   id.startsWith(`${message.id}:`) ||
                   message.content.some(
-                    (part) => part.type === "tool" && id === `${turn.scope}${part.id}`,
+                    (part) =>
+                      part.type === "tool" && id === `${turn.scope}${toolKey(message.id, part.id)}`,
                   ),
               ),
           );
@@ -5025,28 +5035,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (part.type !== "tool") continue;
               turn.closingText = undefined;
               if (part.name === "question") continue;
+              const toolId = toolKey(message.id, part.id);
               // Background shell launches record as completed in history while the shell still runs.
               if (
                 [...shells.values()].some(
-                  (shell) => shell.running && shell.turn === turn && shell.toolId === part.id,
+                  (shell) => shell.running && shell.turn === turn && shell.toolId === toolId,
                 )
               ) {
                 continue;
               }
-              if (!turn.tools.has(part.id)) {
-                const nativeId = `${turn.scope}${part.id}`;
+              if (!turn.tools.has(toolId)) {
+                const nativeId = `${turn.scope}${toolId}`;
                 // A subagent call keeps no start time here, only its ordinal once it settled.
                 if (
-                  turn.startedAt.has(part.id) ||
+                  turn.startedAt.has(toolId) ||
                   (turn.ordinals.has(nativeId) && !state.calls.has(nativeId))
                 ) {
                   skipSettled();
                   continue;
                 }
-                turn.tools.set(part.id, { name: part.name, input: {} });
-                turn.startedAt.set(part.id, yield* DateTime.now);
+                turn.tools.set(toolId, { name: part.name, input: {} });
+                turn.startedAt.set(toolId, yield* DateTime.now);
               }
-              const tool = turn.tools.get(part.id)!;
+              const tool = turn.tools.get(toolId)!;
               if (typeof part.state.input === "object" && part.state.input !== null) {
                 tool.input = part.state.input as Record<string, unknown>;
               }
@@ -5065,7 +5076,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   moved.awaited = true;
                   yield* syncRosterAncestors(state);
                 }
-                yield* emitTool(state, turn, part.id, "completed", {
+                yield* emitTool(state, turn, toolId, "completed", {
                   output: textOf(part.state.content),
                   files: part.state.content.flatMap((content) =>
                     content.type === "file" ? [content] : [],
@@ -5074,19 +5085,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 });
                 if (
                   ![...state.imageJobs.values()].some(
-                    (job) => job.turn === turn && job.toolId === part.id,
+                    (job) => job.turn === turn && job.toolId === toolId,
                   )
                 )
-                  turn.tools.delete(part.id);
+                  turn.tools.delete(toolId);
               } else if (part.state.status === "error") {
                 const aborted = part.state.error.type === "aborted";
-                yield* emitTool(state, turn, part.id, aborted ? "interrupted" : "failed", {
+                yield* emitTool(state, turn, toolId, aborted ? "interrupted" : "failed", {
                   output: part.state.error.message,
                   metadata: part.state.metadata,
                 });
-                turn.tools.delete(part.id);
+                turn.tools.delete(toolId);
               } else {
-                yield* emitTool(state, turn, part.id, "running");
+                yield* emitTool(state, turn, toolId, "running");
               }
             }
           }

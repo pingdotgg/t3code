@@ -3652,7 +3652,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
-          [[threadId, `attempt:${threadId}:1:call-background`]],
+          [[threadId, `attempt:${threadId}:1:msg_assistant:call-background`]],
         );
       }),
   );
@@ -4547,11 +4547,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           undefined,
           2,
         ),
-        textEnded("msg_assistant_gap", "Before the gap."),
+        textEnded("msg_assistant", "Before the gap."),
         ...toolOk("call_before", "shell", { command: "echo BEFORE" }, [
           { type: "text", text: "BEFORE" },
         ]),
         ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          id: "msg_assistant",
           content: [
             {
               type: "tool",
@@ -6649,9 +6650,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             true,
             threadId,
             [
-              [`attempt:${threadId}:1:call-background`, undefined],
+              [`attempt:${threadId}:1:msg_assistant:call-background`, undefined],
               ["sh_root", undefined],
-              ["sh_child", `attempt:${threadId}:1:call-background`],
+              ["sh_child", `attempt:${threadId}:1:msg_assistant:call-background`],
             ],
           ],
         ],
