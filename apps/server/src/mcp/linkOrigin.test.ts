@@ -57,6 +57,7 @@ import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -198,6 +199,24 @@ const makeTestLayer = () => {
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerSeed),
     Layer.provide(layerLaunches),
+    // A delegated task is refused on a provider that is not ready here.
+    Layer.provideMerge(
+      ProviderRegistryMock.layer([
+        {
+          instanceId,
+          driver: adapter.driver,
+          enabled: true,
+          installed: true,
+          version: "test",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-10-18T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        },
+      ]),
+    ),
     Layer.provideMerge(layerSupport),
   );
 };
