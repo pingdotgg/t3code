@@ -1609,15 +1609,23 @@ function textFromUnknown(value: unknown): string | undefined {
   return undefined;
 }
 
-/** `text`, then the lines of `other` that it does not have. */
-function withMissingLines(text: string, other: string): string {
-  const plain = (value: string) =>
-    NodeUtil.stripVTControlCharacters(value).replaceAll("\r", "").trim();
-  if (plain(other).includes(plain(text))) return other;
-  const lines = new Set(plain(text).split("\n").map(plain));
-  const missing = other.split("\n").filter((line) => plain(line) && !lines.has(plain(line)));
-  if (missing.length === 0) return text;
-  return `${text}${text.endsWith("\n") ? "" : "\n"}${missing.join("\n")}`;
+/** `output`, then what `error` says after the last line that `output` has too. */
+function withCommandError(output: string, error: string): string {
+  const linesOf = (text: string) =>
+    NodeUtil.stripVTControlCharacters(text)
+      .split(/[\r\n]+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  const printed = new Set(linesOf(output));
+  const lines = error.split("\n");
+  const from = lines.findLastIndex((line) => linesOf(line).some((part) => printed.has(part))) + 1;
+  const missing = lines.slice(from).join("\n");
+  if (missing.trim() === "") return output;
+  // The terminal can stop in the middle of a line that the error has in full.
+  const lastLine = output.slice(output.lastIndexOf("\n") + 1);
+  return missing.startsWith(lastLine)
+    ? `${output}${missing.slice(lastLine.length)}`
+    : `${output}\n${missing}`;
 }
 
 function commandExitCode(value: unknown): number | undefined {
@@ -2182,8 +2190,8 @@ interface ActiveAcpTurn {
   readonly stoppedToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
-  /** What a command's terminal printed and what its failed call said itself. */
-  readonly commandTexts: Map<string, { readonly terminal?: string; readonly own?: string }>;
+  /** What failed calls said themselves. Their terminal can report later and replace their output. */
+  readonly commandErrors: Map<string, ReadonlyArray<string>>;
   /** Running command rows. `streaming` ones hold output the stored row does not have yet. */
   readonly liveCommandRows: Map<string, "stored" | "streaming">;
   /** Characters of tool output that arrived since the tool's row was stored; see `holdsOutput`. */
@@ -6603,37 +6611,39 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return textFromUnknown(toolCall.data.rawOutput) ?? "";
         };
 
-        const endedToolExitCode = (toolCall: AcpToolCallState): number | undefined =>
-          acpProjectedCommandExitCode(toolStatus(toolCall.status), toolCall.data.rawOutput);
-
-        const commandFailed = (toolCall: AcpToolCallState): boolean =>
-          toolCall.status === "failed" || (endedToolExitCode(toolCall) ?? 0) !== 0;
-
-        const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => {
-          const exitCode = endedToolExitCode(toolCall);
-          return {
-            ...toolCall,
-            data: {
-              ...toolCall.data,
-              rawOutput: { type: "Text", text, ...(exitCode === undefined ? {} : { exitCode }) },
+        const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => ({
+          ...toolCall,
+          data: {
+            ...toolCall.data,
+            rawOutput: {
+              type: "Text",
+              text,
             },
-          };
-        };
+          },
+        });
 
-        /** A failed command shows its terminal, then the lines of its own text missing there. */
-        const setCommandText = (
+        const rememberCommandError = (
           context: ActiveAcpTurn,
-          toolCall: AcpToolCallState,
-          text: { readonly terminal?: string; readonly own?: string },
-        ): AcpToolCallState => {
-          const known = { ...context.commandTexts.get(toolCall.toolCallId), ...text };
-          context.commandTexts.set(toolCall.toolCallId, known);
-          const { terminal, own } = known;
-          if (terminal === undefined) return toolCall;
-          return setToolOutputText(
-            toolCall,
-            own && commandFailed(toolCall) ? withMissingLines(terminal, own) : terminal,
-          );
+          update: EffectAcpSchema.SessionUpdate,
+        ) => {
+          if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")
+            return;
+          const known = context.commandErrors.get(update.toolCallId);
+          if (update.status == null ? known === undefined : update.status !== "failed") {
+            context.commandErrors.delete(update.toolCallId);
+            return;
+          }
+          const text =
+            textFromUnknown(update.rawOutput) ||
+            textFromUnknown(
+              update.content?.filter(
+                (entry) => entry.type === "content" && entry.content.type === "text",
+              ),
+            ) ||
+            "";
+          const error = text === "" || text.endsWith("\n") ? text : `${text}\n`;
+          if (known?.includes(error)) return;
+          context.commandErrors.set(update.toolCallId, [...(known ?? []), error]);
         };
 
         const appendToolOutputText = (
@@ -6641,36 +6651,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           appendOutput: string,
         ): AcpToolCallState => {
           if (appendOutput.length === 0) return toolCall;
-          const shown = toolOutputText(toolCall) || (textFromUnknown(toolCall.data.content) ?? "");
-          return setToolOutputText(toolCall, `${shown}${appendOutput}`);
-        };
-
-        const withFailureText = (
-          context: ActiveAcpTurn,
-          incoming: AcpToolCallState,
-          update: EffectAcpSchema.SessionUpdate,
-        ): AcpToolCallState => {
-          if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")
-            return incoming;
-          const next = mergeToolCallState(context.tools.get(incoming.toolCallId), incoming);
-          if (!commandFailed(next)) return incoming;
-          // Stored content turns images into text, so this reads the update itself.
-          const own =
-            textFromUnknown(incoming.data.rawOutput) ||
-            (update.content ?? [])
-              .flatMap((entry) =>
-                entry.type === "content" && entry.content.type === "text"
-                  ? [entry.content.text]
-                  : [],
-              )
-              .join("\n");
-          if (!own) return incoming;
-          const { rawOutput } = setCommandText(context, next, {
-            own: own.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
-          }).data;
-          return rawOutput === undefined
-            ? incoming
-            : { ...incoming, data: { ...incoming.data, rawOutput } };
+          return setToolOutputText(toolCall, `${toolOutputText(toolCall)}${appendOutput}`);
         };
 
         const boundStreamedOutput = (
@@ -8205,10 +8186,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "terminal_output_chunk" && next.exitStatus === undefined
               ? decodeAcpAgentTerminalChunk(before, update)
               : undefined;
-          const withTerminalOutput = (tool: AcpToolCallState): AcpToolCallState =>
-            setCommandText(context, tool, {
-              terminal: next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
-            });
+          const withTerminalOutput = (toolCall: AcpToolCallState): AcpToolCallState => {
+            const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+            // A stopped command shows only its terminal.
+            const errors = context.interrupted
+              ? []
+              : (context.commandErrors.get(toolCall.toolCallId) ?? []);
+            const text = errors.reduce(withCommandError, output);
+            const { content } = toolCall.data;
+            if (output !== "" || text === "" || textFromUnknown(content)) {
+              return setToolOutputText(
+                toolCall,
+                output && text.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+              );
+            }
+            // Without terminal output the row shows the content, which a later report replaces.
+            const data = { ...toolCall.data, content: appendToolContentText(content, text) };
+            return setToolOutputText({ ...toolCall, data }, "");
+          };
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
             // It ended in an earlier turn, which has its row; its output is no longer held.
@@ -8217,7 +8212,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !context.finalized &&
               chunk !== undefined &&
               existing !== undefined &&
-              (yield* streamCommandOutput(context, withTerminalOutput(existing), chunk))
+              (yield* streamCommandOutput(context, setToolOutputText(existing, next.output), chunk))
             ) {
               continue;
             }
@@ -8838,12 +8833,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       changedPaths: mergeAcpChangedPaths(stored.changedPaths, chunkPaths),
                     }
                   : stored;
-                if (text !== undefined && commandFailed(previous)) {
-                  const known = context.commandTexts.get(update.toolCallId);
-                  context.commandTexts.set(update.toolCallId, {
-                    ...known,
-                    own: `${known?.own ?? ""}${text}`.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
-                  });
+                const errors = context.commandErrors.get(update.toolCallId);
+                if (
+                  errors !== undefined &&
+                  update.content.type === "content" &&
+                  update.content.content.type === "text"
+                ) {
+                  const last = `${errors.at(-1)}${update.content.content.text}`;
+                  context.commandErrors.set(update.toolCallId, [
+                    ...errors.slice(0, -1),
+                    last.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                  ]);
                 }
                 // Text chunks extend the content list so a later content replacement still shows.
                 const next =
@@ -8900,15 +8900,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               break;
             }
             default: {
+              rememberCommandError(context, update);
               const parsed = parseSessionUpdateEvent(notification);
               for (const event of parsed.events) {
                 if (event._tag === "ToolCallUpdated") {
-                  yield* emitTool(
-                    context,
-                    withFailureText(context, event.toolCall, update),
-                    undefined,
-                    event.rawPayload,
-                  );
+                  yield* emitTool(context, event.toolCall, undefined, event.rawPayload);
                 } else if (event._tag === "PlanUpdated") {
                   yield* emitPlan(context, event.payload, update.sessionUpdate !== "plan");
                 } else if (event._tag === "NoticeReceived") {
@@ -13211,7 +13207,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
-              commandTexts: new Map(),
+              commandErrors: new Map(),
               liveCommandRows: new Map(),
               heldOutput: new Map(),
               subagents: new Map(),

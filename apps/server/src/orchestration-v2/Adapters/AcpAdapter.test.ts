@@ -3297,108 +3297,75 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps a failed command's error and exit code when more output arrives after it", () =>
+  it.effect("keeps a failed command's own error when its terminal reports after it", () =>
     Effect.gen(function* () {
-      const run = (id: string, extra: Record<string, unknown> = {}) =>
-        u.tc(id, "Run", "execute", "in_progress", { rawInput: { command: "make" }, ...extra });
-      const terminal = (id: string) => ({ content: [{ type: "terminal", terminalId: id }] });
-      const fail = (id: string, output: Record<string, unknown> = {}) =>
-        u.tcu(id, { status: "failed", rawOutput: { exitCode: 1, ...output } });
-      const ownResult = (id: string, rawOutput?: Record<string, unknown>, extra = {}) => [
-        run(id, terminal(id)),
-        u.termChunk(id, "building\n"),
-        u.tcu(id, { status: "failed", rawOutput, ...extra }),
-        u.term(id, { exitStatus: { exitCode: 1 } }),
+      const fail = (id: string, fields: Record<string, unknown>) =>
+        u.tcu(id, { status: "failed", ...fields });
+      const text = (value: string) => ({
+        content: [{ type: "content", content: { type: "text", text: value } }],
+      });
+      const denied = { rawOutput: { exitCode: 1, stderr: "make: denied\n" } };
+      const print = (id: string, value = "building\n") => u.termChunk(id, value);
+      const exit = (id: string) => u.term(id, { exitStatus: { exitCode: 1 } });
+      const cases: ReadonlyArray<
+        readonly [string, (id: string) => ReadonlyArray<EffectAcpSchema.SessionUpdate>]
+      > = [
+        [
+          "building\nlate\nmake: denied\n",
+          (id) => [fail(id, denied), print(id, "late\n"), exit(id)],
+        ],
+        ["building\nmake: denied\n", (id) => [fail(id, text("make: denied")), exit(id)]],
+        [
+          "building\nmake: denied\nsee log\n",
+          (id) => [fail(id, denied), exit(id), u.tcc(id, "see log\n")],
+        ],
+        [
+          "building\nmake: denied\n",
+          (id) => [fail(id, denied), fail(id, text("building")), exit(id)],
+        ],
+        [
+          "building\nmake: denied\n",
+          (id) => [fail(id, text("building")), fail(id, denied), exit(id)],
+        ],
+        ["building\nnot building\n", (id) => [fail(id, text("not building")), exit(id)]],
+        // The terminal has all of the error, so its output stays as it is.
+        [
+          "building\nmake: denied\n",
+          (id) => [fail(id, text("building")), print(id, "make: denied\n"), exit(id)],
+        ],
+        ["building\n", (id) => [u.tcu(id, { status: "cancelled", ...denied }), exit(id)]],
+        ["make: denied\n", (id) => [exit(id), fail(id, denied)]],
       ];
-      const denied = {
-        content: [{ type: "content", content: { type: "text", text: "make: denied" } }],
-      };
-      const failure: Record<string, Record<string, unknown>> = {
-        echo: { content: [{ type: "content", content: { type: "text", text: "building" } }] },
-        image: {
-          content: [
-            { type: "content", content: { type: "image", data: "aGk=", mimeType: "image/png" } },
-          ],
-        },
-        diff: { content: [{ type: "diff", path: "/a.txt", oldText: "a", newText: "b" }] },
-      };
       const acp = yield* openAcpHarness({
         runtime: {
           onPrompt: (_p, _o, ctrl) =>
             emit(
               ctrl,
-              run("result", terminal("a")),
-              u.termChunk("a", "building\n"),
-              fail("result", { stderr: "make: denied" }),
-              u.termChunk("a", "late\n"),
-              u.term("a", { exitStatus: { exitCode: 1 } }),
-              run("code", terminal("b")),
-              u.termChunk("b", "building\n"),
-              fail("code"),
-              u.term("b", { exitStatus: { exitCode: 1 } }),
-              run("chunks"),
-              u.tcc("chunks", "building\n"),
-              fail("chunks"),
-              u.tcc("chunks", "make: denied"),
-              run("mixed", terminal("c")),
-              u.termChunk("c", "building\n"),
-              fail("mixed", { stderr: "make: denied" }),
-              u.tcc("mixed", "\nsee log"),
-              u.term("c", { exitStatus: { exitCode: 1 } }),
-              ...ownResult("no code", { stderr: "make: denied" }),
-              ...ownResult("typed", { type: "Text", text: "make: denied", exitCode: 1 }),
-              ...ownResult("content", { exitCode: 1 }, denied),
-              ...ownResult("content only", undefined, denied),
-              ...ownResult("code, then content", { exitCode: 1 }),
-              u.tcu("code, then content", { status: "failed", ...denied }),
-              ...["echo", "image", "diff"].flatMap((id) => [
-                run(id, terminal(id)),
-                u.termChunk(id, "building\nmake: denied\n"),
-                u.tcu(id, { status: "failed", ...failure[id] }),
-                u.term(id, { exitStatus: { exitCode: 1 } }),
-              ]),
-              run("echo first", terminal("echo first")),
-              u.termChunk("echo first", "building\n"),
-              u.tcu("echo first", { status: "failed", ...failure.echo }),
-              u.termChunk("echo first", "make: denied\n"),
+              ...cases.flatMap(([, updates], index) => {
+                const id = `case-${index}`;
+                return [
+                  u.tc(id, "Run", "execute", "in_progress", {
+                    rawInput: { command: "make" },
+                    content: [{ type: "terminal", terminalId: id }],
+                  }),
+                  print(id),
+                  ...updates(id),
+                ];
+              }),
             ).pipe(Effect.as(END_TURN)),
         },
       });
       yield* acp.thread.turn("run");
-      const ids = [
-        "result",
-        "code",
-        "chunks",
-        "mixed",
-        "no code",
-        "typed",
-        "content",
-        "content only",
-        "code, then content",
-        "echo",
-        "image",
-        "diff",
-        "echo first",
-      ];
-      const rows = ids.map((id) => {
-        const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
-        return row?.type === "command_execution" ? [row.output, row.exitCode] : row?.type;
+      const outputs = cases.map((_, index) => {
+        const row = acp
+          .items()
+          .findLast((item) => item.nativeItemRef?.nativeId === `case-${index}`);
+        return row?.type === "command_execution" ? row.output : row?.type;
       });
-      assert.deepEqual(rows, [
-        ["building\nlate\nmake: denied", 1],
-        ["building\n", 1],
-        ["building\nmake: denied", 1],
-        ["building\nmake: denied\nsee log", 1],
-        ["building\nmake: denied", undefined],
-        ["building\nmake: denied", 1],
-        ["building\nmake: denied", 1],
-        ["building\nmake: denied", undefined],
-        ["building\nmake: denied", 1],
-        ["building\nmake: denied\n", undefined],
-        ["building\nmake: denied\n", undefined],
-        ["building\nmake: denied\n", undefined],
-        ["building\nmake: denied\n", undefined],
-      ]);
+      assert.deepEqual(
+        outputs,
+        cases.map(([output]) => output),
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
