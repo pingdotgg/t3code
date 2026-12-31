@@ -192,6 +192,17 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
 });
 
+it("sends the description a checkbox tick started from, so a newer host edit can be detected", async () => {
+  setup();
+  const body = "Intro\n\n- [ ] First\n- [ ] Second";
+  await using screen = await render({ ...detail, body, observedAt: 1 });
+  await userEvent.click(
+    screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[0]!,
+  );
+  expect(state.update).toHaveBeenCalledOnce();
+  expect(Object.values(state.update.mock.calls[0]![0].input)).toContain(body);
+});
+
 it("keeps another comment editor open when an earlier comment finishes saving", async () => {
   setup();
   const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
