@@ -606,6 +606,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // Each update lands in its own directory. Best effort: what stays is checked again on the next
   // start or update.
   const pruneNow = Effect.gen(function* () {
+    if (!(yield* fs.exists(activePath))) return;
     const active = yield* readRecord(activePath, ActiveRelease);
     const superseded: Array<string> = [];
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
