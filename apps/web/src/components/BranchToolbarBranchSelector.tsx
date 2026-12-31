@@ -380,9 +380,7 @@ export function BranchToolbarBranchSelector({
           }),
         );
   const hasNextPage =
-    branchRefState.error === null &&
-    branchRefState.data?.nextCursor !== null &&
-    branchRefState.data?.nextCursor !== undefined;
+    branchRefState.data?.nextCursor !== null && branchRefState.data?.nextCursor !== undefined;
   const isFetchingNextPage = branchRefState.isFetchingNextPage;
   const isInitialBranchesLoadPending = branchRefState.isPending && branchRefState.data === null;
   const currentGitBranch = resolveCheckoutBranch(

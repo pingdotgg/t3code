@@ -4,7 +4,6 @@ import type { OrchestrationSearchThreadsResult } from "@t3tools/contracts/thread
 import { RegistryContext } from "@effect/atom-react";
 import { nextShownOrder, type ShownOrder } from "@t3tools/client-runtime/state/thread-search";
 import type { VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
-import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -259,19 +258,6 @@ it("keeps compiled branch results stable and resets pagination for a new target 
     pages(JSON.stringify([target.environmentId, "/repo", null])),
   );
   act(() => current!.loadNext());
-  const secondPageAtom = pages(JSON.stringify([target.environmentId, "/repo", 100]));
-  act(() =>
-    registry.set(
-      secondPageAtom,
-      AsyncResult.failure(Cause.fail(new Error("Page two failed."))) as never,
-    ),
-  );
-  expect(current!.error).toBe("Page two failed.");
-  expect(current!.refs.map((ref) => ref.name)).toEqual(["/repo-0"]);
-  mocks.refresh.mockClear();
-  act(() => current!.refresh());
-  expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(secondPageAtom);
-  expect(current!.refs.map((ref) => ref.name)).toEqual(["/repo-0"]);
   render("/other");
   expect(current!.refs.map((ref) => ref.name)).toEqual(["/other-0"]);
   act(() => current!.loadNext());

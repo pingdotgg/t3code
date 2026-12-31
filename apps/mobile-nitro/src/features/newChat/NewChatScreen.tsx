@@ -38,7 +38,6 @@ import {
   type NewChatDraft,
   newChatDraftAtom,
   newChatReadyAtom,
-  newChatUnreadBranchesGuard,
   resetNewChat,
   sendNewChat,
   startNewChat,
@@ -184,8 +183,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     projectLabel,
   } = context;
   const {
-    queriesBranches,
     branchesResult,
+    branchList,
     knownIsGitRepo,
     isGitRepo,
     currentBranch,
@@ -354,14 +353,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
-    const branchSendError = newChatUnreadBranchesGuard({
-      ready,
-      queriesBranches,
-      branchesResult,
-      resolve: m,
-      formatFailure: (cause) => formatQueryError(cause, m),
-    });
-    if (branchSendError !== null) return branchSendError;
+    // Without the branches the workspace mode would be a guess.
+    if (ready && branchList === null && project !== null && !isScratchDraft)
+      return branchesResult._tag === "Failure"
+        ? formatQueryError(branchesResult.cause, m)
+        : m(msg("Still reading the project's branches."));
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {

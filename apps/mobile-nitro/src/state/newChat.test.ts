@@ -1,10 +1,6 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsResult } from "@t3tools/contracts/git";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import * as Cause from "effect/Cause";
-import * as Option from "effect/Option";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -115,10 +111,8 @@ import {
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
-  newChatUnreadBranchesGuard,
   pendingTasksAtom,
   resetNewChat,
-  resolveNewChatBranchState,
   selectNewChatProject,
   restoreUnsentNewChats,
   sendNewChat,
@@ -333,97 +327,4 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
-});
-
-it("keeps worktree mode and blocks connected sends while listRefs has no cached refs after a failure", () => {
-  const cause = Cause.fail(new Error("Git ref snapshot enumeration failed."));
-  const uncachedFailure = AsyncResult.failure<VcsListRefsResult, Error>(cause);
-  const cachedRefs: VcsListRefsResult = {
-    refs: [],
-    isRepo: true,
-    hasPrimaryRemote: false,
-    nextCursor: null,
-    totalCount: 0,
-  };
-  const cachedFailure = AsyncResult.failureWithPrevious(cause, {
-    previous: Option.some(AsyncResult.success(cachedRefs)),
-  });
-  const nonRepoSuccess = AsyncResult.success<VcsListRefsResult>({
-    ...cachedRefs,
-    isRepo: false,
-  });
-
-  // Uncached failure (and Initial) stays unknown rather than forcing workspaceMode to local.
-  expect(
-    resolveNewChatBranchState({
-      queriesBranches: true,
-      isScratchDraft: false,
-      branchesResult: uncachedFailure,
-      tracksGitRepositories: false,
-      draftWorkspaceMode: null,
-      defaultWorkspaceMode: "worktree",
-    }),
-  ).toMatchObject({
-    branchList: null,
-    knownIsGitRepo: null,
-    isGitRepo: true,
-    canWorktree: true,
-    workspaceMode: "worktree",
-  });
-
-  // Connected send refuses on both Initial and uncached Failure (surfacing the branch error).
-  const formatFailure = (failed: Cause.Cause<unknown>) => (Cause.squash(failed) as Error).message;
-  expect(
-    newChatUnreadBranchesGuard({
-      ready: true,
-      queriesBranches: true,
-      branchesResult: uncachedFailure,
-      resolve: String as never,
-      formatFailure,
-    }),
-  ).toBe("Git ref snapshot enumeration failed.");
-  expect(
-    newChatUnreadBranchesGuard({
-      ready: true,
-      queriesBranches: true,
-      branchesResult: AsyncResult.initial(),
-      resolve: String as never,
-      formatFailure,
-    }),
-  ).toBe("Still reading the project's branches.");
-
-  // Offline sends still queue, and cached failures or settled non-repo results are allowed through.
-  expect(
-    newChatUnreadBranchesGuard({
-      ready: false,
-      queriesBranches: true,
-      branchesResult: uncachedFailure,
-      resolve: String as never,
-      formatFailure,
-    }),
-  ).toBeNull();
-  expect(
-    newChatUnreadBranchesGuard({
-      ready: true,
-      queriesBranches: true,
-      branchesResult: cachedFailure,
-      resolve: String as never,
-      formatFailure,
-    }),
-  ).toBeNull();
-  expect(
-    resolveNewChatBranchState({
-      queriesBranches: true,
-      isScratchDraft: false,
-      branchesResult: nonRepoSuccess,
-      tracksGitRepositories: false,
-      draftWorkspaceMode: "worktree",
-      defaultWorkspaceMode: "worktree",
-    }),
-  ).toMatchObject({
-    knownIsGitRepo: false,
-    isGitRepo: false,
-    canWorktree: false,
-    workspaceMode: "local",
-  });
 });

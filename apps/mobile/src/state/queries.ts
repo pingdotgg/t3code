@@ -416,6 +416,7 @@ export function usePaginatedBranches(
     const value = AsyncResult.getOrElse(result, () => null);
     return value === null ? [] : [value];
   });
+  const hasFailedPage = results.some((result) => result._tag === "Failure");
   const first = values[0] ?? null;
   const last = values.at(-1) ?? null;
   const data: VcsListRefsResult | null =
@@ -425,7 +426,8 @@ export function usePaginatedBranches(
           refs: mergeBranchRefPages(values),
           isRepo: first.isRepo,
           hasPrimaryRemote: first.hasPrimaryRemote,
-          nextCursor: last.nextCursor,
+          // A failed page ends the list until a retry brings it back.
+          nextCursor: hasFailedPage ? null : last.nextCursor,
           totalCount: Math.max(...values.map((value) => value.totalCount)),
         };
   const failed = results.find((result) => result._tag === "Failure");
@@ -459,13 +461,6 @@ export function usePaginatedBranches(
         })()
       : null;
   const refresh = () => {
-    const failedPages = pageAtoms.filter((_, index) => results[index]?._tag === "Failure");
-    if (failedPages.length > 0 && results[0]?._tag !== "Failure") {
-      for (const page of failedPages) {
-        appAtomRegistry.refresh(page);
-      }
-      return;
-    }
     const firstPage = pageAtoms[0];
     setPagination({ targetKey, cursors: INITIAL_BRANCH_CURSORS });
     if (firstPage !== undefined) {
@@ -476,7 +471,6 @@ export function usePaginatedBranches(
     const nextCursor = data?.nextCursor;
     if (
       targetKey === null ||
-      failed !== undefined ||
       isFetchingNextPage ||
       nextCursor === null ||
       nextCursor === undefined

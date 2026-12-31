@@ -38,9 +38,9 @@ import {
   type VcsRefTarget,
 } from "@t3tools/client-runtime/state/vcs";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -312,6 +312,7 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
     const value = AsyncResult.getOrElse(result, () => null);
     return value === null ? [] : [value];
   });
+  const hasFailedPage = results.some((result) => result._tag === "Failure");
   const first = values[0] ?? null;
   const last = values.at(-1) ?? null;
   const data: VcsListRefsResult | null =
@@ -321,7 +322,8 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
           refs: mergeBranchRefPages(values),
           isRepo: first.isRepo,
           hasPrimaryRemote: first.hasPrimaryRemote,
-          nextCursor: last.nextCursor,
+          // A failed page ends the list until a retry brings it back.
+          nextCursor: hasFailedPage ? null : last.nextCursor,
           totalCount: Math.max(...values.map((value) => value.totalCount)),
         };
   const failed = results.find((result) => result._tag === "Failure");
@@ -359,7 +361,6 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
   const loadNext = () => {
     if (
       targetKey === null ||
-      failed !== undefined ||
       isFetchingNextPage ||
       nextCursor === null ||
       nextCursor === undefined

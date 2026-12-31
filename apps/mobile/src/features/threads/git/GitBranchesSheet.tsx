@@ -161,9 +161,8 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
         footer={
           branchesLoading
             ? gt`Loading branches...`
-            : branchPages.error != null || availableBranches.length === 0
-              ? (branchPages.error ?? gt`No local branches found.`)
-              : undefined
+            : (branchPages.error ??
+              (availableBranches.length === 0 ? gt`No local branches found.` : undefined))
         }
       >
         {availableBranches.map((branch, index) => {
@@ -194,7 +193,7 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           );
         })}
       </ListSection>
-      {branchPages.error == null && branchPages.data?.nextCursor != null ? (
+      {branchPages.data?.nextCursor != null ? (
         <SheetActionButton
           icon="arrow.down.circle"
           label={gt`Load more`}

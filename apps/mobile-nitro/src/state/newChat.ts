@@ -11,7 +11,6 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { VcsListRefsResult } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -27,14 +26,12 @@ import {
 } from "@t3tools/shared/model";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import type * as Cause from "effect/Cause";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
-import { m as mNow, type MessageResolver } from "../i18n/messages.ts";
+import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
@@ -477,49 +474,6 @@ export const defaultWorkspaceModeAtom = Atom.family((environmentId: EnvironmentI
     }).pipe(Atom.withLabel(`nitro:default-workspace-mode:${environmentId}:${projectId}`)),
   ),
 );
-
-/**
- * Resolves a new-chat draft's Git capability and workspace mode from `listRefs`.
- * An unread result (`Initial`, or `Failure` without a cached value) stays unknown (`knownIsGitRepo: null`),
- * matching apps/mobile so worktree drafts do not silently downgrade to `local` while loading or retrying.
- */
-export function resolveNewChatBranchState(input: {
-  readonly queriesBranches: boolean;
-  readonly isScratchDraft: boolean;
-  readonly branchesResult: AsyncResult.AsyncResult<VcsListRefsResult, unknown>;
-  readonly tracksGitRepositories: boolean;
-  readonly draftWorkspaceMode: "local" | "worktree" | null;
-  readonly defaultWorkspaceMode: "local" | "worktree";
-}) {
-  const branchList = AsyncResult.getOrElse(input.branchesResult, () => null);
-  const knownIsGitRepo =
-    input.isScratchDraft || !input.queriesBranches ? false : (branchList?.isRepo ?? null);
-  const isGitRepo = knownIsGitRepo ?? true;
-  const canWorktree = !input.isScratchDraft && (isGitRepo || input.tracksGitRepositories);
-  const workspaceMode = canWorktree
-    ? (input.draftWorkspaceMode ?? input.defaultWorkspaceMode)
-    : "local";
-  return { branchList, knownIsGitRepo, isGitRepo, canWorktree, workspaceMode } as const;
-}
-
-/**
- * Refuses to send on a connected environment while the project's refs are still unread
- * (including a typed `listRefs` failure with no cached refs), rather than guessing workspace mode.
- */
-export function newChatUnreadBranchesGuard(input: {
-  readonly ready: boolean;
-  readonly queriesBranches: boolean;
-  readonly branchesResult: AsyncResult.AsyncResult<VcsListRefsResult, unknown>;
-  readonly resolve: MessageResolver;
-  readonly formatFailure: (cause: Cause.Cause<unknown>) => string;
-}): string | null {
-  if (!input.ready || !input.queriesBranches) return null;
-  if (AsyncResult.getOrElse(input.branchesResult, () => null) !== null) return null;
-  if (input.branchesResult._tag === "Failure") {
-    return input.formatFailure(input.branchesResult.cause);
-  }
-  return input.resolve(msg("Still reading the project's branches."));
-}
 
 /**
  * Saves the thread with its first message to the outbox, which creates it as apps/mobile's outbox

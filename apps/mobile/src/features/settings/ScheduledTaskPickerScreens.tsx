@@ -149,7 +149,7 @@ export function ScheduledTaskBranchPickerRouteScreen() {
       }
       error={project ? branches.error : gt`This project is no longer available.`}
       refreshing={branches.isFetchingNextPage}
-      hasMore={branches.error === null && branches.data?.nextCursor != null}
+      hasMore={branches.data?.nextCursor != null}
       onRefresh={branches.refresh}
       onLoadMore={branches.loadNext}
       onSelect={(branch) => {

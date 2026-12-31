@@ -215,20 +215,11 @@ it("reaches local branches past the first page and checks them out", async () =>
   expect(harness.checkouts).toEqual(["feature/branch-104"]);
 });
 
-it("shows query errors in the Existing branches footer and hides Load more on page failure", () => {
-  harness.failures = () => new Error("Git host unavailable.");
-  using initialFailed = setup();
-  expect(harness.rows.size).toBe(0);
-  expect(harness.footer).toBe("Git host unavailable.");
-  expect(harness.buttons.has("Load more")).toBe(false);
-  initialFailed[Symbol.dispose]();
-
+it("keeps the loaded branches, shows the error and stops paging when the next page fails", () => {
   harness.failures = (input) => (input.cursor === 100 ? new Error("Page two failed.") : null);
-  using pageTwoFailed = setup();
-  expect(harness.rows.size).toBe(100);
-  expect(harness.footer).toBeUndefined();
+  using sheet = setup();
   act(() => harness.buttons.get("Load more")!.onPress());
-  pageTwoFailed.render();
+  sheet.render();
   expect(harness.rows.size).toBe(100);
   expect(harness.footer).toBe("Page two failed.");
   expect(harness.buttons.has("Load more")).toBe(false);

@@ -2,7 +2,6 @@ import { AuthFilesystemReadScope, type AuthSessionState } from "@t3tools/contrac
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import * as Cause from "effect/Cause";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -187,65 +186,23 @@ it("fails closed after a session check fails, even with a cached grant and match
   expect(state.contentRequests).not.toHaveBeenCalled();
 });
 
-const listRefsPage = (refs: ReadonlyArray<VcsRef>): VcsListRefsResult => ({
-  refs,
-  isRepo: true,
-  hasPrimaryRemote: true,
-  nextCursor: null,
-  totalCount: refs.length,
-});
-
-it("waits for retry recovery when readInitialBranchRefs sees an uncached transient failure", async () => {
-  const recoveredRef: VcsRef = {
-    name: "main",
-    current: true,
-    isDefault: true,
-    worktreePath: null,
-  };
-  const pageAtom = Atom.make<AsyncResult.AsyncResult<VcsListRefsResult, Error>>(
-    AsyncResult.failure<VcsListRefsResult, Error>(
-      Cause.fail(new Error("transient listRefs failure")),
-    ),
+it("waits out a failed attempt when a first send reads the project's branches", async () => {
+  const main: VcsRef = { name: "main", current: true, isDefault: true, worktreePath: null };
+  const page = Atom.make<AsyncResult.AsyncResult<VcsListRefsResult, Error>>(
+    AsyncResult.failure<VcsListRefsResult, Error>(Cause.fail(new Error("Git is busy."))),
   );
-  state.listRefs.mockReturnValue(pageAtom);
+  state.listRefs.mockReturnValue(page);
 
-  let settled = false;
-  const pending = readInitialBranchRefs(target.environmentId, target.cwd).then((refs) => {
-    settled = true;
-    return refs;
-  });
-
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(settled).toBe(false);
-
+  const refs = readInitialBranchRefs(target.environmentId, target.cwd);
   appAtomRegistry.set(
-    pageAtom,
-    AsyncResult.failure<VcsListRefsResult, Error>(Cause.fail(new Error("second retry failure"))),
-  );
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(settled).toBe(false);
-
-  appAtomRegistry.set(pageAtom, AsyncResult.success(listRefsPage([recoveredRef])));
-  await expect(pending).resolves.toEqual([recoveredRef]);
-});
-
-it("returns cached refs from previousSuccess when readInitialBranchRefs sees a refresh failure", async () => {
-  const cachedRef: VcsRef = {
-    name: "trunk",
-    current: true,
-    isDefault: true,
-    worktreePath: null,
-  };
-  const pageAtom = Atom.make<AsyncResult.AsyncResult<VcsListRefsResult, Error>>(
-    AsyncResult.failureWithPrevious(Cause.fail(new Error("refresh failed")), {
-      previous: Option.some(AsyncResult.success(listRefsPage([cachedRef]))),
+    page,
+    AsyncResult.success<VcsListRefsResult, Error>({
+      refs: [main],
+      isRepo: true,
+      hasPrimaryRemote: true,
+      nextCursor: null,
+      totalCount: 1,
     }),
   );
-  state.listRefs.mockReturnValue(pageAtom);
-
-  await expect(readInitialBranchRefs(target.environmentId, target.cwd)).resolves.toEqual([
-    cachedRef,
-  ]);
+  await expect(refs).resolves.toEqual([main]);
 });

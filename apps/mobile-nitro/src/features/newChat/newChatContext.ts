@@ -20,7 +20,6 @@ import {
   defaultWorkspaceModeAtom,
   type NewChatDraft,
   projectSettingsOf,
-  resolveNewChatBranchState,
 } from "../../state/newChat.ts";
 import { newChatFallbackProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -158,10 +157,8 @@ export function useNewChatContext(draft: NewChatDraft) {
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
   const scratchReady = scratchOffered && target?.connected === true;
 
-  const queriesBranches =
-    environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== "";
   const branchesResult = useAtomValue(
-    queriesBranches
+    environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
       ? vcsEnvironment.listRefs({
           environmentId,
           input: { cwd: project.workspaceRoot, limit: 100 },
@@ -174,15 +171,14 @@ export function useNewChatContext(draft: NewChatDraft) {
       ? NO_PROJECT_WORKSPACE_MODE
       : defaultWorkspaceModeAtom(project.environmentId)(project.id),
   );
-  const { branchList, knownIsGitRepo, isGitRepo, canWorktree, workspaceMode } =
-    resolveNewChatBranchState({
-      queriesBranches,
-      isScratchDraft,
-      branchesResult,
-      tracksGitRepositories: repositories.tracksGitRepositories,
-      draftWorkspaceMode: draft.workspaceMode,
-      defaultWorkspaceMode,
-    });
+  const branchList = AsyncResult.getOrElse(branchesResult, () => null);
+  const knownIsGitRepo = isScratchDraft ? false : (branchList?.isRepo ?? null);
+  // Unread refs count as a repository, like apps/mobile, so a worktree draft does not turn local.
+  const isGitRepo = knownIsGitRepo ?? true;
+  // A non-Git project folder can still start a worktree of each tracked repository.
+  const canWorktree =
+    project !== null && !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
+  const workspaceMode = canWorktree ? (draft.workspaceMode ?? defaultWorkspaceMode) : "local";
   const currentBranch =
     branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
   // The default may only exist as origin/<default>, so remote refs count too.
@@ -210,7 +206,6 @@ export function useNewChatContext(draft: NewChatDraft) {
     fallbackProject,
     project,
     projectLabel,
-    queriesBranches,
     branchesResult,
     branchList,
     knownIsGitRepo,
