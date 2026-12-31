@@ -82,7 +82,8 @@ sleeping inside `within` keeps its place in the pool and can block other tasks.
 6. **Combine:** one task at a time, preview with `git merge-tree`, merge into `overnight/<date>`, and run
    the checks again. Use one merge commit per task, so any task can be dropped.
 
-**Watch for:** worktrees do not separate ports, databases or `.env` files. Give each task its own.
+**Watch for:** worktrees do not separate ports, databases or `.env` files. Give each task its own;
+4.7 covers ports.
 
 **Done when:** a night of two or three low-risk tasks survives a restart, a failed check and an unanswered
 question, and nothing reaches `main` without a person.
@@ -164,6 +165,7 @@ Overnight agents must not edit their own rules. Changing instructions Dum-E send
 - Run on a separate Linux VM, not the Mac. Limit it to model services, package registries and GitHub, and
   block it from other Tailscale machines.
 - Choose a permission mode explicitly. New threads default to Full access.
+- Have the deny list (4.1), run limits and Stop everything (4.2) working first.
 - Keep cloud, production and personal secrets off the VM. Use a GitHub token for one repository and protect
   `main`.
 - Freeze the approved text of each task, because an issue can change after it is approved.
@@ -184,7 +186,173 @@ Overnight agents must not edit their own rules. Changing instructions Dum-E send
 Agents that chat with each other, agents that invent their own work, a second pull request feedback
 router, automatic memory, and more than three tasks at once.
 
-## 4. Rust server
+## 4. Agent controls and Capy-style features
+
+**Status:** planned, not started.
+
+**Goal:** be able to limit, stop and explain every agent, then add the few features worth taking from
+[Capy](https://capy.ai) and similar apps.
+
+**Already built, so do not rebuild:** permission modes, managed policy, checkpoints and revert, secret
+storage, the MCP gateway, forks and side chats, subagents, one prompt to several models, inline diff
+comments, review guides, and pull request watching.
+
+**Order with section 3:** 4.1, 4.2 and the ports in 4.7 come before 3.2 runs unattended. 4.3 and 4.5 go
+with 3.2 and 3.4. 4.4 can be done at any time. The rest waits for the first good nights.
+
+| #   | Feature                                | Kind       | Size              |
+| --- | -------------------------------------- | ---------- | ----------------- |
+| 4.1 | Deny list and enforcement panel        | Governance | Medium            |
+| 4.2 | Run limits and Stop everything         | Governance | Medium            |
+| 4.3 | Decision log                           | Governance | Small to medium   |
+| 4.4 | Plan mode in the web app               | Capy-style | Small to medium   |
+| 4.5 | Secret scan and commit links           | Governance | Small             |
+| 4.6 | Compare attempts                       | Capy-style | Medium            |
+| 4.7 | Worktree ports, then overlap warnings  | Capy-style | Small then medium |
+| 4.8 | Cost per thread and project            | Both       | Small to medium   |
+
+### Do now, no code
+
+- Change the default permission mode from Full access to Auto. OpenCode has no Auto and asks instead.
+- Move API keys out of project folders and their parent folders.
+- Set a spending cap at every provider that offers one, and protect `main` on GitHub.
+
+### Fix first
+
+Supervised mode sends Codex `approvalPolicy: "untrusted"` (`orchestration-v2/Adapters/CodexAdapter.ts`).
+Codex's docs say that value is no longer supported and can stop Codex starting. Not reproduced. Fix it
+before the next Codex upgrade.
+
+### 4.1 Deny list and enforcement panel
+
+**Problem:** new threads default to Full access, where Claude, Codex and OpenCode normally act without
+asking Dum-E.
+
+**What it does:** blocks a short list in every mode: force push, pushing to protected branches, destroying
+infrastructure, reading credential files, and editing agent rules or hooks. A panel shows what is really
+enforced for each agent, and says "not enforced" where that is true.
+
+**How to build it:** keep one list outside the worktree and translate it in each adapter.
+
+- **Claude:** deny rules plus an SDK `PreToolUse` callback. Both apply in Full access. `canUseTool` is not
+  enough, because it never sees calls that a rule or mode already approved.
+- **Codex:** promise the full list only below Full access. Blocking file reads makes Codex refuse Full
+  access. Its docs do not say whether command rules hold there.
+- **OpenCode:** deny rules placed last. Custom subagents use their own permissions, so cover them too.
+- **Antigravity:** decline when its request reaches Dum-E, plus its own deny rules.
+
+**Watch for:** text rules miss variants, such as `git -C . push`. This prevents accidents, not a hijacked
+agent, so the separate VM is still needed. Only deny or ask. Automatic approval would break the rule in
+[provider internals](docs/internals/03_providers.md) against faking permission modes.
+
+**Done when:** a harmless forbidden command is blocked for each agent in each mode offered, including from
+a subagent, or the panel says it is not enforced.
+
+### 4.2 Run limits and Stop everything
+
+**What it does:** caps time, turns, tokens and agents running at once. Reaching a cap stops the run and
+records why. One button and one `dume` command stop all turns, pause schedules, workflows and queued
+messages, and block new starts until released.
+
+**How to build it:** check limits where turns are already gated, starting with
+`orchestration-v2/RuntimePolicy.ts` and `DispatchModeLimit.ts`. Reuse `thread.stop`. Share limits with the
+quota gates in 3.1 instead of adding a second system. Never fall back to a paid API key by itself.
+
+**Watch for:** tokens are counted per turn, so a run can go past its cap. A process the agent detached may
+keep running after a stop. Dum-E cannot see spending by a script that uses its own API key.
+
+**Done when:** Stop everything works from web, desktop and a remote client, and still holds after a server
+restart.
+
+### 4.3 Decision log
+
+**What it does:** keeps a lasting record of approvals, denials, automatic approvals, mode changes, limits
+reached and stops, with the exact action, the rule, the thread, and who or what decided. Exports as JSONL.
+
+**How to build it:** a separate table that thread deletion and step cleanup leave alone. Existing events are
+pruned after about a day, and approvals do not store who approved. Remove known secret values before saving.
+The morning report in 3.4 reads from it.
+
+**Watch for:** it records only what reaches Dum-E, so most Full access calls will be missing. Say so in the
+screen. Decide how long to keep entries.
+
+**Done when:** you can answer "who allowed this, and when" after its thread is deleted.
+
+### 4.4 Plan mode in the web app
+
+**What it does:** a "plan first" switch in the composer, then **Implement**, optionally in a new thread or
+with another model. In one vendor study, people approved 97% of permission prompts but rejected 39% of
+plans, so plans are where attention pays off.
+
+**How to build it:** the server already accepts plan mode and `sourcePlanRef`. `useComposerSend.ts` always
+sends the default mode, so connect it, and add Implement to `ProposedPlanCard.tsx`. Add a command palette
+entry and a keybinding.
+
+**Watch for:** show it only for agents that produce plan cards. Check whether each agent really blocks edits
+while planning, and label it "requested" where it does not.
+
+**Done when:** you can plan with one model and build with another without copying text.
+
+### 4.5 Secret scan and commit links
+
+**What it does:** scans changes for secrets before Dum-E pushes, and stops on a match. Optionally adds a
+commit line with the thread ID, agent and model, so you can go from a commit to its conversation.
+
+**How to build it:** add both to `git/GitManager.ts`, beside the existing check for local Git hooks. Keep the
+full link in the local database.
+
+**Watch for:** never put prompt text in a commit, because the repo is public. Pushes from the agent's own
+shell skip this, so turn on GitHub push protection as well.
+
+**Done when:** a test key is caught before a pull request opens, and a commit opens its thread.
+
+### 4.6 Compare attempts
+
+**What it does:** shows several attempts at one task side by side, with checks passed, size of the change,
+time and cost. Keep one and archive the rest. You choose, not a model.
+
+**How to build it:** sending one prompt to several models already works. Put the comparison logic in
+`packages/client-runtime`, and send summaries instead of full diffs so it stays fast on remote connections.
+
+**Watch for:** each attempt multiplies the cost, and evidence that people value this is thin.
+
+### 4.7 Worktree ports, then overlap warnings
+
+**What it does:** gives each worktree a stable port. Later, warns when two active worktrees would conflict.
+
+**How to build it:** add a port variable beside `DUME_WORKTREE_PATH` in `packages/shared/src/projectScripts.ts`,
+and pass it to agents too. For overlaps, run a read-only `git merge-tree` when a turn ends, for active
+worktrees only.
+
+**Watch for:** ports do not separate databases or `.env` files. Uncommitted edits need a temporary snapshot.
+Warn, do not block.
+
+### 4.8 Cost per thread and project
+
+**What it does:** shows estimated cost beside the thread's context meter, with totals by project.
+
+**How to build it:** model and tokens are already stored for each turn, and a pricing table exists.
+Calculate it on the server.
+
+**Watch for:** label it an estimate. It is not what a subscription bills.
+
+### Later, when there is a need
+
+- **MCP tool allow list** at the gateway, once third-party servers are in use.
+- **Approvals that expire**, such as "for this thread" or "for 15 minutes".
+- **Pull request event modes:** wake the agent, keep as context, or ignore, set separately for CI, people,
+  conflicts and review bots. This extends the existing watcher.
+- **Usage-limit card:** wait for the reset or switch model, after 3.1.
+- **Review findings with a status:** open, fixed, or dismissed with a reason, after 3.2.
+- **Warning when a secret is pasted** into the composer, reusing the patterns from 4.5.
+- **Merge checklist, project setup recipe,** and testing a worktree in the main checkout.
+
+### Not doing
+
+A Capy-style "Captain" agent that manages other agents, cloud machines, automatic pull request approval,
+deleting worktrees by count, team roles and single sign-on, and compliance certification.
+
+## 5. Rust server
 
 **Status:** on hold. Do not start it until asked.
 
