@@ -86,10 +86,12 @@ export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
   {
     /** Where the thread can go: linked environments that can accept the move. */
-    readonly options: (
-      threadId: ThreadId,
-    ) => Effect.Effect<
-      { readonly options: ReadonlyArray<ThreadHandoffOption>; readonly scratch: boolean },
+    readonly options: (threadId: ThreadId) => Effect.Effect<
+      {
+        readonly options: ReadonlyArray<ThreadHandoffOption>;
+        readonly scratch: boolean;
+        readonly dirtyTrackedRepositories?: ReadonlyArray<string>;
+      },
       ThreadHandoffError
     >;
     /**
@@ -117,6 +119,7 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
+      readonly leaveDirtyTrackedRepositoriesBehind?: boolean | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
      * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
@@ -801,36 +804,12 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
       );
       const cwd = thread.worktreePath ?? project?.workspaceRoot;
-      // The other repositories the thread works in: its task folder's worktrees, or the
-      // project's folders when it runs in the project folder itself. A retry confirming an
-      // import skips them: the attempt that sent it already found them clean.
-      const taskFolder =
-        projectId === undefined || thread.worktreePath === null || handoff.confirmingImport === true
-          ? null
-          : yield* taskFolders
-              .find(thread.worktreePath)
-              .pipe(
-                Effect.mapError(
-                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-                ),
-              );
       const trackedFolders =
-        projectId === undefined || handoff.confirmingImport === true
+        projectId === undefined ||
+        handoff.confirmingImport === true ||
+        handoff.leaveDirtyTrackedRepositoriesBehind === true
           ? []
-          : taskFolder !== null
-            ? taskFolder.repositories.map(({ worktreePath, name }) => ({
-                path: worktreePath,
-                name,
-              }))
-            : project !== undefined && cwd === project.workspaceRoot
-              ? yield* projectFolders({
-                  workspaceRoot: project.workspaceRoot,
-                  trackedFolders: project.trackedFolders ?? [],
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                )
-              : [];
+          : yield* trackedFoldersForMove(thread, project);
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           (cause) =>
@@ -1227,6 +1206,54 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /**
+   * The other repositories the thread works in: its task folder's worktrees, or the project's
+   * folders when it runs in the project folder itself.
+   */
+  const trackedFoldersForMove = Effect.fn("ThreadHandoff.trackedFoldersForMove")(function* (
+    thread: Pick<OrchestrationV2AppThread, "worktreePath">,
+    project:
+      | {
+          readonly workspaceRoot: string;
+          readonly trackedFolders?:
+            | ReadonlyArray<{
+                readonly path: string;
+                readonly name: string;
+                readonly discovered?: boolean | undefined;
+              }>
+            | undefined;
+        }
+      | undefined,
+  ) {
+    const cwd = thread.worktreePath ?? project?.workspaceRoot;
+    const taskFolder =
+      thread.worktreePath === null
+        ? null
+        : yield* taskFolders
+            .find(thread.worktreePath)
+            .pipe(
+              Effect.mapError(
+                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+              ),
+            );
+    if (taskFolder !== null) {
+      return taskFolder.repositories.map(({ worktreePath, name }) => ({
+        path: worktreePath,
+        name,
+      }));
+    }
+    if (project !== undefined && cwd === project.workspaceRoot) {
+      return yield* projectFolders({
+        workspaceRoot: project.workspaceRoot,
+        trackedFolders: project.trackedFolders ?? [],
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+    }
+    return [];
+  });
+
   /** Background subagents outlive their turn and still change the checkout a move would pack. */
   const subagentsStillWork = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(
@@ -1253,18 +1280,26 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
-      const cwd =
-        records.thread.worktreePath ??
-        (yield* projects.getById(records.thread.projectId).pipe(
-          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-          Effect.orElseSucceed(() => undefined),
-        ));
+      const project = yield* projects.getById(records.thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const cwd = records.thread.worktreePath ?? project?.workspaceRoot;
       // The move would refuse it once accepted, so no destination is offered.
       const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
       const scratch =
         notGit &&
         records.thread.worktreePath !== null &&
         (yield* managedFolders.isScratchProject(records.thread.projectId));
+      const dirtyTrackedRepositories =
+        !notGit && !scratch && cwd !== undefined
+          ? yield* trackedFoldersForMove(records.thread, project).pipe(
+              Effect.flatMap((trackedFolders) =>
+                git.dirtyTrackedRepositories({ cwd, trackedFolders }),
+              ),
+              Effect.orElseSucceed((): ReadonlyArray<string> => []),
+            )
+          : [];
       const options = yield* Effect.forEach(
         listed,
         (link) =>
@@ -1304,7 +1339,11 @@ const make = Effect.gen(function* () {
           }),
         { concurrency: 4 },
       );
-      return { options, scratch };
+      return {
+        options,
+        scratch,
+        ...(dirtyTrackedRepositories.length === 0 ? {} : { dirtyTrackedRepositories }),
+      };
     },
   );
 
@@ -1529,6 +1568,9 @@ const make = Effect.gen(function* () {
         ...(request?.continuationPrompt === undefined
           ? {}
           : { continuationPrompt: request.continuationPrompt }),
+        ...(input.leaveDirtyTrackedRepositoriesBehind === true
+          ? { leaveDirtyTrackedRepositoriesBehind: true as const }
+          : {}),
       };
       // Once the move starts, the server owns it even if the client stops waiting.
       return yield* Effect.gen(function* () {
@@ -1674,7 +1716,13 @@ const make = Effect.gen(function* () {
           return;
         }
         if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
+          const {
+            acceptedAt: _a,
+            projectId: _p,
+            continuationPrompt: _c,
+            leaveDirtyTrackedRepositoriesBehind: _l,
+            ...failed
+          } = handoff;
           yield* failMove(threadId, "pending", {
             ...failed,
             state: "failed",

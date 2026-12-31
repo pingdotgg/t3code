@@ -1,5 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  dirtyTrackedRepositoriesKey,
+  dirtyTrackedRepositoriesNotice,
+  LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL,
+  RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL,
+} from "@t3tools/client-runtime/handoff-request";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -23,6 +29,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { useHandoffProject } from "./useHandoffProject.tsx";
@@ -37,9 +44,9 @@ export function ThreadHandoffSheet() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
   const { environmentId, threadId } = params;
-  const targets = useAtomValue(
-    threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
-  );
+  const optionsAtom = threadHandoffEnvironment.options({ environmentId, input: { threadId } });
+  const targets = useAtomValue(optionsAtom);
+  const refreshTargets = useAtomRefresh(optionsAtom);
   const targetsData = AsyncResult.getOrElse(targets, () => null);
   const targetsError =
     targets._tag === "Failure"
@@ -47,6 +54,7 @@ export function ThreadHandoffSheet() {
         m(msg("Could not load linked machines.")))
       : null;
   const [picked, setPicked] = useState<EnvironmentId>();
+  const [leaveDirtyBehindFor, setLeaveDirtyBehindFor] = useState<string | null>(null);
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
@@ -66,6 +74,7 @@ export function ThreadHandoffSheet() {
           threadId,
           environmentId: target,
           ...(projectId === undefined ? {} : { projectId }),
+          ...(leaveDirtyBehind ? { leaveDirtyTrackedRepositoriesBehind: true } : {}),
         },
       },
       { reportFailure: false },
@@ -81,14 +90,20 @@ export function ThreadHandoffSheet() {
   };
 
   const options = targetsData?.options ?? [];
+  const dirtyRepos = targetsData?.dirtyTrackedRepositories ?? [];
+  const dirtyKey = dirtyTrackedRepositoriesKey(dirtyRepos);
+  const leaveDirtyBehind = dirtyKey !== null && leaveDirtyBehindFor === dirtyKey;
+  const dirtyBlocked = dirtyKey !== null && !leaveDirtyBehind;
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
     needsProject,
-    starting !== null || outboxWaiting,
+    starting !== null || outboxWaiting || dirtyBlocked,
     chosen?.projectChoices,
+    undefined,
+    leaveDirtyBehind,
   );
 
   return (
@@ -111,6 +126,42 @@ export function ThreadHandoffSheet() {
           {m(msg("A message is still waiting to send from this device. Send or discard it first."))}
         </Text>
       ) : null}
+      {dirtyRepos.length > 0 ? (
+        <GroupedSection>
+          <View layout={{ padding: 14, gap: 10 }}>
+            <Text fontSize={13} lineHeight={18} color={theme.foreground}>
+              {dirtyTrackedRepositoriesNotice(dirtyRepos, m)}
+            </Text>
+            <View
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <View layout={{ flex: 1 }}>
+                <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
+                  {m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+                </Text>
+              </View>
+              <Switch
+                accessibilityTitle={m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+                value={leaveDirtyBehind}
+                disabled={starting !== null || outboxWaiting}
+                onChange={(checked) => setLeaveDirtyBehindFor(checked ? dirtyKey : null)}
+              />
+            </View>
+            <Button
+              label={m(RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+              tone="secondary"
+              compact
+              disabled={starting !== null || outboxWaiting || targets.waiting}
+              onPress={refreshTargets}
+            />
+          </View>
+        </GroupedSection>
+      ) : null}
       {targetsData === null ? (
         <Text fontSize={14} color={theme.muted}>
           {targetsError ?? m(msg("Asking linked machines…"))}
@@ -125,7 +176,8 @@ export function ThreadHandoffSheet() {
             const disabled =
               (option.reason !== null && !option.projectSelectionRequired) ||
               starting !== null ||
-              outboxWaiting;
+              outboxWaiting ||
+              dirtyBlocked;
             const selected = picked === option.environmentId;
             return (
               <Pressable
@@ -171,7 +223,7 @@ export function ThreadHandoffSheet() {
           label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
           tone="primary"
           fullWidth
-          disabled={starting !== null || outboxWaiting}
+          disabled={starting !== null || outboxWaiting || dirtyBlocked}
           onPress={() => {
             if (project.clone) project.clone();
             else void choose(picked, project.projectId);

@@ -1,4 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  dirtyTrackedRepositoriesKey,
+  dirtyTrackedRepositoriesNotice,
+  LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL,
+  RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL,
+} from "@t3tools/client-runtime/handoff-request";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
@@ -7,10 +13,11 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { textDirection } from "~/textDirection";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
@@ -18,6 +25,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -51,6 +59,7 @@ function ThreadHandoffDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
   const targets = useEnvironmentQuery(
@@ -61,7 +70,13 @@ function ThreadHandoffDialog({
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [leaveDirtyBehindFor, setLeaveDirtyBehindFor] = useState<string | null>(null);
   const options = targets.data?.options ?? [];
+  const dirtyRepos = targets.data?.dirtyTrackedRepositories ?? [];
+  const dirtyKey = dirtyTrackedRepositoriesKey(dirtyRepos);
+  const dirtyNotice = dirtyKey === null ? null : dirtyTrackedRepositoriesNotice(dirtyRepos, m);
+  const leaveDirtyBehind = dirtyKey !== null && leaveDirtyBehindFor === dirtyKey;
+  const dirtyBlocked = dirtyKey !== null && !leaveDirtyBehind;
   const chosen = defaultHandoffTarget(options, picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
@@ -82,6 +97,7 @@ function ThreadHandoffDialog({
         threadId: threadRef.threadId,
         environmentId: chosen.environmentId,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(leaveDirtyBehind ? { leaveDirtyTrackedRepositoriesBehind: true } : {}),
       },
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -174,6 +190,33 @@ function ThreadHandoffDialog({
             </RadioGroup>
           )}
           {project.picker}
+          {dirtyNotice !== null ? (
+            <div className="mt-4 flex flex-col gap-2 rounded-md border border-warning/35 bg-warning/10 p-3 text-xs">
+              <p className="text-foreground" dir={textDirection(dirtyNotice)}>
+                {dirtyNotice}
+              </p>
+              <label className="flex items-start gap-2 text-foreground">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={leaveDirtyBehind}
+                  onCheckedChange={(checked) =>
+                    setLeaveDirtyBehindFor(checked === true ? dirtyKey : null)
+                  }
+                />
+                <span>{m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}</span>
+              </label>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="self-start"
+                disabled={targets.isPending}
+                onClick={targets.refresh}
+              >
+                {m(RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+              </Button>
+            </div>
+          ) : null}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>
@@ -186,7 +229,9 @@ function ThreadHandoffDialog({
               else move(project.projectId);
             }}
             disabled={
-              chosen === undefined || (needsProject && !project.projectId && !project.clone)
+              chosen === undefined ||
+              dirtyBlocked ||
+              (needsProject && !project.projectId && !project.clone)
             }
           >
             {project.clone

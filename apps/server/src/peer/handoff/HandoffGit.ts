@@ -170,6 +170,14 @@ export class HandoffGit extends Context.Service<
     /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
     readonly canPack: (cwd: string) => Effect.Effect<boolean>;
     /**
+     * Separate repositories among `trackedFolders` that have uncommitted changes a bundle of `cwd`
+     * would leave behind, using workspace-relative paths when inside `cwd`'s repository root.
+     */
+    readonly dirtyTrackedRepositories: (input: {
+      readonly cwd: string;
+      readonly trackedFolders: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+    }) => Effect.Effect<ReadonlyArray<string>, HandoffGitError>;
+    /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
      */
@@ -1087,38 +1095,67 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const requireCleanTrackedRepository = Effect.fn("HandoffGit.requireCleanTrackedRepository")(
-    function* (folder: { readonly path: string; readonly name: string }, packedTopLevel: string) {
-      const present = yield* fileSystem
-        .exists(folder.path)
-        .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "status", cause })));
-      if (!present) return;
-      const topLevel = yield* git(folder.path, ["rev-parse", "--show-toplevel"], {
-        allowNonZeroExit: true,
-      });
-      if (topLevel.exitCode !== 0) return;
-      if (topLevel.stdout.replace(/\r?\n$/, "") === packedTopLevel) return;
-      const status = yield* git(
-        folder.path,
-        [
-          "--no-optional-locks",
-          "-c",
-          // A stash header is not a change in the working tree.
-          "status.showStash=false",
-          "status",
-          "--porcelain=v2",
-          "-z",
-          "--ignore-submodules=none",
-          "--untracked-files=normal",
-        ],
-        { env: { GIT_OPTIONAL_LOCKS: "0" }, outputMode: "truncate" },
+  const trackedRepositoryLabel = Effect.fnUntraced(function* (
+    folder: { readonly path: string; readonly name: string },
+    packedTopLevel: string,
+  ) {
+    const [realTop, realFolder] = yield* Effect.all([
+      fileSystem
+        .realPath(packedTopLevel)
+        .pipe(Effect.orElseSucceed(() => path.resolve(packedTopLevel))),
+      fileSystem.realPath(folder.path).pipe(Effect.orElseSucceed(() => path.resolve(folder.path))),
+    ]);
+    const relative = path.relative(realTop, realFolder);
+    if (relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+      return relative.split(path.sep).join("/");
+    }
+    return folder.name;
+  });
+
+  const isDirtyTrackedRepository = Effect.fn("HandoffGit.isDirtyTrackedRepository")(function* (
+    folder: { readonly path: string; readonly name: string },
+    packedTopLevel: string,
+  ) {
+    const present = yield* fileSystem
+      .exists(folder.path)
+      .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "status", cause })));
+    if (!present) return null;
+    const topLevel = yield* git(folder.path, ["rev-parse", "--show-toplevel"], {
+      allowNonZeroExit: true,
+    });
+    if (topLevel.exitCode !== 0) return null;
+    if (topLevel.stdout.replace(/\r?\n$/, "") === packedTopLevel) return null;
+    const status = yield* git(
+      folder.path,
+      [
+        "--no-optional-locks",
+        "-c",
+        // A stash header is not a change in the working tree.
+        "status.showStash=false",
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--ignore-submodules=none",
+        "--untracked-files=normal",
+      ],
+      { env: { GIT_OPTIONAL_LOCKS: "0" }, outputMode: "truncate" },
+    );
+    return status.stdout !== "" || status.stdoutTruncated
+      ? yield* trackedRepositoryLabel(folder, packedTopLevel)
+      : null;
+  });
+
+  const findDirtyTrackedRepositories = Effect.fn("HandoffGit.findDirtyTrackedRepositories")(
+    function* (
+      folders: ReadonlyArray<{ readonly path: string; readonly name: string }>,
+      packedTopLevel: string,
+    ) {
+      const results = yield* Effect.forEach(
+        folders,
+        (folder) => isDirtyTrackedRepository(folder, packedTopLevel),
+        { concurrency: 4 },
       );
-      if (status.stdout !== "" || status.stdoutTruncated) {
-        return yield* new HandoffGitStepError({
-          step: "status",
-          detail: `Tracked repository ${folder.name} has uncommitted changes that a move would leave behind. Commit and push them there, then move again.`,
-        });
-      }
+      return results.filter((label): label is string => label !== null);
     },
   );
 
@@ -1474,6 +1511,14 @@ const make = Effect.gen(function* () {
   const canPack: HandoffGit["Service"]["canPack"] = (cwd) =>
     ok(cwd, ["rev-parse", "--verify", "HEAD"]).pipe(Effect.orElseSucceed(() => false));
 
+  const dirtyTrackedRepositories: HandoffGit["Service"]["dirtyTrackedRepositories"] = Effect.fn(
+    "HandoffGit.dirtyTrackedRepositories",
+  )(function* (input) {
+    if (input.trackedFolders.length === 0 || !(yield* canPack(input.cwd))) return [];
+    const topLevel = yield* outPath(input.cwd, ["rev-parse", "--show-toplevel"]);
+    return yield* findDirtyTrackedRepositories(input.trackedFolders, topLevel);
+  });
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     if (!(yield* canPack(input.cwd))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
@@ -1481,8 +1526,13 @@ const make = Effect.gen(function* () {
     // Resolve the repository root first so every whole-tree check covers sibling directories too.
     const topLevel = yield* outPath(input.cwd, ["rev-parse", "--show-toplevel"]);
     const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
-    for (const folder of input.trackedFolders ?? []) {
-      yield* requireCleanTrackedRepository(folder, topLevel);
+    const dirty = yield* findDirtyTrackedRepositories(input.trackedFolders ?? [], topLevel);
+    if (dirty.length > 0) {
+      const detail =
+        dirty.length === 1
+          ? `Tracked repository ${dirty[0]} has uncommitted changes that a move would leave behind. Commit and push them there, then move again.`
+          : `Tracked repositories ${dirty.join(", ")} have uncommitted changes that a move would leave behind. Commit and push them there, then move again.`;
+      return yield* new HandoffGitStepError({ step: "status", detail });
     }
     const branchName = yield* git(topLevel, ["symbolic-ref", "--quiet", "HEAD"], {
       allowNonZeroExit: true,
@@ -2534,7 +2584,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, pack, apply });
+  return HandoffGit.of({ canPack, dirtyTrackedRepositories, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

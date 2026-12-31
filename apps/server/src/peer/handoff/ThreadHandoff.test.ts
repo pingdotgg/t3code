@@ -1571,6 +1571,9 @@ it.live("a worktree thread is held to its own task folder's repositories", () =>
         projectId: ProjectId.make("project:box"),
       });
 
+      const preflight = yield* a.handoff.options(threadId);
+      expect(preflight.dirtyTrackedRepositories).toEqual(["lib"]);
+
       const refused = yield* Effect.flip(move);
       expect(refused.message).toContain("Tracked repository lib has uncommitted changes");
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).not.toBe(
@@ -1589,6 +1592,60 @@ it.live("a worktree thread is held to its own task folder's repositories", () =>
       expect(departed.thread.handoff?.state).toBe("departed");
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "reports all dirty nested tracked repositories and lets the user move while leaving them behind",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const nestedA = path.join(laptopRepo, "trees", "clone-a");
+        const nestedB = path.join(laptopRepo, "trees", "clone-b");
+        yield* fileSystem.writeFileString(path.join(laptopRepo, ".gitignore"), "/trees/\n");
+        yield* git(laptopRepo, ["add", ".gitignore"]);
+        yield* git(laptopRepo, ["commit", "--quiet", "-m", "ignore trees"]);
+        for (const nested of [nestedA, nestedB]) {
+          yield* fileSystem.makeDirectory(nested, { recursive: true });
+          yield* git(nested, ["init", "--quiet", "--initial-branch=main"]);
+          yield* fileSystem.writeFileString(path.join(nested, "README.md"), "base\n");
+          yield* git(nested, ["add", "."]);
+          yield* git(nested, ["commit", "--quiet", "-m", "init"]);
+          yield* fileSystem.writeFileString(path.join(nested, "README.md"), "dirty\n");
+        }
+
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopRepo, turns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+
+        const preflight = yield* a.handoff.options(threadId);
+        expect(preflight.dirtyTrackedRepositories).toEqual(["trees/clone-a", "trees/clone-b"]);
+
+        const refused = yield* Effect.flip(
+          a.handoff.start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+          }),
+        );
+        expect(refused.message).toContain(
+          "Tracked repositories trees/clone-a, trees/clone-b have uncommitted changes",
+        );
+
+        const moved = yield* a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+          leaveDirtyTrackedRepositoriesBehind: true,
+        });
+        expect(moved.state).toBe("departed");
+        expect(yield* fileSystem.readFileString(path.join(nestedA, "README.md"))).toBe("dirty\n");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread moved over a limited link stays fenced until its user there adopts it", () =>

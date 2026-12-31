@@ -105,6 +105,8 @@
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
+  "7e42367b5eb08e0c": "Déplacer quand même et laisser ces modifications ici",
+  "79e6de708045a187": ["Les modifications non validées dans ", ["repositories"], " resteront sur cette machine."],
   "859221343f0df9b3": "TRÈS PRÉLIMINAIRE, ATTENTION",
   "127f416f5b8ac336": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de T3 Code.",
   "0720c6a62e83b5b4": ["Les agents locaux et leurs outils utilisent environ ", ["usage"], ". macOS peut inclure cette mémoire dans le total de T3 Code."],
