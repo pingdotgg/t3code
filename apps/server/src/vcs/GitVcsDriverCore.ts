@@ -5702,7 +5702,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         refreshedIndexKeys.delete(resolvedIndexPath);
       }
     };
-    const [[statusResult, numstatResult, skippedRefresh, read], [hasPrimaryRemote, defaultBranch]] =
+    const [[statusResult, numstatResult, read], [hasPrimaryRemote, defaultBranch]] =
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
@@ -5747,7 +5747,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       }),
                     ),
                   );
-                  return [status, numstat, skippedRefresh, { args, config }] as const;
+                  return [status, numstat, { args, config }] as const;
                 }),
               ),
             ),
@@ -5940,10 +5940,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     const fileStatMap = new Map<string, { insertions: number; deletions: number }>();
     for (const entry of numstatEntries.files) {
-      // A skipped index refresh can leave a touched-but-unchanged binary file stat-dirty,
-      // making `diff-index --numstat` emit `-\t-` (0/0) for a path `git status` proved clean.
+      // An index refresh that was skipped or not saved can leave a touched-but-unchanged binary
+      // file stat-dirty, making `diff-index --numstat` emit `-\t-` (0/0) for a path `git status`
+      // proved clean.
       if (
-        skippedRefresh &&
         entry.additions === 0 &&
         entry.deletions === 0 &&
         !changedFilesWithoutNumstat.has(entry.path)
@@ -13397,6 +13397,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     listLocalBranchNames,
     listWorktreePaths,
+    readBranchWorktree,
     findWorktreePath,
   });
 });
