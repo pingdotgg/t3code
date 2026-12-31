@@ -7,7 +7,6 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 
@@ -276,7 +275,7 @@ export const make = Effect.gen(function* () {
     cli.readPolicies({
       cwd: input.cwd,
       number: pullRequest.number,
-      isDraft: Effect.succeed(pullRequest.isDraft),
+      isDraft: pullRequest.isDraft,
     });
 
   /** A later slice names its iteration, which the list it was cut from already holds. */
@@ -440,26 +439,11 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestSummary: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestSummary")(
       function* (input) {
-        const reading = yield* Effect.forkChild(readPullRequest(input));
-        // A merge's reply waits for both reads, about a second of az each, so they overlap.
-        const [pullRequest, checksState] = yield* Effect.all(
-          [
-            Fiber.join(reading),
-            cli
-              .readPolicies({
-                cwd: input.cwd,
-                number: input.number,
-                isDraft: Fiber.join(reading).pipe(Effect.map((read) => read.isDraft)),
-              })
-              .pipe(
-                Effect.map(({ checks }) =>
-                  rollupCheckStatuses(checks.map((check) => check.status)),
-                ),
-                // Undefined keeps the last known state; null would claim no checks exist.
-                Effect.orElseSucceed(() => undefined),
-              ),
-          ],
-          { concurrency: 2 },
+        const pullRequest = yield* readPullRequest(input);
+        // Undefined keeps the last known state; null would claim no checks exist.
+        const checksState = yield* readPolicies(input, pullRequest).pipe(
+          Effect.map(({ checks }) => rollupCheckStatuses(checks.map((check) => check.status))),
+          Effect.orElseSucceed(() => undefined),
         );
         return {
           ...toSummary(pullRequest),
@@ -769,6 +753,12 @@ export const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(fail("runAction")),
+          // Azure answers before the merge is done. Confirming it here takes one read; the caller
+          // would read the policies too. Without them, clients keep the checks they show.
+          Effect.filterOrElse(
+            (pullRequest) => input.action !== "merge" || pullRequest?.state === "merged",
+            (pullRequest) => readPullRequest(input).pipe(Effect.orElseSucceed(() => pullRequest)),
+          ),
           Effect.map(
             (pullRequest) =>
               pullRequest && {

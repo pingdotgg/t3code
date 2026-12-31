@@ -208,16 +208,19 @@ it.effect("merges and approves the head already checked without reading it again
 it.effect("fails a refused merge only when nobody else merged it", () =>
   Effect.gen(function* () {
     const { runAction } = yield* provider;
-    const merge = (number: number) =>
+    const merge = (number: number, expectedHeadSha = MERGED_PULL.headSha) =>
       runAction({
         host: HOST,
         repository: "acme/web",
         number,
         cwd: "/repo",
         action: "merge",
-        expectedHeadSha: "c".repeat(40),
+        expectedHeadSha,
       });
     yield* merge(MERGED_PULL.number);
+    // Somebody merged another head: the one asked for never landed.
+    const other = yield* Effect.flip(merge(MERGED_PULL.number, "e".repeat(40)));
+    assert.strictEqual(other.detail, MERGE_REFUSED.detail);
     assert.strictEqual((yield* Effect.flip(merge(CLOSED_PULL.number))).operation, "merge");
   }).pipe(Effect.ensuring(Effect.sync(() => writes.splice(0)))),
 );
