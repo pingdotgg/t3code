@@ -438,6 +438,7 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Stream.Stream<ReadonlyArray<ServerDirectEndpoint>>,
   environmentLabel: Effect.Effect<string>,
+  agentActivityPublishing: Stream.Stream<boolean>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   refusedUpdatesChanges: Stream.Stream<ReadonlyArray<ServerUpdateRefusal>>,
   options?: { readonly discoveryDeltas?: boolean },
@@ -506,12 +507,15 @@ const withLateConfigDiscovery = <E, R>(
         )
       : Stream.empty;
 
+  const publishingUpdates = agentActivityPublishing.pipe(
+    Stream.map((enabled) => ({ type: "agentActivityPublishing" as const, enabled })),
+  );
   const refusedUpdates = refusedUpdatesChanges.pipe(
     Stream.map((refusals) => ({ type: "refusedUpdatesChanged" as const, refusals })),
   );
 
   return Stream.merge(
-    Stream.merge(labelledUpdates, refusedUpdates),
+    Stream.merge(labelledUpdates, Stream.merge(refusedUpdates, publishingUpdates)),
     Stream.merge(
       lateEditorConfig,
       Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
@@ -521,6 +525,22 @@ const withLateConfigDiscovery = <E, R>(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
+          case "agentActivityPublishing": {
+            const { environment } = current;
+            if (environment.capabilities.agentActivityPublishing === event.enabled)
+              return [current, []];
+            const next = {
+              ...current,
+              environment: {
+                ...environment,
+                capabilities: {
+                  ...environment.capabilities,
+                  agentActivityPublishing: event.enabled,
+                },
+              },
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           case "editorsResolved": {
             const {
               availableEditors: _editors,
@@ -2896,6 +2916,9 @@ export const layerServerConfigWsRpc = (options: {
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 directDiscovery.updates,
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
+                initialConfig.environment.capabilities.agentActivityPublishing === undefined
+                  ? Stream.empty
+                  : (serverEnvironment.agentActivityPublishingChanges ?? Stream.empty),
                 managedFolders.settledScratchRoot,
                 // Only a server that stages updates in the background can refuse one.
                 serverConfig.environment.capabilities.serverUpdateStaging === true

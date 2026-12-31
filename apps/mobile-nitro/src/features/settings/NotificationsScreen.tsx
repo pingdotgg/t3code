@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { hostsWithActivityPublishingOff } from "@t3tools/client-runtime/state/presentation";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -8,7 +9,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { environmentCatalog } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -60,6 +61,10 @@ export function NotificationsScreen() {
   const preferences = useAtomValue(preferencesAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const hosts = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    hostsWithActivityPublishingOff,
+  );
   const [permission, setPermission] = useState<NotificationPermission | "checking">("checking");
   const [requesting, setRequesting] = useState(false);
   const [liveActivityUpdating, setLiveActivityUpdating] = useState(false);
@@ -291,7 +296,16 @@ export function NotificationsScreen() {
 
   return (
     <SettingsPage>
-      <GroupedSection title={m(msg("Agent activity"))}>
+      <GroupedSection
+        title={m(msg("Agent activity"))}
+        footer={
+          isSignedIn && hosts
+            ? m(
+                msg`Notifications from ${{ hosts }} are off. On the host, turn on “Publish agent activity” in Settings → Sharing & access or run ${{ command: "t3 connect publish" }}.`,
+              )
+            : undefined
+        }
+      >
         <ToggleRow
           title={m(msg("Device Notifications"))}
           description={m(
