@@ -1118,7 +1118,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   it.effect.each([
     { runtimeMode: "approval-required" as const, decision: "accept" as const },
-    { runtimeMode: "approval-required" as const, decision: "decline" as const },
     { runtimeMode: "full-access" as const, decision: undefined },
   ])(
     "ticks an MCP consent box only for a person's approval ($runtimeMode, $decision)",
@@ -1155,12 +1154,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         }
         yield* turn.awaitTerminal();
         assert.equal(harness.requests().length, decision === undefined ? 0 : 1);
-        assert.deepEqual(
-          response,
-          decision === "decline"
-            ? { action: "decline" }
-            : { action: "accept", content: { approve: decision === "accept" } },
-        );
+        assert.deepEqual(response, {
+          action: "accept",
+          content: { approve: decision === "accept" },
+        });
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

@@ -121,9 +121,12 @@ function isMcpElicitationPersistenceField(
   );
 }
 
+const REMEMBERS_ANSWER =
+  /\bremember|\bfuture\b|\bfrom now on\b|\bevery time\b|\b(?:without|stop) asking\b|\b(?:ask|prompt|show)\b.*\bagain\b|\bsave (?:my|this|the) (?:answer|choice|decision)\b/i;
+
 /**
  * The form's one field when all it asks is whether to go ahead, like an unticked "Approve this
- * call" box. A box that would remember the answer, like "Always approve", asks for more than that.
+ * call" box. A box that would remember the answer asks for more than the card shows.
  */
 function mcpElicitationConsentField(payload: McpElicitationResponseInput): string | undefined {
   const form = mcpElicitationFormFields(payload);
@@ -133,7 +136,8 @@ function mcpElicitationConsentField(payload: McpElicitationResponseInput): strin
   return field.type === "boolean" &&
     form?.required?.includes(key) === true &&
     /^(?:approved?|approval|allow|accept|confirm(?:ed)?|consent)$/i.test(key) &&
-    !isMcpElicitationPersistenceField(key, field)
+    !isMcpElicitationPersistenceField(key, field) &&
+    !REMEMBERS_ANSWER.test(`${field.title ?? ""}\n${field.description ?? ""}`)
     ? key
     : undefined;
 }
