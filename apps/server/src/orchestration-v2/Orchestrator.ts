@@ -6344,6 +6344,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
+    const withChildContext = (cause: string) =>
+      origin === "parent-move" ? `Cannot move "${thread.title}" with its parent. ${cause}` : cause;
     let workspaceChanged = false;
     if (command.type === "thread.workspace.move") {
       const followsParent = origin === "parent-move";
@@ -6351,7 +6353,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: followsParent ? `Cannot move "${thread.title}" with its parent. ${cause}` : cause,
+          cause: withChildContext(cause),
         });
       yield* refuseMovedThread(command, thread.handoff).pipe(
         Effect.mapError((error) => (followsParent ? reject(error.message) : error)),
@@ -6539,7 +6541,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: BACKGROUND_WORK_REFUSALS.sessionChange,
+            cause: withChildContext(BACKGROUND_WORK_REFUSALS.sessionChange),
           });
         }
       }
@@ -21261,6 +21263,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         acceptedAt,
+        ...(command.type === "thread.workspace.move" &&
+        command.projectId !== command.expectedProjectId
+          ? { workspaceMoveThreadIds: [command.threadId, ...cascadeIds] }
+          : {}),
         events:
           cancelledTask === undefined
             ? plan.events

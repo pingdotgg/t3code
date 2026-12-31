@@ -96,6 +96,44 @@ const {
   layerAll: layerTest,
 } = makePersistenceLayers();
 
+it.effect("rejects a project move when a provider added a child after planning", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const parent = makeThread(ThreadId.make("move-parent"), now);
+    yield* sink.write({ events: [threadCreatedEvent("move-parent-created", parent)] });
+    const child = makeThread(ThreadId.make("late-child"), now, {
+      projectId: parent.projectId,
+      lineage: {
+        parentThreadId: parent.id,
+        rootThreadId: parent.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    yield* sink.write({ events: [threadCreatedEvent("late-child-created", child)] });
+    const result = yield* sink.commitCommand({
+      commandId: CommandId.make("move-parent"),
+      commandType: "thread.workspace.move",
+      threadId: parent.id,
+      workspaceMoveThreadIds: [parent.id],
+      acceptedAt: now,
+      effects: [],
+      events: [
+        {
+          id: EventId.make("parent-moved"),
+          type: "thread.metadata-updated",
+          threadId: parent.id,
+          occurredAt: now,
+          payload: { ...parent, projectId: ProjectId.make("destination") },
+        },
+      ],
+    });
+    assert.equal(result.receipt.status, "rejected");
+    assert.equal((yield* projections.getThread(parent.id)).projectId, parent.projectId);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;

@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 
 import {
   OrchestratorDispatchError,
+  OrchestratorCommandPreviouslyRejectedError,
   threadHasUnfinishedWork,
   UNFINISHED_WORK_RECORD_FILTER,
 } from "../orchestration-v2/Orchestrator.ts";
@@ -40,14 +41,16 @@ export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceErro
 // Project refusals and the orchestrator's own string rejections are written for users;
 // wrapped lower-level failures are not.
 const isProjectInvalid = Schema.is(ProjectService.ProjectInvalidError);
+const isRejected = Schema.is(OrchestratorCommandPreviouslyRejectedError);
 const isDispatchError = Schema.is(OrchestratorDispatchError);
 const workspaceFailure = (fallback: string) => (cause: unknown) =>
   new ThreadWorkspaceError({
-    reason: isProjectInvalid(cause)
-      ? cause.detail
-      : isDispatchError(cause) && typeof cause.cause === "string"
-        ? (userFacingDispatchErrorMessage(cause.cause) ?? fallback)
-        : fallback,
+    reason:
+      isProjectInvalid(cause) || isRejected(cause)
+        ? cause.detail
+        : isDispatchError(cause) && typeof cause.cause === "string"
+          ? (userFacingDispatchErrorMessage(cause.cause) ?? fallback)
+          : fallback,
     cause,
   });
 

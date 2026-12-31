@@ -251,6 +251,7 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitCommand: (input: {
+    readonly workspaceMoveThreadIds?: ReadonlyArray<ThreadId>;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -1660,6 +1661,23 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
+    const rejectCommand = Effect.fnUntraced(function* (
+      input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
+      error: string,
+    ) {
+      const receipt: CommandReceiptStore.CommandReceiptV2 = {
+        commandId: input.commandId,
+        threadId: input.threadId,
+        commandType: input.commandType,
+        acceptedAt: input.acceptedAt,
+        resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+        status: "rejected",
+        error,
+      };
+      yield* commandReceipts.upsert(receipt);
+      return { receipt, storedEvents: [], committed: false as const, cancelledEffectIds: [] };
+    });
+
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
@@ -1667,6 +1685,7 @@ const layerBase: Layer.Layer<
         input.commandType !== "thread.fork" &&
         input.commandType !== "thread.merge_back" &&
         input.commandType !== "thread.background-work.settle" &&
+        input.workspaceMoveThreadIds === undefined &&
         input.updateDelegatedCompletionOnlyRunId === undefined &&
         input.cancelUnsettledEffects === undefined &&
         (yield* CurrentProviderBatch) === undefined &&
@@ -1740,6 +1759,22 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          // A provider can insert a child under its own lock after the move took the parent lock.
+          if (input.workspaceMoveThreadIds !== undefined) {
+            const moving = new Set(input.workspaceMoveThreadIds);
+            const nested = yield* projectionStore.listLiveNestedThreads(input.threadId);
+            if (
+              nested.some(
+                (child) => moving.has(child.parentThreadId) && !moving.has(child.threadId),
+              )
+            ) {
+              return yield* rejectCommand(
+                input,
+                "A new child thread appeared during the move. Try again.",
+              );
+            }
+          }
+
           // Maintenance can purge a deleted source. Only a fork can reuse a run
           // still shown by another live fork. A merge-back needs a live source.
           if (input.commandType === "thread.fork" || input.commandType === "thread.merge_back") {
@@ -1768,25 +1803,12 @@ const layerBase: Layer.Layer<
                 (forkRunId === undefined ||
                   !(yield* projectionStore.isRunShownByLiveFork(sourceId, forkRunId)))
               ) {
-                const receipt: CommandReceiptStore.CommandReceiptV2 = {
-                  commandId: input.commandId,
-                  threadId: input.threadId,
-                  commandType: input.commandType,
-                  acceptedAt: input.acceptedAt,
-                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
-                  status: "rejected",
-                  error:
-                    input.commandType === "thread.fork"
-                      ? "Cannot fork a missing or deleted thread."
-                      : "Cannot merge back from a missing or deleted thread.",
-                };
-                yield* commandReceipts.upsert(receipt);
-                return {
-                  receipt,
-                  storedEvents: [],
-                  committed: false as const,
-                  cancelledEffectIds: [],
-                };
+                return yield* rejectCommand(
+                  input,
+                  input.commandType === "thread.fork"
+                    ? "Cannot fork a missing or deleted thread."
+                    : "Cannot merge back from a missing or deleted thread.",
+                );
               }
             }
           }
