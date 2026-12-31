@@ -101,6 +101,7 @@ export function ReadOnlyThreadTimeline(props: {
     timelineEntries: entries,
     timelineAnchorMessageId: null,
     setTimelineAnchor: ignore,
+    liveFollowPaused: false,
   });
   const scrollToEnd = useStableCallback(() => follow.scrollToEnd(true));
   return (

@@ -2575,133 +2575,53 @@ describe("MessagesTimeline thread find", () => {
     });
   });
 
-  const findFollow = (
-    routeThreadKey: string,
-    entries: Entry[],
-    entryId: string | null,
-    opts?: { nav?: number; findOpen?: boolean; footerHeight?: number },
-  ) => {
-    const findOpen = opts?.findOpen ?? true;
-    return (
-      <CitationFollowTimeline
-        entries={entries}
-        routeThreadKey={routeThreadKey}
-        findOpen={findOpen}
-        findExpanded={findOpen}
-        findQuery={findOpen ? "Needle" : ""}
-        activeFindMatch={findOpen && entryId ? { entryId, runId: null, occurrence: 0 } : null}
-        findNavigationId={opts?.nav ?? 1}
-        footer={
-          opts?.footerHeight ? (
-            <div style={{ height: opts.footerHeight }}>Queued turn</div>
-          ) : undefined
-        }
-      />
-    );
-  };
-
-  it("shows Scroll to end when jumping to earlier matches without releasing follow for a visible one", async () => {
+  it("offers Scroll to end after a find jump and when a reply streams past the end", async () => {
     setup();
-    const key = `environment-local:thread-find-scroll-${Math.random().toString(36).slice(2)}`;
-    const entries = Array.from({ length: 24 }, (_, i) =>
+    const routeThreadKey = `environment-local:thread-find-end-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 24 }, (_, index) =>
       message(
-        `${i === 2 || i === 5 || i === 23 ? "Needle match" : `Reply ${i}`}\n\n${"detail line\n\n".repeat(4)}`,
+        `${index === 2 ? "Needle match" : `Reply ${index}`}\n\n${"detail line\n\n".repeat(4)}`,
         { role: "assistant" },
-        `find-scroll-${i}`,
+        `find-end-${index}`,
       ),
     );
-    await using screen = await renderElement(findFollow(key, entries, "entry-find-scroll-2"));
+    const timeline = (timelineEntries: Entry[]) => (
+      <CitationFollowTimeline
+        entries={timelineEntries}
+        routeThreadKey={routeThreadKey}
+        findOpen
+        findExpanded
+        findQuery="Needle"
+        activeFindMatch={{ entryId: "entry-find-end-2", runId: null, occurrence: 0 }}
+        findNavigationId={1}
+      />
+    );
+    await using screen = await renderElement(timeline(entries));
     const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
     const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     const button = screen.getByRole("button", { name: "Scroll to end" });
-    const expectAway = (id: string) =>
-      vi.waitFor(() => {
-        expect(screen.container.querySelector(`[data-timeline-row-id="${id}"]`)).not.toBeNull();
-        expect(distance()).toBeGreaterThan(200);
-      });
 
-    await expectAway("entry-find-scroll-2");
     await expect.element(button).toBeVisible();
-    await click(screen.button("Scroll to end"));
-    await vi.waitFor(() => expect(distance()).toBeLessThanOrEqual(2));
-    await expect.element(button).not.toBeInTheDocument();
-
-    // Stepping to another earlier match while Find stays open releases follow and shows Scroll to end.
-    await screen.rerender(findFollow(key, entries, "entry-find-scroll-5", { nav: 2 }));
-    await expectAway("entry-find-scroll-5");
-    await expect.element(button).toBeVisible();
-
-    // Selecting an already-visible match at the end keeps follow armed once Find closes.
-    await click(screen.button("Scroll to end"));
-    await vi.waitFor(() => expect(distance()).toBeLessThanOrEqual(2));
-    await screen.rerender(findFollow(key, entries, "entry-find-scroll-23", { nav: 3 }));
-    await vi.waitFor(() => expect(CSS.highlights?.get("t3-thread-find-active")?.size).toBe(1));
-    expect(distance()).toBeLessThanOrEqual(2);
-    const extended = [
-      ...entries,
-      message(`Streamed\n\n${"line\n\n".repeat(8)}`, { role: "assistant" }, "find-scroll-stream"),
-    ];
-    await screen.rerender(findFollow(key, extended, null, { nav: 3, findOpen: false }));
+    // Scrolled by hand: a clicked scroll still settling would follow the reply to its end.
     await vi.waitFor(() => {
-      expect(screen.text()).toContain("Streamed");
+      viewport.scrollTop = viewport.scrollHeight;
       expect(distance()).toBeLessThanOrEqual(2);
     });
     await expect.element(button).not.toBeInTheDocument();
-  });
 
-  it("re-shows Scroll to end when streamed or footer growth pushes past the end while Find pauses follow", async () => {
-    setup();
-    const key = `environment-local:thread-find-stream-${Math.random().toString(36).slice(2)}`;
-    const initial = Array.from({ length: 16 }, (_, i) =>
-      message(
-        `${i === 2 ? "Needle match" : `Reply ${i}`}\n\n${"detail line\n\n".repeat(4)}`,
-        { role: "assistant" },
-        `find-stream-${i}`,
-      ),
+    const end = viewport.scrollTop;
+    const reply = message(
+      `Streamed\n\n${"line\n\n".repeat(20)}`,
+      { role: "assistant", streaming: true },
+      "find-end-stream",
     );
-    await using screen = await renderElement(findFollow(key, initial, "entry-find-stream-2"));
-    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    const button = screen.getByRole("button", { name: "Scroll to end" });
+    await screen.rerender(timeline([...entries, reply]));
     await expect.element(button).toBeVisible();
-    const reachEnd = async () => {
-      await vi.waitFor(async () => {
-        await act(() => {
-          viewport.scrollTop = viewport.scrollHeight;
-          viewport.dispatchEvent(new Event("scroll"));
-        });
-        expect(distance()).toBeLessThanOrEqual(2);
-      });
-      await expect.element(button).not.toBeInTheDocument();
-    };
+    expect(Math.abs(viewport.scrollTop - end)).toBeLessThanOrEqual(2);
 
-    // Streamed content growth while Find pauses follow keeps reading position and shows Scroll to end.
-    await reachEnd();
-    const beforeStream = viewport.scrollTop;
-    const streamed = [
-      ...initial,
-      message(
-        `Streamed\n\n${"line\n\n".repeat(20)}`,
-        { role: "assistant", streaming: true },
-        "find-stream-new",
-      ),
-    ];
-    await screen.rerender(findFollow(key, streamed, "entry-find-stream-2"));
-    await vi.waitFor(() => expect(distance()).toBeGreaterThan(200));
-    expect(Math.abs(viewport.scrollTop - beforeStream)).toBeLessThanOrEqual(2);
-    await expect.element(button).toBeVisible();
-
-    // Footer growth while Find pauses follow also keeps position and shows Scroll to end, even after Find closes.
-    await reachEnd();
-    const beforeFooter = viewport.scrollTop;
-    await screen.rerender(findFollow(key, streamed, "entry-find-stream-2", { footerHeight: 240 }));
-    await vi.waitFor(() => expect(distance()).toBeGreaterThan(200));
-    expect(Math.abs(viewport.scrollTop - beforeFooter)).toBeLessThanOrEqual(2);
-    await expect.element(button).toBeVisible();
-    await screen.rerender(findFollow(key, streamed, null, { findOpen: false, footerHeight: 240 }));
-    await expect.element(button).toBeVisible();
-    expect(Math.abs(viewport.scrollTop - beforeFooter)).toBeLessThanOrEqual(2);
-    expect(distance()).toBeGreaterThan(200);
+    await click(screen.button("Scroll to end"));
+    await vi.waitFor(() => expect(distance()).toBeLessThanOrEqual(2));
+    await expect.element(button).not.toBeInTheDocument();
   });
 });
 
