@@ -66,6 +66,7 @@ const commonAttrs = [
   "id",
   "class",
   "lang",
+  "xml:lang",
   "dir",
   "title",
   "role",
@@ -1125,7 +1126,9 @@ export async function openEpub(archive: JSZip) {
               await cssUrls(css.slice(namespaces.length), base),
             )
           )
+            // The page is HTML, where these are plain attribute names without a namespace.
             .replaceAll(/\bepub\|type\b/g, "epub\\:type")
+            .replaceAll(/(\[\s*)xml\|lang\b/g, "$1xml\\:lang")
             .replaceAll(/<(?=\/style)/gi, "\\3c "),
           media: query,
         });
