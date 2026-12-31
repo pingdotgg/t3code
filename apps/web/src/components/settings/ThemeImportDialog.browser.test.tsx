@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
-
-import "~/index.css";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { __resetClientSettingsPersistenceForTests } from "../../hooks/useSettings";
@@ -138,30 +136,4 @@ describe("ThemeImportDialog batch imports", () => {
       if (!alreadyInstalled) expect(getCustomThemes()[0]!.variants?.dark).toBeDefined();
     },
   );
-});
-
-it("keeps the JSON colors aligned with the touch-sized text", async () => {
-  using _themes = isolateThemes();
-  const root = document.documentElement;
-  const previousFontSize = root.style.fontSize;
-  root.style.fontSize = "14px";
-  using _fontSize = { [Symbol.dispose]: () => (root.style.fontSize = previousFontSize) };
-  const touch = async (enabled: boolean) => {
-    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
-  };
-  await touch(true);
-  await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
-  await using _screen = await render(
-    <ThemeImportDialog
-      open
-      onOpenChange={() => {}}
-      onImported={() => true}
-      onImportedMany={() => {}}
-    />,
-  );
-  const field = page.getByRole("textbox", { name: "Theme JSON" });
-  await field.fill('{ "name": "Rosewood" }');
-  const highlight = document.querySelector("pre:has(code span)")!;
-  expect(getComputedStyle(field.element()).fontSize).toBe("16px");
-  expect(getComputedStyle(highlight).fontSize).toBe("16px");
 });

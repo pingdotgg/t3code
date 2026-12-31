@@ -324,7 +324,7 @@ function Surface({
       )}
       <EditProvider createEditor={createEditor}>
         <Virtualizer
-          className="min-h-0 flex-1 overflow-auto pointer-coarse:[--diffs-font-size:max(var(--font-size-code),16px)]"
+          className="min-h-0 flex-1 overflow-auto iphone:[--diffs-font-size:max(var(--font-size-code),16px)]"
           config={{ overscrollSize: 600, intersectionObserverMargin: 1200 }}
         >
           <File

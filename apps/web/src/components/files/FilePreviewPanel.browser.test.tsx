@@ -538,44 +538,6 @@ describe("source file focus", () => {
   });
 });
 
-it("shows source files at 16px or more on touch screens, so iOS does not zoom into the editor", async () => {
-  using _settings = setup();
-  const root = document.documentElement;
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  root.style.setProperty("--font-size-code", "13px");
-  root.style.setProperty("--diffs-font-size", "13px");
-  using _style = {
-    [Symbol.dispose]: () => {
-      style.remove();
-      root.style.removeProperty("--font-size-code");
-      root.style.removeProperty("--diffs-font-size");
-    },
-  };
-  const touch = async (enabled: boolean) => {
-    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
-  };
-  await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
-  state.file = {
-    relativePath: "server.ts",
-    contents: "const server = 1;\n",
-    byteLength: 18,
-    truncated: false,
-  };
-  await touch(true);
-  await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
-  await using _screen = await render(filePreview("server.ts"));
-  const editor = () =>
-    document
-      .querySelector("diffs-container")
-      ?.shadowRoot?.querySelector<HTMLElement>('[contenteditable="true"]');
-  await vi.waitFor(() => expect(editor()).toBeTruthy());
-  expect(getComputedStyle(editor()!).fontSize).toBe("16px");
-  await touch(false);
-  expect(getComputedStyle(editor()!).fontSize).toBe("13px");
-});
-
 describe("source file line selection", () => {
   it("selects the dragged line numbers in another window", async () => {
     using _settings = setup();

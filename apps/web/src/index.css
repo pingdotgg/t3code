@@ -39,6 +39,16 @@
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
 
+/* iPhones, the only devices that zoom into a focused text field under 16px. iPads (744px and wider)
+   and Android never do. device-width keeps the portrait width in landscape. */
+@custom-variant iphone {
+  @supports (-webkit-touch-callout: none) {
+    @media (max-device-width: 743px) {
+      @slot;
+    }
+  }
+}
+
 /* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {
   @media (any-hover: hover) {
@@ -438,9 +448,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* iOS zooms into any text field under 16px on focus. Unlayered, so it beats text-size utilities. */
-@media (pointer: coarse) {
-  :is(input, textarea, select, [contenteditable="true"]) {
+/* Unlayered, so it beats text-size utilities. */
+:is(input, textarea, select, [contenteditable="true"]) {
+  @variant iphone {
     font-size: var(--font-size-field-touch);
   }
 }
