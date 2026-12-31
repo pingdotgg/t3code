@@ -378,8 +378,18 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
     it.effect("excludes the .git file of a linked worktree or submodule", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-gitfile-" });
-        const gitDirs = yield* makeTempDir({ prefix: "t3code-workspace-gitdirs-" });
-        yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/root`]);
+        const gitDirs = yield* makeTempDir({ prefix: "t3code-workspace-gitdirs-", git: true });
+        yield* git(gitDirs, [
+          "-c",
+          "user.email=t@t",
+          "-c",
+          "user.name=t",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "init",
+        ]);
+        yield* git(gitDirs, ["worktree", "add", "--detach", cwd]);
         yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/sub`, "vendor/sub"]);
         yield* writeTextFile(cwd, ".gitmodules", "");
         yield* writeTextFile(cwd, "vendor/sub/lib.ts", "export {};");

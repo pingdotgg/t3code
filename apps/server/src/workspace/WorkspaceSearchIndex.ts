@@ -64,7 +64,7 @@ const IMAGE_SEARCH_CONSTRAINT = `**/*.{${PROJECT_FAVICON_EXTENSIONS.map((extensi
   extension.slice(1).replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`),
 ).join(",")}}`;
 
-// fff 0.11 disables filename fallback above this match count per base/overflow segment.
+// fff-core (score.rs) disables filename fallback above this match count per base/overflow segment.
 const FFF_FILENAME_FALLBACK_MAX_MATCHES = 15_000;
 
 const WORKSPACE_INDEX_MAX_ENTRIES = 25_000;
@@ -1720,7 +1720,7 @@ function isIgnoredPath(
   hostIsWindows: boolean,
 ): boolean {
   const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
-  // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
+  // A linked worktree or submodule can have a .git file instead of a directory.
   if (/(?:^|\/)\.git(?:\/|$)/.test(posixPath)) return true;
   if (ignoredPaths.size === 0) return false;
   let candidate: string | undefined = posixPath;

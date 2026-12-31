@@ -42,7 +42,7 @@
     "@cursor/sdk": "1.7.0",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
-    "@ff-labs/fff-node": "0.11.0",
+    "@ff-labs/fff-node": "0.12.1",
     "@muse-code/sdk": "1.4.6",
     "@t3tools/issue-tracker-jira": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",
