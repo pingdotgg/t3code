@@ -5129,8 +5129,8 @@ describe("AntigravityAdapter read repair", () => {
           "turn_item.updated",
           (e) => e.turnItem.nativeItemRef?.nativeId === "call_bg_cmd",
         );
-        // Yield so prompt 1 has completely returned before the steer starts.
-        yield* Effect.yieldNow;
+        // Wait until prompt 1 has settled with its background command still running.
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
 
         // Open a client_view_file while Turn 1 is still active with no prompt in flight.
         yield* agy.send({
