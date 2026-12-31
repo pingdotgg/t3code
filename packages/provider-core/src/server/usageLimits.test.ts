@@ -118,4 +118,12 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
   });
+
+  it("keeps an account without limits unsupported through a failed probe", () => {
+    const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
+    const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
+    expect(resolveUsageLimitsAfterProbe({ published: unsupported, probed: failed })).toBe(
+      unsupported,
+    );
+  });
 });
