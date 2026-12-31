@@ -103,8 +103,8 @@ export const compactCount = (value: number, locale: string | undefined): string 
 };
 
 /**
- * apps/web's useDiffTotalFormat: exact counts below 100,000, then the short form (123k, 2.3m),
- * for rows that keep their totals on one line beside a label.
+ * apps/web's useDiffTotalFormat: four-digit counts exact, then the short form (10k, 2.3m), for
+ * rows that keep their totals on one line beside a label.
  */
 export const diffTotal = (value: number, locale: string | undefined): string =>
-  value < 100_000 ? value.toLocaleString(locale) : compactCount(value, locale);
+  value < 10_000 ? value.toLocaleString(locale) : compactCount(value, locale);

@@ -22,6 +22,7 @@ import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { type IssueDetail, ThreadIssueLink } from "@t3tools/contracts/issue";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { VcsRef, VcsStatusResult } from "@t3tools/contracts/git";
+import { changesBaseRefLabel } from "@t3tools/client-runtime/state/vcs";
 import { buildRemoteOpenUrl } from "@t3tools/contracts/editor";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
@@ -1660,8 +1661,8 @@ export const ThreadDetailsCard = Html.component({
             visible.changes &&
             props.awaitsNewWorktree !== true &&
             (status !== null
-              ? changesRow(h, m, resolveChanges(status, model.branchChanges))
-              : !model.statusFailed && changesRow(h, m, null)),
+              ? changesRow(h, m, resolveChanges(status, model.branchChanges), status)
+              : !model.statusFailed && changesRow(h, m, null, null)),
         ],
         repositories: [
           density !== "essential" &&
@@ -2671,13 +2672,17 @@ function pullRequestRows(
 }
 
 /** Null while git status loads: placeholders stand in for the totals rather than +0 -0. */
-function changesRow(h: H, m: M, changes: VcsChanges | null) {
+function changesRow(h: H, m: M, changes: VcsChanges | null, status: VcsStatusResult | null) {
+  const baseRef = changes?.baseRef ?? null;
+  // apps/web: a lone origin's own name is dropped so the branch stays visible; the tooltip keeps
+  // the full ref.
   const base =
     changes === null
       ? null
-      : changes.baseRef === null
+      : baseRef === null
         ? m(msg("Uncommitted"))
-        : m(msg`vs ${{ ref: changes.baseRef }}`);
+        : m(msg`vs ${{ ref: changesBaseRefLabel(baseRef, status) }}`);
+  const baseTitle = baseRef === null ? base : m(msg`vs ${{ ref: baseRef }}`);
   const row = (trigger?: Tooltip.TriggerPart) =>
     PlainButton(h, {
       onPress: ThreadDetailsCardMessage.PressedChanges(),
@@ -2691,7 +2696,7 @@ function changesRow(h: H, m: M, changes: VcsChanges | null) {
           // A tooltip component nested in the row's button renders nothing, so the base names itself.
           base !== null &&
             h.span
-              .attr("title", base)
+              .attr("title", baseTitle ?? undefined)
               .class("min-w-0 truncate font-normal text-muted-foreground")
               .children(base),
           changes === null
