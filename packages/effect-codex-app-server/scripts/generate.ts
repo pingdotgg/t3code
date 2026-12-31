@@ -615,6 +615,23 @@ function renderSchemaTypeReference(schemaName: string) {
 function overrideDefinition(name: string, schema: Schema.Json): Schema.Json {
   const override = DefinitionOverrides[name];
   if (override !== undefined) return override;
+  // Newer app servers report the allowed reviewers alongside the allowed sandbox modes.
+  if (
+    name === "ConfigRequirements" &&
+    isJsonSchemaNode(schema) &&
+    isJsonSchemaNode(schema.properties)
+  ) {
+    return {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        allowedApprovalsReviewers: {
+          type: ["array", "null"],
+          items: { $ref: "#/definitions/v2/ApprovalsReviewer" },
+        },
+      },
+    };
+  }
   if (OpenStringEnumDefinitions.has(name)) return openStringEnum(schema);
   if (name === "ThreadItem") return acceptSubagentLaunchSelection(acceptImageFileIds(schema));
   if (name === "Account") return acceptGcpAccount(schema);

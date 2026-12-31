@@ -175,6 +175,7 @@ export interface CodexAppServerProviderSnapshot {
   readonly cyberAccessProgramsUnavailable?: boolean | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
+  readonly allowedApprovalsReviewers?: CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"];
 }
 
 const CODEX_RUNTIME_MODE_SANDBOX_MODES = {
@@ -184,14 +185,28 @@ const CODEX_RUNTIME_MODE_SANDBOX_MODES = {
   "full-access": "danger-full-access",
 } as const satisfies Record<RuntimeMode, CodexSchema.V2SandboxMode>;
 
-/** The modes whose sandbox Codex's managed requirements (requirements.toml or MDM) allow. */
+/** Only Full access can use either reviewer. Never substitute automatic review for a human prompt. */
+export function codexApprovalsReviewer(
+  mode: RuntimeMode,
+  allowed: CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"],
+): CodexSchema.V2ApprovalsReviewer {
+  if (mode === "auto") return "auto_review";
+  if (mode === "full-access" && allowed?.includes("auto_review") && !allowed.includes("user")) {
+    return "auto_review";
+  }
+  return "user";
+}
+
 export function codexSupportedRuntimeModes(
   response: CodexSchema.V2ConfigRequirementsReadResponse | undefined,
 ): ReadonlyArray<RuntimeMode> | undefined {
-  const allowed = response?.requirements?.allowedSandboxModes;
-  if (!allowed) return undefined;
-  const modes = RuntimeMode.literals.filter((mode) =>
-    allowed.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode]),
+  const sandboxes = response?.requirements?.allowedSandboxModes;
+  const reviewers = response?.requirements?.allowedApprovalsReviewers;
+  if (!sandboxes && !reviewers) return undefined;
+  const modes = RuntimeMode.literals.filter(
+    (mode) =>
+      (!sandboxes || sandboxes.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode])) &&
+      (!reviewers || reviewers.includes(codexApprovalsReviewer(mode, reviewers))),
   );
   return modes.length === 0 ? undefined : modes;
 }
@@ -932,6 +947,7 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
         (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
       skills: skillsResponse ?? [],
       supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
+      allowedApprovalsReviewers: requirements?.requirements?.allowedApprovalsReviewers,
     } satisfies CodexAppServerProviderSnapshot;
   },
 );

@@ -13048,6 +13048,7 @@ export type V2ConfigRequirements = {
   readonly modelProviders?: { readonly [x: string]: Schema.Json } | null;
   readonly models?: V2ModelsRequirements | null;
   readonly sqliteHome?: string | null;
+  readonly allowedApprovalsReviewers?: globalThis.ReadonlyArray<V2ApprovalsReviewer> | null;
 };
 export const V2ConfigRequirements = Schema.suspend(() =>
   Schema.Struct({
@@ -13116,6 +13117,9 @@ export const V2ConfigRequirements = Schema.suspend(() =>
     ),
     models: Schema.optionalKey(Schema.Union([V2ModelsRequirements, Schema.Null])),
     sqliteHome: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    allowedApprovalsReviewers: Schema.optionalKey(
+      Schema.Union([Schema.Array(V2ApprovalsReviewer), Schema.Null]),
+    ),
   }).annotate({ identifier: "V2ConfigRequirements" }),
 );
 

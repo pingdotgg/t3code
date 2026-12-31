@@ -162,6 +162,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     ),
   );
   const sharedHomeReady = yield* Deferred.make<void>();
+  let reviewers: CodexAppServerProviderSnapshot["allowedApprovalsReviewers"];
   const check = Effect.gen(function* () {
     const base = yield* pending;
     if (!enabled) return base;
@@ -223,14 +224,14 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       Effect.flatMap((effective) =>
         Effect.gen(function* () {
           yield* Deferred.succeed(sharedHomeReady, undefined);
-          let configuredEffort: string | undefined;
+          let probe: CodexAppServerProviderSnapshot | undefined;
           const draft = yield* checkCodexProviderStatus(
             effective.config,
             (probeInput) =>
               probeCodexAppServerProvider(probeInput).pipe(
                 Effect.tap((probed: CodexAppServerProviderSnapshot) =>
                   Effect.sync(() => {
-                    configuredEffort = probed.reasoningEffort;
+                    probe = probed;
                   }),
                 ),
               ),
@@ -252,8 +253,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           const models = yield* chatGptModels(
             credentials.accessToken,
             draft.models,
-            configuredEffort,
+            probe?.reasoningEffort,
           ).pipe(Effect.provideService(HttpClient.HttpClient, http));
+          reviewers = probe?.allowedApprovalsReviewers;
           return { ...draft, models };
         }),
       ),
@@ -384,6 +386,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     create: ({ createCodexAdapter }) =>
       createCodexAdapter(input, {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        allowedApprovalsReviewers: () => reviewers,
         models,
         resolveRuntime: runtime.resolve,
         skillNamesByCwd,

@@ -36,6 +36,7 @@ import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts"
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
+  codexApprovalsReviewer,
   codexDefaultReasoningEffortOverride,
   makeCodexPluginSkillsReady,
   resolveCodexAppServerArgs,
@@ -874,14 +875,12 @@ const isProviderAdapterRuntimeRequestResponseError = Schema.is(
 
 function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   readonly approvalPolicy: CodexSchema.V2AskForApproval;
-  readonly approvalsReviewer: CodexSchema.V2ApprovalsReviewer;
   readonly sandboxPolicy: CodexSchema.V2SandboxPolicy;
 } {
   switch (runtimeMode) {
     case "approval-required":
       return {
         approvalPolicy: "untrusted",
-        approvalsReviewer: "user",
         sandboxPolicy: {
           type: "readOnly",
         },
@@ -889,7 +888,6 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
     case "auto-accept-edits":
       return {
         approvalPolicy: "on-request",
-        approvalsReviewer: "user",
         sandboxPolicy: {
           type: "workspaceWrite",
         },
@@ -897,7 +895,6 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
     case "auto":
       return {
         approvalPolicy: "on-request",
-        approvalsReviewer: "auto_review",
         sandboxPolicy: {
           type: "workspaceWrite",
         },
@@ -914,7 +911,6 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
             skill_approval: false,
           },
         },
-        approvalsReviewer: "user",
         sandboxPolicy: {
           type: "dangerFullAccess",
         },
@@ -924,6 +920,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
 
 const codexTurnPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+  allowedApprovalsReviewers: CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"],
 ) {
   const runtimeModeDefaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode);
   const approvalPolicy =
@@ -944,7 +941,7 @@ const codexTurnPermissions = Effect.fnUntraced(function* (
       : baseSandboxPolicy;
   return {
     approvalPolicy,
-    approvalsReviewer: runtimeModeDefaults.approvalsReviewer,
+    approvalsReviewer: codexApprovalsReviewer(runtimePolicy.runtimeMode, allowedApprovalsReviewers),
     sandboxPolicy,
   };
 });
@@ -957,9 +954,12 @@ const codexTurnPermissions = Effect.fnUntraced(function* (
  */
 const codexLoadPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+  allowedApprovalsReviewers: CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"],
 ) {
-  const { approvalPolicy, approvalsReviewer, sandboxPolicy } =
-    yield* codexTurnPermissions(runtimePolicy);
+  const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
+    runtimePolicy,
+    allowedApprovalsReviewers,
+  );
   return {
     approvalsReviewer,
     // A null policy leaves the choice to Codex, on a turn and on a load alike.
@@ -1023,6 +1023,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly nativeThreadId: string;
     readonly codexInput: ReadonlyArray<CodexSchema.V2UserInput>;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+    readonly allowedApprovalsReviewers?: CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"];
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasT3Mcp?: boolean;
@@ -1039,6 +1040,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
   }) {
     const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
       input.runtimePolicy,
+      input.allowedApprovalsReviewers,
     );
     const selectedEffort = codexReasoningEffort(input.models ?? [], input.modelSelection);
     const effort =
@@ -2551,6 +2553,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     | "resolveRuntime"
     | "compatibility"
     | "models"
+    | "allowedApprovalsReviewers"
     | "skillNamesByCwd"
   > = {},
 ) {
@@ -2620,6 +2623,7 @@ export interface CodexAdapterOptions {
   readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
+  readonly allowedApprovalsReviewers?: () => CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"];
   /** Enabled skills per workspace, shared with the driver's scan for the composer. */
   readonly skillNamesByCwd?: Map<string, ReadonlySet<string>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
@@ -9700,6 +9704,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
+              allowedApprovalsReviewers: adapterOptions.allowedApprovalsReviewers?.(),
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
@@ -10475,7 +10480,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...(threadInput.restartContinuationRunId === undefined ||
                 threadInput.runtimePolicy === undefined
                   ? {}
-                  : yield* codexLoadPermissions(threadInput.runtimePolicy)),
+                  : yield* codexLoadPermissions(
+                      threadInput.runtimePolicy,
+                      adapterOptions.allowedApprovalsReviewers?.(),
+                    )),
               });
               // Codex resumes an active goal's turns right after the response; own them before it.
               const previousRoot = rootProviderThreads.get(nativeThreadId);

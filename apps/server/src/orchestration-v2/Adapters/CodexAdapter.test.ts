@@ -711,6 +711,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
+    readonly allowedApprovalsReviewers?: CodexAdapter.CodexAdapterOptions["allowedApprovalsReviewers"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
@@ -746,6 +747,9 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
+    ...(options.allowedApprovalsReviewers === undefined
+      ? {}
+      : { allowedApprovalsReviewers: options.allowedApprovalsReviewers }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -1458,6 +1462,26 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.notProperty(params, "turnTrigger");
       assert.equal(harness.terminals()[0]?.status, "completed");
       void now;
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("uses the required reviewer on a Full access restart and turn", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        runtimePolicy: { runtimeMode: "full-access" },
+        allowedApprovalsReviewers: () => ["auto_review"],
+      });
+      yield* thread.resume({
+        runtimePolicy: { runtimeMode: "full-access" },
+        restartContinuationRunId: RunId.make("run-managed-restart"),
+      });
+      yield* thread.turn("Continue.");
+      const requests = controller.requests();
+      for (const method of ["thread/resume", "turn/start"]) {
+        assert.deepInclude(requests.find((r) => r.method === method)?.params, {
+          approvalsReviewer: "auto_review",
+        });
+      }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

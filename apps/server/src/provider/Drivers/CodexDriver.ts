@@ -39,9 +39,11 @@ import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkCodexProviderStatus,
+  type CodexAppServerProviderSnapshot,
   makeCodexAppServerHelper,
   makePendingCodexProvider,
   makeCodexSkillsProbe,
+  probeCodexAppServerProvider,
   probeCodexUsageLimits,
   shouldRefreshCodexProviderOnInterval,
   withCodexAppServerClient,
@@ -297,6 +299,7 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
+    let reviewers: CodexAppServerProviderSnapshot["allowedApprovalsReviewers"];
     const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -321,6 +324,7 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
+            allowedApprovalsReviewers: () => reviewers,
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),
             ),
@@ -335,9 +339,18 @@ export const CodexDriver: ProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
-            Effect.provideService(Scope.Scope, providerScope),
-          ),
+          checkCodexProviderStatus(
+            effectiveConfig,
+            (input) =>
+              probeCodexAppServerProvider(input).pipe(
+                Effect.tap((probed: CodexAppServerProviderSnapshot) =>
+                  Effect.sync(() => {
+                    reviewers = probed.allowedApprovalsReviewers;
+                  }),
+                ),
+              ),
+            processEnv,
+          ).pipe(Effect.provideService(Scope.Scope, providerScope)),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },

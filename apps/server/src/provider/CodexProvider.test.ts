@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as CodexSchema from "effect-codex-app-server/schema";
 
 import {
   applyPreferredCodexDefaultModel,
@@ -447,7 +448,23 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   assert.strictEqual(codexCustomEndpoint({}), undefined);
 });
 
-it("offers only the modes whose sandbox Codex's managed requirements allow", () => {
+it("offers only the modes whose sandbox and reviewer Codex allows", () => {
+  const decode = Schema.decodeUnknownSync(CodexSchema.V2ConfigRequirementsReadResponse);
+  assert.deepEqual(
+    codexSupportedRuntimeModes(
+      decode({
+        requirements: {
+          allowedSandboxModes: ["read-only", "danger-full-access"],
+          allowedApprovalsReviewers: ["auto_review"],
+        },
+      }),
+    ),
+    ["full-access"],
+  );
+  assert.deepEqual(
+    codexSupportedRuntimeModes(decode({ requirements: { allowedApprovalsReviewers: ["user"] } })),
+    ["approval-required", "auto-accept-edits", "full-access"],
+  );
   assert.deepStrictEqual(
     codexSupportedRuntimeModes({
       requirements: { allowedSandboxModes: ["read-only", "workspace-write"] },
