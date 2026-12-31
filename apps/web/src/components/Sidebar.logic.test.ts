@@ -210,6 +210,23 @@ describe("resolveThreadStatusPill", () => {
     ).toMatchObject({ label: "Completed", pulse: false });
   });
 
+  it("shows woke over completed, but not over a failure, as the sidebar row does", () => {
+    const completed = {
+      ...baseThread,
+      interactionMode: "default" as const,
+      latestRun: makeLatestRun(),
+      lastVisitedAt: "2026-03-09T10:04:00.000Z",
+      runtime: { ...baseThread.runtime, status: "completed" as const, activeRunId: null },
+    };
+    expect(mSource(resolveThreadStatusPill({ thread: completed, woke: true })?.label)).toBe("Woke");
+    const failed = {
+      ...completed,
+      latestRun: { ...makeLatestRun(), status: "failed" as const },
+      runtime: { ...completed.runtime, status: "failed" as const },
+    };
+    expect(mSource(resolveThreadStatusPill({ thread: failed, woke: true })?.label)).toBe("Failed");
+  });
+
   it("shows failed, not completed, when the unseen run failed", () => {
     const failed = {
       ...baseThread,

@@ -1266,8 +1266,10 @@ export function resolveWorkingStartedAt(
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
   goal?: boolean | undefined;
+  /** The thread came back from a snooze and was not opened since. */
+  woke?: boolean | undefined;
 }): ThreadStatusPill | null {
-  const { thread, goal } = input;
+  const { thread, goal, woke } = input;
 
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
@@ -1355,6 +1357,15 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (hasUnseenPermissionDenial(thread)) return needsYou;
+
+  if (woke === true) {
+    return {
+      label: msg({ context: "thread status: woke from snooze" })`Woke`,
+      colorClass: "text-info-foreground",
+      dotClass: "bg-info",
+      pulse: false,
+    };
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

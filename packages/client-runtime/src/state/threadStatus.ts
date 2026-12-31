@@ -118,12 +118,19 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
 /** Row status: a failure the user has opened settles to ready, or waiting while background work runs. */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
-  // To everything but the row, a run that ended on blocked tool calls is a finished one.
-  if (status === "ready" && hasUnseenPermissionDenial(thread)) return "action";
-  // A runtime failure without a failed run has nothing to date it, so it stays.
-  const settles =
-    status === "failed" && thread.latestRun?.status === "failed" && !hasUnseenRunFailure(thread);
-  if (status !== "ready" && !settles) return status;
+  if (status === "ready") {
+    // To everything but the row, a run that ended on blocked tool calls is a finished one.
+    if (hasUnseenPermissionDenial(thread)) return "action";
+    // Any other run with work that holds it is already idle, so its tasks need no look.
+    if (thread.source?.latestRunPermissionDenied !== true) return status;
+  } else if (
+    // A runtime failure without a failed run has nothing to date it, so it stays.
+    status !== "failed" ||
+    thread.latestRun?.status !== "failed" ||
+    hasUnseenRunFailure(thread)
+  ) {
+    return status;
+  }
   return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ? "waiting" : "ready";
 }
 
