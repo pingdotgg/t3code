@@ -699,6 +699,25 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   );
 }
 
+/** Some providers name a read's image only in the approval it needed, sometimes as a relative path. */
+function approvedReadImagePath(
+  entry: WorkLogPresentationEntry,
+  approvalPaths: ReadonlyArray<string>,
+): string | null {
+  const status = entry.toolLifecycleStatus;
+  if (status !== "completed" && status !== "inProgress") return null;
+  if (entry.itemType !== "dynamic_tool" || toolGroupAction(entry) !== "read") return null;
+  for (const file of toolGroupEntryFiles("read", entry)) {
+    const path = viewedImagePreviewPath(file);
+    if (path === undefined) continue;
+    const absolute = path.replaceAll("\\", "/");
+    if (approvalPaths.some((asked) => absolute === asked || absolute.endsWith(`/${asked}`))) {
+      return path;
+    }
+  }
+  return null;
+}
+
 /** Distinct images the agent opened across a tool group, in viewing order. */
 export function workEntriesViewedImagePaths(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
@@ -717,9 +736,16 @@ export interface ViewedImage {
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
+  const approvalPaths = entries.flatMap((entry) =>
+    entry.itemType === "approval_request" && entry.requestKind === "file-read"
+      ? (viewedImagePreviewPath(entry.detail)?.replaceAll("\\", "/") ?? [])
+      : [],
+  );
   const imagesByPath = new Map<string, ViewedImage>();
   for (const entry of entries) {
-    const path = viewedImagePathOf(entry);
+    const path =
+      viewedImagePathOf(entry) ??
+      (approvalPaths.length > 0 ? approvedReadImagePath(entry, approvalPaths) : null);
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
     const earlier = imagesByPath.get(path);

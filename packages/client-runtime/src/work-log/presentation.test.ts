@@ -315,6 +315,39 @@ describe("workEntriesViewedImages", () => {
       ]),
     ).toEqual([{ path: "/repo/b.png", pending: false }]);
   });
+
+  it.each([
+    ["completed", "/repo/shot.png", [{ path: "/repo/shot.png", pending: false }]],
+    ["completed", "shot.png", [{ path: "/repo/shot.png", pending: false }]],
+    ["failed", "/repo/shot.png", []],
+  ] as const)(
+    "shows the image of a %s read approved as %s only if the read ran",
+    (toolLifecycleStatus, prompt, images) => {
+      const common = { createdAt: "2026-01-01T00:00:00.000Z", tone: "tool" } as const;
+      expect(
+        workEntriesViewedImages([
+          {
+            ...common,
+            id: "read",
+            label: "Read",
+            itemType: "dynamic_tool",
+            toolTitle: "Read",
+            toolData: { input: { path: "/repo/shot.png" } },
+            toolLifecycleStatus,
+          },
+          {
+            ...common,
+            id: "approval",
+            label: "Approval requested",
+            itemType: "approval_request",
+            requestKind: "file-read",
+            detail: prompt,
+            toolLifecycleStatus: "completed",
+          },
+        ]),
+      ).toEqual(images);
+    },
+  );
 });
 
 describe("summarizeToolGroup read counts", () => {
