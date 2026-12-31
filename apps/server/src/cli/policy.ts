@@ -2,7 +2,7 @@ import * as Console from "effect/Console";
 import { SERVER_EXIT_CODE_MANAGED_POLICY } from "@t3tools/contracts/desktopBootstrap";
 import { type ManagedPolicyDocument, ManagedPolicyRemote } from "@t3tools/contracts/managedPolicy";
 import {
-  ManagedPolicyFileError,
+  type ManagedPolicyFileError,
   readManagedPolicyFile,
   signRemotePolicy,
 } from "@t3tools/shared/managedPolicyFile";
@@ -15,7 +15,6 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
-import * as Schema from "effect/Schema";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -30,19 +29,19 @@ import { expandHomePath } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
-const isManagedPolicyFileError = Schema.is(ManagedPolicyFileError);
+class InvalidPolicyError extends CliError.UserError {
+  override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_MANAGED_POLICY;
+}
 
-/** Without a cause, the message is the whole story: print it, not a stack. */
-const explainInvalidPolicy = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.catchIf(effect, isManagedPolicyFileError, (error) =>
+const explainInvalidPolicy = {
+  /** Without a cause, the message is the whole story: print it, not a stack. */
+  ManagedPolicyFileError: (error: ManagedPolicyFileError) =>
     Effect.fail(
       error.cause === undefined
-        ? Object.assign(new CliError.UserError({ cause: error, userMessage: error.message }), {
-            [Runtime.errorExitCode]: SERVER_EXIT_CODE_MANAGED_POLICY,
-          })
+        ? new InvalidPolicyError({ cause: error, userMessage: error.message })
         : error,
     ),
-  );
+};
 
 const describePolicy = (
   policy: ManagedPolicy.ManagedPolicy["Service"],
@@ -113,7 +112,7 @@ const showCommand = Command.make("show", projectLocationFlags).pipe(
       yield* Console.log(describePolicy(policy, installed));
       const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel);
       yield* Console.log(yield* describeRunningServer(config.serverRuntimeStatePath, installed));
-    }, explainInvalidPolicy),
+    }, Effect.catchTags(explainInvalidPolicy)),
   ),
 );
 
@@ -133,7 +132,7 @@ const checkCommand = Command.make("check", {
       }
       const policy = yield* ManagedPolicy.load(policyFile);
       yield* Console.log(describePolicy(policy, yield* ManagedPolicy.loadedPolicy(policy)));
-    }, explainInvalidPolicy),
+    }, Effect.catchTags(explainInvalidPolicy)),
   ),
 );
 
@@ -199,7 +198,7 @@ const templatesCommand = Command.make("templates", {
         yield* fs.writeFileString(file, contents);
         yield* Console.log(file);
       }
-    }, explainInvalidPolicy),
+    }, Effect.catchTags(explainInvalidPolicy)),
   ),
 );
 
@@ -235,7 +234,7 @@ const signCommand = Command.make("sign", {
         privateKey: Redacted.make(yield* fs.readFileString(yield* expandHomePath(key))),
       });
       yield* Console.log(Redacted.value(token));
-    }, explainInvalidPolicy),
+    }, Effect.catchTags(explainInvalidPolicy)),
   ),
 );
 
