@@ -1121,17 +1121,18 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe("<p>Total end.</p><p><br></p><p>Below</p>");
   });
 
-  it("keeps the prefix and suffix of ODT list numbers, as in 1) and (i)", async () => {
+  it("keeps the prefix, suffix and repeated letters of ODT list numbers, as in 1), (i) and bb)", async () => {
     // LibreOffice saves a Word list numbered "1)" or "(i)" with the brackets as the level's prefix and suffix.
+    // Word itself saves lettered levels with style:num-letter-sync: z is followed by aa, bb, cc.
     const archive = new JSZip().file(
       "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style><text:list-style style:name="L4"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="a" style:num-letter-sync="true"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list><text:list text:style-name="L4"><text:list-item text:start-value="28"><text:p>Four</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     // The browser's own markers always end in "."; a level that ends in "." keeps them.
     expect(result.pages[0]!.html).toBe(
-      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol>',
+      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol><ol type="a" data-odf-format="aa"><li value="28" data-odf-prefix="" data-odf-suffix=")" data-odf-format="a"><p>Four</p></li></ol>',
     );
   });
 
