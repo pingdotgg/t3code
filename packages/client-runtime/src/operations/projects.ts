@@ -19,6 +19,7 @@ import {
   isAbsolutePath,
   isExplicitRelativePath,
   isHostPath,
+  isNetworkPath,
   newProjectFolderName,
   normalizeProjectPathForDispatch,
   workspaceRelativeFilePath,
@@ -336,15 +337,12 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
  * so this is the `/`-separated folder the project opens at once cloned ("" when none).
  */
 export function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
-  const root = repositoryRoot?.trim();
-  const rawProject = workspaceRoot.trim();
-  if (!root || !rawProject) return "";
-  // Fold forward-slash UNC paths (`//server/share/...`) so Windows case-folding applies.
+  // `workspaceRelativeFilePath` only folds case on a forward-slash UNC root when the path uses `\\`.
   const project = normalizeProjectPathForDispatch(
-    /^\/\/[^/\\]+\/[^/\\]+/.test(rawProject) ? `\\\\${rawProject.slice(2)}` : rawProject,
+    isNetworkPath(workspaceRoot) ? `\\\\${workspaceRoot.slice(2)}` : workspaceRoot,
   );
-  const relative = workspaceRelativeFilePath(project, root);
-  return !relative || relative === "." ? "" : relative;
+  const relative = workspaceRelativeFilePath(project, repositoryRoot);
+  return relative === null || relative === "." ? "" : relative;
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {

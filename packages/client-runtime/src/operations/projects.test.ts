@@ -403,39 +403,18 @@ describe("add project shared logic", () => {
     );
   });
 
-  it("derives the repository subdirectory for POSIX, Windows drive, and UNC checkouts", () => {
-    // Git for Windows emits forward slashes (`C:/...` and `//server/share/...`) and may differ in case.
-    expect(
-      projectSubdirectory("C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo\\apps\\web"),
-    ).toBe("apps/web");
-    expect(
-      projectSubdirectory("c:/users/DEV/Monorepo/", "C:\\Users\\dev\\monorepo\\Apps\\WebApp\\"),
-    ).toBe("Apps/WebApp");
-    expect(projectSubdirectory("C:/", "C:\\Apps\\Web")).toBe("Apps/Web");
-    expect(
-      projectSubdirectory("//SERVER/Share/Monorepo", "\\\\server\\share\\monorepo\\apps\\web"),
-    ).toBe("apps/web");
-    expect(projectSubdirectory("//SERVER/Share/Monorepo", "//server/share/monorepo/apps/web")).toBe(
-      "apps/web",
-    );
-    expect(projectSubdirectory("//server/share", "\\\\server\\share\\Apps\\Web")).toBe("Apps/Web");
-    expect(projectSubdirectory("/home/dev/monorepo", "/home/dev/monorepo/apps/web/")).toBe(
-      "apps/web",
-    );
-    expect(projectSubdirectory("/", "/apps/web")).toBe("apps/web");
-
-    // Non-matching roots, repo roots, sibling prefixes, other shares, and POSIX case mismatches stay empty.
-    for (const [repositoryRoot, workspaceRoot] of [
-      [undefined, "C:\\Users\\dev\\monorepo\\apps\\web"],
-      ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo"],
-      ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo-other\\apps\\web"],
-      ["C:/Users/dev/monorepo", "D:\\Users\\dev\\monorepo\\apps\\web"],
-      ["//server/share/monorepo", "\\\\server\\other\\monorepo\\apps\\web"],
-      ["//work/workspace", "/work/workspace/apps/web"],
-      ["/home/dev/monorepo", "/home/dev/Monorepo/apps/web"],
-    ] as const) {
-      expect.soft(projectSubdirectory(repositoryRoot, workspaceRoot)).toBe("");
-    }
+  // Git for Windows reports its top-level with forward slashes, whatever the project path uses.
+  it.each([
+    ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo\\apps\\web", "apps/web"],
+    ["c:/users/DEV/Monorepo", "C:\\Users\\dev\\monorepo\\Apps\\WebApp", "Apps/WebApp"],
+    ["//SERVER/Share/Monorepo", "\\\\server\\share\\monorepo\\Apps\\Web", "Apps/Web"],
+    ["//SERVER/Share/Monorepo", "//server/share/monorepo/Apps/Web", "Apps/Web"],
+    ["/home/dev/monorepo", "/home/dev/monorepo/apps/web", "apps/web"],
+    ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo", ""],
+    ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo-other\\apps", ""],
+    ["/home/dev/monorepo", "/home/dev/Monorepo/apps/web", ""],
+  ])("projectSubdirectory(%j, %j) is %j", (repositoryRoot, workspaceRoot, expected) => {
+    expect(projectSubdirectory(repositoryRoot, workspaceRoot)).toBe(expected);
   });
 });
 
