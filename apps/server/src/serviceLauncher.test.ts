@@ -793,7 +793,7 @@ process.exit(0);
         otherOwner.exec("BEGIN EXCLUSIVE;");
         const refused = Promise.withResolvers<void>();
         const active = Promise.withResolvers<void>();
-        let interruptCleanup = true;
+        let stagedWal = false;
         const launcher = new Launcher(
           root,
           yield* Effect.promise(() => readServiceState(statePath)),
@@ -809,23 +809,16 @@ process.exit(0);
             },
             // Interrupt recursive cleanup after it has removed only the main database.
             removeBackupStaging: async (stagingDir) => {
-              if (interruptCleanup) {
-                const main = path.join(stagingDir, "database");
-                if (NodeFS.existsSync(main)) {
-                  await NodeFSP.rm(main);
-                  throw new Error("Interrupted backup cleanup");
-                }
-              }
-              await NodeFSP.rm(stagingDir, { recursive: true, force: true });
+              await NodeFSP.rm(path.join(stagingDir, "database"));
+              stagedWal = NodeFS.existsSync(path.join(stagingDir, "database-wal"));
+              throw new Error("Interrupted backup cleanup");
             },
           },
         );
         const running = launcher.run();
         yield* Effect.promise(() => refused.promise);
-        interruptCleanup = false;
         const idle = yield* Effect.promise(() => readServiceState(statePath));
         const backupPublished = yield* fs.exists(backupDir);
-        const stagedWal = yield* fs.exists(path.join(`${backupDir}.staging`, "database-wal"));
 
         yield* fs.writeFileString(databasePath, "written by the other owner");
         yield* fs.remove(`${databasePath}-wal`);
@@ -835,7 +828,7 @@ process.exit(0);
         yield* Effect.promise(() => running);
 
         const state = yield* Effect.promise(() => readServiceState(statePath));
-        assert.isFalse(backupPublished);
+        assert.isTrue(backupPublished);
         assert.isTrue(stagedWal);
         assert.strictEqual(idle.activeVersion, "1.0.0");
         assert.strictEqual(idle.update?.status, "pending");

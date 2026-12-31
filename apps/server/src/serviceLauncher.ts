@@ -342,6 +342,8 @@ async function serviceLogPath(
 
 const DB_FILE_SUFFIXES = ["", "-wal", "-shm"] as const;
 const RESTORE_MARKER = ".restore-pending";
+// Another server used the database after this backup.
+const OWNER_MARKER = ".used-by-owner";
 
 const databaseBackupDir = (baseDir: string, updateId: string) =>
   NodePath.join(baseDir, "runtime", "db-backup", updateId);
@@ -973,9 +975,27 @@ export const restoreMarkerPath = (baseDir: string, updateId: string) =>
 const databaseRestorePending = (baseDir: string, pending: PendingServiceUpdate) =>
   pathExists(restoreMarkerPath(baseDir, pending.id));
 
-// Mark before live writes so recovery cannot boot a partial restore.
-async function markDatabaseRestorePending(backupDir: string): Promise<void> {
-  const markerPath = NodePath.join(backupDir, RESTORE_MARKER);
+// A migrated database cannot run fromVersion again. False when SQLite cannot read either file.
+async function migratedPastBackup(baseDir: string, pending: PendingServiceUpdate) {
+  const NodeSqlite = await import("node:sqlite").catch(() => undefined);
+  if (NodeSqlite === undefined) return false;
+  const head = (dbPath: string) => {
+    try {
+      using db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true, timeout: 5_000 });
+      return Number(
+        db.prepare("SELECT max(migration_id) AS id FROM effect_sql_migrations").get()?.id,
+      );
+    } catch {
+      return Number.NaN;
+    }
+  };
+  return (
+    head(pending.dbPath) > head(databaseBackupFile(databaseBackupDir(baseDir, pending.id), ""))
+  );
+}
+
+async function markDatabaseBackup(backupDir: string, marker: string): Promise<void> {
+  const markerPath = NodePath.join(backupDir, marker);
   if (!(await pathExists(markerPath))) {
     const handle = await NodeFSP.open(markerPath, "wx", 0o600);
     try {
@@ -1111,11 +1131,21 @@ async function assertRoomToRestore(
 async function restoreDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
+  log: (line: string) => void,
 ): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (!(await pathExists(backupDir))) return;
 
-  await markDatabaseRestorePending(backupDir);
+  // Mark before live writes so recovery cannot boot a partial restore.
+  await markDatabaseBackup(backupDir, RESTORE_MARKER);
+  if (await pathExists(NodePath.join(backupDir, OWNER_MARKER))) {
+    // Holds the only copy of the owner's writes, so no cleanup matches this name.
+    const id = `${pending.id}.before-rollback`;
+    await backupDatabaseOnce(baseDir, { ...pending, id }, new AbortController().signal);
+    log(
+      `[service-launcher] Another server used this database during the update. Kept it in ${databaseBackupDir(baseDir, id)} before restoring the pre-update database.\n`,
+    );
+  }
   // SQLite keeps -wal and -shm beside the resolved database file, not beside a symlink to it.
   const mainTarget = await restoreTarget(pending.dbPath);
   const mainBackup = databaseBackupFile(backupDir, "");
@@ -1884,6 +1914,16 @@ export class Launcher {
   async #startTrial(pending: PendingServiceUpdate): Promise<void> {
     if (await this.#deferForDiskSpace(() => this.#startTrial(pending))) return;
     try {
+      // A retry must not undo the owner's writes, but once the database is migrated only the
+      // earlier backup can run fromVersion again.
+      if (
+        (await pathExists(
+          NodePath.join(databaseBackupDir(this.#baseDir, pending.id), OWNER_MARKER),
+        )) &&
+        !(await migratedPastBackup(this.#baseDir, pending))
+      ) {
+        await this.#discardDatabaseBackup(pending.id);
+      }
       await backupDatabaseOnce(this.#baseDir, pending, this.#stopSignal.signal);
     } catch (error) {
       // A stop aborts the copy and leaves the update pending for the next start.
@@ -2233,24 +2273,12 @@ export class Launcher {
 
   // Stay idle until the lock frees to avoid supervisor restart loops. A pending update resumes its
   // trial, since the other owner may have migrated the database past fromVersion. Exit 78 comes
-  // before the child opens the database. Retire the backup so a retry cannot undo the owner's writes.
+  // before the child opens the database. The next trial decides whether the backup is still needed.
   async #idleWhileStateDirOwned(): Promise<void> {
     this.#clearTimer();
     const pending = this.#state.update;
     if (pending?.status === "pending") {
-      const discarded = await this.#discardDatabaseBackup(pending.id).then(
-        () => true,
-        () => false,
-      );
-      if (!discarded) {
-        const next: ServiceState = {
-          ...this.#state,
-          activeVersion: pending.fromVersion,
-          update: terminalUpdate({ pending, status: "failed", reason: "state-dir-owned" }),
-        };
-        await this.#selectState(next);
-        await this.#repointServiceUnit(next.activeVersion);
-      }
+      await markDatabaseBackup(databaseBackupDir(this.#baseDir, pending.id), OWNER_MARKER);
     }
     this.#releaseServing();
     this.#log(
@@ -2318,7 +2346,7 @@ export class Launcher {
     const retry = () => this.#returnToPrevious(pending, status, reason);
     if (await this.#deferForDiskSpace(retry)) return;
     try {
-      await restoreDatabaseBackup(this.#baseDir, pending);
+      await restoreDatabaseBackup(this.#baseDir, pending, (line) => this.#log(line));
     } catch (error) {
       if (!isOutOfSpace(error)) throw error;
       this.#waitForDiskSpace(
