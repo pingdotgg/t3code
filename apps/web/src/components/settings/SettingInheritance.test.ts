@@ -130,6 +130,49 @@ describe("settingInheritanceLayers", () => {
   });
 });
 
+describe("settingInheritanceLayers storage cleanup", () => {
+  it("shows one cleanup rule, read through the environment's own worktree rules", () => {
+    const storageCleanup = {
+      ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+      worktreeOnMerge: true,
+      worktreeAfterDays: 8,
+      logsAfterDays: 14,
+    };
+    const layers = (
+      worktreeCleanup: (typeof DEFAULT_SERVER_SETTINGS)["worktreeCleanup"],
+      field: keyof typeof storageCleanup,
+    ) => {
+      const settings = { ...DEFAULT_SERVER_SETTINGS, storageCleanup, worktreeCleanup };
+      return settingInheritanceLayers(
+        {
+          environmentId,
+          label: "Laptop",
+          projectId: null,
+          ...resolveProjectSettings(settings, null),
+        },
+        settings,
+        "storageCleanup",
+        undefined,
+        field,
+      ).map((layer) => [layer.key, layer.value, layer.effective]);
+    };
+    expect(layers(null, "worktreeAfterDays")).toEqual([
+      ["environment", "8 days", true],
+      ["built-in", "Off", false],
+    ]);
+    expect(layers(null, "worktreeKeepWhen")).toEqual([
+      ["environment", "Inherits", false],
+      ["built-in", "Uncommitted changes", true],
+    ]);
+    // Cleanup is off here, whatever `storageCleanup` still says; logs have no such override.
+    expect(layers({ mode: "off" }, "worktreeOnMerge")).toEqual([
+      ["environment", "Inherits", false],
+      ["built-in", "Off", true],
+    ]);
+    expect(layers({ mode: "off" }, "logsAfterDays")[0]).toEqual(["environment", "14 days", true]);
+  });
+});
+
 describe("settingInheritanceLayers agent feedback", () => {
   it("labels agent feedback modes for an explicit opt-out and the built-in default", () => {
     const settings = { ...DEFAULT_SERVER_SETTINGS, agentFeedback: { mode: "off" as const } };

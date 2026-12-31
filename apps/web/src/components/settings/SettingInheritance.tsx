@@ -12,6 +12,8 @@ import {
   PROJECT_FILE_BACKED_SETTINGS,
   type ProjectFileBackedSettingKey,
 } from "@t3tools/contracts/t3ProjectFile";
+import { WORKTREE_KEEP_WHEN } from "@t3tools/client-runtime/worktree-cleanup-settings";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -74,15 +76,17 @@ function formatValue(
       ? resolve(msg("Last selected"))
       : key === "sidebarAutoSettleAfterDays"
         ? resolve(msg("Never"))
-        : key === "defaultModelSelection"
-          ? resolve(msg("Automatic"))
-          : key === "sourceControlWriterModelSelection"
-            ? resolve(msg("Text generation model"))
-            : key === "reviewGuideModelSelection"
-              ? resolve(msg("Source control writer model"))
-              : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
-                ? resolve(msg("Inherit"))
-                : resolve(msg("Not set"));
+        : key === "storageCleanup"
+          ? resolve(msg({ context: "setting value" })`Off`)
+          : key === "defaultModelSelection"
+            ? resolve(msg("Automatic"))
+            : key === "sourceControlWriterModelSelection"
+              ? resolve(msg("Text generation model"))
+              : key === "reviewGuideModelSelection"
+                ? resolve(msg("Source control writer model"))
+                : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
+                  ? resolve(msg("Inherit"))
+                  : resolve(msg("Not set"));
   }
   if (typeof value === "boolean") {
     return value
@@ -90,7 +94,7 @@ function formatValue(
       : resolve(msg({ context: "setting value" })`Off`);
   }
   if (typeof value === "number") {
-    return key === "sidebarAutoSettleAfterDays"
+    return key === "sidebarAutoSettleAfterDays" || key === "storageCleanup"
       ? resolve(
           msg`${plural(
             { count: value },
@@ -108,6 +112,9 @@ function formatValue(
     }
     if (key === "worktreeSubmodules" && value in WORKTREE_SUBMODULES_LABELS) {
       return resolve(WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules]);
+    }
+    if (key === "storageCleanup" && value in WORKTREE_KEEP_WHEN) {
+      return resolve(WORKTREE_KEEP_WHEN[value as keyof typeof WORKTREE_KEEP_WHEN].label);
     }
     if (key === "pullRequestMergeMethod" && value in PULL_REQUEST_MERGE_METHOD_LABELS) {
       return resolve(
@@ -159,8 +166,12 @@ function formatValue(
 }
 
 function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
-  return key === "idleCompaction" || key === "compactIdleThreads"
-    ? globalIdleCompaction(settings)
+  if (key === "idleCompaction" || key === "compactIdleThreads") {
+    return globalIdleCompaction(settings);
+  }
+  // An environment's own `worktreeCleanup` replaces the worktree rules saved here.
+  return key === "storageCleanup"
+    ? { ...settings.storageCleanup, ...resolveWorktreeCleanup(settings, null) }
     : settings[key];
 }
 
