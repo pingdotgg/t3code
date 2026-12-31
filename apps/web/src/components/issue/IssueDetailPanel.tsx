@@ -491,7 +491,7 @@ export function IssueDetailPanel({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
+  const detailAtom = issueEnvironment.openDetail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
@@ -633,9 +633,11 @@ export function IssueDetailPanel({
   const refusedTitle = refusedText("title");
   const refusedBody = refusedText("body");
   const titleDraft = typedTitle ?? refusedTitle ?? detail.title;
-  const editingField =
-    editing?.field ??
-    (refusedTitle !== undefined ? "title" : refusedBody !== undefined ? "body" : null);
+  const editsHeld = access.held;
+  const editingField = editsHeld
+    ? null
+    : (editing?.field ??
+      (refusedTitle !== undefined ? "title" : refusedBody !== undefined ? "body" : null));
   const setRefusedText = (field: "title" | "body", text: string | null) =>
     setRefusedIssueText(registry, issueTextKey(environmentId, detail.url, field), text);
 
@@ -712,6 +714,7 @@ export function IssueDetailPanel({
               size="xs"
               variant="outline"
               aria-label={gt`Issue state, ${{ state: currentState.label }}`}
+              disabled={editsHeld}
             />
           }
         >
@@ -867,6 +870,7 @@ export function IssueDetailPanel({
                 <PullRequestEditButton
                   ref={editTitleButtonRef}
                   aria-label={gt`Edit title`}
+                  disabled={editsHeld}
                   onClick={() => {
                     setTypedTitle(null);
                     setEditing({ field: "title" });
@@ -910,6 +914,7 @@ export function IssueDetailPanel({
               <PullRequestEditButton
                 ref={editDescriptionButtonRef}
                 aria-label={gt`Edit description`}
+                disabled={editsHeld}
                 onClick={() => setEditing({ field: "body" })}
               />
             ) : null
@@ -976,9 +981,12 @@ export function IssueDetailPanel({
                   environmentId={environmentId}
                   reference={reference}
                   detail={detail}
-                  allowed={canLabel}
+                  allowed={canLabel && !editsHeld}
                   disabledReason={
-                    blocked ?? gt`Changing labels needs triage access on this tracker.`
+                    blocked ??
+                    (canLabel
+                      ? gt`Change labels`
+                      : gt`Changing labels needs triage access on this tracker.`)
                   }
                 />
               ) : null}
@@ -1000,9 +1008,12 @@ export function IssueDetailPanel({
                   environmentId={environmentId}
                   reference={reference}
                   detail={detail}
-                  allowed={canAssign}
+                  allowed={canAssign && !editsHeld}
                   disabledReason={
-                    blocked ?? gt`Changing assignees needs triage access on this tracker.`
+                    blocked ??
+                    (canAssign
+                      ? gt`Change assignees`
+                      : gt`Changing assignees needs triage access on this tracker.`)
                   }
                 />
               ) : null}
@@ -1155,6 +1166,7 @@ export function IssueDetailPanel({
           reference={reference}
           issueUrl={detail.url}
           blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
+          held={editsHeld}
           audiences={detail.commentAudiences === true}
         />
       ) : null}

@@ -287,6 +287,7 @@ export const IssueDetail = Schema.Struct({
   commentsUnavailable: Schema.optionalKey(Schema.Boolean),
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
+  held: Schema.optional(Schema.Boolean),
 });
 export type IssueDetail = typeof IssueDetail.Type;
 
@@ -294,6 +295,7 @@ export const IssueDetailInput = Schema.Struct({
   ...IssueRef.fields,
   /** An explicit refresh reads the tracker instead of a recently shared read. */
   refresh: Schema.optional(Schema.Boolean),
+  allowHeld: Schema.optional(Schema.Boolean),
 });
 export type IssueDetailInput = typeof IssueDetailInput.Type;
 

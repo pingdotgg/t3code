@@ -24,7 +24,11 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
-import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { layerRemoteHttpClient } from "../rpc/http.ts";
@@ -257,9 +261,13 @@ const issueEnvironment = Effect.fnUntraced(function* (client: Record<string, unk
   const url = "https://issues.example.test";
   const target = { environmentId, label: "Issues", httpBaseUrl: url };
   const httpAuthorization = { _tag: "Bearer", token: "token" };
+  const connection = yield* SubscriptionRef.make<SupervisorConnectionState>({
+    ...AVAILABLE_CONNECTION_STATE,
+    phase: "connected",
+  });
   const supervisor = {
     target,
-    state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+    state: connection,
     session: yield* SubscriptionRef.make(
       Option.some({
         client,
@@ -292,7 +300,7 @@ const issueEnvironment = Effect.fnUntraced(function* (client: Record<string, unk
       Layer.succeed(PullRequestRefreshes, {} as PullRequestRefreshes["Service"]),
     ),
   );
-  return { ...createIssueEnvironmentAtoms(runtime), registry, environmentId };
+  return { ...createIssueEnvironmentAtoms(runtime), registry, environmentId, connection };
 });
 
 it.effect("shows issue writes until a read has seen them, or they are refused", () =>
@@ -589,5 +597,56 @@ it.effect("keeps a reopened row while a list answer from before the reopen lacks
     yield* settle(Effect.fail(new IssueOperationError({ operation: "setState", detail: "No" })));
     expect(shown()).toEqual({ rows: 0, reads: 7 });
     expect(registry.get(list).answers[0]?.[1].entries).toEqual([]);
+  }),
+);
+
+it.effect("shows an earlier read only on the issue page, until the tracker answers", () =>
+  Effect.gen(function* () {
+    const row = entry({ key: "1" });
+    let reads = 0;
+    let answer: Effect.Effect<unknown, IssueOperationError> = Effect.fail(
+      new IssueOperationError({ operation: "detail", detail: "The tracker is down." }),
+    );
+    const { detail, openDetail, registry, environmentId, connection } = yield* issueEnvironment({
+      [WS_METHODS.issuesDetail]: ({ allowHeld }: { allowHeld?: boolean }) =>
+        allowHeld
+          ? Effect.succeed({ ...row, held: true })
+          : Effect.suspend(() => (reads++, answer)),
+    });
+    const target = { environmentId, input: row };
+    const shown: unknown[] = [];
+    const show = (name: string, atom: ReturnType<typeof detail>) =>
+      registry.subscribe(atom, (result) =>
+        shown.push([name, result._tag, AsyncResult.getOrElse(result, () => null)?.title]),
+      );
+    const idle = Effect.repeat(Effect.yieldNow, { times: 50 });
+    const close = [show("badge", detail(target)), show("page", openDetail(target))];
+    yield* idle;
+    expect(shown).toEqual([
+      ["badge", "Initial", undefined],
+      ["page", "Success", "Issue 1"],
+      ["badge", "Failure", undefined],
+      ["page", "Failure", undefined],
+    ]);
+
+    const online = yield* SubscriptionRef.get(connection);
+    yield* SubscriptionRef.set(connection, {
+      ...online,
+      phase: "backoff",
+      lastFailure: new ConnectionTransientError({ reason: "timeout", detail: "No answer." }),
+    });
+    yield* idle;
+    expect(registry.get(openDetail(target)).waiting).toBe(false);
+    yield* SubscriptionRef.set(connection, online);
+    yield* idle;
+    reads = 0;
+
+    close.forEach((stop) => stop());
+    yield* idle;
+    answer = Effect.succeed({ ...row, title: "Read again" });
+    show("page", openDetail(target));
+    yield* idle;
+    expect(reads).toBe(1);
+    expect(shown.at(-1)).toEqual(["page", "Success", "Read again"]);
   }),
 );

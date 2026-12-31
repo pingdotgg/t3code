@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -123,24 +124,43 @@ vi.mock(import("~/state/issues"), async (original) => {
   const failedAtom = Atom.make(
     AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
   );
+  const heldAtom = Atom.make(
+    AsyncResult.success(
+      {
+        ...serviceDeskDetail,
+        key: "held",
+        held: true,
+        states: [detail.state, { category: "closed", name: "Closed" }],
+        viewerPermissions: { ...serviceDeskDetail.viewerPermissions, setState: true },
+        capabilities: { ...serviceDeskDetail.capabilities, reactions: true },
+        reactions: [],
+      },
+      { waiting: true },
+    ),
+  );
   const allowed = Atom.make(true);
   return {
     ...actual,
     issueEnvironment: {
       ...actual.issueEnvironment,
-      detail: (({ input }: { input: { key: string } }) =>
+      openDetail: (({ input }: { input: { key: string } }) =>
         input.key === "SUP-12"
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
             : input.key === "404"
               ? failedAtom
-              : detailAtom) as never,
+              : input.key === "held"
+                ? heldAtom
+                : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
   };
 });
+import { issueTextKey, refusedIssueTextsAtom } from "@t3tools/client-runtime/state/issues";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { issueEnvironment } from "~/state/issues";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -244,6 +264,42 @@ describe("IssueDetailPanel", () => {
     await expect.element(description).not.toBeInTheDocument();
     await act(async () => refusedBody.resolve(AsyncResult.failure(Cause.fail("No"))));
     await expect.element(description).toHaveValue("More");
+  });
+
+  it("locks an earlier read until the tracker answers", async () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const input = { ...reference, key: "held" };
+    const heldAtom = issueEnvironment.openDetail({
+      environmentId,
+      input,
+    }) as unknown as Atom.Writable<AsyncResult.AsyncResult<IssueDetail>>;
+    const { held: _held, ...fresh } = AsyncResult.getOrThrow(appAtomRegistry.get(heldAtom));
+    const refused = issueTextKey(environmentId, fresh.url, "title");
+    appAtomRegistry.set(refusedIssueTextsAtom, new Map([[refused, "Refused before"]]));
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <IssueDetailPanel environmentId={environmentId} reference={input} />
+      </AppAtomRegistryProvider>,
+    );
+    const controls = [
+      "Issue state, Open",
+      "Edit description",
+      "Change labels",
+      "Change assignees",
+      "Link to thread",
+    ].map((name) => page.getByRole("button", { name }).or(page.getByRole("combobox", { name })));
+    const editTitle = page.getByRole("button", { name: "Edit title" });
+    for (const control of [editTitle, ...controls]) await expect.element(control).toBeDisabled();
+    const composer = page.getByRole("textbox", { name: "Add a comment" });
+    const reaction = page.getByRole("button", { name: "Add a reaction" });
+    await expect.element(composer).toBeDisabled();
+    await expect.element(reaction).toBeEnabled();
+
+    await act(() => appAtomRegistry.set(heldAtom, AsyncResult.success(fresh)));
+    const title = page.getByRole("textbox", { name: "Issue title" });
+    await expect.element(title).toHaveValue("Refused before");
+    for (const control of [...controls, composer, reaction])
+      await expect.element(control).toBeEnabled();
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {

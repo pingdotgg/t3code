@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Digest from "effect/crypto/Digest";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
@@ -11,6 +12,7 @@ import {
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
@@ -46,10 +48,22 @@ const STANDALONE_TRACKERS = new Map([
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+  const host = yield* IssueTrackerHost.IssueTrackerHost;
+  const digest = yield* Digest.Digest;
   const standaloneKinds = [...STANDALONE_TRACKERS.keys()];
   const trackers = yield* Cache.makeWith(
     (kind: IssueTrackerKind) =>
-      Effect.promise(STANDALONE_TRACKERS.get(kind)!).pipe(Effect.flatMap((module) => module.make)),
+      Effect.promise(STANDALONE_TRACKERS.get(kind)!).pipe(
+        Effect.flatMap((module) => module.make),
+        Effect.map((api) => ({
+          ...api,
+          credentialScope: () =>
+            IssueTrackerHostLive.credentialFingerprint(kind).pipe(
+              Effect.provideService(IssueTrackerHost.IssueTrackerHost, host),
+              Effect.provideService(Digest.Digest, digest),
+            ),
+        })),
+      ),
     {
       capacity: Number.POSITIVE_INFINITY,
       // A failed import is retried by the next request instead of lasting until restart.

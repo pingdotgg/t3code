@@ -33,6 +33,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
@@ -109,6 +110,7 @@ function IssueReactions(props: {
 function IssueStateControl(props: {
   readonly state: IssueState;
   readonly states: ReadonlyArray<IssueState>;
+  readonly held: boolean;
   readonly onMove: (state: string) => void;
 }) {
   const gt = useGT();
@@ -118,8 +120,11 @@ function IssueStateControl(props: {
     <Pressable
       accessibilityRole={moves.length ? "button" : undefined}
       accessibilityLabel={gt`Issue state, ${{ state: status.label }}`}
-      disabled={!moves.length}
-      className="min-h-8 flex-row items-center gap-1.5 active:opacity-70"
+      disabled={!moves.length || props.held}
+      className={cn(
+        "min-h-8 flex-row items-center gap-1.5 active:opacity-70",
+        props.held && "opacity-45",
+      )}
     >
       <SymbolView name={status.icon} size={14} tintColorClassName={status.tint} />
       <Text className={`text-xs font-t3-medium ${status.text}`}>{status.label}</Text>
@@ -128,7 +133,7 @@ function IssueStateControl(props: {
       ) : null}
     </Pressable>
   );
-  if (!moves.length) return trigger;
+  if (!moves.length || props.held) return trigger;
   return (
     // As wide as the trigger: iOS anchors the menu to this view, not to the text inside it.
     <View className="self-start">
@@ -160,7 +165,12 @@ function IssueIdentity(props: {
   const canAssign = access?.assignees === true;
   return (
     <View className="gap-3">
-      <IssueStateControl state={issue.state} states={access?.states ?? []} onMove={props.onMove} />
+      <IssueStateControl
+        state={issue.state}
+        states={access?.states ?? []}
+        held={access?.held === true}
+        onMove={props.onMove}
+      />
       <Text selectable className="text-xl font-t3-bold leading-7">
         {issue.title}
       </Text>
@@ -190,6 +200,7 @@ function IssueIdentity(props: {
               icon="tag"
               size="small"
               accessibilityLabel={gt`Edit labels`}
+              disabled={access.held}
               onPress={props.onEditLabels}
             />
           ) : null}
@@ -220,6 +231,7 @@ function IssueIdentity(props: {
             icon="person.badge.plus"
             size="small"
             accessibilityLabel={gt`Edit assignees`}
+            disabled={access.held}
             onPress={props.onEditAssignees}
           />
         ) : null}
@@ -515,7 +527,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   );
   const [composerFocused, setComposerFocused] = useState(false);
   const connected = usePullRequestConnected(params.environmentId);
-  const detailAtom = issueEnvironment.detail(target);
+  const detailAtom = issueEnvironment.openDetail(target);
   const detailQuery = useEnvironmentQuery(detailAtom);
   const pullRefresh = usePullToRefresh(detailAtom);
   const registry = useContext(RegistryContext);
@@ -610,6 +622,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                         id: "edit-title",
                         title: gt`Edit title`,
                         icon: "pencil",
+                        disabled: access.held,
                         onPress: () =>
                           navigation.navigate("IssueEdit", { ...identity, field: "title" }),
                       },
@@ -617,6 +630,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                         id: "edit-description",
                         title: gt`Edit description`,
                         icon: "doc.text",
+                        disabled: access.held,
                         onPress: () =>
                           navigation.navigate("IssueEdit", { ...identity, field: "body" }),
                       },
@@ -798,6 +812,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   issueUrl={detail.url}
                   label={issue?.displayKey ?? params.issueKey}
                   blocked={commentBlocked}
+                  held={detail.held === true}
                   audiences={detail.commentAudiences === true}
                   bottomInset={composerBottomInset}
                   contentMaxWidth={contentMaxWidth}

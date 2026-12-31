@@ -2,6 +2,7 @@
 // References outside the project's own repositories (upstream and fork) may be read on the host,
 // but every write must pass through requireWritable.
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -73,29 +74,57 @@ const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
+const HELD_DETAIL_WINDOW_MS = Duration.toMillis(Duration.minutes(10));
 
-/** Equal by `key` alone, so the cache can run the read it carries on a miss. */
+type DetailLookup = Effect.Effect<
+  { readonly issue: TrackerIssueDetail; readonly readerChanged: boolean },
+  IssueError
+>;
+
+/** Equal by `subject` and `variant`, so the cache can run the read it carries on a miss. */
 class DetailRead implements Equal.Equal {
-  readonly key: string;
-  readonly lookup: Effect.Effect<TrackerIssueDetail, IssueError>;
-  constructor(key: string, lookup: Effect.Effect<TrackerIssueDetail, IssueError>) {
-    this.key = key;
+  readonly subject: string;
+  readonly variant: string;
+  readonly lookup: DetailLookup;
+  constructor(subject: string, variant: string, lookup: DetailLookup) {
+    this.subject = subject;
+    this.variant = variant;
     this.lookup = lookup;
   }
   [Equal.symbol](that: unknown): boolean {
-    return that instanceof DetailRead && that.key === this.key;
+    return (
+      that instanceof DetailRead && that.subject === this.subject && that.variant === this.variant
+    );
   }
   [Hash.symbol](): number {
-    return Hash.string(this.key);
+    return Hash.string(`${this.subject}\n${this.variant}`);
   }
 }
 
-/** One issue as one tracker account sees it; the host's credential is the server's own. */
-function detailCacheKey(project: ProjectTrackerBinding, key: string, brief: boolean): string {
+function subjectOf(project: ProjectTrackerBinding, key: string): string {
   return [project.tracker, project.host, project.accountId ?? "", project.scope, key]
-    .map((part) => part.toLowerCase())
-    .concat(brief ? "brief" : [])
-    .join(" ");
+    .join(" ")
+    .toLowerCase();
+}
+
+const readerOf = (project: SupportedProject) =>
+  (
+    project.api.credentialScope?.({
+      cwd: project.project.workspaceRoot,
+      host: project.host,
+      scope: project.scope,
+    }) ?? Effect.succeed(null)
+  ).pipe(Effect.orElseSucceed(() => null));
+
+const changedAt = (issue: { readonly updatedAt: string }) => Date.parse(issue.updatedAt);
+
+interface HeldIssue {
+  readonly notBefore: number;
+  readonly copy: {
+    readonly reader: string;
+    readonly at: number;
+    readonly issue: TrackerIssueDetail;
+  } | null;
 }
 
 const interactive =
@@ -278,19 +307,63 @@ const make = Effect.gen(function* () {
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
-    timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
+    timeToLive: (exit) =>
+      Exit.isSuccess(exit) && !exit.value.readerChanged ? DETAIL_CACHE_TTL : Duration.zero,
   });
-  /** After a write, the next read must see it. */
-  const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
-    Effect.forEach(
-      [false, true],
-      (brief) =>
-        Cache.invalidate(
-          details,
-          new DetailRead(detailCacheKey(project, key, brief), Effect.never),
-        ),
-      { discard: true },
+  const held = new Map<string, HeldIssue>();
+  const hold = (subject: string, entry: HeldIssue) => {
+    held.delete(subject);
+    held.set(subject, entry);
+    const [oldest] = held.keys();
+    if (held.size > DETAIL_CACHE_CAPACITY && oldest !== undefined) held.delete(oldest);
+  };
+  const endHeldBefore = (subject: string, notBefore: number) => {
+    const entry = held.get(subject);
+    if (entry === undefined || notBefore <= entry.notBefore) return;
+    const { copy } = entry;
+    const current = copy !== null && changedAt(copy.issue) >= notBefore;
+    held.set(subject, { notBefore, copy: current ? copy : null });
+  };
+  const endHeld = (subject: string) => {
+    const copy = held.get(subject)?.copy;
+    if (copy) endHeldBefore(subject, changedAt(copy.issue) + 1);
+  };
+  const endingHeld = <A extends TrackerIssueDetail | TrackerIssueLink>(
+    project: ProjectTrackerBinding,
+    key: string,
+    read: Effect.Effect<A, IssueTrackerError>,
+  ) => {
+    const subject = subjectOf(project, key);
+    return read.pipe(
+      Effect.tap((issue) =>
+        Effect.sync(() => {
+          if ("updatedAt" in issue) endHeldBefore(subject, changedAt(issue));
+        }),
+      ),
+      Effect.tapError(({ reason }) =>
+        Effect.sync(() => {
+          const entry = held.get(subject);
+          if (entry === undefined) return;
+          const notBefore = entry.notBefore + (reason === "not-found" ? 1 : 0);
+          held.set(subject, { notBefore, copy: null });
+        }),
+      ),
     );
+  };
+  /** After a write, the next read must see it. */
+  const forgetIssue = Effect.fnUntraced(function* (project: ProjectTrackerBinding, key: string) {
+    const subject = subjectOf(project, key);
+    for (const read of yield* Cache.keys(details)) {
+      if (read.subject === subject) yield* Cache.invalidate(details, read);
+    }
+    endHeld(subject);
+  });
+  const endOutdated = (
+    project: ProjectTrackerBinding,
+    items: ReadonlyArray<Pick<IssueSummary, "key" | "updatedAt">>,
+  ) => {
+    for (const item of items) endHeldBefore(subjectOf(project, item.key), changedAt(item));
+  };
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
@@ -620,6 +693,7 @@ const make = Effect.gen(function* () {
             return;
           }
           usable.add(project.host);
+          endOutdated(project, page.success.items);
           slices.push({
             key,
             from,
@@ -717,47 +791,77 @@ const make = Effect.gen(function* () {
       scope,
       keys: input.keys,
     }).pipe(Effect.mapError(toIssueError("summaries")));
+    endOutdated(project, items);
+    const found = new Set(items.map((item) => item.key));
+    for (const key of input.keys) if (!found.has(key)) endHeld(subjectOf(project, key));
     return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
-  const detail: IssueService["Service"]["detail"] = (input) =>
-    requireProject(input).pipe(
-      Effect.tap((project) =>
-        input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
-      ),
-      Effect.flatMap((project) => {
-        const read = (brief: boolean) =>
-          new DetailRead(
-            detailCacheKey(project, input.key, brief),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-                brief,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
-          );
-        const whole = read(false);
-        // A whole detail already here serves a brief one too.
-        return (input.brief === true ? Cache.has(details, whole) : Effect.succeed(true)).pipe(
-          Effect.flatMap((useWhole) => Cache.get(details, useWhole ? whole : read(true))),
-          Effect.map((issue) => toDetail(project, issue)),
-        );
-      }),
-    );
+  const detail: IssueService["Service"]["detail"] = Effect.fnUntraced(function* (input) {
+    const project = yield* requireProject(input);
+    const subject = subjectOf(project, input.key);
+    const reader = yield* readerOf(project);
+    const read = (brief: boolean) =>
+      new DetailRead(
+        subject,
+        JSON.stringify([reader, brief]),
+        endingHeld(
+          project,
+          input.key,
+          project.api.getIssue({
+            cwd: project.project.workspaceRoot,
+            host: project.host,
+            scope: project.scope,
+            key: input.key,
+            brief,
+          }),
+        ).pipe(
+          Effect.mapError(toIssueError("detail")),
+          Effect.flatMap((issue) =>
+            Effect.map(readerOf(project), (now) => ({
+              issue,
+              readerChanged: now !== reader,
+            })),
+          ),
+        ),
+      );
+    const whole = read(false);
+    if (input.refresh === true) {
+      yield* Cache.invalidate(details, whole);
+      yield* Cache.invalidate(details, read(true));
+    } else if (input.allowHeld === true && Option.isNone(yield* Cache.getSuccess(details, whole))) {
+      const copy = held.get(subject)?.copy;
+      const now = yield* Clock.currentTimeMillis;
+      if (copy && copy.reader === reader && now - copy.at < HELD_DETAIL_WINDOW_MS)
+        return { ...toDetail(project, copy.issue), held: true };
+    }
+    // A whole detail already here serves a brief one too.
+    const asked = input.brief === true && !(yield* Cache.has(details, whole)) ? read(true) : whole;
+    if (reader !== null && !held.has(subject)) hold(subject, { notBefore: -Infinity, copy: null });
+    const answer = yield* Cache.get(details, asked);
+    const { issue } = answer;
+    const at = yield* Clock.currentTimeMillis;
+    const current = Option.getOrNull(yield* Cache.getSuccess(details, whole)) === answer;
+    const { notBefore, copy } = held.get(subject) ?? { notBefore: -Infinity, copy: null };
+    if (reader !== null && current && copy?.issue !== issue && changedAt(issue) >= notBefore)
+      hold(subject, { notBefore, copy: { reader, at, issue } });
+    return toDetail(project, issue);
+  });
 
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project) => {
         const read = project.api.getIssueLink ?? project.api.getIssue;
-        return read({
-          cwd: project.project.workspaceRoot,
-          host: project.host,
-          scope: project.scope,
-          key: input.key,
-        }).pipe(
+        return endingHeld(
+          project,
+          input.key,
+          read({
+            cwd: project.project.workspaceRoot,
+            host: project.host,
+            scope: project.scope,
+            key: input.key,
+          }),
+        ).pipe(
           Effect.map(({ title, url, displayKey }) => ({ title, url, displayKey })),
           Effect.mapError(toIssueError("detail")),
         );
@@ -854,7 +958,7 @@ const make = Effect.gen(function* () {
               })
               .pipe(
                 Effect.mapError(toIssueError("comment")),
-                Effect.ensuring(invalidateDetail(project, input.key)),
+                Effect.ensuring(forgetIssue(project, input.key)),
               );
       }),
     );
@@ -889,7 +993,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError(toIssueError("update")),
-            Effect.ensuring(invalidateDetail(project, input.key)),
+            Effect.ensuring(forgetIssue(project, input.key)),
           );
       }),
     );
@@ -909,7 +1013,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError(toIssueError("setState")),
-            Effect.ensuring(invalidateDetail(project, input.key)),
+            Effect.ensuring(forgetIssue(project, input.key)),
           );
       }),
     );
@@ -931,7 +1035,7 @@ const make = Effect.gen(function* () {
               })
               .pipe(
                 Effect.mapError(toIssueError("react")),
-                Effect.ensuring(invalidateDetail(project, input.key)),
+                Effect.ensuring(forgetIssue(project, input.key)),
               ),
       ),
     );
@@ -1071,14 +1175,16 @@ const make = Effect.gen(function* () {
           { projectId: preferredProjectId, tracker, scope: link.scope },
           standalone.api,
         );
-        const issue = yield* served.api
-          .getIssue({
+        const issue = yield* endingHeld(
+          { ...served, scope: link.scope },
+          link.key,
+          served.api.getIssue({
             cwd: served.project.workspaceRoot,
             host: served.host,
             scope: link.scope,
             key: link.key,
-          })
-          .pipe(Effect.mapError(toIssueError("resolveUrl")));
+          }),
+        ).pipe(Effect.mapError(toIssueError("resolveUrl")));
         const canonicalUrl = parseUrl(issue.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical === null || canonical.workspace !== standalone.link.workspace) {
@@ -1102,14 +1208,16 @@ const make = Effect.gen(function* () {
       for (const accountId of accounts) {
         const found = serve(onTracker.filter((project) => project.accountId === accountId));
         if (found === null) continue;
-        const read = yield* found.lender.api
-          .getIssue({
+        const read = yield* endingHeld(
+          { ...found.lender, scope: link.scope },
+          link.key,
+          found.lender.api.getIssue({
             cwd: found.lender.project.workspaceRoot,
             host: found.lender.host,
             scope: link.scope,
             key: link.key,
-          })
-          .pipe(Effect.mapError(toIssueError("resolveUrl")), Effect.result);
+          }),
+        ).pipe(Effect.mapError(toIssueError("resolveUrl")), Effect.result);
         if (read._tag === "Failure") {
           // Another workspace's account not having the key is a miss, not why the link failed.
           if (failure === null || isNotFound(failure)) failure = read.failure;

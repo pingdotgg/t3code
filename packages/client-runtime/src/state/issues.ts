@@ -575,6 +575,8 @@ export function createIssueEnvironmentAtoms<R, E>(
   });
   const showingEdits = <A extends IssueSummary | null, E>(
     query: (target: IssueTarget, mountScope?: string) => Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+    visible: (result: AsyncResult.AsyncResult<A, E>) => AsyncResult.AsyncResult<A, E> = (result) =>
+      result,
   ): typeof query => {
     const readers = new WeakMap<object, Atom.Atom<AsyncResult.AsyncResult<A, E>>>();
     return (target, mountScope) => {
@@ -584,7 +586,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       const reader = Atom.transform(
         source,
         (get) => {
-          const result = get(source);
+          const result = visible(get(source));
           const issue = selectEnvironmentQueryData(result);
           if (issue === null) return result;
           const edited = withIssueEdits(issue, get(issueEditsAtom));
@@ -640,6 +642,8 @@ export function createIssueEnvironmentAtoms<R, E>(
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
+      emit: (issue: IssueDetail, timestamp: number) => Effect.Effect<void>,
+      previous: Option.Option<IssueDetail>,
     ): Effect.fn.Return<
       IssueDetail,
       Effect.Error<DetailRequest>,
@@ -655,8 +659,16 @@ export function createIssueEnvironmentAtoms<R, E>(
           .filter((edit) => edit.acceptedAfter !== undefined)
           .map((edit) => edit.write),
       );
-      const issue = yield* readOwing(detail({ environmentId, input }), (refresh) =>
-        request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
+      const issue = yield* readOwing(
+        openDetail({ environmentId, input }),
+        Effect.fnUntraced(function* (refresh) {
+          if (Option.isNone(previous) && !refresh) {
+            const first = yield* request(WS_METHODS.issuesDetail, { ...input, allowHeld: true });
+            if (first.held !== true) return first;
+            yield* emit(first, 0);
+          }
+          return yield* request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input);
+        }),
       );
       if (accepted.size > 0) {
         registry.update(issueEditsAtom, (edits) => confirmIssueEdits(edits, accepted, issue));
@@ -664,7 +676,18 @@ export function createIssueEnvironmentAtoms<R, E>(
       return issue;
     }),
   });
-  const detail = showingEdits(detailQuery);
+  const withoutHeld = <E>(
+    result: AsyncResult.AsyncResult<IssueDetail, E>,
+  ): AsyncResult.AsyncResult<IssueDetail, E> => {
+    if (selectEnvironmentQueryData(result)?.held !== true) return result;
+    return AsyncResult.isFailure(result)
+      ? AsyncResult.failure(result.cause, { waiting: result.waiting })
+      : AsyncResult.initial(result.waiting);
+  };
+  const detail = showingEdits(detailQuery, withoutHeld);
+  const openDetail = showingEdits(detailQuery, (result) =>
+    AsyncResult.isFailure(result) ? withoutHeld(result) : result,
+  );
   const queryForLink = (input: IssueRef, trackers: SummaryTrackers) =>
     trackers.includes(input.tracker) ? summary : detail;
 
@@ -845,6 +868,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
+    openDetail,
     linked: (
       environmentId: EnvironmentId,
       link: ThreadIssueLink,

@@ -109,7 +109,7 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
    */
   readonly execute: (
     input: Input,
-    emit: (value: A) => Effect.Effect<void>,
+    emit: (value: A, timestamp?: number) => Effect.Effect<void>,
     previous: Option.Option<A>,
   ) => Effect.Effect<A, E, R>;
   readonly persistence?: QueryPersistence<A>;
@@ -847,8 +847,10 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             ),
             value,
           );
-        const emit = (value: A) =>
-          Effect.sync(() => get.setSelf(AsyncResult.success(share(value), { waiting: true }))).pipe(
+        const emit = (value: A, timestamp?: number) =>
+          Effect.sync(() =>
+            get.setSelf(AsyncResult.success(share(value), { waiting: true, timestamp })),
+          ).pipe(
             // A value set while the atom builds wins over the build's own
             // result, so a query that then settled synchronously would stay
             // waiting forever. Suspend on a promise (`yieldNow` is drained
@@ -893,7 +895,10 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                 Option.isNone(
                   Option.flatMap(
                     get.self<AsyncResult.AsyncResult<A, unknown>>(),
-                    AsyncResult.value,
+                    (result): Option.Option<unknown> =>
+                      AsyncResult.isFailure(result)
+                        ? Option.filter(result.previousSuccess, ({ timestamp }) => timestamp > 0)
+                        : AsyncResult.value(result),
                   ),
                 )
                 ? Effect.fail(connectionState.lastFailure)

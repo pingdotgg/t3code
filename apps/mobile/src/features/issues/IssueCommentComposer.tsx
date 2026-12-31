@@ -53,6 +53,7 @@ export function IssueCommentComposer(props: {
   readonly issueUrl: string;
   readonly label: string;
   readonly blocked: string | null;
+  readonly held: boolean;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   readonly audiences: boolean;
   readonly bottomInset: number;
@@ -90,7 +91,7 @@ export function IssueCommentComposer(props: {
     label: props.label,
     readDraftMessage: () => registry.get(draftAtom).body,
     selection,
-    disabled: props.blocked !== null,
+    disabled: props.blocked !== null || props.held,
     hidden: props.blocked !== null,
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
@@ -107,7 +108,7 @@ export function IssueCommentComposer(props: {
     voiceInput.draftHadText &&
     (voiceInput.state.phase === "recording" || voiceInput.state.phase === "transcribing");
   const firstLineHeight = Math.ceil(bodyText.lineHeight);
-  const locked = posting || voiceInput.blocksSubmission;
+  const locked = posting || props.held || voiceInput.blocksSubmission;
   const canSend = props.blocked === null && !locked && draft.trim().length > 0;
 
   const sending = useRef(false);

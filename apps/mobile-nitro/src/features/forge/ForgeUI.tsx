@@ -129,6 +129,7 @@ export function CommentComposer(props: {
   readonly placeholder: string;
   /** Defaults to the bottom safe area. */
   readonly bottomInset?: number;
+  readonly disabled?: boolean;
   /** The caller's saved text, which `onDraftChange` keeps up to date. */
   readonly savedDraft?: string;
   /** Why the caller could not read or save it. */
@@ -148,7 +149,8 @@ export function CommentComposer(props: {
   const [sending, setSending] = useState(false);
   const [sendError, setError] = useState<string | null>(null);
   const error = sendError ?? props.draftError ?? null;
-  const canSend = draft.trim() !== "" && !sending;
+  const disabled = props.disabled === true;
+  const canSend = draft.trim() !== "" && !sending && !disabled;
 
   const replaceText = (text: string) => {
     draftRef.current = text;
@@ -187,6 +189,7 @@ export function CommentComposer(props: {
 
   return (
     <View
+      isUserInteractionEnabled={!disabled}
       layout={{
         position: "absolute",
         left: sides.left + 12,

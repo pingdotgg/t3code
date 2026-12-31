@@ -82,6 +82,7 @@ export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve
     blocked === null && capability && permission;
   return {
     blocked,
+    held: detail.held === true,
     comment: may(detail.capabilities.comment, detail.viewerPermissions.comment),
     edit: may(detail.capabilities.edit, detail.viewerPermissions.edit),
     labels: may(detail.capabilities.labels, detail.viewerPermissions.labels),

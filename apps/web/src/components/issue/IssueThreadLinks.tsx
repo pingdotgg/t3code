@@ -43,7 +43,7 @@ export function IssueThreadLinks({
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef & { readonly host: string };
-  issue: Pick<IssueDetail, "url" | "displayKey" | "title">;
+  issue: Pick<IssueDetail, "url" | "displayKey" | "title" | "held">;
   threadRef: ScopedThreadRef | null;
 }) {
   const m = useMessages();
@@ -170,7 +170,7 @@ export function IssueThreadLinks({
               variant="ghost"
               aria-label={linkedHere ? gt`Unlink from thread` : gt`Link to thread`}
               aria-pressed={!threadExists ? undefined : linkedHere}
-              disabled={pending}
+              disabled={pending || issue.held === true}
               onClick={() => {
                 if (!threadExists || sameEnvThreadRef === null) setPickerOpen(true);
                 else void changeLink(sameEnvThreadRef.threadId, linkedHere);

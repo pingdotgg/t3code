@@ -9,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import type { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
@@ -50,6 +52,15 @@ export function decodeIssueTrackerCredential(bytes: Uint8Array): IssueTrackerCre
   const text = decoder.decode(bytes);
   return Option.getOrElse(decodeStored(text), () => ({ token: text, fields: {} }));
 }
+
+export const credentialFingerprint = Effect.fnUntraced(function* (tracker: IssueTrackerKind) {
+  const { credentials } = yield* IssueTrackerHost.IssueTrackerHost;
+  const digester = yield* Digest.Digest;
+  const credential = yield* credentials.get(tracker);
+  if (Option.isNone(credential)) return null;
+  const bytes = encodeIssueTrackerCredential(credential.value);
+  return Hex.encode(yield* digester.digest(Digest.sha256, bytes).pipe(Effect.orDie));
+});
 
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
