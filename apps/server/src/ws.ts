@@ -1956,7 +1956,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             readBatch.pipe(
               Effect.flatMap((batch) =>
                 batch === null
-                  ? threadManagement.getThreadShell(key.threadId)
+                  ? threadManagement.getThreadShell(key.threadId).pipe(
+                      // A thread the list can still show must not end every thread's updates.
+                      Effect.catch(() =>
+                        threadManagement.readShellSnapshot({ threadIds: [key.threadId] }).pipe(
+                          Effect.flatten,
+                          Effect.map((read) => read.threads[0] ?? read.archivedThreads[0] ?? null),
+                        ),
+                      ),
+                    )
                   : Effect.succeed(batch.get(key.threadId) ?? null),
               ),
             ),

@@ -504,6 +504,8 @@ it.effect("a damaged row costs its own thread some detail, not the whole thread 
     const roster = yield* createCompleted("roster");
     const message = yield* createCompleted("message");
     const unreadable = yield* createCompleted("unreadable");
+    const fork = yield* createCompleted("fork");
+    const badDate = yield* createCompleted("bad-date");
     // One payload is not JSON, the other is JSON of the wrong shape.
     yield* sql`
       INSERT INTO orchestration_v2_projection_runtime_requests
@@ -531,11 +533,28 @@ it.effect("a damaged row costs its own thread some detail, not the whole thread 
       UPDATE orchestration_v2_projection_threads SET payload_json = '{'
       WHERE thread_id = ${unreadable}
     `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET fork_run_ids_json = '{', payload_json = json_set(payload_json, '$.forkedFrom',
+        json_object('type', 'run', 'threadId', ${unreadable}, 'runId', 'run:unreadable'))
+      WHERE thread_id = ${fork}
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.settledAt', 'never')
+      WHERE thread_id = ${badDate}
+    `;
 
+    const intact = [healthy, approval, subagent, link, roster, message, fork];
+    const index = yield* projections.listActiveShellIndex();
+    assert.sameMembers(
+      index.map((entry) => entry.id),
+      intact,
+    );
     const listed = new Map(
       (yield* yield* projections.readShellSnapshot()).threads.map((thread) => [thread.id, thread]),
     );
-    assert.sameMembers([...listed.keys()], [healthy, approval, subagent, link, roster, message]);
+    assert.sameMembers([...listed.keys()], intact);
     assert.equal(listed.get(approval)?.pendingRuntimeRequest?.kind, "command");
     assert.equal(listed.get(link)?.pendingRuntimeRequest?.kind, "user_input");
     assert.equal(listed.get(subagent)?.pendingBackgroundTasks?.[0]?.kind, "background_task");
@@ -544,7 +563,7 @@ it.effect("a damaged row costs its own thread some detail, not the whole thread 
     const swept = new Map(
       (yield* projections.getSettlementCandidates()).map((thread) => [thread.id, thread]),
     );
-    assert.sameMembers([...swept.keys()], [healthy, subagent, message]);
+    assert.sameMembers([...swept.keys()], [healthy, subagent, message, fork]);
     assert.lengthOf(swept.get(subagent)?.pendingBackgroundTasks ?? [], 1);
     // Storage cleanup must not take a thread's hidden work, or a hidden thread, for an unused worktree.
     for (const threadId of [roster, unreadable]) {
