@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import type * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -109,7 +109,9 @@ export function resolveCitationPhase(input: {
   const source = input.entries.find(
     (entry) =>
       (entry.kind === "message" && entry.message.id === input.messageId) ||
-      ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
+      ((entry.kind === "html-render" ||
+        entry.kind === "sent-message" ||
+        entry.kind === "proposed-plan") &&
         entry.id === input.messageId),
   );
   // The history store can hold the message a render before the entries do.
@@ -118,7 +120,9 @@ export function resolveCitationPhase(input: {
   const row = input.rows.find(
     (candidate) =>
       (candidate.kind === "message" && candidate.message.id === input.messageId) ||
-      ((candidate.kind === "sent-message" || candidate.kind === "proposed-plan") &&
+      ((candidate.kind === "html-render" ||
+        candidate.kind === "sent-message" ||
+        candidate.kind === "proposed-plan") &&
         candidate.id === input.messageId),
   );
   if (row) return { _tag: "ready", rowId: row.id };
@@ -139,6 +143,7 @@ export function citedThreadSnapshot(input: {
   readonly history: ThreadDetail<"historyAtom">;
   readonly status: ThreadDetail<"statusAtom">;
   readonly error: ThreadDetail<"errorAtom">;
+  readonly catchingUp: ThreadDetail<"catchingUpAtom">;
   readonly messageId: string;
 }): CitedThreadSnapshot | null {
   if (input.history.loading) return null;
@@ -158,18 +163,20 @@ export function citedThreadSnapshot(input: {
       (item.type === "dynamic_tool" &&
         item.id === input.messageId &&
         item.status === "completed" &&
-        sentMessageFromToolItem(item) !== undefined),
+        (sentMessageFromToolItem(item) !== undefined ||
+          htmlRenderFromToolItem(item) !== undefined)),
   )?.item;
   const deferredTurnFolds = input.thread.projection.visibleTurnItems.filter(
     (row) => row.item.deferredWork?.deferredTurn === true,
   ).length;
+  // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
+  const hasMoreHistory =
+    input.history.hasMoreHistory || (input.history.gaps?.length ?? 0) > 0 || deferredTurnFolds > 0;
+  // With nothing older to load, it can still be newer than the copy shown while the thread syncs.
+  if (item === undefined && !hasMoreHistory && input.catchingUp) return null;
   return {
     message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
-    // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
-    hasMoreHistory:
-      input.history.hasMoreHistory ||
-      (input.history.gaps?.length ?? 0) > 0 ||
-      deferredTurnFolds > 0,
+    hasMoreHistory,
     deferredTurnFolds,
   };
 }
@@ -219,12 +226,14 @@ const citedHistoryAtom = Atom.family(
     const historyAtom = environmentThreadDetails.historyAtom(ref);
     const statusAtom = environmentThreadDetails.statusAtom(ref);
     const errorAtom = environmentThreadDetails.errorAtom(ref);
+    const catchingUpAtom = environmentThreadDetails.catchingUpAtom(ref);
     const settledThreadAtom = Atom.make((get) =>
       citedThreadSnapshot({
         thread: get(threadAtom),
         history: get(historyAtom),
         status: get(statusAtom),
         error: get(errorAtom),
+        catchingUp: get(catchingUpAtom),
         messageId,
       }),
     );

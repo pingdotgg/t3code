@@ -3,6 +3,7 @@ import {
   type AgentMcpServer,
   type AgentMcpServerSource,
   type McpServerConfig,
+  type McpServerProjectOverride,
   type McpServerTransport,
 } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -47,10 +48,10 @@ export interface GroupedMcpServers {
 }
 
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
-export function configOf(
-  configs: Readonly<Record<string, McpServerConfig>>,
+export function configOf<Config extends McpServerConfig>(
+  configs: Readonly<Record<string, Config>>,
   name: string,
-): McpServerConfig | undefined {
+): Config | undefined {
   return Object.hasOwn(configs, name) ? configs[name] : undefined;
 }
 
@@ -58,14 +59,24 @@ export function configOf(
 export function projectMcpServerConfigs(
   settings: Pick<ServerSettings, "projectSettingsOverrides"> | null,
   projectId: ProjectId,
-): Readonly<Record<string, McpServerConfig>> {
+): Readonly<Record<string, McpServerConfig & Pick<McpServerProjectOverride, "eager">>> {
   return Object.fromEntries(
     Object.entries(settings?.projectSettingsOverrides[projectId]?.mcpServers ?? {}).flatMap(
-      ([name, { enabled, transport }]) =>
-        transport === undefined ? [] : [[name, { enabled, transport }]],
+      ([name, { transport, ...entry }]) =>
+        transport === undefined ? [] : [[name, { ...entry, transport }]],
     ),
   );
 }
+
+/** Saves one server: a project's own, or the environment's without `projectId`. */
+export const saveMcpServerPatch = (
+  name: string,
+  server: McpServerConfig & Pick<McpServerProjectOverride, "eager">,
+  projectId: ProjectId | undefined,
+): ServerSettingsPatch =>
+  projectId === undefined
+    ? { mcpServers: { [name]: server } }
+    : { setProjectMcpServer: { projectId, name, server } };
 
 /** An MCP server an agent couldn't start in a thread, and the provider that reported it. */
 export interface McpServerFailure extends McpStartupFailure {
@@ -420,16 +431,9 @@ export function isAgentMcpServerInT3(
   );
 }
 
-/**
- * Whether the user picks how a command server starts in Claude sessions: `null` when the gateway
- * is off, since Claude then starts them all.
- */
-export const mcpStartupChoice = (policy: ManagedPolicySummary | undefined) =>
-  policy?.limits?.mcpGateway === false
-    ? null
-    : isManagedSettingPath(policy, "eagerMcpServers")
-      ? "locked"
-      : "editable";
+/** Whether the user picks which command servers start with every session. Without the gateway all do. */
+export const canSetMcpStartup = (policy: ManagedPolicySummary | undefined) =>
+  policy?.limits?.mcpGateway !== false && !isManagedSettingPath(policy, "eagerMcpServers");
 
 function sortAgentMcpServers(
   servers: ReadonlyArray<AgentMcpServer>,

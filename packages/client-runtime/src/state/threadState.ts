@@ -36,8 +36,8 @@ export function resolveThreadSyncPhase(input: {
     case "empty":
     case "cached":
     case "synchronizing":
-      if (!input.detailExists) return "loading";
-      return input.hasError ? "failed" : "syncing";
+      if (input.hasError) return "failed";
+      return input.detailExists ? "syncing" : "loading";
     case "deleted":
     case "live":
       return null;
@@ -55,6 +55,17 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
+  /** A thread reopened from memory reads "live" before its sync has answered. Set until it does. */
+  readonly unconfirmed?: true | undefined;
+}
+
+/** Whether a sync is under way that can still add messages newer than `data`. */
+export function isThreadCatchingUp(
+  state: Pick<EnvironmentThreadState, "status" | "unconfirmed">,
+): boolean {
+  return (
+    state.status === "synchronizing" || (state.status === "live" && state.unconfirmed === true)
+  );
 }
 
 export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {

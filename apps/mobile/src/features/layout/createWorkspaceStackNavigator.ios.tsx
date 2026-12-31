@@ -54,6 +54,7 @@ import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
 import {
   modalEnvelopeOptions,
+  useSheetEnvelopes,
   V5CardStackView,
   V5StackView,
 } from "../../native/createV5StackNavigator.ios";
@@ -67,7 +68,9 @@ import { PaneContext } from "../../components/ui/Pane";
 import { useWorkspaceSidebarHeaderItem } from "./useWorkspaceSidebarHeaderItem";
 import type { AppNativeStackNavigationOptions } from "../../native/StackHeader";
 import {
+  detailScreenKey,
   nativeWorkspacePopAction,
+  nextDetailScreenKeys,
   projectWorkspaceStack,
   partitionStackPresentations,
   reconcileStackScreens,
@@ -92,9 +95,6 @@ const isPullRequestRoute = (route: Route) =>
   route.name === "PullRequestFiles";
 
 const isIssueRoute = (route: Route) => route.name.startsWith("Issue");
-
-/** Beside the list, the first Settings page shows on one native screen that swaps its content. */
-const SETTINGS_DETAIL_SCREEN = "settings-detail";
 
 function ColumnScreen(props: {
   readonly descriptor: Descriptor;
@@ -229,13 +229,20 @@ function WorkspaceColumns(
     observedRoutes: props.detail,
     observedDescriptors: props.descriptors,
     completed: new Set<string>(),
+    screenKeys: nextDetailScreenKeys(
+      { slot: undefined, byRoute: {} },
+      new Set(),
+      props.detail,
+      settingsDetailIn(props.detail)?.key,
+    ),
   });
+  const settingsSlot = settingsDetailIn(props.detail);
   if (
     screens.observedRoutes !== props.detail ||
-    screens.observedDescriptors !== props.descriptors
+    screens.observedDescriptors !== props.descriptors ||
+    screens.screenKeys.slot !== settingsSlot?.key
   ) {
     const active = new Set(props.detail.map((route) => route.key));
-    const settingsSlot = settingsDetailIn(props.detail);
     const routes = reconcileStackScreens(screens.routes, props.detail, screens.completed).filter(
       // The slot's native screen stays; the pages it showed, and any above them, just go.
       (route) => !settingsSlot || active.has(route.key) || !isSettingsRoute(route.name),
@@ -251,6 +258,12 @@ function WorkspaceColumns(
       observedRoutes: props.detail,
       observedDescriptors: props.descriptors,
       completed: new Set([...screens.completed].filter((key) => active.has(key))),
+      screenKeys: nextDetailScreenKeys(
+        screens.screenKeys,
+        new Set(screens.routes.map((route) => route.key)),
+        routes,
+        settingsSlot?.key,
+      ),
     });
   }
 
@@ -442,8 +455,7 @@ function WorkspaceColumns(
           </Stack.Screen>
           {screens.routes.map((route) => {
             const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
-            const inSettingsSlot = settingsDetailIn(props.detail)?.key === route.key;
-            const screenKey = inSettingsSlot ? SETTINGS_DETAIL_SCREEN : route.key;
+            const screenKey = detailScreenKey(screens.screenKeys, route.key);
             return descriptor ? (
               <ColumnScreen
                 key={screenKey}
@@ -500,7 +512,8 @@ function WorkspaceColumns(
 /**
  * Native Back takes a card off UIKit's stack when the pop starts. A selection that mounts before
  * the pop ends makes react-native-screens drop Home in that card's place, leaving the selection
- * with no Back, so thread selection waits until UIKit finishes or cancels the pop.
+ * with no Back, so opening a thread or a Settings page waits until UIKit finishes or cancels the
+ * pop.
  */
 function followNativeCardPop(key: string | null) {
   setNativelyPoppingWorkspaceRoute(key);
@@ -511,6 +524,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs()!;
+  const envelopes = useSheetEnvelopes(props);
   // Native dismiss commits the route pop after the transition. Restore the dock
   // when the primary screen starts appearing, including interactive back gestures.
   const [primaryVisible, setPrimaryVisible] = useState(false);
@@ -601,19 +615,18 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     <NativeStackView
       presentationEnvelope
       {...props}
+      navigation={envelopes.navigation}
       state={{ ...props.state, routes, index: routes.length - 1, preloadedRoutes: [] }}
       descriptors={{
         ...Object.fromEntries(
           overlays.map((group) => {
             const route = group[0]!;
             const descriptor = props.descriptors[route.key]!;
-            const visibleRoute = group.at(-1)!;
             return [
               route.key,
               {
                 ...descriptor,
-                navigation: props.descriptors[visibleRoute.key]!.navigation,
-                route: visibleRoute,
+                route: envelopes.routeOf(group),
                 options: modalEnvelopeOptions(descriptor.options),
                 // Before iOS 26 the JS columns wrap this whole navigator in the content pane.
                 render: () => (

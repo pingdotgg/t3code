@@ -17,7 +17,7 @@ import * as McpClientOAuth from "./McpClientOAuth.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
-import { StdioRoutes } from "./StdioMcp.ts";
+import { StdioRoutes, type StdioServer } from "./StdioMcp.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
@@ -76,7 +76,7 @@ export class McpGateway extends Context.Service<
      * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
-    /** Only the Claude adapter registers command servers, once it knows the CLI environment. */
+    /** Command servers join once their adapter knows what environment the agent gives them. */
     readonly stdio: (
       threadId: ThreadId,
       credentialId: string,
@@ -284,7 +284,11 @@ const make = Effect.gen(function* () {
         for (const route of stdio.values()) yield* route.reset;
         continue;
       }
-      stdio.closeWhere((command) => !gatewayStillAllows(settings, thread, command));
+      const refused = (command: StdioServer) => !gatewayStillAllows(settings, thread, command);
+      stdio.closeWhere((route) => !route.shared && refused(route));
+      // Claude restarts without a route it lost. Other agents keep theirs, so only the process
+      // stops: requests are refused until the server is switched on again.
+      for (const route of stdio.values()) if (refused(route)) yield* route.reset;
     }
   });
 

@@ -7,9 +7,10 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useAppForeground } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
-import { syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
+import { quietThreadSyncAtom, syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
 import {
   workspaceConnectionStatusPresentation,
@@ -37,9 +38,11 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
   const m = useMessages();
   // The syncing set is already delayed, so it shows without the delay below.
   const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
-  const presentation = workspaceConnectionStatusPresentation(state, m, syncingRows);
-  const hasStatus = presentation !== null;
-  // When the current status run began; a gap in the status restarts the delay.
+  const quietSync = useAtomValue(quietThreadSyncAtom);
+  const presentation = workspaceConnectionStatusPresentation(state, m, syncingRows, quietSync);
+  const hasStatus = useAppForeground() && presentation !== null;
+  // When the current status run began; a gap in the status restarts the delay, and so does
+  // opening the app, whose connections may have been down since it was closed.
   const [statusSince, setStatusSince] = useState(() => (hasStatus ? Date.now() : null));
   if (hasStatus !== (statusSince !== null)) {
     // oxlint-disable-next-line react/purity -- Reads the clock only in the render-phase adjustment that runs when the status appears.

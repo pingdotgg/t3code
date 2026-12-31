@@ -226,6 +226,22 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
+/** The largest file a server takes: null when it takes none, the contract's cap until its config is known. */
+export function serverFileAttachmentLimit(
+  config:
+    | {
+        readonly environment: {
+          readonly capabilities: { readonly fileAttachments?: { readonly maxUploadBytes: number } };
+        };
+      }
+    | null
+    | undefined,
+): number | null {
+  if (!config) return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+  const advertised = config.environment.capabilities.fileAttachments?.maxUploadBytes;
+  return advertised === undefined ? null : clampFileAttachmentUploadBytes(advertised);
+}
+
 /**
  * A server offers more than the usual cap to a client on a direct route. A client takes the
  * offer only when it can stream the file and its own route is direct.
@@ -239,6 +255,7 @@ export function directFileAttachmentUploadBytes(
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
 }
 
+const kilobyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 
 /** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
@@ -251,8 +268,12 @@ export function formatAttachmentSize(
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
   if (kilobytes < 1024) {
-    const size = kilobytes.toLocaleString(locale, { useGrouping: false });
-    return resolve(msg`${{ size }} KB`);
+    let format = kilobyteFormats.get(locale);
+    if (!format) {
+      format = new Intl.NumberFormat(locale, { useGrouping: false });
+      kilobyteFormats.set(locale, format);
+    }
+    return resolve(msg`${{ size: format.format(kilobytes) }} KB`);
   }
   let format = megabyteFormats.get(locale);
   if (!format) {
@@ -329,4 +350,78 @@ export function previewFileMimeType(input: {
       ? imageMimeTypeFromBytes(input.head)
       : null;
   return sniffed ?? reported;
+}
+
+interface AttachmentSource {
+  /** The client's own handle on the bytes, compared by identity. */
+  readonly file?: object | null | undefined;
+  readonly uploadedAttachmentId?: string | undefined;
+  readonly uploadEnvironmentId?: EnvironmentId | undefined;
+}
+
+/** Name, type and size can match an edited copy; only these prove two attachments are one file. */
+export function isSameAttachmentFile(a: AttachmentSource, b: AttachmentSource): boolean {
+  return (
+    (a.file != null && a.file === b.file) ||
+    (a.uploadedAttachmentId !== undefined &&
+      a.uploadedAttachmentId === b.uploadedAttachmentId &&
+      a.uploadEnvironmentId === b.uploadEnvironmentId)
+  );
+}
+
+/**
+ * One act of adding attachments (a paste, a pick, a recording), open from that act until its
+ * attachments are in the draft. `later` collects what joined a draft in the meantime.
+ */
+export interface AttachmentAddition {
+  readonly began: number;
+  readonly later: Set<string>;
+}
+
+// Holds only additions still preparing, so it is empty whenever nothing is.
+const openAdditions: AttachmentAddition[] = [];
+let additionsBegun = 0;
+
+/** Call when the user adds something, before the first await; pair with {@linkcode endAttachmentAddition}. */
+export function beginAttachmentAddition(): AttachmentAddition {
+  additionsBegun += 1;
+  const addition = { began: additionsBegun, later: new Set<string>() };
+  openAdditions.push(addition);
+  return addition;
+}
+
+export function endAttachmentAddition(addition: AttachmentAddition): void {
+  const index = openAdditions.indexOf(addition);
+  if (index !== -1) openAdditions.splice(index, 1);
+}
+
+/** Where `addition`'s attachments belong in `held`: ahead of the first one added after it began. */
+export function addedOrderIndex(
+  held: ReadonlyArray<{ readonly id: string }>,
+  addition: AttachmentAddition | undefined,
+): number {
+  if (addition === undefined || addition.later.size === 0) return held.length;
+  const index = held.findIndex((attachment) => addition.later.has(attachment.id));
+  return index === -1 ? held.length : index;
+}
+
+/**
+ * `held` with `added` in the order the user added them, however long each took to prepare.
+ * Without an `addition` they are appended and noted nowhere: that is how attachments the user
+ * added earlier come back (a move between drafts, a restore after a failed send), and those are
+ * not later than what is still preparing.
+ */
+export function insertInAddedOrder<T extends { readonly id: string }>(
+  held: ReadonlyArray<T>,
+  added: ReadonlyArray<T>,
+  addition?: AttachmentAddition,
+): T[] {
+  if (addition === undefined) return [...held, ...added];
+  // Every addition still preparing that began before this one sees these as later than itself.
+  for (const open of openAdditions) {
+    if (open.began >= addition.began) break;
+    for (const attachment of added) open.later.add(attachment.id);
+  }
+  const at = addedOrderIndex(held, addition);
+  return [...held.slice(0, at), ...added, ...held.slice(at)];
 }
