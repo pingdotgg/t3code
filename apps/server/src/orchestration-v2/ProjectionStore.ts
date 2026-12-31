@@ -1457,6 +1457,8 @@ export interface ProjectionStoreV2Shape {
       readonly requiredRunId?: RunId | undefined;
       /** Look up the prompt of a turn too long for the window; see `detachedPrompt`. */
       readonly detachPrompt?: boolean | undefined;
+      /** With `detachPrompt`: the client also places a gap's pages beside inherited rows. */
+      readonly detachForkPrompt?: boolean | undefined;
     },
   ) => Effect.Effect<
     {
@@ -1469,9 +1471,9 @@ export interface ProjectionStoreV2Shape {
        */
       readonly detachedPrompt?: DetachedPrompt | undefined;
       /**
-       * Set with `detachPrompt`, on a thread of its own rows: a prompt the window's byte
-       * budget cuts may lead the window too. Released clients place a gap's pages by ordinal,
-       * and a run fork's inherited rows carry the ordinals of another thread.
+       * Set with `detachPrompt`: a prompt the window's byte budget cuts may lead the window
+       * too. A run fork needs `detachForkPrompt` as well, since its inherited rows carry the
+       * ordinals of another thread and released clients place a gap's pages by ordinal.
        */
       readonly detachCutPrompt?: true;
     },
@@ -13468,7 +13470,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(options.detachPrompt === true &&
               options.anchorItemId === undefined &&
               options.requiredRunId === undefined &&
-              inheritedRunFork(projection.thread) === null
+              (options.detachForkPrompt === true || inheritedRunFork(projection.thread) === null)
                 ? { detachCutPrompt: true as const }
                 : {}),
             };

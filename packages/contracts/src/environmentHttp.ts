@@ -720,6 +720,8 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   pruneOffWindowMessages: Schema.optionalKey(Schema.String),
   /** "1" when the client draws history gaps; see `historyGapCursor`. */
   historyGap: Schema.optionalKey(Schema.String),
+  /** "1" when the client also places a gap's pages beside a run fork's inherited rows. */
+  forkGap: Schema.optionalKey(Schema.String),
 });
 
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({

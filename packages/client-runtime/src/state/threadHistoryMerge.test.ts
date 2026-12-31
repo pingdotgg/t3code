@@ -20,6 +20,7 @@ import {
   type ThreadHistoryAutoLoadViewport,
 } from "./threadHistoryAutoLoad.ts";
 import {
+  applyHistoryPageMeta,
   applyHistoryRangeMeta,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
@@ -110,7 +111,7 @@ describe("threadHistoryMerge", () => {
       ["a", ["seam-3"]],
       [null, ["seam-30"]],
     ]);
-    expect(read).toEqual(["a", "b", "c"]);
+    expect(read).toEqual(["c", "b", "a"]);
   });
 
   it("hides a gap inside one run while that run's fold is collapsed", () => {
@@ -271,6 +272,73 @@ describe("threadHistoryMerge", () => {
       historyCursor: "before-40",
       gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 50, ordinal: 91 }],
     });
+  });
+
+  it("places a gap's pages in a run fork whose inherited rows share its ordinals", () => {
+    const rows = (first: number, last: number) =>
+      Array.from({ length: last - first + 1 }, (_, offset) => row(first + offset));
+    const inherited = (first: number, last: number) =>
+      rows(first, last).map((entry) => ({
+        ...entry,
+        visibility: "inherited" as const,
+        sourceThreadId: "fork-source" as never,
+      }));
+    let projection: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      turnItems: [],
+      visibleTurnItems: [row(0), ...rows(50, 59)],
+    };
+    let history: ThreadHistoryMeta = {
+      ...EMPTY_THREAD_HISTORY_META,
+      historyCursor: "before-prompt",
+      hasMoreHistory: true,
+      gaps: [{ cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 1 }],
+    };
+    const order = () =>
+      projection.visibleTurnItems.map((entry) => `${entry.visibility}:${entry.sourceItemId}`);
+    const expected = (...parts: ReadonlyArray<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>) =>
+      parts.flat().map((entry) => `${entry.visibility}:${entry.sourceItemId}`);
+
+    // The parent's rows load above the prompt, with ordinals inside the gap's range.
+    const parent = {
+      items: inherited(40, 45),
+      nextCursor: "before-parent-40",
+      hasMoreHistory: true,
+    };
+    history = applyHistoryPageMeta(history, parent);
+    projection = mergeOlderHistoryIntoProjection(projection, parent.items);
+
+    const land = (page: Parameters<typeof applyHistoryRangeMeta>[2], requestCursor: string) => {
+      history = applyHistoryRangeMeta(history, projection.visibleTurnItems, page, requestCursor);
+      projection = mergeOlderHistoryIntoProjection(projection, page.items, undefined, true);
+    };
+    land({ items: rows(20, 49), nextCursor: "before-20", hasMoreHistory: true }, "before-50");
+    expect(order()).toEqual(expected(inherited(40, 45), [row(0)], rows(20, 59)));
+    expect(history).toMatchObject({
+      historyCursor: "before-parent-40",
+      hasMoreHistory: true,
+      gaps: [{ cursor: "before-20", seamItemId: "item-20", ordinal: 21, afterOrdinal: 1 }],
+    });
+    const feed = projection.visibleTurnItems.map((entry) => ({
+      id: `${entry.visibility}:${entry.sourceItemId}`,
+      ordinal: entry.item.ordinal,
+    }));
+    expect([...historyGapSeamsByRow(history.gaps, feed, (entry) => entry.ordinal)]).toEqual([
+      ["local:item-20", ["item-20"]],
+    ]);
+
+    // The last page of the gap runs on past the prompt into the parent's rows.
+    land(
+      {
+        items: [...inherited(38, 45), ...rows(0, 19)],
+        nextCursor: "before-parent-38",
+        hasMoreHistory: true,
+      },
+      "before-20",
+    );
+    expect(order()).toEqual(expected(inherited(38, 45), rows(0, 59)));
+    expect(history.gaps).toBeUndefined();
+    expect(history).toMatchObject({ historyCursor: "before-parent-40", hasMoreHistory: true });
   });
 
   it("prepends older rows and dedupes by source identity", () => {

@@ -1491,30 +1491,36 @@ export function buildBoundedThreadProjection(input: {
       policy: { ...policy, maxEncodedBytes },
       rowEncodedBytes,
     });
-  const whole = selectRecent(windowBudget);
-  const prompt =
-    input.detachedPrompt ??
-    // Only a window that starts after a user's message has this set, so other opens stop here.
-    (input.detachCutPrompt === true && whole.hasEarlierUserMessage === true
-      ? cutPrompt(controlProjection.visibleTurnItems, whole.items.length)
-      : undefined);
+  const stored = input.detachedPrompt;
+  const storedRow = stored && detachedPromptRow(stored, threadId);
+  // The prompt shares the window's byte budget; it is not an allowance on top of it.
+  const first = selectRecent(
+    Math.max(windowBudget - (storedRow === undefined ? 0 : rowEncodedBytes(storedRow)), 0),
+  );
+  const fits = (recent: SelectTimelinePageResult, promptRow: OrchestrationV2ProjectedTurnItem) =>
+    recent.items.reduce((total, row) => total + rowEncodedBytes(row), 0) +
+      rowEncodedBytes(promptRow) <=
+    windowBudget;
+  const lead = (recent: SelectTimelinePageResult, prompt: DetachedPrompt) =>
+    withDetachedPrompt(recent, prompt, detachedPromptRow(prompt, threadId), input.snapshotSequence);
   const window = ((): DetachedWindow => {
-    if (prompt === undefined) return whole;
-    const promptRow = detachedPromptRow(prompt, threadId);
-    // The prompt shares the window's byte budget; it is not an allowance on top of it.
-    const promptBytes = rowEncodedBytes(promptRow);
-    const fits = (recent: SelectTimelinePageResult) =>
-      recent.items.reduce((total, row) => total + rowEncodedBytes(row), 0) + promptBytes <=
-      windowBudget;
-    const shared = fits(whole) ? whole : selectRecent(Math.max(windowBudget - promptBytes, 0));
     // The selector always admits the newest row; when that row alone leaves no room, the prompt
     // stays behind the top cursor and the window keeps the whole budget.
-    if (shared !== whole && !fits(shared)) return whole;
-    return (
-      withDetachedPrompt(shared, prompt, promptRow, threadId, input.snapshotSequence) ??
-      // A prompt that turns out not to lead this window leaves the response as it was.
-      (input.detachedPrompt === undefined ? whole : shared)
-    );
+    if (stored !== undefined && storedRow !== undefined) {
+      return fits(first, storedRow) ? (lead(first, stored) ?? first) : selectRecent(windowBudget);
+    }
+    // Only a window that starts after a user's message has this set, so other opens stop here.
+    const cut =
+      input.detachCutPrompt === true && first.hasEarlierUserMessage === true
+        ? cutPrompt(controlProjection.visibleTurnItems, first.items.length)
+        : undefined;
+    if (cut === undefined) return first;
+    const cutRow = detachedPromptRow(cut, threadId);
+    const shared = fits(first, cutRow)
+      ? first
+      : selectRecent(Math.max(windowBudget - rowEncodedBytes(cutRow), 0));
+    // A prompt that turns out not to lead the window leaves the response as it was.
+    return (shared === first || fits(shared, cutRow) ? lead(shared, cut) : undefined) ?? first;
   })();
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
@@ -1635,7 +1641,6 @@ function withDetachedPrompt(
   window: SelectTimelinePageResult,
   prompt: DetachedPrompt,
   promptRow: ReturnType<typeof detachedPromptRow>,
-  threadId: ThreadId,
   snapshotSequence: number,
 ): DetachedWindow | undefined {
   const oldest = window.items[0];
@@ -1654,7 +1659,7 @@ function withDetachedPrompt(
   const cursorAt = (sourceItemId: string, ordinal: number) =>
     encodeThreadHistoryCursor({
       snapshotSequence,
-      sourceThreadId: threadId,
+      sourceThreadId: promptRow.sourceThreadId,
       sourceItemId,
       position: 0,
       ordinal,

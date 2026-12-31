@@ -175,6 +175,7 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeedNone }),
     ),
     Context.add(ClientCapabilities.AnalyticsDevice, { id: Effect.succeedNone }),
+    Context.add(ClientCapabilities.TimelineHistoryGaps, true),
     Context.add(
       ClientCapabilities.RelayDeviceIdentity,
       ClientCapabilities.RelayDeviceIdentity.of({ deviceId: Effect.succeedNone }),

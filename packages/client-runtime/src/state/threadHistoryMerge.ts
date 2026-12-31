@@ -38,15 +38,22 @@ export type ThreadHistoryMeta = {
   readonly error: string | null;
   readonly expanded: boolean;
   readonly latestLocalTurnOrdinal: number | null;
-  /** In timeline order. Only a thread of its own rows has any: their ordinals place a page. */
+  /** In timeline order, between rows of the thread's own: their ordinals place a page. */
   readonly gaps?: ReadonlyArray<ThreadHistoryGap>;
 };
+
+/**
+ * A run fork's inherited rows and its marker carry another thread's ordinals. They all come
+ * before the thread's own rows, whose ordinals alone place a page.
+ */
+const ownOrdinal = (row: OrchestrationV2ProjectedTurnItem) =>
+  row.visibility === "local" ? row.item.ordinal : -1;
 
 export function oldestHistorySeam(
   items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
 ): ThreadHistoryGapSeam | undefined {
   const first = items.find((row) => row.item.type !== "run_interrupt_request");
-  return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
+  return first && { seamItemId: first.sourceItemId, ordinal: ownOrdinal(first) };
 }
 
 export type CutOffRun = Pick<OrchestrationV2Run, "id" | "startedAt">;
@@ -111,11 +118,13 @@ function placeByOrdinal(
   keyOf: HistoryRowKey,
   currentIndex: ReadonlyMap<string, number>,
 ): OrchestrationV2ProjectedTurnItem[] {
-  const fresh = page.filter((row) => !currentIndex.has(keyOf(row)));
-  const merged: OrchestrationV2ProjectedTurnItem[] = [];
+  const unheld = page.filter((row) => !currentIndex.has(keyOf(row)));
+  // A page is one stretch of history, so inherited rows it adds are older than any held.
+  const merged = unheld.filter((row) => row.visibility !== "local");
+  const fresh = merged.length === 0 ? unheld : unheld.filter((row) => row.visibility === "local");
   let next = 0;
   for (const row of current) {
-    while (next < fresh.length && fresh[next]!.item.ordinal < row.item.ordinal)
+    while (next < fresh.length && fresh[next]!.item.ordinal < ownOrdinal(row))
       merged.push(fresh[next++]!);
     merged.push(row);
   }
@@ -731,12 +740,12 @@ export function applyHistoryRangeMeta(
     const sameRun =
       "runId" in stretch && stretch.runId !== undefined ? { runId: stretch.runId } : {};
     const inside = (row: OrchestrationV2ProjectedTurnItem) =>
-      row.item.ordinal > afterOrdinal && row.item.ordinal < ordinal;
+      (top || ownOrdinal(row) > afterOrdinal) && ownOrdinal(row) < ordinal;
     const firstCovered = range.find(inside);
     const lastCovered = range.findLast(inside);
     const requested = cursor === requestCursor && page.detached !== true;
-    const coversStart = reachesStart || range.some((row) => row.item.ordinal <= afterOrdinal);
-    const coversEnd = requested || range.some((row) => row.item.ordinal >= ordinal);
+    const coversStart = reachesStart || range.some((row) => ownOrdinal(row) <= afterOrdinal);
+    const coversEnd = requested || range.some((row) => ownOrdinal(row) >= ordinal);
 
     if (top) {
       if (reachesStart || requested || firstCovered !== undefined) {
@@ -744,7 +753,7 @@ export function applyHistoryRangeMeta(
         hasMoreHistory = !reachesStart;
         if (reachesStart) topSeam = undefined;
         else if (firstCovered !== undefined) {
-          topSeam = { seamItemId: firstCovered.sourceItemId, ordinal: firstCovered.item.ordinal };
+          topSeam = { seamItemId: firstCovered.sourceItemId, ordinal: ownOrdinal(firstCovered) };
         }
       }
     } else if (firstCovered !== undefined) {
@@ -752,7 +761,7 @@ export function applyHistoryRangeMeta(
         gaps.push({
           cursor: page.nextCursor,
           seamItemId: firstCovered.sourceItemId,
-          ordinal: firstCovered.item.ordinal,
+          ordinal: ownOrdinal(firstCovered),
           afterOrdinal,
           ...sameRun,
         });
@@ -772,7 +781,7 @@ export function applyHistoryRangeMeta(
         cursor,
         seamItemId,
         ordinal,
-        afterOrdinal: lastCovered.item.ordinal,
+        afterOrdinal: ownOrdinal(lastCovered),
         ...sameRun,
       });
     }
@@ -801,29 +810,41 @@ export function historyGapSeamsByRow<Row extends { readonly id: string }>(
 ): ReadonlyMap<string | null, ReadonlyArray<string>> {
   const byRow = new Map<string | null, string[]>();
   if (!seams?.length) return byRow;
-  // Seams come in timeline order, so each search resumes at the last match: no earlier
-  // row matched the previous seam, so none can match a later one. A seam out of order
+  // A run fork's inherited rows come first and carry another thread's ordinals, so a seam is
+  // found from the end: its row follows the last one that ends before it. Seams come in
+  // timeline order, so each search resumes where the one after it stopped; one out of order
   // starts over, reading the ordinals already computed.
   const ordinals: Array<number | undefined> = [];
-  let index = 0;
-  let previous = -Infinity;
-  for (const seam of seams) {
-    if (!(seam.ordinal >= previous)) index = 0;
-    previous = seam.ordinal;
-    for (; index < rows.length; index++) {
-      if (index === ordinals.length) ordinals.push(endOrdinal(rows[index]!));
-      const ordinal = ordinals[index];
-      if (ordinal !== undefined && ordinal >= seam.ordinal) break;
+  const seamRows: Array<Row | undefined> = [];
+  let scan = rows.length - 1;
+  let found: number | undefined;
+  let previous = Infinity;
+  for (let seamIndex = seams.length - 1; seamIndex >= 0; seamIndex--) {
+    const seam = seams[seamIndex]!;
+    if (!(seam.ordinal <= previous)) {
+      scan = rows.length - 1;
+      found = undefined;
     }
-    const row = rows[index];
+    previous = seam.ordinal;
+    for (; scan >= 0; scan--) {
+      if (!(scan in ordinals)) ordinals[scan] = endOrdinal(rows[scan]!);
+      const ordinal = ordinals[scan];
+      if (ordinal === undefined) continue;
+      if (ordinal < seam.ordinal) break;
+      found = scan;
+    }
+    seamRows[seamIndex] = found === undefined ? undefined : rows[found];
+  }
+  seams.forEach((seam, seamIndex) => {
+    const row = seamRows[seamIndex];
     if (seam.runId !== undefined && row !== undefined && collapsedRun?.(row) === seam.runId) {
-      continue;
+      return;
     }
     const key = row?.id ?? null;
     const existing = byRow.get(key);
     if (existing) existing.push(seam.seamItemId);
     else byRow.set(key, [seam.seamItemId]);
-  }
+  });
   return byRow;
 }
 
