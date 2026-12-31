@@ -1667,6 +1667,8 @@ const layerBase: Layer.Layer<
         input.commandType !== "thread.fork" &&
         input.commandType !== "thread.merge_back" &&
         input.commandType !== "thread.background-work.settle" &&
+        input.commandType !== "run.interrupt" &&
+        input.commandType !== "thread.stop" &&
         input.updateDelegatedCompletionOnlyRunId === undefined &&
         input.cancelUnsettledEffects === undefined &&
         (yield* CurrentProviderBatch) === undefined &&
@@ -1793,7 +1795,9 @@ const layerBase: Layer.Layer<
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const events =
-            input.commandType === "thread.background-work.settle"
+            input.commandType === "thread.background-work.settle" ||
+            input.commandType === "run.interrupt" ||
+            input.commandType === "thread.stop"
               ? yield* Effect.forEach(input.events, keepStoredGoal)
               : input.events;
           const normalized = yield* normalizeEvents(
