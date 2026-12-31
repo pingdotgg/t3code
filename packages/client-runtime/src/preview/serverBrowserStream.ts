@@ -211,17 +211,14 @@ export interface PreviewStreamPointer {
  * type nothing. No piece ends inside a character or between the two halves of a CRLF, which the
  * host would type as two line ends.
  */
-export function desktopStreamTextPieces(
-  text: string,
-  maxLength = DESKTOP_STREAM_TEXT_MAX_LENGTH,
-): ReadonlyArray<string> {
+function desktopStreamTextPieces(text: string): ReadonlyArray<string> {
   const pieces: Array<string> = [];
   for (let start = 0; start < text.length;) {
-    let end = Math.min(start + maxLength, text.length);
+    let end = Math.min(start + DESKTOP_STREAM_TEXT_MAX_LENGTH, text.length);
     const last = text.charCodeAt(end - 1);
     const splitsPair = last >= 0xd800 && last <= 0xdbff;
     const splitsLineEnd = last === 0x0d && text.charCodeAt(end) === 0x0a;
-    if (end < text.length && end - start > 1 && (splitsPair || splitsLineEnd)) end -= 1;
+    if (end < text.length && (splitsPair || splitsLineEnd)) end -= 1;
     pieces.push(text.slice(start, end));
     start = end;
   }
