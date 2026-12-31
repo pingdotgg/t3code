@@ -596,7 +596,7 @@ const layerIsolatedMcpEnvironment = (options: {
 };
 
 it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
-  it.effect("retries terminal acknowledgement with a fresh command id", () =>
+  it.effect("task_status retries with a fresh id after sending the result", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-ack-parent");
       const childThreadId = ThreadId.make("thread:mcp-ack-child");
@@ -682,15 +682,34 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         assert.isNull(pending.resultContextTransferId);
         assert.equal(yield* Ref.get(acknowledgementAttempts), 0);
         hasNestedWork = false;
-        const error = yield* service.taskStatus(scope, taskId).pipe(Effect.flip);
-        assert.equal(error.code, "orchestration_error");
+        const unsent = yield* service.taskStatus(scope, taskId);
+        assert.equal(unsent.summary, "terminal result");
+        assert.equal(yield* Ref.get(acknowledgementAttempts), 0);
+
+        // The first dispatch fails after the response has already been written.
+        const sent = yield* service.taskStatus(
+          { ...scope, afterResponseSent: (work) => work },
+          taskId,
+        );
+        assert.equal(sent.summary, "terminal result");
+        assert.equal(yield* Ref.get(acknowledgementAttempts), 1);
 
         // Completion lands after task selection, before the remaining parent/child reads.
         hasNestedWork = true;
         settleAfterTaskRead = true;
-        const result = yield* service.taskStatus(scope, taskId);
+        const afterSend = yield* Deferred.make<Effect.Effect<void>>();
+        const result = yield* service.taskStatus(
+          {
+            ...scope,
+            afterResponseSent: (work) => Deferred.succeed(afterSend, work).pipe(Effect.asVoid),
+          },
+          taskId,
+        );
         assert.equal(result.status, "completed");
         assert.equal(result.summary, "terminal result");
+        assert.equal(yield* Ref.get(acknowledgementAttempts), 1);
+        const acknowledge = yield* Deferred.await(afterSend);
+        yield* acknowledge;
         assert.equal(result.latestTerminalRunId, childRunId);
         assert.equal(result.latestTerminalStatus, "completed");
         assert.equal(result.resultContextTransferId, resultTransferId);
@@ -737,6 +756,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                     }
                     return snapshot;
                   }),
+                delegatedWaitState: (_, { subagents }) =>
+                  Effect.succeed({ limitedRunIds: new Set(), subagents }),
                 delegatedTaskResultPending: () => Effect.succeed(false),
                 findAppOwnedTaskThreadId: () => Effect.succeed(null),
                 dispatch: (command) =>
@@ -806,6 +827,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       let childRuns: ReadonlyArray<OrchestrationV2Run> = baseChildRuns;
       const scope: McpInvocationScope = {
         environmentId: EnvironmentId.make("environment:mcp-restart"),
+        afterResponseSent: (work) => work,
         requestNamespace: "provider-session:mcp-restart",
         thread: {
           threadId: parentThreadId,
@@ -897,6 +919,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                       ? parentProjection
                       : { ...childProjection, runs: childRuns },
                   ),
+                delegatedWaitState: (_, { subagents }) =>
+                  Effect.succeed({ limitedRunIds: new Set(), subagents }),
                 delegatedTaskResultPending: () =>
                   readFails
                     ? Effect.fail(new OrchestratorProjectionError({ threadId: childThreadId }))
@@ -997,6 +1021,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                   Effect.succeed(
                     threadId === parentThreadId ? parentProjection : childProjection(),
                   ),
+                delegatedWaitState: (_, { subagents }) =>
+                  Effect.succeed({ limitedRunIds: new Set(), subagents }),
                 delegatedTaskResultPending: () => Effect.succeed(false),
                 dispatch: () => Effect.succeed(emptyDispatchResult),
               }),
@@ -1011,9 +1037,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       const parentThreadId = ThreadId.make("thread:mcp-next-parent");
       const childThreadId = ThreadId.make("thread:mcp-next-child");
       const taskId = NodeId.make("node:mcp-next-task");
+      const followupTaskId = NodeId.make("node:mcp-next-peer-followup");
+      const remoteTaskId = NodeId.make("node:mcp-next-remote-task");
       let finished = false;
       let firstRun = false;
       let restarted = false;
+      let quietFollowup = false;
+      let joined = false;
+      let remoteDisposed = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         makeThreadProjection(parentThreadId, {
@@ -1027,6 +1058,36 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
               result: finished ? "done" : null,
               completionDelivery: { state: "pending", observedByRunId: null },
             }),
+            makeSubagent({
+              id: remoteTaskId,
+              threadId: parentThreadId,
+              childThreadId: null,
+              remoteChild: {
+                environmentId: EnvironmentId.make("environment:mcp-next-box"),
+                threadId: ThreadId.make("thread:mcp-next-remote-child"),
+                label: "Box",
+              },
+              model: "gpt-5.6-terra",
+              status: finished ? "completed" : "running",
+              result: finished ? "remote done" : null,
+              completionDelivery: {
+                state: remoteDisposed ? "disposed" : "pending",
+                observedByRunId: null,
+              },
+            }),
+            ...(quietFollowup
+              ? [
+                  makeSubagent({
+                    id: followupTaskId,
+                    threadId: parentThreadId,
+                    childThreadId,
+                    model: "gpt-5.6-terra",
+                    status: "running",
+                    result: null,
+                    completionDelivery: { state: "pending", observedByRunId: null },
+                  }),
+                ]
+              : []),
           ],
         });
       const childRun = (): OrchestrationV2Run =>
@@ -1036,7 +1097,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           ordinal: 1,
           status: restarted ? "cancelled" : finished && !firstRun ? "completed" : "running",
           // A task's first run is untagged; the child's fork node names the task.
-          ...(firstRun ? {} : { delegatedTaskId: taskId }),
+          ...(quietFollowup
+            ? { delegatedTaskId: followupTaskId }
+            : firstRun
+              ? {}
+              : { delegatedTaskId: taskId }),
         });
       const childProjection = () =>
         makeThreadProjection(childThreadId, {
@@ -1045,6 +1110,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
             forkedFrom: { type: "node", nodeId: taskId },
           },
           runs: [childRun()],
+          messages: joined
+            ? [
+                makeMessage({
+                  id: MessageId.make("message:mcp-next-steer"),
+                  threadId: childThreadId,
+                  runId: childRun().id,
+                  role: "user",
+                  text: "also lint",
+                  senderThreadId: parentThreadId,
+                }),
+              ]
+            : [],
           runtimeRequests:
             pendingRequest === null
               ? []
@@ -1082,6 +1159,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         const running = yield* service.taskStatus(scope, taskId);
         assert.equal(running.status, "running");
         assert.equal(running.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        const runningRemote = yield* service.taskStatus(scope, remoteTaskId);
+        assert.equal(runningRemote.status, "running");
+        assert.equal(runningRemote.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        remoteDisposed = true;
+        const disposedRemote = yield* service.taskStatus(scope, remoteTaskId);
+        assert.equal(disposedRemote.status, "running");
+        assert.notProperty(disposedRemote, "next");
+        remoteDisposed = false;
         const waiting = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.isTrue(waiting.timedOut);
         assert.equal(waiting.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
@@ -1120,9 +1205,31 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         const completed = yield* service.taskStatus(scope, taskId);
         assert.equal(completed.status, "completed");
         assert.notProperty(completed, "next");
+        const completedRemote = yield* service.taskStatus(scope, remoteTaskId);
+        assert.equal(completedRemote.status, "completed");
+        assert.notProperty(completedRemote, "next");
         const waited = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(waited.status, "completed");
         assert.notProperty(waited, "next");
+
+        // A peer-initiated follow-up is tracked quietly and will not wake the parent.
+        finished = false;
+        quietFollowup = true;
+        const quietStatus = yield* service.taskStatus(scope, followupTaskId);
+        assert.equal(quietStatus.status, "running");
+        assert.notProperty(quietStatus, "next");
+        const quietWait = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.isTrue(quietWait.timedOut);
+        assert.notProperty(quietWait, "next");
+
+        // The parent's steer into it is owed the result, so the wake is promised again.
+        joined = true;
+        const joinedStatus = yield* service.taskStatus(scope, followupTaskId);
+        assert.equal(joinedStatus.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        const joinedWait = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.equal(joinedWait.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        joined = false;
+        quietFollowup = false;
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({
@@ -1236,6 +1343,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                       : Effect.succeed(childProjection),
                   getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
                   listAppOwnedChildThreadIds: () => Effect.succeed([]),
+                  delegatedWaitState: (_, { subagents }) =>
+                    Effect.succeed({ limitedRunIds: new Set(), subagents }),
                   delegatedTaskResultPending: () => Effect.succeed(false),
                   stopDelegatedTasks: () => Effect.void,
                   cancelDelegatedTask: ({ command }) =>
@@ -1688,6 +1797,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     "child run completion",
     "child question",
     "child approval",
+    "thread.metadata-updated",
+    "thread.settled",
     "Node fetch's 300 s idle timeout",
   ] as const)("a task wait still returns on %s", (wake) =>
     Effect.gen(function* () {
@@ -1697,13 +1808,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const childRunId = RunId.make("run:mcp-wait-child");
       const childRootId = NodeId.make("node:mcp-wait-child-root");
       const eventThreadId = wake === "parent completion" ? parentThreadId : childThreadId;
-      const eventType =
-        wake === "child run completion"
+      const stopsRecovery = wake === "thread.metadata-updated" || wake === "thread.settled";
+      const eventType = stopsRecovery
+        ? wake
+        : wake === "child run completion"
           ? "run.updated"
           : wake === "child question" || wake === "child approval"
             ? "runtime-request.updated"
             : "subagent.updated";
-      const terminal = wake.endsWith("completion");
+      const terminal = stopsRecovery || wake.endsWith("completion");
+      let watchesEvent = false;
       let ready = false;
       const task = () =>
         makeSubagent({
@@ -1714,7 +1828,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           providerInstanceId: codexInstanceId,
           childThreadId,
           model: "gpt-5.4",
-          status: ready && terminal ? "completed" : "running",
+          status: ready && terminal && !stopsRecovery ? "completed" : "running",
           result: ready && wake === "parent completion" ? "done" : null,
         });
       const childRun = () =>
@@ -1722,10 +1836,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           id: childRunId,
           threadId: childThreadId,
           ordinal: 1,
-          status:
-            wake === "nested child completion" || (ready && terminal) ? "completed" : "running",
+          status: stopsRecovery
+            ? "failed"
+            : wake === "nested child completion" || (ready && terminal)
+              ? "completed"
+              : "running",
           startedAt: DateTime.makeUnsafe(0),
-          completedAt: ready && terminal ? DateTime.makeUnsafe(1) : null,
+          completedAt: stopsRecovery || (ready && terminal) ? DateTime.makeUnsafe(1) : null,
         });
       const pendingRequest = () =>
         makeRuntimeRequest({
@@ -1744,12 +1861,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           thread: { title: "Child" },
           runs: [childRun()],
           subagents:
-            wake === "nested child completion"
+            wake === "nested child completion" || stopsRecovery
               ? [
                   makeSubagent({
                     id: nestedId,
                     threadId: childThreadId,
-                    status: ready ? "completed" : "running",
+                    status: stopsRecovery || ready ? "completed" : "running",
+                    ...(stopsRecovery && {
+                      completionDelivery: { state: "claimed", observedByRunId: null },
+                    }),
                   }),
                 ]
               : [],
@@ -1768,6 +1888,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           .delegateTask(scope, { task: "Review the change.", mode: "wait" })
           .pipe(Effect.forkChild);
         yield* Deferred.await(subscribed);
+        assert.isTrue(watchesEvent, `missing subscription to ${eventType}`);
         if (wake === "Node fetch's 300 s idle timeout") {
           // Nothing is written during the wait, so undici drops the call at 300 s, before any handle.
           const beforeClientTimeout = yield* Fiber.join(waiting).pipe(
@@ -1790,8 +1911,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         if (wake === "parent completion") {
           yield* Queue.offer(events, subagentUpdatedEvent(2, { ...task(), id: nestedId }));
         }
-        const wakeEvent: OrchestrationV2StoredEvent =
-          eventType === "run.updated"
+        const wakeEvent: OrchestrationV2StoredEvent = stopsRecovery
+          ? {
+              sequence: 3,
+              commandId: null,
+              event: {
+                id: EventId.make("event:stop-recovery"),
+                type: wake,
+                threadId: childThreadId,
+                occurredAt: EPOCH,
+                payload: child().thread,
+              },
+            }
+          : eventType === "run.updated"
             ? runUpdatedEvent(3, childRun())
             : eventType === "runtime-request.updated"
               ? runtimeRequestUpdatedEvent(3, eventThreadId, pendingRequest())
@@ -1809,7 +1941,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         const result = yield* Fiber.join(waiting);
         assert.isFalse(result.waitTimedOut);
         if (terminal) {
-          assert.equal(result.status, "completed");
+          assert.equal(result.status, stopsRecovery ? "failed" : "completed");
           if (wake === "parent completion") assert.equal(result.summary, "done");
         } else {
           assert.equal(result.status, "running");
@@ -1844,14 +1976,21 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     threadId === parentThreadId ? parentProjection([task()]) : child(),
                   ),
                 getThreadEventSequence: () => Effect.succeed(0),
+                delegatedWaitState: (_, { subagents }) =>
+                  Effect.succeed({
+                    limitedRunIds: new Set(),
+                    subagents: stopsRecovery && ready ? [] : subagents,
+                  }),
                 delegatedTaskResultPending: () => Effect.succeed(false),
-                streamStoredEventsFrom: (input) =>
-                  input?.threadId === eventThreadId && input.eventType === eventType
-                    ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
-                        Stream.drain,
-                        Stream.concat(Stream.fromQueue(events)),
-                      )
-                    : Stream.never,
+                streamStoredEventsFrom: (input) => {
+                  const matches =
+                    input?.threadId === eventThreadId && input.eventType === eventType;
+                  watchesEvent ||= matches;
+                  return Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                    Stream.drain,
+                    Stream.concat(matches ? Stream.fromQueue(events) : Stream.never),
+                  );
+                },
                 dispatch: () =>
                   Effect.succeed({
                     sequence: 1,
@@ -1964,6 +2103,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     input.threadId === parentThreadId ? parentProjection([task]) : childProjection,
                   ),
                 getThreadEventSequence: () => Effect.succeed(0),
+                delegatedWaitState: (_, { subagents }) =>
+                  Effect.succeed({ limitedRunIds: new Set(), subagents }),
                 delegatedTaskResultPending: () => Effect.succeed(false),
                 streamStoredEventsFrom: () =>
                   Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -4083,6 +4224,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
+        readonly startFromOrigin?: boolean | undefined;
         readonly hiddenModels?: ReadonlyArray<string>;
         readonly providers?: McpServiceOverrides["providers"];
       } = { project: existing.modelSelection },
@@ -4090,7 +4232,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       layerOrchestratorMcp({
         settings:
           defaults.environment === undefined
-            ? {}
+            ? { newWorktreesStartFromOrigin: defaults.startFromOrigin ?? true }
             : {
                 defaultModelSelection: defaults.environment,
                 providerModelPreferences: {
@@ -4180,8 +4322,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     it.effect("uses the environment's default model when the project inherits it", () =>
       Effect.gen(function* () {
         const environmentDefault = {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          model: "claude-opus-5-5",
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "config-fast",
         };
         const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
         const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
@@ -4190,14 +4332,59 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               masterRepository,
               yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
               inputs,
-              { project: null, environment: environmentDefault },
+              {
+                project: null,
+                environment: environmentDefault,
+                providers: [
+                  {
+                    instanceId: environmentDefault.instanceId,
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: true,
+                    installed: true,
+                    status: "ready",
+                    version: null,
+                    auth: { status: "authenticated" },
+                    checkedAt: "2026-01-01T00:00:00Z",
+                    models: [
+                      {
+                        slug: environmentDefault.model,
+                        name: environmentDefault.model,
+                        isCustom: false,
+                        capabilities: {
+                          optionDescriptors: [
+                            {
+                              id: "serviceTier",
+                              label: "Service Tier",
+                              type: "select",
+                              options: [
+                                { id: "default", label: "Standard" },
+                                { id: "priority", label: "Fast", isDefault: true },
+                              ],
+                              currentValue: "priority",
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                    slashCommands: [],
+                    skills: [],
+                  },
+                ],
+              },
             ),
           ),
         );
-        yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+        const linked = { ...client, client: { ...client.client!, linked: true } };
+        for (const caller of [client, linked]) {
+          yield* mcp.scheduleTask(caller, { projectId, prompt: "Check the build", schedule });
+        }
         assert.deepEqual(
           (yield* Ref.get(inputs)).map((input) => input.modelSelection),
-          [environmentDefault],
+          [
+            // An outside app acts for the user, so the Fast tier in their Codex config applies.
+            environmentDefault,
+            { ...environmentDefault, options: [{ id: "serviceTier", value: "default" }] },
+          ],
         );
       }),
     );
@@ -4277,7 +4464,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         refs: ["refs/remotes/upstream/develop"],
         baseRef: "upstream/develop",
       },
-    ])("$name starts from $baseRef", ({ remote, remoteDefault, refs, baseRef }) =>
+      {
+        name: "start from remote off, local and remote main",
+        remote: "origin",
+        remoteDefault: "main",
+        refs: ["refs/heads/main", "refs/remotes/origin/main"],
+        startFromOrigin: false,
+        baseRef: "main",
+      },
+      {
+        name: "start from remote off, no local main",
+        remote: "origin",
+        remoteDefault: "main",
+        refs: ["refs/remotes/origin/main"],
+        startFromOrigin: false,
+        baseRef: "origin/main",
+      },
+    ])("$name starts from $baseRef", ({ remote, remoteDefault, refs, startFromOrigin, baseRef }) =>
       Effect.gen(function* () {
         const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
         const gitFailure = (cwd: string, detail: string) =>
@@ -4297,12 +4500,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     : Effect.fail(gitFailure(cwd, "Needed a single revision")),
               },
               saved,
+              undefined,
+              { project: existing.modelSelection, startFromOrigin },
             ),
           ),
         );
         yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
         assert.deepEqual(yield* Ref.get(saved), [
-          { type: "worktree", baseRef, startFromOrigin: true },
+          { type: "worktree", baseRef, startFromOrigin: startFromOrigin ?? true },
         ]);
       }),
     );
@@ -4485,6 +4690,103 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               options: [{ id: "thought_level", value: "high" }],
             },
           },
+          {
+            name: "a configured Fast tier nobody chose for the task becomes Standard",
+            target: { model: "config-fast" },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "default" }],
+            },
+          },
+          {
+            name: "an explicit Fast tier stays",
+            target: { model: "config-fast", options: { serviceTier: "priority" } },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "priority" }],
+            },
+          },
+          {
+            name: "a Fast tier saved with the user's default model stays",
+            settings: {
+              defaultModelSelection: {
+                instanceId: codexInstanceId,
+                model: "config-fast",
+                options: [{ id: "serviceTier", value: "priority" }],
+              },
+            },
+            target: { model: "config-fast" },
+            advertisedTier: "priority",
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "priority" }],
+            },
+          },
+          {
+            name: "Fast saved with the older toggle stays",
+            settings: {
+              fallbackModelSelection: {
+                instanceId: codexInstanceId,
+                model: "config-fast",
+                options: [{ id: "fastMode", value: true }],
+              },
+            },
+            target: { model: "config-fast" },
+            advertisedTier: "priority",
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "priority" }],
+            },
+          },
+          {
+            name: "a tier saved as `fast` is advertised by its listed id, which a task can pass back",
+            settings: {
+              fallbackModelSelection: {
+                instanceId: codexInstanceId,
+                model: "config-fast",
+                options: [{ id: "serviceTier", value: "fast" }],
+              },
+            },
+            target: { model: "config-fast" },
+            passAdvertisedTier: true,
+            advertisedTier: "priority",
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "priority" }],
+            },
+          },
+          {
+            name: "clearing options does not fall back to a configured Fast tier",
+            parent: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "priority" }],
+            },
+            target: { options: {} },
+            advertisedTier: "priority",
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "default" }],
+            },
+          },
+          {
+            name: "a parent on the configured Fast tier passes it on",
+            parent: { instanceId: codexInstanceId, model: "config-fast" },
+            target: {},
+            advertisedTier: "priority",
+            expected: { instanceId: codexInstanceId, model: "config-fast" },
+          },
+          {
+            name: "a configured Flex tier still applies",
+            target: { model: "config-flex" },
+            expected: { instanceId: codexInstanceId, model: "config-flex" },
+          },
         ] as const;
         const providers: ReadonlyArray<ServerProvider> = [
           {
@@ -4500,6 +4802,28 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 isCustom: false,
                 capabilities: null,
                 ...(model === inherited.model ? { aliases: ["gpt"] } : {}),
+              })),
+              ...[
+                { slug: "config-fast", tier: "priority" },
+                { slug: "config-flex", tier: "flex" },
+              ].map(({ slug, tier }) => ({
+                slug,
+                name: slug,
+                isCustom: false,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "serviceTier",
+                      label: "Service Tier",
+                      type: "select" as const,
+                      options: [
+                        { id: "default", label: "Standard" },
+                        { id: tier, label: tier, isDefault: true },
+                      ],
+                      currentValue: tier,
+                    },
+                  ],
+                },
               })),
               {
                 slug: "ultracode-model",
@@ -4569,6 +4893,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         ];
         for (const testCase of cases) {
           const commands: Array<OrchestrationV2ServerCommand> = [];
+          const parent: ModelSelection = "parent" in testCase ? testCase.parent : inherited;
           const task = makeSubagent({
             id: taskId,
             threadId: parentThreadId,
@@ -4580,10 +4905,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             const capabilities = yield* service.capabilities(scope);
-            assert.deepEqual(capabilities.inheritedOptions, inherited.options);
+            assert.deepEqual(capabilities.inheritedOptions, parent.options ?? []);
+            const advertised = capabilities.providers[0]?.models.find(
+              ({ id }) => id === "config-fast",
+            )?.options;
+            assert.deepEqual(
+              advertised,
+              [
+                {
+                  id: "serviceTier",
+                  values: ["default", "priority"],
+                  default: "advertisedTier" in testCase ? testCase.advertisedTier : "default",
+                },
+              ],
+              testCase.name,
+            );
             yield* service.delegateTask(scope, {
               task: "Review the change.",
-              target: yield* decodeTarget(testCase.target),
+              target: yield* decodeTarget({
+                ...testCase.target,
+                ...("passAdvertisedTier" in testCase
+                  ? { options: { serviceTier: advertised?.[0]?.default } }
+                  : {}),
+              }),
               mode: "async",
               clientRequestId: testCase.name,
             });
@@ -4606,10 +4950,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     getThreadRecords: (threadId) =>
                       Effect.succeed(
                         threadId === parentThreadId
-                          ? parentProjection(
-                              commands.length > 0 ? [task] : [],
-                              "parent" in testCase ? testCase.parent : inherited,
-                            )
+                          ? parentProjection(commands.length > 0 ? [task] : [], parent)
                           : childProjection,
                       ),
                     dispatch: (command) =>
@@ -4854,10 +5195,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       activityRunStatus: null,
       pendingBackgroundTasks: [{ taskId: "sleep-600", kind: "command", awaited: true }],
     },
-    {
-      ...shell("thread:a-archived", "project:a", false),
-      archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
-    },
   ];
   const activePage =
     (
@@ -4892,16 +5229,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
           const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
           shellRequests.push(threadIds);
           const requested = shells.filter((thread) => threadIds.includes(thread.id));
-          // As the store does, archived shells come back in `archivedThreads`.
-          return Effect.succeed(
-            Effect.succeed({
-              ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
-              archivedThreads:
-                options?.location === "active"
-                  ? []
-                  : requested.filter((thread) => thread.archivedAt !== null),
-            }),
-          );
+          return Effect.succeed(Effect.succeed(makeShellSnapshot(requested)));
         },
       }),
     wrapProjects: (real) =>
@@ -4999,18 +5327,34 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     }).pipe(Effect.provide(service)),
   );
 
-  it.effect("lists archived threads only when asked", () =>
+  it.effect("keeps tied archived threads on separate pages", () =>
     Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const archived = yield* mcp.listThreads(client, { allProjects: true, archived: true });
-      assert.equal(archived.total, 1);
-      assert.deepStrictEqual(
-        archived.threads.map((thread) => [thread.threadId, thread.archivedAt]),
-        [["thread:a-archived", "2026-01-03T00:00:00.000Z"]],
-      );
+      const ids = [ThreadId.make("thread:archive-Z"), ThreadId.make("thread:archive-a")];
+      for (const id of ids) {
+        yield* store.apply(
+          threadCreatedEvent(`create:${id}`, makeThread(id, EPOCH, { archivedAt: EPOCH })),
+        );
+      }
+      ids.sort((a, b) => b.localeCompare(a));
+      for (const [cursor, id] of ids.entries()) {
+        const page = yield* mcp.listThreads(client, {
+          allProjects: true,
+          archived: true,
+          limit: 1,
+          cursor,
+        });
+        assert.equal(page.total, ids.length);
+        assert.equal(page.nextCursor, cursor === 0 ? 1 : null);
+        assert.deepStrictEqual(
+          page.threads.map((thread) => [thread.threadId, thread.archivedAt]),
+          [[id, DateTime.formatIso(EPOCH)]],
+        );
+      }
       const active = yield* mcp.listThreads(client, { allProjects: true });
-      assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
-    }).pipe(Effect.provide(service)),
+      assert.isFalse(active.threads.some((thread) => ids.includes(thread.threadId)));
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
   );
 
   it.effect("does not list the copy of a moved thread as an ordinary active thread", () => {
@@ -5876,6 +6220,52 @@ describe("OrchestratorMcpService thread stop", () => {
             .pipe(Effect.flip);
           assert.equal(wrongOwner.code, "task_not_found");
           assert.include(wrongOwner.message, parentThreadId);
+
+          // What the outside launch hint relies on: the wait says nothing of a child's question, the
+          // launched thread names the child, and the child's own read shows the request.
+          const outside: McpInvocationScope = {
+            ...owner,
+            thread: undefined,
+            client: { sessionId: "outside", label: "Claude Code", access: "full-access" },
+          };
+          const readOutside = (threadId: ThreadId) =>
+            service.readThread(outside, { threadId, limit: 1 });
+          assert.equal((yield* readOutside(childThreadId)).thread.pendingRequestCount, 0);
+          const childAsks = yield* watch((event) => event.type === "runtime-request.updated");
+          yield* Queue.offer(child.events, {
+            type: "runtime_request.updated",
+            driver,
+            threadId: childThreadId,
+            runtimeRequest: makeRuntimeRequest({
+              id: RuntimeRequestId.make("request:child-asks"),
+              nodeId: child.turn.rootNodeId,
+              providerTurnId: childTurn.id,
+            }),
+          });
+          yield* Fiber.join(childAsks);
+          const blocked = yield* service
+            .waitForThread(outside, {
+              threadId: parentThreadId,
+              runId: parentRun.id,
+              timeoutMs: 1,
+              untilDelegatedWorkSettled: true,
+            })
+            .pipe(TestClock.withLive);
+          assert.deepEqual(blocked, {
+            threadId: parentThreadId,
+            runId: parentRun.id,
+            status: "completed",
+            timedOut: true,
+          });
+          const launched = (yield* readOutside(parentThreadId)).thread;
+          assert.equal(launched.pendingRequestCount, 0);
+          assert.deepEqual(
+            launched.pendingBackgroundTasks?.map((entry) => entry.childThreadId),
+            [childThreadId],
+          );
+          const asking = (yield* readOutside(childThreadId)).thread;
+          assert.equal(asking.pendingRequestCount, 1);
+          assert.equal(asking.status, "running");
 
           // Queue a follow-up in the child via sendToThread, then cancel the delegated task.
           onInterrupt = Effect.forEach(

@@ -347,7 +347,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           >
             <Text
               fontSize={14}
-              color={openSubject === null ? theme.secondary : theme.primary}
+              color={openSubject === null ? theme.secondary : theme.primaryText}
               numberOfLines={1}
               iosRenderer="label"
             >

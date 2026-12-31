@@ -11,9 +11,11 @@ import * as Cause from "effect/Cause";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import type { GhosttyTerminalSurfaceOptions } from "@t3tools/terminal-ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
 import { expect, it, vi } from "vite-plus/test";
@@ -36,6 +38,7 @@ const fixture = vi.hoisted(() => ({
   messages: [] as string[],
   resets: [] as string[],
   sharedGrids: [] as Array<{ cols: number; rows: number } | null>,
+  themes: [] as GhosttyTheme[],
   resetSessions: () => {},
   terminalMetadata: (
     _environmentId: EnvironmentId,
@@ -97,6 +100,7 @@ const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
       resetAndWrite: (data: string) => fixture.resets.push(data),
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
         fixture.sharedGrids.push(grid),
+      setTheme: (theme: GhosttyTheme) => fixture.themes.push(theme),
       // The real surface re-reports its measured grid.
       resendSize: () => {
         const size = fixture.reportedSize;
@@ -289,7 +293,10 @@ vi.mock("../state/use-atom-command", () => ({
 vi.mock("../state/server", async () => {
   const Atom = await import("effect/reactivity/Atom");
   const config = Atom.make(null);
-  return { serverEnvironment: { configValueAtom: () => config } };
+  return {
+    primaryServerKeybindingsAtom: Atom.make([]),
+    serverEnvironment: { configValueAtom: () => config },
+  };
 });
 vi.mock("../state/terminal", () => ({
   terminalEnvironment: {
@@ -340,6 +347,7 @@ vi.mock("../hooks/useSettings", async () => {
 function Drawer(props: {
   threadRef: ScopedThreadRef;
   cwd?: string;
+  mode?: "drawer" | "panel";
   visible?: boolean;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
@@ -367,6 +375,7 @@ function Drawer(props: {
       onHeightChange={() => {}}
       onAddTerminalContext={() => {}}
       keybindings={props.keybindings ?? []}
+      {...(props.mode === undefined ? {} : { mode: props.mode })}
       {...(props.visible === undefined ? {} : { visible: props.visible })}
     />
   );
@@ -395,6 +404,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.messages = [];
   fixture.resets = [];
   fixture.sharedGrids = [];
+  fixture.themes = [];
   fixture.surfaceOptions = [];
   fixture.surfaceMounts = [];
   fixture.reportedSize = null;
@@ -420,6 +430,64 @@ it("accepts focus reports when a terminal finishes loading while focused", async
   await vi.waitFor(() =>
     expect(fixture.writes).toContainEqual(expect.objectContaining({ data: "\u001b[I" })),
   );
+});
+
+function restoreRootAppearance() {
+  const root = document.documentElement;
+  const { className } = root;
+  const style = root.getAttribute("style");
+  return {
+    [Symbol.dispose]: () => {
+      root.className = className;
+      if (style === null) root.removeAttribute("style");
+      else root.setAttribute("style", style);
+    },
+  };
+}
+
+it("repaints a terminal only when a root style change alters its colors", async () => {
+  const { other: threadRef } = setup();
+  using _appearance = restoreRootAppearance();
+  const root = document.documentElement;
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  // What the model picker does while it is open, one observer callback each.
+  await act(() => void (root.style.overscrollBehavior = "contain"));
+  await act(() => void (root.style.overscrollBehavior = ""));
+  await act(() => root.style.setProperty("--terminal-cursor", "rgb(1, 2, 3)"));
+  await vi.waitFor(() => expect(fixture.themes.at(-1)?.cursor).toEqual({ r: 1, g: 2, b: 3 }));
+  expect(fixture.themes.length, "unchanged terminal colors were repainted").toBe(1);
+
+  // Returning to the theme the terminal opened with is a change too.
+  await act(() => void root.style.removeProperty("--terminal-cursor"));
+  await vi.waitFor(() =>
+    expect(fixture.themes.at(-1)).toEqual(fixture.surfaceOptions.at(-1)!.theme),
+  );
+});
+
+it("applies a theme change made while a terminal loads, then a light/dark switch", async () => {
+  const { other: threadRef } = setup();
+  using _appearance = restoreRootAppearance();
+  const root = document.documentElement;
+  root.style.colorScheme = "light";
+  // With every color set, only the ANSI palette follows the scheme.
+  for (const color of ["background", "foreground", "cursor", "selection-background"]) {
+    root.style.setProperty(`--terminal-${color}`, "#ffffff");
+  }
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  const initial = fixture.surfaceOptions.at(-1)!.theme;
+
+  root.style.setProperty("--terminal-background", "#000000");
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const loaded = { ...initial, background: { r: 0, g: 0, b: 0 } };
+  await vi.waitFor(() => expect(fixture.themes.at(-1)).toEqual(loaded));
+
+  await act(() => void (root.style.colorScheme = "dark"));
+  await vi.waitFor(() => expect(fixture.themes.at(-1)?.palette).not.toEqual(loaded.palette));
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
@@ -474,6 +542,54 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
     true,
     true,
   ]);
+});
+
+it("hands a focused right-panel terminal's keys to the app only for commands that apply there", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const keybindings = compileResolvedKeybindingsConfig([
+    ...DEFAULT_KEYBINDINGS,
+    { key: "ctrl+shift+y", command: "usage.open", when: "terminalFocus && !previewFocus" },
+  ]);
+  using commands = new DisposableStack();
+  commands.defer(
+    registerCommands(
+      {
+        "preview.toggle": () => {},
+        "preview.refresh": () => {},
+        "commandPalette.toggle": () => {},
+        "usage.open": () => {},
+      },
+      { keybindings: () => keybindings },
+    ),
+  );
+  await using _screen = await render(
+    <div data-preview-panel-mode="inline">
+      <Drawer
+        threadRef={threadRef}
+        mode="panel"
+        onCloseTerminal={() => {}}
+        keybindings={keybindings}
+      />
+    </div>,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  fixture.surfaceMounts.at(-1)!.focus();
+  const terminalHandles = (key: string, shiftKey: boolean) =>
+    fixture.surfaceOptions.at(-1)!.beforeKey(
+      new KeyboardEvent("keydown", {
+        key,
+        code: `Key${key.toUpperCase()}`,
+        ctrlKey: true,
+        shiftKey,
+      }),
+    );
+
+  expect([terminalHandles("J", true), terminalHandles("Y", true)]).toEqual([false, false]);
+  // `!terminalFocus` and `previewFocus` defaults stay with the shell.
+  expect([terminalHandles("k", false), terminalHandles("r", false)]).toEqual([true, true]);
 });
 
 it("refocuses and selects the find query when the find shortcut is pressed inside the find bar", async () => {

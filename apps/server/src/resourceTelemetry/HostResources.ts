@@ -34,6 +34,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as Config from "../config.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
@@ -62,6 +63,7 @@ interface HostCpuSample {
 interface HostStatfsSample {
   readonly blocks: number;
   readonly bsize: number;
+  readonly frsize?: number;
   readonly bavail: number;
 }
 
@@ -179,11 +181,12 @@ function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): nu
 function darwinAvailableMemory(output: string): number | null {
   const pageSize = /page size of (\d+) bytes/.exec(output)?.[1];
   const free = /^Pages free:\s+(\d+)\./m.exec(output)?.[1];
-  const inactive = /^Pages inactive:\s+(\d+)\./m.exec(output)?.[1];
-  const speculative = /^Pages speculative:\s+(\d+)\./m.exec(output)?.[1];
-  if (!pageSize || !free || !inactive || !speculative) return null;
-  // vm_stat excludes speculative from free; add it once, without overlapping purgeable pages.
-  const available = (Number(free) + Number(inactive) + Number(speculative)) * Number(pageSize);
+  const purgeable = /^Pages purgeable:\s+(\d+)\./m.exec(output)?.[1];
+  const fileBacked = /^File-backed pages:\s+(\d+)\./m.exec(output)?.[1];
+  if (!pageSize || !free || !purgeable || !fileBacked) return null;
+  // Inactive pages include anonymous ones macOS must compress or swap before reuse; file-backed
+  // already includes speculative pages, which vm_stat leaves out of free.
+  const available = (Number(free) + Number(purgeable) + Number(fileBacked)) * Number(pageSize);
   return Number.isSafeInteger(available) && Number(pageSize) > 0 ? available : null;
 }
 
@@ -789,11 +792,7 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   // libuv cannot cancel started `statfs`/`realpath` calls; keep separate bounded budgets for primary
   // T3 storage (2) and optional discovery (1) so total probes stay below libuv's 4-worker default.
-  type StatfsResult = {
-    readonly blocks: number;
-    readonly bsize: number;
-    readonly bavail: number;
-  } | null;
+  type StatfsResult = HostStatfsSample | null;
   const pendingStatfs = new Map<
     string,
     { readonly promise: Promise<StatfsResult>; timedOut: boolean }
@@ -855,8 +854,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     }).pipe(
       Effect.map((stats) => {
         if (stats === null) return null;
-        const total = Math.round(stats.blocks * stats.bsize);
-        const free = Math.min(total, Math.max(0, Math.round(stats.bavail * stats.bsize)));
+        const blockSize = fileSystemBlockSize(stats);
+        const total = Math.round(stats.blocks * blockSize);
+        const free = Math.min(total, Math.max(0, Math.round(stats.bavail * blockSize)));
         if (!Number.isSafeInteger(total) || !Number.isSafeInteger(free) || total < 0 || free < 0) {
           return null;
         }
