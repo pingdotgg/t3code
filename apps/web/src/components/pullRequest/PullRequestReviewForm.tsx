@@ -182,13 +182,11 @@ export function PullRequestReviewForm({
           aria-label={gt`Review summary`}
           onValueChange={(next) => setSummary(reviewKey, next)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
-            if (
-              selectedVerdict !== undefined &&
-              isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
-            ) {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (selectedVerdict !== undefined && isCommentSubmitShortcut(event)) {
               event.preventDefault();
               event.stopPropagation();
+              if (event.repeat) return;
               speech.submitAfterDictation((text) => void submit(selectedVerdict, text));
             }
           }}

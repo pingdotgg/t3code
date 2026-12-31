@@ -15,6 +15,7 @@ import {
 import {
   isKnownOrchestrationV2EventType,
   OrchestrationV2DomainEventJson,
+  OrchestrationV2DynamicToolInput,
   OrchestrationV2StoredEvent,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
@@ -235,10 +236,10 @@ const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-// Trimming is idempotent and a UTC DateTime's toJSON writes the codec's ISO string, so these
-// encodings leave a freshly decoded value's JSON unchanged.
+// Trimming is idempotent, a UTC DateTime's toJSON writes the codec's ISO string, and a tool input's
+// default only applies on decode, so these encodings leave a freshly decoded value's JSON unchanged.
 const decodedJsonTransformations = new Set(
-  [TrimmedString, Schema.DateTimeUtcFromString].flatMap(
+  [TrimmedString, Schema.DateTimeUtcFromString, OrchestrationV2DynamicToolInput].flatMap(
     ({ ast }) => ast.encoding?.map(({ transformation }) => transformation) ?? [],
   ),
 );
@@ -595,11 +596,13 @@ const makeEventStore = Effect.gen(function* () {
         correlation_id
       FROM orchestration_events
       ${
-        // Otherwise the sequence index wins and command lookups scan every V2 event.
+        // Otherwise the sequence index wins, and command and thread lookups scan every V2 event.
         input.commandId !== undefined
           ? sql`INDEXED BY idx_orch_events_command_id`
           : input.onlyAgentEvents === true
-            ? sql``
+            ? input.threadId === undefined
+              ? sql``
+              : sql`INDEXED BY idx_orchestration_events_agent_stream_sequence`
             : sql`INDEXED BY idx_orchestration_events_application_high_water`
       }
       WHERE sequence > ${input.afterSequence}

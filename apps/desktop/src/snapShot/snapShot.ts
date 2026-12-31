@@ -27,6 +27,7 @@ const MAX_ACCESSIBILITY_TREE_NODES = 10_000;
 // Some apps (seen in Microsoft Outlook) expose cyclic accessibility trees. xa11y's native tree()
 // recursion cannot be interrupted, and both walks recurse, so the depth must be capped.
 export const MAX_ACCESSIBILITY_TREE_DEPTH = 512;
+export const SHORTCUT_HELPER_READY_TIMEOUT_MS = 10_000;
 
 export const WINDOWS_MODIFIER_PAIR_VIRTUAL_KEYS: Record<
   SnapShotModifier,
