@@ -389,6 +389,9 @@ describe("idleCompactionWindow", () => {
     const compacted = records(cache);
     compacted.messages = [{ ...compacted.messages[0]!, text: "/compact" }];
     expect(idleCompactionWindow(compacted, NOW_MS)).toBeNull();
+    // regression: #69873 an instructed compaction was compacted again, without the instructions
+    compacted.messages = [{ ...compacted.messages[0]!, text: "/compact Keep auth decisions" }];
+    expect(idleCompactionWindow(compacted, NOW_MS)).toBeNull();
     const steered = records(cache);
     steered.runs = [
       ...steered.runs,

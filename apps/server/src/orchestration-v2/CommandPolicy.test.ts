@@ -231,38 +231,42 @@ it.each([
   }
 });
 
-it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
-  const projection = dispatchProjection(baseCapabilities);
-  const maintenance = {
-    ...projection,
-    messages: [{ id: userMessageId, text, attachments: [] }],
-  } as unknown as OrchestrationV2ThreadProjection;
-  for (const deliveryIntent of ["auto", "steer"] as const) {
+// regression: #69873 instructions after /compact made the running compaction steerable
+it.each(["/compact", "/compact Keep auth decisions"])(
+  "queues a steer sent while %s runs",
+  (text) => {
+    const projection = dispatchProjection(baseCapabilities);
+    const maintenance = {
+      ...projection,
+      messages: [{ id: userMessageId, text, attachments: [] }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    for (const deliveryIntent of ["auto", "steer"] as const) {
+      assert.deepEqual(
+        CommandPolicy.resolveMessageDispatchIntent(
+          maintenance,
+          { type: "start_immediately" },
+          deliveryIntent,
+        ),
+        { type: "queue_after_active" },
+      );
+    }
+    assert.deepEqual(
+      CommandPolicy.resolveMessageDispatchIntent(maintenance, {
+        type: "steer_active",
+        targetRunId: activeRunId,
+      }),
+      { type: "queue_after_active" },
+    );
     assert.deepEqual(
       CommandPolicy.resolveMessageDispatchIntent(
         maintenance,
         { type: "start_immediately" },
-        deliveryIntent,
+        "restart",
       ),
-      { type: "queue_after_active" },
+      { type: "restart_active", targetRunId: activeRunId },
     );
-  }
-  assert.deepEqual(
-    CommandPolicy.resolveMessageDispatchIntent(maintenance, {
-      type: "steer_active",
-      targetRunId: activeRunId,
-    }),
-    { type: "queue_after_active" },
-  );
-  assert.deepEqual(
-    CommandPolicy.resolveMessageDispatchIntent(
-      maintenance,
-      { type: "start_immediately" },
-      "restart",
-    ),
-    { type: "restart_active", targetRunId: activeRunId },
-  );
-});
+  },
+);
 
 const layer = it.layer(CommandPolicy.layer);
 
