@@ -75,6 +75,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -256,7 +257,11 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
-  readonly providers?: ReadonlyArray<ServerProvider>;
+  readonly providers?: {
+    readonly snapshots: Ref.Ref<ReadonlyArray<ServerProvider>>;
+    /** What a probe there finds; defaults to the snapshots as they are. */
+    readonly probed?: ReadonlyArray<ServerProvider>;
+  };
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
@@ -783,16 +788,27 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       }),
     ),
   );
-  const providers = options?.providers ?? [boxCodex, boxClaude];
-  const providerAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]> = providers.map(
-    (provider) => ({
-      instanceId: provider.instanceId,
-      driver: provider.driver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-      openSession: () => Effect.die("No provider process needed"),
+  const boxClaudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+    instanceId: boxClaude.instanceId,
+    driver: boxClaude.driver,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+    openSession: () => Effect.die("No provider process needed"),
+  };
+  const layerBoxProviders = Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (mock) => {
+      const providers = options?.providers;
+      if (providers === undefined) return mock;
+      const { snapshots, probed } = providers;
+      return ProviderRegistry.ProviderRegistry.of({
+        ...mock,
+        getProviders: Ref.get(snapshots),
+        refreshInstance: () =>
+          probed === undefined ? Ref.get(snapshots) : Ref.setAndGet(snapshots, probed),
+      });
     }),
-  );
+  ).pipe(Layer.provide(ProviderRegistryMock.layer([boxCodex, boxClaude])));
   const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(box.environmentId),
     getDescriptor: Effect.succeed(box),
@@ -822,8 +838,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer(providers)),
-    Layer.provide(ProviderAdapterRegistry.layerFromAdapters(providerAdapters)),
+    Layer.provide(layerBoxProviders),
+    Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
     Layer.provide(
       Layer.effect(
         ProjectService.ProjectService,
@@ -1276,7 +1292,8 @@ const setupDelegation = (options?: {
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, offers, a } = yield* setupDelegation();
+      const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([boxCodex]);
+      const { thread, offers, a } = yield* setupDelegation({ box: { providers: { snapshots } } });
 
       const delegated = yield* delegateToBox(a);
       expect(delegated).toMatchObject({
@@ -1296,7 +1313,9 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         threadId: parentThreadId,
         title: "Laptop parent",
       });
-      // A retry with the same key launches nothing new and records nothing new.
+      // A retry with the same key launches nothing new and records nothing new, even once the
+      // provider there could not take a new task.
+      yield* Ref.set(snapshots, [{ ...boxCodex, auth: { status: "unauthenticated" } }]);
       const retried = yield* delegateToBox(a);
       expect(retried.taskId).toBe(delegated.taskId);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
@@ -1564,14 +1583,11 @@ it.effect("a task naming another driver there runs on it with the options saved 
 it.effect("refuses a provider that cannot run there before launching anything", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a } = yield* setupDelegation({
-        box: {
-          providers: [
-            { ...boxCodex, auth: { status: "unauthenticated" } },
-            { ...boxClaude, enabled: false, status: "disabled" },
-          ],
-        },
-      });
+      const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+        { ...boxCodex, auth: { status: "unauthenticated" } },
+        { ...boxClaude, enabled: false, status: "disabled" },
+      ]);
+      const { thread, a } = yield* setupDelegation({ box: { providers: { snapshots } } });
       const refusals = [
         { target: {}, message: "Provider is not authenticated." },
         {
@@ -1580,7 +1596,7 @@ it.effect("refuses a provider that cannot run there before launching anything", 
         },
         {
           target: { providerInstanceId: "claude-missing", model: "claude-sonnet-4-6" },
-          message: "Provider instance claude-missing is not registered there.",
+          message: "Provider instance claude-missing is not registered.",
         },
       ];
       for (const { target, message } of refusals) {
@@ -1594,6 +1610,21 @@ it.effect("refuses a provider that cannot run there before launching anything", 
         expect(text).toContain(message);
       }
       expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("probes a provider there again before refusing a task for it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+        { ...boxCodex, installed: false, status: "error" },
+      ]);
+      const { thread, a } = yield* setupDelegation({
+        box: { providers: { snapshots, probed: [boxCodex] } },
+      });
+      const delegated = yield* delegateToBox(a);
+      expect(yield* Ref.get(thread.launched)).toBe(delegated.remoteChild.threadId);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -247,12 +247,12 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** The instance there that runs the task: the named one, or one of the named driver, preferring the one this thread runs on. */
+  /** The instance there of the driver the caller named, preferring the one this thread runs on, as a task here does. */
   const resolveRemoteInstance = Effect.fn("RemoteDelegation.resolveRemoteInstance")(function* (
     scope: ThreadScope,
     environmentId: EnvironmentId,
     requested: {
-      readonly driverKind: ProviderDriverKind | undefined;
+      readonly driverKind: ProviderDriverKind;
       readonly providerInstanceId: ProviderInstanceId | undefined;
       readonly inheritedInstanceId: ProviderInstanceId;
     },
@@ -262,25 +262,13 @@ const make = Effect.gen(function* () {
       const named = providers.find(
         (provider) => provider.providerInstanceId === requested.providerInstanceId,
       );
-      if (named === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "provider_unavailable",
-          message: `Provider instance ${requested.providerInstanceId} is not registered there. orchestrator_capabilities with this environmentId lists its providers.`,
-        });
-      }
-      if (requested.driverKind !== undefined && named.driverKind !== requested.driverKind) {
+      if (named !== undefined && named.driverKind !== requested.driverKind) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: `Provider instance ${named.providerInstanceId} there uses driver ${named.driverKind}, not ${requested.driverKind}.`,
         });
       }
-      if (!named.canRunChildTask) {
-        return yield* new OrchestratorMcpFailure({
-          code: "provider_unavailable",
-          message: `Provider ${named.providerInstanceId} there cannot run a child task: ${named.constraints.join(" ")}`,
-        });
-      }
-      return named.providerInstanceId;
+      return requested.providerInstanceId;
     }
     const candidates = providers.filter(
       (provider) => provider.driverKind === requested.driverKind && provider.canRunChildTask,
@@ -332,13 +320,14 @@ const make = Effect.gen(function* () {
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
-      const instanceId = yield* resolveRemoteInstance(scope, target.environmentId, {
-        driverKind: target.driverKind,
-        providerInstanceId:
-          target.providerInstanceId ??
-          (target.driverKind === undefined ? inherited.instanceId : undefined),
-        inheritedInstanceId: inherited.instanceId,
-      });
+      const instanceId =
+        target.driverKind === undefined
+          ? (target.providerInstanceId ?? inherited.instanceId)
+          : yield* resolveRemoteInstance(scope, target.environmentId, {
+              driverKind: target.driverKind,
+              providerInstanceId: target.providerInstanceId,
+              inheritedInstanceId: inherited.instanceId,
+            });
       const model =
         target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
       if (model === undefined) {

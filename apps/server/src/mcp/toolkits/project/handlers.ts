@@ -466,6 +466,9 @@ const launchesThread = McpToolAccess.startsThreads(
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
         const { instanceId, model } = requestedSelection;
+        // A delegating agent waits on this thread, so refuse a provider that could never answer.
+        if (scope.client?.linked === true && input.delegatedFrom !== undefined)
+          yield* OrchestrationMcp.requireRunnableProvider(instanceId);
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
           providers: ReadonlyArray<ServerProvider>,

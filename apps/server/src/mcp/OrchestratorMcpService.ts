@@ -708,6 +708,25 @@ function providerConstraints(
   return constraints;
 }
 
+/** Re-probes once before refusing: health probes need a client here, so a headless machine's snapshot can be stale. */
+export const requireRunnableProvider = Effect.fn("OrchestratorMcpService.requireRunnableProvider")(
+  function* (instanceId: ServerProvider["instanceId"]) {
+    const registry = yield* ProviderRegistry.ProviderRegistry;
+    const problemIn = (providers: ReadonlyArray<ServerProvider>) => {
+      const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+      if (provider === undefined) return `Provider instance ${instanceId} is not registered.`;
+      // Every registered instance has an adapter, so only its snapshot can refuse it.
+      const constraints = providerConstraints(provider, true);
+      return constraints.length === 0
+        ? undefined
+        : `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`;
+    };
+    if (problemIn(yield* registry.getProviders) === undefined) return;
+    const problem = problemIn(yield* registry.refreshInstance(instanceId));
+    if (problem !== undefined) return yield* failure("provider_unavailable", problem);
+  },
+);
+
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
