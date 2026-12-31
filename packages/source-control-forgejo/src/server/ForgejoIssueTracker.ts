@@ -579,7 +579,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       getIssue: Effect.fn("ForgejoIssueTracker.getIssue")(function* (input) {
         const { path } = yield* issueTarget("getIssue", input);
         const viewer = yield* Effect.cached(getViewer(input, "getIssue"));
-        // Gitea answers 500 for the parts of an issue that does not exist, and 404 only for the issue.
         const [issue, parts] = yield* Effect.all(
           [
             getIssue(input, "getIssue", path),

@@ -194,7 +194,6 @@ export const make = Effect.gen(function* () {
     input: ForgejoCli.ForgejoApiInput,
     schema: Schema.Codec<A, unknown, never, never>,
     index: number,
-    /** Rows on the pages before this one, or null where the count is not the whole list's. */
     seen: number | null,
   ) {
     const result = yield* request({
@@ -331,7 +330,6 @@ export const make = Effect.gen(function* () {
         // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
         Schema.NullOr(ForgejoTimelineEvent),
         TIMELINE_LIMIT,
-        // Gitea counts only the page's own rows here.
         false,
       );
       return truncated

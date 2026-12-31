@@ -28,7 +28,6 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
 // A Gitea list page can hold 50 pull request bodies; gt's output is otherwise capped at 1 MB.
 const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-/** Reads in flight to one server at once, as many are small. gt's processes have the host's limit. */
 const READ_CONCURRENCY = 6;
 
 const UNTRUSTED_CERTIFICATE_CODES = new Set([
@@ -245,13 +244,11 @@ const SharedLookups = Context.Reference<SharedLookups | null>(
   { defaultValue: () => null },
 );
 
-/** Finds the remote and login once for every request of `operation`, and keeps neither after it. */
 export const sharingLogin = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
   Effect.suspend(() =>
     Effect.provideService(operation, SharedLookups, { remotes: new Map(), logins: new Map() }),
   );
 
-// Shares the span of the request that looks up.
 const lookupOnce = Effect.fnUntraced(function* <A>(
   lookups: Map<string, Effect.Effect<A, ForgejoCliError>> | undefined,
   key: ReadonlyArray<string | undefined>,
