@@ -226,8 +226,8 @@ const STALE_EXIT_MS = 60_000;
 interface InboxTrackState {
   working: boolean;
   pending: { deadline: number; completedAt: number | null } | null;
-  /** Set while the thread keeps the place `idle` had before it started working. */
-  hold: { deadline: number; idle: TrackedInboxThread } | null;
+  /** Set while the thread keeps the place it had before it started working, by its sort key. */
+  hold: { deadline: number; sortKey: string } | null;
   thread: TrackedInboxThread;
   hasPlacement: boolean;
   archivedAt: string | null;
@@ -446,14 +446,22 @@ export function createInboxReturnTracker() {
             // A send during a hold starts it again from the same place, also one that steers the run.
             hold = {
               deadline: at + WORKING_ENTRY_HOLD_MS,
-              idle: previous.hold?.idle ?? previous.thread,
+              sortKey:
+                previous.hold?.sortKey ?? inboxThreadSortKey(previous.thread, returns.get(key)),
             };
           } else {
             hold = running;
           }
         }
         const working = hold === null && (actual || (pending !== null && pending.deadline > at));
-        if (previous?.working && !working) {
+        // Work that ends during a hold returns too, though the thread never read as working.
+        const endedInHold =
+          previous !== undefined &&
+          previous.hold !== null &&
+          !actual &&
+          isThreadWorking(previous.thread);
+        if (endedInHold && endedAt !== previous.endedAt) completedAt = endedAt;
+        if ((previous?.working && !working) || endedInHold) {
           const returnTime = completedAt ?? at;
           if (returns.get(key) !== returnTime) {
             returns.set(key, returnTime);
@@ -466,11 +474,7 @@ export function createInboxReturnTracker() {
         }
         if (previous !== undefined) dropHeldKey(previous);
         if (hold !== null) {
-          const returnedAt = returns.get(key);
-          inboxKeys.set(thread, {
-            at: returnedAt,
-            key: inboxThreadSortKey(hold.idle, returnedAt),
-          });
+          inboxKeys.set(thread, { at: returns.get(key), key: hold.sortKey });
           if (!dragging && hold.deadline < nextDeadline) nextDeadline = hold.deadline;
         } else if (previous !== undefined && previous.hold !== null) {
           workingChanged = true;

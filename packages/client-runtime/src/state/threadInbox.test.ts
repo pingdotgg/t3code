@@ -184,6 +184,19 @@ describe("createInboxReturnTracker", () => {
     vi.advanceTimersByTime(1);
     expect(tracker.isWorking(second)).toBe(true);
 
+    // Background work that ends within the hold has no run end to sort by.
+    vi.setSystemTime(Date.parse("2026-06-03T00:00:00.000Z"));
+    const background = createInboxReturnTracker();
+    const done = thread("open", false);
+    background.observe([top, open], key);
+    background.observe([top, thread("open", true)], key);
+    background.observe([top, done], key);
+    const placed = () =>
+      sortInboxThreadsByReturn([done, top], background.returnedAt).map(({ id }) => id);
+    expect(placed()).toEqual(["top", "open"]);
+    vi.advanceTimersByTime(2_000);
+    expect(placed()).toEqual(["open", "top"]);
+
     const other = createInboxReturnTracker();
     other.observe([top, open], key);
     other.observe([top, first], key);
