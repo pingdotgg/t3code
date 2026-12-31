@@ -93,6 +93,7 @@ function BrowserPreviewScreen({
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
+  const [choosingFiles, setChoosingFiles] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
@@ -115,7 +116,8 @@ function BrowserPreviewScreen({
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
   };
-  const live = (focused && foreground) || pictureInPicture.active;
+  // Android reports the app as backgrounded while its file picker is open.
+  const live = (focused && (foreground || choosingFiles)) || pictureInPicture.active;
 
   const ready = streaming && canControl;
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
@@ -210,6 +212,7 @@ function BrowserPreviewScreen({
                 background={themeVariables["--color-sheet-solid"]}
                 onPictureInPicture={onPictureInPicture}
                 onStreamingChange={setStreaming}
+                onChoosingFilesChange={setChoosingFiles}
                 onScrollDirection={onScrollDirection}
                 onControl={(control) => setCanControl(control?.controller === "you")}
               />

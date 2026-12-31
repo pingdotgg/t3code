@@ -27,6 +27,7 @@ import { Platform, Pressable, TextInput, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { WebView } from "react-native-webview";
 import * as Clipboard from "expo-clipboard";
+import type { DocumentPickerAsset } from "expo-document-picker";
 
 import { AppText } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -36,6 +37,7 @@ import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removePickerCacheFiles } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
+import { uuidv4 } from "../../lib/uuid";
 import { usePreviewStreamAccess } from "../../state/preview";
 import { previewPromptText } from "./previewPromptText";
 
@@ -69,43 +71,74 @@ type NativeStreamBridge = {
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
   readonly onStreamingChange?: (streaming: boolean) => void;
+  /** True until the page has its files; the upload is refused once this stream unmounts. */
+  readonly onChoosingFilesChange?: (choosing: boolean) => void;
   readonly compact?: boolean;
   readonly pdfUri?: string | null;
 };
 
+const COPY_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * Posts one multipart body streamed from disk. Expo's fetch rejects `{ uri }` parts and would hold
+ * whole files in memory, and `File.upload` sends only one file per multipart request.
+ */
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
-  const body = new FormData();
-  const stagedUris: string[] = [];
+  let assets: ReadonlyArray<DocumentPickerAsset> = [];
   if (pick) {
     const { getDocumentAsync } = await import("expo-document-picker");
     const endHandoff = beginForegroundHandoff();
-    let result: Awaited<ReturnType<typeof getDocumentAsync>>;
     try {
-      result = await getDocumentAsync({ multiple: chooser.multiple, copyToCacheDirectory: true });
+      const result = await getDocumentAsync({
+        multiple: chooser.multiple,
+        copyToCacheDirectory: true,
+      });
+      assets = result.assets ?? [];
     } finally {
       endHandoff();
     }
-    for (const asset of result.canceled ? [] : result.assets) {
-      stagedUris.push(asset.uri);
-      body.append("file", {
-        uri: asset.uri,
-        name: asset.name,
-        type: asset.mimeType ?? "application/octet-stream",
-      } as unknown as Blob);
-    }
   }
+  const { File, FileMode, Paths, UploadType } = await import("expo-file-system");
+  const body = new File(Paths.cache, `t3-upload-${uuidv4()}`);
   try {
-    const response = await fetch(chooser.uploadUrl, {
-      method: "POST",
-      body,
-      credentials: chooser.credentials ? "include" : "omit",
+    const boundary = `t3-${uuidv4()}`;
+    const encoder = new TextEncoder();
+    body.create();
+    const output = body.open(FileMode.WriteOnly);
+    try {
+      for (const asset of assets) {
+        const name = asset.name.replace(/["\r\n]/g, (character) => encodeURIComponent(character));
+        await output.writeBytes(
+          encoder.encode(
+            `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${asset.mimeType ?? "application/octet-stream"}\r\n\r\n`,
+          ),
+        );
+        const input = new File(asset.uri).open(FileMode.ReadOnly);
+        try {
+          let chunk = await input.readBytes(COPY_CHUNK_BYTES);
+          while (chunk.length > 0) {
+            await output.writeBytes(chunk);
+            chunk = await input.readBytes(COPY_CHUNK_BYTES);
+          }
+        } finally {
+          input.close();
+        }
+        await output.writeBytes(encoder.encode("\r\n"));
+      }
+      await output.writeBytes(encoder.encode(`--${boundary}--\r\n`));
+    } finally {
+      output.close();
+    }
+    const response = await body.upload(chooser.uploadUrl, {
+      httpMethod: "POST",
+      uploadType: UploadType.BINARY_CONTENT,
+      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
     });
-    if (!response.ok)
-      throw new Error(
-        (await response.text()) || (await getMessages())(msg("The upload was refused.")),
-      );
+    if (response.status < 200 || response.status >= 300)
+      throw new Error(response.body || (await getMessages())(msg("The upload was refused.")));
   } finally {
-    await removePickerCacheFiles(stagedUris);
+    if (body.exists) body.delete();
+    await removePickerCacheFiles(assets.map((asset) => asset.uri));
   }
 }
 
@@ -252,6 +285,7 @@ function PreviewStreamDocumentView({
   onControl,
   onPictureInPicture,
   onStreamingChange,
+  onChoosingFilesChange,
   onRetry,
   onStreaming,
   onRecoverProcess,
@@ -285,6 +319,7 @@ function PreviewStreamDocumentView({
     const chooser = fileChooser;
     if (!chooser || fileChooserBusy) return;
     setUploadingChooser(chooser);
+    onChoosingFilesChange?.(true);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
     void sendFilesToPage(chooser, pick)
       .then(
@@ -297,7 +332,10 @@ function PreviewStreamDocumentView({
               : undefined,
           ),
       )
-      .finally(() => setUploadingChooser((current) => (current === chooser ? null : current)));
+      .finally(() => {
+        setUploadingChooser((current) => (current === chooser ? null : current));
+        onChoosingFilesChange?.(false);
+      });
   };
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const command = (input: PreviewStreamInput) =>
