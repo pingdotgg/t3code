@@ -4,6 +4,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
+  editPullRequestDescription,
   finishPullRequestDescriptionSave,
   pullRequestDescriptionEditAtom,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -66,8 +67,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   const setDraft = (text: string) => {
     if (params.field !== "body") return setTyped(text);
     // The keyboard can deliver a correction after Save or Cancel, which must not bring it back.
-    if (closed.current || (edit === null && text === original)) return;
-    registry.set(editAtom, { text, saving: registry.get(editAtom)?.saving ?? false });
+    if (!closed.current) editPullRequestDescription(registry, editAtom, text, original);
   };
   const value = draft ?? original ?? "";
   const completions = usePullRequestCompletions({

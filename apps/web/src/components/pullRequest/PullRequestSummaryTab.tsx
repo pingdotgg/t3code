@@ -34,6 +34,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 
@@ -103,6 +104,7 @@ import {
   type DescriptionDraft,
 } from "@t3tools/client-runtime/pull-request-editing";
 import {
+  editPullRequestDescription,
   finishPullRequestDescriptionSave,
   pullRequestDescriptionEditAtom,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -553,6 +555,21 @@ const COMMENT_FILTER_STORAGE_KEY = "t3code:pull-request-comment-filter:v1";
 const CommentFilterSchema = Schema.Struct({ bots: Schema.Boolean, resolved: Schema.Boolean });
 const DEFAULT_COMMENT_FILTER: typeof CommentFilterSchema.Type = { bots: false, resolved: false };
 
+const descriptionEditStatus = (edit: { readonly saving: boolean } | null) =>
+  edit === null ? null : edit.saving ? "saving" : "typed";
+
+function DescriptionEditor({
+  editAtom,
+  description,
+  ...props
+}: Omit<ComponentProps<typeof PullRequestMarkdownEditor>, "value"> & {
+  readonly editAtom: ReturnType<typeof pullRequestDescriptionEditAtom>;
+  readonly description: string;
+}) {
+  const edit = useAtomValue(editAtom);
+  return <PullRequestMarkdownEditor {...props} value={edit?.text ?? description} />;
+}
+
 // Memoized: it renders every comment, and the panel re-renders on each query state change.
 export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   revealUrl,
@@ -718,7 +735,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const registry = useContext(RegistryContext);
   // Typed text outlives this tab, which unmounts when the reader switches panel tabs or threads.
   const descriptionEditAtom = pullRequestDescriptionEditAtom(environmentId, detail.url);
-  const descriptionEdit = useAtomValue(descriptionEditAtom);
+  // Not the text: reading it here would render the whole tab on every keystroke.
+  const descriptionEdit = useAtomValue(descriptionEditAtom, descriptionEditStatus);
   // Set only until something is typed. Another window can save or cancel the shared edit, and
   // this editor must close with it.
   const [openedUrl, setOpenedUrl] = useState<string | null>(null);
@@ -726,8 +744,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
   const description = descriptionDraftKept?.body ?? detail.body;
-  const descriptionSaving =
-    (descriptionDraftKept?.saves ?? 0) > 0 || descriptionEdit?.saving === true;
+  const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0 || descriptionEdit === "saving";
   const descriptionSavesRunning = useRef(0);
   // Hosts can reuse comment ids across pull requests.
   const [commentScope, setCommentScope] = useState<{
@@ -1162,10 +1179,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       >
         <div className="group">
           {editingDescription ? (
-            <PullRequestMarkdownEditor
+            <DescriptionEditor
+              editAtom={descriptionEditAtom}
+              description={description}
               allowEmpty
               autoFocus={openedHere}
-              value={descriptionEdit?.text ?? description}
               cwd={detail.workspaceRoot}
               environmentId={environmentId}
               completionScope={completionScope}
@@ -1189,8 +1207,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               saving={descriptionSaving}
               onSave={(body) => void saveBody(body)}
               onDraftChange={(text) => {
-                registry.set(descriptionEditAtom, { text, saving: false });
-                setOpenedUrl(null);
+                editPullRequestDescription(registry, descriptionEditAtom, text, description);
+                setOpenedUrl(text === description ? detail.url : null);
               }}
               onCancel={() => {
                 setOpenedUrl(null);

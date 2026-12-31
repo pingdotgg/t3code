@@ -6,6 +6,7 @@ import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
   clearPullRequestDescriptionEditsEnvironment,
+  editPullRequestDescription,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
   finishPullRequestDescriptionSave,
   pullRequestDescriptionEditAtom,
@@ -617,9 +618,11 @@ it("keeps description edits per environment and does not restore one cleared dur
   finishPullRequestDescriptionSave(registry, other, "Theirs", false);
   expect(registry.get(other)).toEqual({ text: "Theirs", saving: false });
   // Text typed while an earlier version was saving is still unsaved.
-  registry.set(other, { text: "Theirs, newer", saving: true });
+  registry.set(other, { text: "Theirs", saving: true });
+  editPullRequestDescription(registry, other, "Theirs, newer", "Original");
   finishPullRequestDescriptionSave(registry, other, "Theirs", true);
   expect(registry.get(other)).toEqual({ text: "Theirs, newer", saving: false });
-  finishPullRequestDescriptionSave(registry, other, "Theirs, newer", true);
+  // Undone text left behind would later overwrite a description changed on the host.
+  editPullRequestDescription(registry, other, "Original", "Original");
   expect(registry.get(other)).toBeNull();
 });

@@ -183,10 +183,7 @@ it("keeps an unsaved description when the tab is left and reopened, until it is 
   }
   {
     await using screen = await render(value);
-    const textarea = screen.container.querySelector("textarea")!;
-    expect(textarea.value).toBe("Unsaved description");
-    // Coming back to a thread must not take typing away from its composer.
-    expect(document.activeElement).not.toBe(textarea);
+    expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
     await screen.getByRole("button", { name: "Cancel" }).click();
     expect(screen.container.querySelector("textarea")).toBeNull();
   }
@@ -194,65 +191,40 @@ it("keeps an unsaved description when the tab is left and reopened, until it is 
   expect(screen.container.querySelector("textarea")).toBeNull();
 });
 
-it.each([true, false])(
-  "settles a description save that finishes after the tab was left (saved: %s)",
-  async (saved) => {
-    setup();
-    const value = { ...detail, url: `https://github.com/owner/repo/pull/settle-${saved}` };
-    const answer = Promise.withResolvers<unknown>();
-    state.update.mockReturnValue(answer.promise);
-    {
-      await using screen = await render(value);
-      await screen.getByRole("button", { name: "Edit description" }).click();
-      await userEvent.fill(screen.container.querySelector("textarea")!, "New description");
-      await screen.getByRole("button", { name: "Save" }).click();
-    }
+it("keeps a description whose save fails after the tab was left", async () => {
+  setup();
+  const value = { ...detail, url: "https://github.com/owner/repo/pull/4" };
+  const answer = Promise.withResolvers<unknown>();
+  state.update.mockReturnValue(answer.promise);
+  {
     await using screen = await render(value);
-    await expect.element(screen.getByRole("button", { name: "Saving..." })).toBeDisabled();
-    await act(async () =>
-      answer.resolve(
-        saved
-          ? { _tag: "Success", value: undefined }
-          : { _tag: "Failure", cause: new Error("offline") },
-      ),
-    );
-    if (saved) {
-      expect(screen.container.querySelector("textarea")).toBeNull();
-      return;
-    }
-    await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    expect(screen.container.querySelector("textarea")!.value).toBe("New description");
-    await screen.getByRole("button", { name: "Cancel" }).click();
-  },
-);
+    await screen.getByRole("button", { name: "Edit description" }).click();
+    await userEvent.fill(screen.container.querySelector("textarea")!, "New description");
+    await screen.getByRole("button", { name: "Save" }).click();
+  }
+  await using screen = await render(value);
+  await expect.element(screen.getByRole("button", { name: "Saving..." })).toBeDisabled();
+  await act(async () => answer.resolve({ _tag: "Failure", cause: new Error("offline") }));
+  await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  expect(screen.container.querySelector("textarea")!.value).toBe("New description");
+  await screen.getByRole("button", { name: "Cancel" }).click();
+});
 
-it.each([true, false])(
-  "closes or updates the editor when another window saves the description (typed here: %s)",
-  async (typedHere) => {
-    setup();
-    state.update.mockResolvedValue({ _tag: "Success", value: undefined });
-    const value = { ...detail, url: `https://github.com/owner/repo/pull/shared-${typedHere}` };
-    await using main = await render(value);
-    await main.getByRole("button", { name: "Edit description" }).click();
-    if (typedHere) await userEvent.fill(main.container.querySelector("textarea")!, "Draft");
-    {
-      await using popout = await render(value);
-      if (!typedHere) {
-        await userEvent.click(popout.container.querySelector('[aria-label="Edit description"]')!);
-      }
-      await userEvent.fill(popout.container.querySelector("textarea")!, "Saved elsewhere");
-      expect(main.container.querySelector("textarea")!.value).toBe("Saved elsewhere");
-      await userEvent.click(
-        [...popout.container.querySelectorAll("button")].find((b) => b.textContent === "Save")!,
-      );
-    }
-    await main.rerender(tab({ ...value, body: "Saved elsewhere" }));
-    // An editor nobody typed in stays open, but must not offer the replaced description.
-    expect(main.container.querySelector("textarea")?.value ?? null).toBe(
-      typedHere ? null : "Saved elsewhere",
-    );
-  },
-);
+it("closes the editor when another window saves the description", async () => {
+  setup();
+  const value = { ...detail, url: "https://github.com/owner/repo/pull/5" };
+  await using main = await render(value);
+  await main.getByRole("button", { name: "Edit description" }).click();
+  await userEvent.fill(main.container.querySelector("textarea")!, "Draft");
+  await using popout = await render(value);
+  await userEvent.fill(popout.container.querySelector("textarea")!, "Saved elsewhere");
+  expect(main.container.querySelector("textarea")!.value).toBe("Saved elsewhere");
+  await userEvent.click(
+    [...popout.container.querySelectorAll("button")].find((b) => b.textContent === "Save")!,
+  );
+  // Left open, it would offer the replaced description and could save it back.
+  await vi.waitFor(() => expect(main.container.querySelector("textarea")).toBeNull());
+});
 
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
   setup();

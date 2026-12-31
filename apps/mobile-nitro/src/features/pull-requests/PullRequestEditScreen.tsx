@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
 import {
   clearPullRequestDescriptionEditsEnvironment,
+  editPullRequestDescription,
   finishPullRequestDescriptionSave,
   pullRequestDescriptionEditAtom,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -64,8 +65,7 @@ export function PullRequestEditScreen() {
   const setDraft = (text: string) => {
     if (params.field !== "body") return setTyped(text);
     // The keyboard can deliver a correction after Save or Discard, which must not bring it back.
-    if (closed.current || (edit === null && text === original)) return;
-    appAtomRegistry.set(editAtom, { text, saving: appAtomRegistry.get(editAtom)?.saving ?? false });
+    if (!closed.current) editPullRequestDescription(appAtomRegistry, editAtom, text, original);
   };
   const value = draft ?? original ?? "";
   // Titles take no mentions or references, as in apps/mobile.
@@ -208,12 +208,7 @@ export function PullRequestEditScreen() {
               layout={
                 params.field === "title"
                   ? { height: 44 }
-                  : {
-                      height: undefined,
-                      minHeight: 192,
-                      // Leaves room for Save and Discard changes on the half-height sheet.
-                      maxHeight: params.field === "body" ? 340 : 420,
-                    }
+                  : { height: undefined, minHeight: 192, maxHeight: 420 }
               }
             />
           )}
