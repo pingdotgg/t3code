@@ -279,6 +279,8 @@ interface EndedShell {
   readonly status: "completed" | "failed" | "interrupted";
   readonly exit?: number;
   readonly directory: string;
+  /** True until `shell.exited` confirms the final status and exit code. */
+  readonly fromReport?: true;
 }
 
 interface Wake {
@@ -1304,6 +1306,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         outputPublished?: boolean;
       }
     >();
+    type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
+    /** Report-settled shells awaiting an authoritative `shell.exited` status and exit code. */
+    const settledShells = new Map<string, TrackedShell>();
+    const rememberBounded = <V>(map: Map<string, V>, id: string, value: V) => {
+      map.set(id, value);
+      if (map.size > 128) map.delete(map.keys().next().value!);
+    };
 
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
@@ -2350,8 +2359,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
-
     const lookupShell = Effect.fn("OpenCode2Adapter.lookupShell")(function* (
       id: string,
       shell: TrackedShell,
@@ -2474,8 +2481,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       id: string,
       status: "running" | "completed" | "failed" | "interrupted",
       exit?: number,
+      target?: TrackedShell,
     ) {
-      const shell = shells.get(id);
+      const shell = target ?? shells.get(id);
       if (shell === undefined) return;
       // Live output streams via command_output.delta. A running row stores output once so the wire
       // flags it fetchable (the fetch reads the live tail); settlement stores the bounded tail.
@@ -3923,6 +3931,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shells.delete(shellId);
               shellInfo.delete(shellId);
               endedShells.delete(shellId);
+              if (ended?.fromReport === true) rememberBounded(settledShells, shellId, tracked);
             }
             yield* syncRosterAncestors(state);
             return;
@@ -3930,6 +3939,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (shellId !== undefined) {
             shellInfo.delete(shellId);
             endedShells.delete(shellId);
+            settledShells.delete(shellId);
           }
           const output = textOf(event.data.content);
           yield* emitTool(state, turn, event.data.id, "completed", {
@@ -4210,48 +4220,43 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             outcome: reportOutcome(stringField(payload.metadata, "state")),
           },
         });
+        const outcome = reportOutcome(stringField(payload.metadata, "state"));
+        const rawExit = payload.metadata?.["exit"];
+        const reportExit =
+          typeof rawExit === "number" && Number.isFinite(rawExit) ? rawExit : undefined;
+        const reportStatus =
+          outcome === "cancelled"
+            ? "interrupted"
+            : outcome === "failed" || (reportExit !== undefined && reportExit !== 0)
+              ? "failed"
+              : "completed";
         if (id !== undefined && shell === undefined) {
-          const outcome = reportOutcome(stringField(payload.metadata, "state"));
           const known = shellInfo.get(id);
-          const exit = known?.exit;
+          const knownEnded = known !== undefined && known.status !== "running";
+          const exit = knownEnded ? known.exit : reportExit;
           // A known exit outranks the report, which says "completed" for a timeout.
           const settled: EndedShell = {
             directory: known?.directory ?? state.directory,
-            status:
-              known !== undefined && known.status !== "running"
-                ? known.status === "killed"
-                  ? "interrupted"
-                  : exit === 0
-                    ? "completed"
-                    : "failed"
-                : outcome === "failed"
-                  ? "failed"
-                  : outcome === "cancelled"
-                    ? "interrupted"
-                    : "completed",
+            status: knownEnded
+              ? known.status === "killed"
+                ? "interrupted"
+                : exit === 0
+                  ? "completed"
+                  : "failed"
+              : reportStatus,
             ...(exit === undefined ? {} : { exit }),
+            ...(knownEnded ? {} : { fromReport: true as const }),
           };
           const held = heldLaunch(state, id);
-          if (held !== undefined) {
-            held.ended.set(id, settled);
-          } else {
-            endedShells.set(id, settled);
-            if (endedShells.size > 128) endedShells.delete(endedShells.keys().next().value!);
-          }
+          if (held !== undefined) held.ended.set(id, settled);
+          else rememberBounded(endedShells, id, settled);
         }
         if (id !== undefined && shell?.stopping !== true) {
           if (shell?.running === true && shell.state === state) {
             yield* readShellOutput(id, true).pipe(Effect.ignore({ log: true }));
             shell.running = false;
-            const outcome = reportOutcome(stringField(payload.metadata, "state"));
-            yield* emitShell(
-              id,
-              outcome === "failed"
-                ? "failed"
-                : outcome === "cancelled"
-                  ? "interrupted"
-                  : "completed",
-            );
+            yield* emitShell(id, reportStatus, reportExit);
+            rememberBounded(settledShells, id, shell);
           }
           shells.delete(id);
           shellInfo.delete(id);
@@ -4585,19 +4590,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             exit: "exit" in event.data ? event.data.exit : undefined,
           });
         if (event.type === "shell.exited") {
-          const ended = endedShells.get(event.data.id);
-          if (ended !== undefined) {
-            endedShells.set(event.data.id, {
-              directory: ended.directory,
-              status:
-                event.data.status === "killed"
-                  ? "interrupted"
-                  : event.data.exit === 0
-                    ? "completed"
-                    : "failed",
-              ...(event.data.exit === undefined ? {} : { exit: event.data.exit }),
-            });
+          const exitStatus =
+            event.data.status === "killed"
+              ? "interrupted"
+              : event.data.exit === 0
+                ? "completed"
+                : "failed";
+          const applyExit = (map: Map<string, EndedShell>) => {
+            const entry = map.get(event.data.id);
+            if (entry !== undefined)
+              map.set(event.data.id, {
+                directory: entry.directory,
+                status: exitStatus,
+                ...(event.data.exit === undefined ? {} : { exit: event.data.exit }),
+              });
+          };
+          applyExit(endedShells);
+          for (const state of threads.values())
+            for (const wake of state.wakes) applyExit(wake.ended);
+          const settled = settledShells.get(event.data.id);
+          if (settled !== undefined) {
+            settledShells.delete(event.data.id);
+            if (threads.get(settled.state.sessionId) === settled.state) {
+              yield* emitShell(event.data.id, exitStatus, event.data.exit, settled);
+            }
           }
+        } else {
+          settledShells.delete(event.data.id);
         }
         const shell = shells.get(event.data.id);
         if (shell === undefined || !shell.running || shell.stopping === true) return;

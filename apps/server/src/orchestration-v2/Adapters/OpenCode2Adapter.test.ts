@@ -2874,6 +2874,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           expectedStatus: "failed" as const,
           expectedExit: 7 as number | undefined,
         },
+        {
+          label: "report before tool.success, then late shell.exited (exit 7)",
+          exitOrder: "after-success" as const,
+          exit: 7,
+          reportState: "completed",
+          expectedStatus: "failed" as const,
+          expectedExit: 7 as number | undefined,
+        },
       ];
       for (const testCase of cases) {
         const shell = toolOk(
@@ -2931,6 +2939,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...(testCase.exitOrder === "after-report" ? [exitedEvent] : []),
           ...shell.slice(2),
           ...shellOut("", 0),
+          ...(testCase.exitOrder === "after-success" ? [exitedEvent] : []),
           delivered(STEER_ID),
           delivered("msg_shell_report"),
           execOk(),
