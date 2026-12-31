@@ -3,8 +3,22 @@ import { SELECTION_METHOD } from "./protocol.ts";
 if (window.parent !== window || window.ReactNativeWebView) {
   let pending = false;
   let shown = false;
+  // Escape can come before the event or the frame that reports the selection it closed.
+  let dismissed = null;
+  function ends() {
+    const selection = document.getSelection();
+    return [
+      selection?.anchorNode,
+      selection?.anchorOffset,
+      selection?.focusNode,
+      selection?.focusOffset,
+    ];
+  }
   function report() {
     pending = false;
+    const current = ends();
+    if (dismissed?.every((end, index) => end === current[index])) return;
+    dismissed = null;
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     const text =
@@ -44,10 +58,13 @@ if (window.parent !== window || window.ReactNativeWebView) {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Escape" && !event.isComposing) dismiss(false);
+      if (event.key !== "Escape" || event.isComposing) return;
+      dismissed = ends();
+      dismiss(false);
     },
     true,
   );
+  window.addEventListener("pointerdown", () => (dismissed = null), true);
   document.addEventListener("selectionchange", () => {
     if (!pending) requestAnimationFrame(report);
     pending = true;
