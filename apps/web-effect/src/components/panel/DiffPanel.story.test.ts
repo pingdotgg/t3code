@@ -409,6 +409,8 @@ it("a turn apps/web saved with a reveal id string still opens, as apps/web (#684
     const s = start(props);
     s.keepPending("gitDiff");
     assert.strictEqual(s.model.pendingRun, "run-2");
+    // Its picked file is the tree's selection again, as apps/web's selectedFilePath.
+    assert.strictEqual(s.model.treeSelected, "src/app.ts");
   } finally {
     vi.unstubAllGlobals();
   }
