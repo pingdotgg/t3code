@@ -753,7 +753,7 @@ export interface AcpAdapterFlavor {
    * discovery between its reads. It does no work until it is first read.
    */
   readonly makeSubagentTranscriptBatch?: () => AcpAdapterFlavor["readSubagentTranscript"];
-  /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
+  /** Sends `/compact` as a prompt, unless the session's advertised commands leave out `compact`. */
   readonly compactViaAdvertisedCommand?: boolean;
   /**
    * Native steering: `send` queues a message into the running turn and returns the
@@ -11470,6 +11470,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             compactsContext &&
             isCompactionMessage(context.input.message) &&
             settledStatus === "completed" &&
+            // A `/compact` sent before the command list arrived may have been read as plain text.
+            (flavor.compactSession !== undefined ||
+              (yield* SubscriptionRef.get(advertisedCommandNames))
+                .get(context.nativeThreadId)
+                ?.has("compact") === true) &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
             context.contextUsage = null;
@@ -13012,7 +13017,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (
               isCompactionMessage(turnInput.message) &&
               ((flavor.compactViaAdvertisedCommand === true &&
-                !Option.exists(sessionCommandNames, (names) => names.has("compact"))) ||
+                Option.exists(sessionCommandNames, (names) => !names.has("compact"))) ||
                 (flavor.compactSession !== undefined &&
                   (compactionSetup === null ||
                     !flavor.compactSession.supported(compactionSetup.initializeResult))))
