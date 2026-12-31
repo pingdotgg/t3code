@@ -18,7 +18,6 @@ import {
   type WorkLogPresentationEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
-  workEntryViewedImagePath,
   workEntriesViewedImages,
 } from "./presentation.js";
 
@@ -291,6 +290,8 @@ describe("workEntriesViewedImages", () => {
         read("done", "/repo/a.png", "completed"),
         read("running", "/repo/b.png", "inProgress"),
         read("missing", "/repo/c.png", "failed"),
+        read("declined", "/repo/d.png", "declined"),
+        read("stopped", "/repo/e.png", "stopped"),
         read("again", "/repo/a.png", "inProgress"),
       ]),
     ).toEqual([
@@ -304,15 +305,6 @@ describe("workEntriesViewedImages", () => {
       ]),
     ).toEqual([{ path: "/repo/b.png", pending: false }]);
   });
-
-  it.each(["failed", "declined", "stopped"] as const)(
-    "omits a %s image read",
-    (toolLifecycleStatus) => {
-      const entry = read("skipped", "/repo/skipped.png", toolLifecycleStatus);
-      expect(workEntryViewedImagePath(entry)).toBeNull();
-      expect(workEntriesViewedImages([entry])).toEqual([]);
-    },
-  );
 });
 
 describe("summarizeToolGroup read counts", () => {
