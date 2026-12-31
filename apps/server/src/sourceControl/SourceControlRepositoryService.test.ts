@@ -331,13 +331,16 @@ it.effect("retries an Azure SSH URL using its HTTPS host and repository path", (
 
 it.effect("retries an SSH-over-443 GitHub URL over HTTPS when SSH login is refused", () =>
   Effect.gen(function* () {
-    const remoteUrl = "ssh://git@ssh.github.com:443/octocat/t3code.git";
+    const remoteUrl = "SSH://git@ssh.github.com:443/octocat/t3code.git";
     const urls: Array<string> = [];
     const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), {
       remoteUrl,
     });
 
-    assert.deepStrictEqual(urls, [remoteUrl, "https://github.com/octocat/t3code.git"]);
+    assert.deepStrictEqual(urls, [
+      "ssh://git@ssh.github.com:443/octocat/t3code.git",
+      "https://github.com/octocat/t3code.git",
+    ]);
     assert.strictEqual(result.remoteUrl, "https://github.com/octocat/t3code.git");
   }),
 );
@@ -386,6 +389,7 @@ it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is re
     for (const remoteUrl of [
       "https://github.com/octocat/t3code.git",
       "https://github.com:443/octocat/t3code.git",
+      "HTTPS://github.com/octocat/t3code.git",
     ]) {
       const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> =
         [];
@@ -395,7 +399,7 @@ it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is re
 
       assert.deepStrictEqual(
         calls.map((call) => call.url),
-        [remoteUrl, "git@github.com:octocat/t3code.git"],
+        [remoteUrl.replace(/^https:\/\//i, "https://"), "git@github.com:octocat/t3code.git"],
       );
       assert.strictEqual(calls[1]?.env?.SSH_ASKPASS, "");
       assert.strictEqual(calls[1]?.env?.SSH_ASKPASS_REQUIRE, "never");

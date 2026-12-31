@@ -446,7 +446,9 @@ export const make = Effect.gen(function* () {
       });
     };
     // Git misreads @ in a pathless URL's query as userinfo and echoes its suffix as the host.
-    const normalizedCloneUrl = cloneUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
+    const normalizedCloneUrl = cloneUrl
+      .replace(/^([a-z][a-z0-9+.-]*):\/\//i, (scheme) => scheme.toLowerCase())
+      .replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
     const provider = input.provider ?? SourceControlProviderKind.make("unknown");
     const timeoutMs = options?.timeoutMs === undefined ? CLONE_TIMEOUT_MS : options.timeoutMs;
     const clone = git
