@@ -171,7 +171,7 @@ describe("createCloudAccountService", () => {
     await cleanUp;
 
     expect(service.getState()).toEqual({ _tag: "SignedOut" });
-    expect(log).toEqual(["prepare:a", "signOutTransition", "deactivate", "cleanUp:a:false"]);
+    expect(log).toEqual(["prepare:a", "signOutTransition", "deactivate", "cleanUp:null:false"]);
   });
 
   it("retries a rejected activation on the next emission for the same account", async () => {
@@ -374,7 +374,7 @@ describe("createCloudAccountService", () => {
     ]);
   });
 
-  it("cleans up the failed account before a later account activates", async () => {
+  it("does not claim a failed account as cleanup owner", async () => {
     const log: string[] = [];
     const activatedA = Promise.withResolvers<void>();
     const failed = Promise.withResolvers<void>();
@@ -415,7 +415,7 @@ describe("createCloudAccountService", () => {
       "cleanUp:a:true",
       "prepare:b",
       "deactivate",
-      "cleanUp:b:false",
+      "cleanUp:null:false",
       "prepare:c",
       "activate:c",
     ]);

@@ -209,7 +209,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
       if (step.isAccountTransition) handlers.onSignOutTransition?.();
       handlers.deactivate();
       const cleanUp = pendingCleanUp ?? {
-        accountId: previousState._tag === "Failed" ? null : step.previousAccountId,
+        accountId: wasActive ? step.previousAccountId : null,
         wasActive,
       };
       pendingCleanUp ??= cleanUp;
@@ -225,7 +225,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
       pendingCleanUp ??
       (step.switchFromAccountId === null
         ? null
-        : { accountId: step.switchFromAccountId, wasActive });
+        : { accountId: wasActive ? step.switchFromAccountId : null, wasActive });
     activate(source, step, wasActive, cleanUp);
   };
 
