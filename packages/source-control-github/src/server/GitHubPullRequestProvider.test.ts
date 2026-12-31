@@ -401,9 +401,9 @@ describe("gitHubViewerPermissions", () => {
                 },
                 { name: "build", status: "success", description: null, url: null },
               ],
-              workflowRuns: { awaitingApproval: true, unfinished: [] },
+              workflowRuns: { awaitingApproval: true, supplemental: [] },
             }),
-          listUnfinishedWorkflowRuns: () => Effect.succeed([]),
+          listSupplementalWorkflowRuns: () => Effect.succeed([]),
           listWorkflowRunsRequiringApproval: () =>
             Effect.succeed([
               {
@@ -506,11 +506,11 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             ...openDetail,
             isCrossRepository: false,
             checks: sameRepositoryChecks,
-            workflowRuns: { awaitingApproval: false, unfinished: [] },
+            workflowRuns: { awaitingApproval: false, supplemental: [] },
           }),
         // Run 201 is represented by its running job; run 202 is queued before any job exists; run
         // 203 has a job held by its environment.
-        listUnfinishedWorkflowRuns: () =>
+        listSupplementalWorkflowRuns: () =>
           Effect.succeed([
             {
               pullRequestNumbers: [],

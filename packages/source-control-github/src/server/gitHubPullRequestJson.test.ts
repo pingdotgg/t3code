@@ -1326,14 +1326,36 @@ describe("head workflow runs", () => {
   const url = "https://github.com/acme/web/actions/runs/51531903326";
   const run = { __typename: "WorkflowRun", id: "WFR_1", url, workflow: { name: "CI" } };
   const suite = { status: "COMPLETED", conclusion: "SUCCESS", workflowRun: run };
-  const read = (suites: ReadonlyArray<Record<string, unknown>>, totalCount = suites.length) =>
+  const read = (
+    suites: ReadonlyArray<Record<string, unknown>>,
+    totalCount = suites.length,
+    oid = "abc",
+  ) =>
     toHeadWorkflowRuns({
       repository: {
         pullRequest: {
-          commits: { nodes: [{ commit: { checkSuites: { totalCount, nodes: suites } } }] },
+          headRefOid: "abc",
+          commits: {
+            nodes: [{ commit: { oid, checkSuites: { totalCount, nodes: suites } } }],
+          },
         },
       },
     } as unknown as Parameters<typeof toHeadWorkflowRuns>[0]);
+
+  it("keeps the outcome of a dispatch after its pending placeholder settles", () => {
+    const dispatch = { ...suite, workflowRun: { ...run, event: "workflow_dispatch" } };
+    for (const [conclusion, status] of [
+      ["SUCCESS", "success"],
+      ["FAILURE", "failure"],
+    ]) {
+      expect(read([{ ...dispatch, conclusion }])?.supplemental).toMatchObject([
+        { name: "CI", url, status },
+      ]);
+    }
+    expect(read([dispatch], 1, "previous")).toBeUndefined();
+    expect(read([suite])?.supplemental).toEqual([]);
+    expect(read([{ ...dispatch, conclusion: null }])?.supplemental).toEqual([]);
+  });
 
   // Undefined sends the caller to the runs API, which alone can tell these apart.
   it.each([
@@ -1347,11 +1369,13 @@ describe("head workflow runs", () => {
     const queued = { ...suite, status: "QUEUED", conclusion: null };
     expect(read([suite, queued])).toEqual({
       awaitingApproval: false,
-      unfinished: [{ pullRequestNumbers: [], id: 51531903326, name: "CI", url, status: "pending" }],
+      supplemental: [
+        { pullRequestNumbers: [], id: 51531903326, name: "CI", url, status: "pending" },
+      ],
     });
     expect(read([{ ...suite, conclusion: "ACTION_REQUIRED" }])).toEqual({
       awaitingApproval: true,
-      unfinished: [],
+      supplemental: [],
     });
   });
 });

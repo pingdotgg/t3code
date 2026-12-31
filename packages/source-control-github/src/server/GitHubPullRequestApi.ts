@@ -100,7 +100,7 @@ import {
   buildReviewerRequest,
   decodeCommitFilesJson,
   decodeWorkflowRunsJson,
-  decodeUnfinishedWorkflowRunsJson,
+  decodeSupplementalWorkflowRunsJson,
   toHeadWorkflowRuns,
   toPullRequestChecksRead,
   type GitHubPullRequestChecksRead,
@@ -163,8 +163,8 @@ import {
   type GitHubPullRequestStack,
   type GitHubReviewThreadComments,
   type GitHubWorkflowRunApproval,
-  type GitHubUnfinishedWorkflowRun,
-  type UnfinishedWorkflowRunRead,
+  type GitHubSupplementalWorkflowRun,
+  type SupplementalWorkflowRunRead,
   type GitHubReviewThreadEntry,
   type GitHubReviewThreadPage,
   type GitHubViewerAccess,
@@ -777,14 +777,14 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly isCrossRepository: boolean;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
 
-    /** The head's workflow runs that have not finished: `runs` when already read, or the latest 100. */
-    readonly listUnfinishedWorkflowRuns: (input: {
+    /** Head runs that may be missing from the rollup: `runs` when already read, or the latest 100. */
+    readonly listSupplementalWorkflowRuns: (input: {
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
       readonly headSha: string;
-      readonly runs?: ReadonlyArray<UnfinishedWorkflowRunRead> | undefined;
-    }) => Effect.Effect<ReadonlyArray<GitHubUnfinishedWorkflowRun>, GitHubPullRequestApiError>;
+      readonly runs?: ReadonlyArray<SupplementalWorkflowRunRead> | undefined;
+    }) => Effect.Effect<ReadonlyArray<GitHubSupplementalWorkflowRun>, GitHubPullRequestApiError>;
 
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
@@ -3057,10 +3057,10 @@ export const make = Effect.gen(function* () {
       },
     ),
     listWorkflowRunsRequiringApproval,
-    listUnfinishedWorkflowRuns: Effect.fn("GitHubPullRequestApi.listUnfinishedWorkflowRuns")(
+    listSupplementalWorkflowRuns: Effect.fn("GitHubPullRequestApi.listSupplementalWorkflowRuns")(
       function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
-        const operation = "listUnfinishedWorkflowRuns";
+        const operation = "listSupplementalWorkflowRuns";
         // Hosts whose checks do not bring the runs ask with every detail, so revalidate.
         const runs =
           input.runs ??
@@ -3069,7 +3069,7 @@ export const make = Effect.gen(function* () {
             host: input.host,
             operation,
             path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
-            decode: decodeUnfinishedWorkflowRunsJson,
+            decode: (raw) => decodeSupplementalWorkflowRunsJson(raw, input.headSha),
           }));
         const ids = runs.flatMap((run) => run.waitingNodeId ?? []);
         if (ids.length === 0) return runs;
@@ -3087,7 +3087,7 @@ export const make = Effect.gen(function* () {
           : undefined;
         // Name the held jobs as the check rollup does, so a hold reads the same from either.
         return runs.flatMap(
-          ({ waitingNodeId, ...run }): ReadonlyArray<GitHubUnfinishedWorkflowRun> =>
+          ({ waitingNodeId, ...run }): ReadonlyArray<GitHubSupplementalWorkflowRun> =>
             heldJobs?.get(waitingNodeId ?? "")?.map((job) => ({
               ...run,
               name: job.name,

@@ -1518,6 +1518,34 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("only reports a completed dispatch from a complete Actions listing on this head", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const run = {
+        id: 42,
+        name: "CI",
+        event: "workflow_dispatch",
+        status: "completed",
+        conclusion: "success",
+        head_sha: "abc",
+      };
+      const read = (headSha: string, total_count = 1) => {
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(output(encodeJson({ total_count, workflow_runs: [run] }))),
+        );
+        return cli.listSupplementalWorkflowRuns({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          headSha,
+        });
+      };
+      expect(yield* read("abc")).toMatchObject([{ name: "CI", status: "success" }]);
+      expect(yield* read("def")).toEqual([]);
+      expect(yield* read("abc", 101)).toEqual([]);
+    }),
+  );
+
   it.effect("answers a 304 with the value it already decoded instead of decoding again", () =>
     Effect.gen(function* () {
       const runs = encodeJson({
@@ -1532,7 +1560,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ],
       });
       const read = Effect.flatMap(GitHubPullRequestApi.GitHubPullRequestApi, (cli) =>
-        cli.listUnfinishedWorkflowRuns({
+        cli.listSupplementalWorkflowRuns({
           cwd: "/w",
           repository: "acme/web",
           host: "github.com",
@@ -3112,7 +3140,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const runs = yield* cli.listUnfinishedWorkflowRuns({
+      const runs = yield* cli.listSupplementalWorkflowRuns({
         cwd: "/w",
         repository: "acme/web",
         host: "github.com",
