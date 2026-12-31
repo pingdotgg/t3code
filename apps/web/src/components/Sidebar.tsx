@@ -1570,7 +1570,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
-    dragging: dragState !== null,
+    // A rename holds the row too, or it would jump to the top of Active while the title is typed.
+    dragging: dragState !== null || renamingThreadKey !== null,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
