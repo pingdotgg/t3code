@@ -294,22 +294,24 @@ export const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
 
-  const metadataForPath = Effect.fnUntraced(function* (requestedPath: string) {
-    const expandedPath = expandHomePath(
-      yield* toHostPath(requestedPath),
-      yield* HostProcess.HomeDirectory,
-    );
+  const metadataForPath = Effect.fnUntraced(function* (hostPath: string) {
+    const expandedPath = expandHomePath(hostPath, yield* HostProcess.HomeDirectory);
     // Chips ask as soon as an agent's message renders, and touching a network
     // path makes Windows sign in to its host with the user's NTLM credentials.
     if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
-    // A stalled mount can hold a worker in stat too, including after this request times out.
-    const stat = yield* inReadLane(fileSystem.stat(expandedPath)).pipe(Effect.option);
-    // Server state files answer like missing paths, as readFile refuses them.
-    if (stat._tag === "None" || (yield* isServerInternalPath(expandedPath))) return null;
-    if (stat.value.type === "Directory") return { kind: "directory" } as const;
-    if (stat.value.type !== "File") return { kind: "other" } as const;
+    // A stalled mount can hold a worker in either lookup, including after this request times out.
+    const info = yield* inReadLane(
+      Effect.gen(function* () {
+        const stat = yield* fileSystem.stat(expandedPath);
+        // Server state files answer like missing paths, as readFile refuses them.
+        return (yield* isServerInternalPath(expandedPath)) ? null : stat;
+      }),
+    ).pipe(Effect.orElseSucceed(() => null));
+    if (info === null) return null;
+    if (info.type === "Directory") return { kind: "directory" } as const;
+    if (info.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
-    if (path.extname(expandedPath) === "" && stat.value.size > 0) {
+    if (path.extname(expandedPath) === "" && info.size > 0) {
       mimeType = yield* inReadLane(
         Effect.tryPromise({
           try: async () => {
@@ -332,7 +334,7 @@ export const make = Effect.gen(function* () {
     }
     return {
       kind: "file",
-      byteLength: Number(stat.value.size),
+      byteLength: Number(info.size),
       ...(mimeType === undefined ? {} : { mimeType }),
     } satisfies FilesystemEntryMetadata;
   });
@@ -341,7 +343,10 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.getMetadata",
   )(function* (input) {
     const paths = [...new Set(input.paths)];
-    const entries = yield* Effect.forEach(paths, metadataForPath, { concurrency: 8 });
+    // Drive paths on Linux each spawn a process.
+    const hostPaths = yield* Effect.forEach(paths, toHostPath, { concurrency: 8 });
+    // The read lanes bound the disk work. Queueing every path at once gives the batch one deadline.
+    const entries = yield* Effect.forEach(hostPaths, metadataForPath, { concurrency: "unbounded" });
     const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });

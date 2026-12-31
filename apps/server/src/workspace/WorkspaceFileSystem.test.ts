@@ -100,7 +100,7 @@ it.effect("bounds stalled metadata probes across requests, including after timeo
     );
     const requests = yield* Effect.all(
       Array.from({ length: 2 }, () =>
-        service.getMetadata({ paths: Array.from({ length: 8 }, (_, i) => `${file}.${i}`) }),
+        service.getMetadata({ paths: Array.from({ length: 64 }, (_, i) => `${file}.${i}`) }),
       ),
       { concurrency: "unbounded" },
     ).pipe(Effect.forkChild);
@@ -108,8 +108,8 @@ it.effect("bounds stalled metadata probes across requests, including after timeo
     yield* TestClock.adjust("10 seconds");
     expect(probes).toBe(2);
     expect(yield* Fiber.join(requests)).toEqual([
-      { entries: Array(8).fill(null) },
-      { entries: Array(8).fill(null) },
+      { entries: Array(64).fill(null) },
+      { entries: Array(64).fill(null) },
     ]);
 
     const retry = yield* service.getMetadata({ paths: [file] }).pipe(Effect.forkChild);
