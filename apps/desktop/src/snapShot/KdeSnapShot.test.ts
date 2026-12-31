@@ -91,6 +91,25 @@ it("detects a bundled update, updates explicitly, and removes only capture's reg
   expect(await NodeFSP.readFile(unrelated, "utf8")).toBe("keep me");
 });
 
+it("updates a helper left stale by an app update before capturing", async () => {
+  await setup.perform("install-kde-helper");
+  await NodeFSP.writeFile(paths.bundle, "updated helper");
+  const result = await captureKdeWindow(paths);
+  expect(result.png).toEqual(png);
+  expect(
+    await NodeFSP.readFile(
+      NodePath.join(paths.dataHome, "t3code/kde-capture/t3-kde-snap-shot"),
+      "utf8",
+    ),
+  ).toBe("updated helper");
+  result.feedback?.close();
+});
+
+it("fails closed when the KDE helper is not installed", async () => {
+  await expect(captureKdeWindow(paths)).rejects.toThrow("Settings → SnapShots");
+  expect(execute.mock.calls.some(([, args]) => args[0] === "capture")).toBe(false);
+});
+
 it("captures with verified identity, cleans private files, and activates only the owning T3 PID/title", async () => {
   await setup.perform("install-kde-helper");
   const capture = await captureKdeWindow(paths);
