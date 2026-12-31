@@ -5,6 +5,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { UsageSummary } from "@t3tools/contracts/usage";
+import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -414,6 +415,65 @@ it.effect("a saved year still counts when reading it again fails, as apps/web", 
     ),
   );
 });
+
+/** WRAPPED_SPEND_HISTORY as a finished server saved it before spend came by quarter hour. */
+const spendSince = WRAPPED_SPEND_HISTORY.spend!.since;
+const SAVED_UTC_DAYS_YEAR = {
+  ...WRAPPED_SPEND_HISTORY,
+  namesRetired: 1,
+  countsPaths: 1,
+  spend: { ...WRAPPED_SPEND_HISTORY.spend!, byDay: [[0, spendSince, 30]] },
+} satisfies WrappedHistory;
+
+/** A Spend slide that only reads T3 Code's own spend. */
+const toSpendSlide = Effect.gen(function* () {
+  const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+  yield* play.click(button("Don't allow"));
+  yield* play.click(button("Start"));
+  yield* play.expect(firstSlide).toExist();
+  yield* play.press("ArrowRight");
+  return play;
+});
+
+const savedSpendApp = (history: WrappedHistory) => {
+  const records = new Map([[`local ${SAVED_YEAR_KEY}`, JSON.stringify(SAVED_UTC_DAYS_YEAR)]]);
+  return Layer.mergeAll(
+    makePlayApp({
+      url: "/wrapped",
+      primary: { wrapped: { history }, usage: { summary: WRAPPED_USAGE_SUMMARY } },
+    }).pipe(Layer.provide(queryCache(records))),
+    queryCache(records),
+    TestGlobalEvents.layer,
+  );
+};
+
+it.effect(
+  "a finished year saved with only UTC days is read again, for the viewer's own peak day, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* toSpendSlide;
+      yield* play.expect(heading(/^You ran at least \$45 worth of agents in T3 Code\.$/)).toExist();
+    }).pipe(
+      Effect.provide(
+        savedSpendApp({
+          ...SAVED_UTC_DAYS_YEAR,
+          spend: {
+            since: spendSince,
+            items: [{ t: 0, m: 0, d: "claudeAgent", usd: 45 }],
+            byDay: [[0, spendSince, 45]],
+            byQuarterHour: [[0, spendSince + 3_600_000, 45]],
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect("a server that answers without spend leaves the saved year's spend, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* toSpendSlide;
+    yield* play.expect(heading(/^You ran at least \$30 worth of agents in T3 Code\.$/)).toExist();
+  }).pipe(Effect.provide(savedSpendApp({ ...WRAPPED_HISTORY, namesRetired: 1, countsPaths: 1 }))),
+);
 
 it.effect("Reconnect tries a machine that is offline again, and its year counts", () =>
   Effect.gen(function* () {

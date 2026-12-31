@@ -132,14 +132,24 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
           ) {
             return yield* new WrappedHistoryError({ reason: "denied" });
           }
-          if (Option.isSome(previous) && isFinalWrappedHistory(previous.value)) {
-            return previous.value;
+          const complete = Option.filter(previous, isFinalWrappedHistory);
+          // A year saved before spend came by quarter hour is read again, for the viewer's own days.
+          if (Option.isSome(complete) && complete.value.spend?.byQuarterHour !== undefined) {
+            return complete.value;
           }
           // Reading it again can fail, and the saved year is still good then.
           const history = yield* Option.match(previous, {
             onNone: () => read(environmentId),
             onSome: (old) => read(environmentId).pipe(Effect.orElseSucceed(() => old)),
-          });
+          }).pipe(
+            // A server that cannot load prices now answers without spend. A year that only lacks
+            // quarter hours has nothing else to gain from that answer.
+            Effect.map((history) =>
+              history !== null && history.spend === undefined
+                ? Option.getOrElse(complete, () => history)
+                : history,
+            ),
+          );
           const year = history ?? (yield* yearFromThreads(environmentId, previous));
           yield* persisted(saved.save(environmentId, SAVED_KEY, year));
           return year;
