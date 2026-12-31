@@ -3479,12 +3479,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
         if (nextEvent.type === "output") {
           const omitted: string[] = [];
-          const held = session.pendingHistoryControlSequence;
-          const sanitized = sanitizeTerminalHistoryChunk(held, nextEvent.data, omitted);
+          const sanitized = sanitizeTerminalHistoryChunk(
+            session.pendingHistoryControlSequence,
+            nextEvent.data,
+            omitted,
+          );
+          // A query split across chunks ends in a chunk that is only its tail.
           session.openCursorQuery =
-            session.process !== null &&
+            omitted.at(-1) === CURSOR_QUERY &&
+            (nextEvent.data.endsWith(CURSOR_QUERY) || CURSOR_QUERY.endsWith(nextEvent.data)) &&
             cursorAnsweredProcesses.has(session.process) &&
-            `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
             platform !== "win32" &&
             /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "")
               ? { askedOf: new Set(liveViewersOf(session)) }
