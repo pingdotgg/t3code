@@ -342,6 +342,21 @@ describe("server browser element refs", () => {
     expect(await page.evaluate("window.hit")).toBe(1);
   });
 
+  it("shifts boxes for named iframe accessibility keys", async () => {
+    await page.setContent(
+      `<body style="margin:0"><header style="height:48px"></header>
+      <iframe style="border:0" srcdoc="<body style='margin:0'><button>Save</button></body>"></iframe>`,
+    );
+    await page.frameLocator("iframe").getByRole("button").waitFor();
+    const ariaSnapshot = page.ariaSnapshot.bind(page);
+    vi.spyOn(page, "ariaSnapshot").mockImplementation(async () => {
+      const raw = await ariaSnapshot({ mode: "ai", boxes: true });
+      return raw.replace(/- iframe (\[ref=.*):/, `- 'iframe "Step 1: Pay" $1':`);
+    });
+    const { accessibilityTree } = await takeSnapshot();
+    expect(accessibilityTree).toContain("[box=0,48,46,21]");
+  });
+
   it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
     await page.route("http://widget.example/**", (route) =>
       route.fulfill({

@@ -529,6 +529,10 @@ const dottedPattern = (values: ReadonlyArray<string>) => {
 // Playwright single-quotes keys containing ': ' and leaves /.../ names unquoted. Recognize only its attributes so name text cannot spoof them.
 const TREE_LINE =
   /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|aria-hidden|checked(?:=mixed)?|disabled|expanded|invalid(?:=grammar|=spelling)?|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
+const iframeRef = (node: RegExpExecArray | null) =>
+  node && /^\s*- '?iframe$/.test(node[1]!) && node[4] === ":"
+    ? /\[ref=(\w+)\]/.exec(node[3]!)?.[1]
+    : undefined;
 
 /** Preserve roles and attributes so refs work; unquoted /.../ names can make matches cross boundaries. */
 const maskTree = (tree: string, dotted: RegExp) =>
@@ -587,10 +591,9 @@ const withViewportBoxes = async (page: Page, tree: string) => {
       const attributes = node?.[3] ?? "";
       const box = TREE_BOX.exec(attributes)?.slice(1).map(Number);
       if (!node || !box) return { line };
-      const ref =
-        /^\s*- iframe$/.test(node[1]!) && node[4] === ":" && /\[ref=(\w+)\]/.exec(attributes);
+      const ref = iframeRef(node);
       const content = ref
-        ? await page.locator(`aria-ref=${ref[1]}`).evaluate(frameContentOffset, undefined, {
+        ? await page.locator(`aria-ref=${ref}`).evaluate(frameContentOffset, undefined, {
             timeout: 2_000,
           })
         : undefined;
@@ -1002,8 +1005,11 @@ const capture = async (
   const dotted = dottedPattern(after.flatMap((values) => values ?? []));
   // Unread frames can expose values only if their content appears in the tree.
   const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
-  const filled = /^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm;
-  for (const [, ref] of unread.length ? tree.matchAll(filled) : []) {
+  const filled = tree
+    .split("\n")
+    .map((line) => iframeRef(TREE_LINE.exec(line)))
+    .filter((ref): ref is string => ref !== undefined);
+  for (const ref of unread.length ? filled : []) {
     const iframe = await track("frames", () =>
       input.page.locator(`aria-ref=${ref}`).elementHandle({ timeout: 2_000 }),
     );
