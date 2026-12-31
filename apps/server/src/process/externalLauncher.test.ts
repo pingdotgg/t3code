@@ -1677,6 +1677,43 @@ it.effect(
   },
 );
 
+it.effect.skipIf(windowsHost)("finds Linux editors installed on PATH since the last scan", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-scan-" });
+    const binDirs = ["a", "b", "c", "d"].map((name) => path.join(home, "path", name));
+    const install = Effect.fn(function* (directory: string, name: string) {
+      yield* fs.writeFileString(path.join(directory, name), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(directory, name), 0o755);
+    });
+    for (const directory of binDirs) yield* fs.makeDirectory(directory, { recursive: true });
+    for (const name of ["code", "xdg-open", "xdg-mime"]) yield* install(binDirs[3]!, name);
+
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.deepEqual(yield* launcher.resolveAvailableEditors(), ["vscode", "file-manager"]);
+
+      yield* install(binDirs[0]!, "zeditor");
+      yield* TestClock.adjust("61 seconds");
+      assert.deepEqual(yield* launcher.resolveSettledAvailableEditors(), [
+        "vscode",
+        "zed",
+        "file-manager",
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { HOME: home, PATH: binDirs.join(":"), DISPLAY: ":0" },
+          path: withSystemBin(path, path.join(home, "system-bin")),
+          spawnResult: () => ({ stdout: "files.desktop\n" }),
+        }),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const launchWindowsShimEditor = (cwd: string) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

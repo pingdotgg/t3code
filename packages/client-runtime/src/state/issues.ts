@@ -83,6 +83,7 @@ export const issueListPersistence: QueryPersistence<IssueListResult> = {
 };
 
 export interface IssueEdit {
+  /** The write's own input: its object identity names the edit. */
   readonly write: object;
   readonly issue: string;
   readonly changes: Partial<
@@ -90,7 +91,9 @@ export interface IssueEdit {
   >;
   readonly wrote: IssueEdit["changes"];
   readonly before: IssueEdit["changes"];
+  /** Set once the tracker took the write: the newest `updatedAt` known not to show it. */
   readonly acceptedAfter?: number;
+  /** `updatedAt` of the read that saw the write. Only an answer newer than this replaces it. */
   readonly confirmedAt?: number;
 }
 
@@ -115,6 +118,11 @@ function withIssueEdits<T extends IssueSummary>(issue: T, edits: ReadonlyArray<I
   });
 }
 
+/**
+ * A tracker can answer from before a write it accepted, even under a newer date. An `accepted` edit
+ * therefore ends only on a read that shows it, shows a later accepted edit of the same field, or
+ * shows a value that is neither the one from before the write nor one an earlier edit wrote.
+ */
 function confirmIssueEdits(
   edits: ReadonlyArray<IssueEdit>,
   accepted: ReadonlySet<object>,
@@ -123,6 +131,7 @@ function confirmIssueEdits(
   const edited = editedIssueOf(issue);
   const updatedAt = Date.parse(issue.updatedAt);
   const shows = ({ wrote }: IssueEdit) => {
+    // `closedAt` is this device's guess, so it never has to match.
     const own = { ...wrote, closedAt: issue.closedAt };
     return reuseUnchanged(own, { ...own, ...Struct.pick(issue, Struct.keys(wrote)) }) === own;
   };
@@ -172,6 +181,7 @@ function loadedAnswer<A>(
 type IssueUpdateTarget = {
   readonly environmentId: EnvironmentId;
   readonly input: IssueUpdateInput;
+  /** The picks behind `labels` and `assignees`, which name only a label or a tracker's own id. */
   readonly picked?: SelectionDraft<IssueLabelCandidate | IssueAssigneeCandidate>;
 };
 
@@ -217,6 +227,7 @@ function stateChanges(
   return { state, closedAt: state.category === "open" ? null : (shown.closedAt ?? now) };
 }
 
+/** For display only: a page continued from edited rows would keep an edit the tracker refused. */
 export function editIssuePages<Page extends { readonly entries: ReadonlyArray<IssueListEntry> }>(
   pages: ReadonlyMap<EnvironmentId, Page>,
   edits: ReadonlyArray<IssueEdit>,
@@ -653,6 +664,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const registry = yield* AtomRegistry.AtomRegistry;
+      // Taken before the read: an answer already on its way cannot confirm a later write.
       const accepted = new Set(
         registry
           .get(issueEditsAtom)
@@ -778,6 +790,8 @@ export function createIssueEnvironmentAtoms<R, E>(
               edits.filter((edit) => edit.write !== sent.input || unless(edit)),
             ),
           );
+        // An edit no read has shown would hide later changes by others, so it ends early. A seen one
+        // stays to cover lagging lists, but not forever: some trackers do not date their rows.
         const expire = drop((edit) => edit.confirmedAt !== undefined).pipe(
           Effect.delay("1 minute"),
           Effect.andThen(Effect.delay(drop(), "14 minutes")),
@@ -813,6 +827,8 @@ export function createIssueEnvironmentAtoms<R, E>(
         request(WS_METHODS.issuesList, refresh ? { ...input, refresh } : input),
       );
       if (Option.isNone(previous)) return answer;
+      // An answer from between a close and a reopen lacks the row, so it stays while the reopen is
+      // on its way. Every state change reads the list again when it ends.
       const returning = new Set(
         (yield* AtomRegistry.AtomRegistry)
           .get(issueEditsAtom)

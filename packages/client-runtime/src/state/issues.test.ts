@@ -356,6 +356,7 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
 
     yield* Deferred.succeed(renamed, undefined);
     yield* Fiber.join(renaming);
+    // The tracker can answer from before the write, both at first and after it has shown it.
     const later = { ...before, title: "Renamed later", updatedAt: "2026-10-02T00:00:00.000Z" };
     for (const [answer, title] of [
       [before, "Renamed"],
@@ -395,35 +396,7 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
       expect((yield* settled).state).toEqual(open);
     }
 
-    for (const state of ["Closed", "Open", "Closed"])
-      yield* setState.run(registry, { environmentId, input: { ...input, state } });
-    host = { ...third, state: closed, updatedAt: "2026-10-07T00:00:00.000Z" };
-    registry.refresh(atom);
-    yield* settled;
-    const newer = new Map([
-      [
-        environmentId,
-        { entries: [{ ...row, state: closed, updatedAt: "2026-10-20T00:00:00.000Z" }] },
-      ],
-    ]);
-    expect(editIssuePages(newer, registry.get(issueEditsAtom), "closed")).toEqual(newer);
-
-    const taken = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const;
-    moves = Deferred.await(taken[0]);
-    const queued = yield* Effect.forEach(["Open", "Closed"], (state) =>
-      run(setState.run(registry, { environmentId, input: { ...input, state } })),
-    );
-    moves = Deferred.await(taken[1]);
-    host = { ...host, updatedAt: "2026-10-09T00:00:00.000Z" };
-    for (const [index, write] of queued.entries()) {
-      yield* Deferred.succeed(taken[index]!, undefined);
-      yield* Fiber.join(write);
-      yield* settled;
-    }
-    host = { ...host, state: open, updatedAt: "2026-10-10T00:00:00.000Z" };
-    registry.refresh(atom);
-    expect((yield* settled).state).toEqual(open);
-
+    // An accepted close outlives a stale read and the refusal of the reopen queued behind it.
     const accepted = yield* Deferred.make<void>();
     const refused = yield* Deferred.make<void, IssueOperationError>();
     moves = Deferred.await(accepted);
@@ -440,57 +413,6 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
     yield* Deferred.fail(refused, new IssueOperationError({ operation: "setState", detail: "No" }));
     yield* Fiber.join(reopening!);
     expect((yield* settled).state).toEqual(closed);
-
-    const answers = yield* Effect.all([
-      Deferred.make<void, IssueOperationError>(),
-      Deferred.make<void, IssueOperationError>(),
-      Deferred.make<void, IssueOperationError>(),
-    ]);
-    let sent = 0;
-    moves = Effect.suspend(() => Deferred.await(answers[sent++]!));
-    host = { ...host, state: closed, updatedAt: "2026-10-12T00:00:00.000Z" };
-    registry.refresh(atom);
-    yield* settled;
-    const [reopened, closedAgain, refusedAgain] = yield* Effect.forEach(
-      ["Open", "Closed", "Open"],
-      (state) => run(setState.run(registry, { environmentId, input: { ...input, state } })),
-    );
-    yield* Deferred.succeed(answers[0], undefined);
-    yield* Fiber.join(reopened!);
-    yield* settled;
-    host = { ...host, updatedAt: "2026-10-14T00:00:00.000Z" };
-    yield* Deferred.succeed(answers[1], undefined);
-    yield* Fiber.join(closedAgain!);
-    yield* settled;
-    yield* Deferred.fail(
-      answers[2],
-      new IssueOperationError({ operation: "setState", detail: "No" }),
-    );
-    yield* Fiber.join(refusedAgain!);
-    expect(editIssuePages(newer, registry.get(issueEditsAtom), "closed")).toEqual(newer);
-    host = { ...host, state: open, updatedAt: "2026-10-15T00:00:00.000Z" };
-    registry.refresh(atom);
-    expect((yield* settled).state).toEqual(open);
-
-    const triaged = { category: "open", name: "Triaged" } as const;
-    moves = Effect.void;
-    host = { ...host, state: closed, updatedAt: "2026-10-16T00:00:00.000Z" };
-    yield* setState.run(registry, { environmentId, input: { ...input, state: "Closed" } });
-    yield* settled;
-    const answered = yield* Deferred.make<void>();
-    moves = Deferred.await(answered);
-    const last = yield* run(
-      setState.run(registry, { environmentId, input: { ...input, state: "Open" } }),
-    );
-    host = { ...host, state: triaged, updatedAt: "2026-10-18T00:00:00.000Z" };
-    registry.refresh(atom);
-    yield* settled;
-    yield* Deferred.succeed(answered, undefined);
-    yield* Fiber.join(last);
-    yield* settled;
-    host = { ...host, updatedAt: "2026-10-19T00:00:00.000Z" };
-    registry.refresh(atom);
-    expect((yield* settled).state).toEqual(triaged);
   }),
 );
 

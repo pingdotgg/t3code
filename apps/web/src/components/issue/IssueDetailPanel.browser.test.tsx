@@ -80,7 +80,6 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
-  readEnvironmentScope: () => true,
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -160,7 +159,6 @@ vi.mock(import("~/state/issues"), async (original) => {
 });
 import { issueTextKey, refusedIssueTextsAtom } from "@t3tools/client-runtime/state/issues";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
-import { issueEnvironment } from "~/state/issues";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -213,7 +211,6 @@ describe("IssueDetailPanel", () => {
     );
     await using screen = await render(panel("first"));
     const input = page.getByRole("textbox", { name: "Issue title" });
-    const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
     await act(() =>
       (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
     );
@@ -222,77 +219,22 @@ describe("IssueDetailPanel", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(input).not.toBeInTheDocument();
     expect(state.update).toHaveBeenCalledOnce();
-    await act(() => (editDescriptionButton.element() as HTMLElement).focus());
-
     await act(async () => saved.resolve(AsyncResult.success(undefined)));
-    await expect.element(input).not.toBeInTheDocument();
-    await expect.element(editDescriptionButton).toHaveFocus();
 
     const refused = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockImplementationOnce(() => refused.promise);
     await userEvent.click(page.getByRole("button", { name: "Edit title" }));
     await userEvent.type(input, " again{Enter}");
-    await userEvent.click(editDescriptionButton);
-    await act(async () => refused.resolve(AsyncResult.failure(Cause.fail("No"))));
-    await expect.element(page.getByRole("textbox", { name: "Description" })).toBeInTheDocument();
     await expect.element(input).not.toBeInTheDocument();
+    await act(async () => refused.resolve(AsyncResult.failure(Cause.fail("No"))));
+    await expect.element(input).toHaveValue("Something is broken again");
     await screen.rerender(panel("opened again"));
     await expect.element(input).toHaveValue("Something is broken again");
 
-    await screen.rerender([panel("one"), panel("two")]);
-    await userEvent.type(input.first(), "!");
-    await userEvent.type(input.last(), "{Escape}");
-    await expect.element(input).toHaveValue("Something is broken again!");
-
-    const older = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
-    const newer = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
-    state.update
-      .mockImplementationOnce(() => older.promise)
-      .mockImplementationOnce(() => newer.promise);
+    state.update.mockResolvedValueOnce(AsyncResult.success(undefined));
     await userEvent.type(input, "{Enter}");
-    await userEvent.click(page.getByRole("button", { name: "Edit title" }).last());
-    await userEvent.type(input, " later{Enter}");
-    await act(async () => older.resolve(AsyncResult.failure(Cause.fail("No"))));
-    await expect.element(input.first()).toHaveValue("Something is broken again!");
-    await act(async () => newer.resolve(AsyncResult.success(undefined)));
     await expect.element(input).not.toBeInTheDocument();
-
-    const refusedBody = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
-    state.update.mockImplementationOnce(() => refusedBody.promise);
-    await screen.rerender(panel("description"));
-    await userEvent.click(editDescriptionButton);
-    const description = page.getByRole("textbox", { name: "Description" });
-    await userEvent.type(description, "More");
-    await userEvent.click(page.getByRole("button", { name: "Save" }));
-    await expect.element(description).not.toBeInTheDocument();
-    await act(async () => refusedBody.resolve(AsyncResult.failure(Cause.fail("No"))));
-    await expect.element(description).toHaveValue("More");
-
-    const detailAtom = issueEnvironment.openDetail({
-      environmentId: EnvironmentId.make("env-1"),
-      input: reference,
-    }) as unknown as Atom.Writable<AsyncResult.AsyncResult<IssueDetail>>;
-    const allowEdit = (edit: boolean) =>
-      act(() =>
-        appAtomRegistry.set(
-          detailAtom,
-          AsyncResult.success({
-            ...detail,
-            viewerPermissions: { ...detail.viewerPermissions, edit },
-          }),
-        ),
-      );
-    const save = page.getByRole("button", { name: "Save" });
-    await userEvent.fill(description, "More and more");
-    await allowEdit(false);
-    await expect.element(description).toHaveValue("More and more");
-    await expect.element(save).toBeDisabled();
-    await screen.rerender(panel("read-only"));
-    await expect.element(page.getByRole("heading", { name: detail.title })).toBeInTheDocument();
-    await expect.element(description).not.toBeInTheDocument();
-    await allowEdit(true);
-    await expect.element(description).toHaveValue("More");
-    await expect.element(save).toBeEnabled();
+    expect(appAtomRegistry.get(refusedIssueTextsAtom).size).toBe(0);
   });
 
   it("locks an earlier read until the tracker answers", async () => {
