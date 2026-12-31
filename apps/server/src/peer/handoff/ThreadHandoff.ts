@@ -44,7 +44,11 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { trimToCodeUnits } from "@t3tools/shared/String";
 
-import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
+import {
+  providerOptionDescriptors,
+  runtimeModeRank,
+  withoutAgentModePicks,
+} from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
@@ -57,6 +61,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
@@ -258,6 +263,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const crypto = yield* Digest.Digest;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -967,6 +973,25 @@ const make = Effect.gen(function* () {
         handoff,
         subagentReports(subagents, extras),
       );
+      const runtimeMode = yield* modeWithinLink(handoff.environmentId, thread.runtimeMode);
+      const filteredOptions =
+        runtimeMode === "full-access"
+          ? undefined
+          : withoutAgentModePicks(
+              thread.modelSelection.options,
+              providerOptionDescriptors(
+                (yield* providerRegistry.getProviders).find(
+                  (provider) => provider.instanceId === thread.modelSelection.instanceId,
+                ),
+              ),
+            );
+      const modelSelection =
+        filteredOptions === undefined
+          ? thread.modelSelection
+          : {
+              ...thread.modelSelection,
+              options: filteredOptions,
+            };
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -975,8 +1000,8 @@ const make = Effect.gen(function* () {
         },
         ...(scratch === undefined ? { projectId } : {}),
         title: importTitle(thread.title),
-        modelSelection: thread.modelSelection,
-        runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
+        modelSelection,
+        runtimeMode,
         interactionMode: thread.interactionMode,
         messages: messagesToMove(true),
         continuationPrompt: promptWith(lfsNotice),

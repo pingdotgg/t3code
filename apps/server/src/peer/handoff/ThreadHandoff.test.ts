@@ -23,6 +23,8 @@ import {
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -82,7 +84,10 @@ import * as ThreadHandoff from "./ThreadHandoff.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
-const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+const modelSelection: ModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "gpt-5.4",
+};
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   VcsProcess.VcsProcess.pipe(
@@ -490,6 +495,8 @@ const createThread = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
   laptopRepo: string,
   id = threadId,
+  selection = modelSelection,
+  runtimeMode: RuntimeMode = "full-access",
 ) =>
   laptopEnv.orchestrator.dispatch({
     type: "thread.create",
@@ -499,8 +506,8 @@ const createThread = (
     threadId: id,
     projectId: ProjectId.make("project:laptop"),
     title: "Flaky login test",
-    modelSelection,
-    runtimeMode: "full-access",
+    modelSelection: selection,
+    runtimeMode,
     interactionMode: "default",
     branch: null,
     worktreePath: laptopRepo,
@@ -522,6 +529,44 @@ const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, la
     });
     yield* idle(laptopEnv.orchestrator, threadId);
   });
+
+it.live.each([
+  { linkAccess: "auto" as const, runtimeMode: "full-access" as const, dropsMode: true },
+  { linkAccess: "full-access" as const, runtimeMode: "auto" as const, dropsMode: true },
+  { linkAccess: "full-access" as const, runtimeMode: "full-access" as const, dropsMode: false },
+])(
+  "a handoff filters agent mode picks below full access",
+  ({ linkAccess, runtimeMode, dropsMode }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopRepo, turns);
+        yield* linkTo(a.links, b, linkAccess);
+        yield* createThread(
+          a,
+          laptopRepo,
+          threadId,
+          {
+            ...modelSelection,
+            options: [{ id: "_t3/session-mode", value: "build" }],
+          },
+          runtimeMode,
+        );
+
+        const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        expect(moved.state).toBe("departed");
+        if (moved.state !== "departed") return yield* Effect.die("not departed");
+        const arrived = (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread;
+        expect(arrived.modelSelection.options).toEqual(
+          dropsMode ? [] : [{ id: "_t3/session-mode", value: "build" }],
+        );
+        expect(arrived.runtimeMode).toBe(runtimeMode === "full-access" ? linkAccess : runtimeMode);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
 
 /** The thread's projection once `done` holds, read after each of its events. */
 const until = (
