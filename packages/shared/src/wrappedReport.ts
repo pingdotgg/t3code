@@ -274,10 +274,11 @@ interface SpendItem {
   readonly usd: number;
 }
 
-interface TimedSpend {
-  readonly at: number;
-  readonly day: string;
+interface DaySpend {
+  readonly dayMs: number;
   readonly usd: number;
+  /** Start and USD of its quarter hours. Older servers only send the whole UTC day. */
+  readonly quarterHours: ReadonlyArray<readonly [at: number, usd: number]> | undefined;
 }
 
 interface Period {
@@ -655,17 +656,14 @@ function hoursOfDay(prompts: ReadonlyArray<Prompt>): WrappedReport["hours"] {
 }
 
 /** Every machine's events in one list. A thread moved between machines can be on both. */
-function mergeHistories(histories: ReadonlyArray<WrappedHistory>, dayOf: (at: number) => string) {
+function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const prompts: Sent[] = [];
   const settled = new Map<string, number>();
   const turns: Turn[] = [];
   const tasks: Task[] = [];
   // Keep the larger USD per (thread, model, provider) when a thread moved between machines.
   const spendByKey = new Map<string, SpendItem>();
-  const spendByThreadDay = new Map<
-    string,
-    { readonly usd: number; readonly parts: ReadonlyArray<TimedSpend> }
-  >();
+  const spendByThreadDay = new Map<string, DaySpend>();
   let spendSince = Infinity;
   const dedupe = histories.length > 1;
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
@@ -722,21 +720,22 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>, dayOf: (at: nu
           spendByKey.set(key, { threadId, model: named, usd: item.usd });
         }
       }
-      // Machines can answer in quarter hours or whole UTC days, so compare copies by UTC day.
-      const ownSpend = new Map<string, { usd: number; readonly parts: TimedSpend[] }>();
-      for (const [t, at, usd] of history.spend.byDay ?? []) {
-        const day =
-          history.spendByQuarterHour === 1
-            ? dayOf(at)
-            : DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at));
-        const key = `${thread(t)}\n${Math.floor(at / DAY_MS)}`;
-        const spent = ownSpend.get(key) ?? { usd: 0, parts: [] };
-        spent.usd += usd;
-        spent.parts.push({ at, day, usd });
-        ownSpend.set(key, spent);
+      const quartersByDay = new Map<string, Array<readonly [at: number, usd: number]>>();
+      for (const [t, at, usd] of history.spend.byQuarterHour ?? []) {
+        const key = `${thread(t)}\n${Math.floor(at / DAY_MS) * DAY_MS}`;
+        const quarters = quartersByDay.get(key);
+        if (quarters) quarters.push([at, usd]);
+        else quartersByDay.set(key, [[at, usd]]);
       }
-      for (const [key, spent] of ownSpend) {
-        if (spent.usd > (spendByThreadDay.get(key)?.usd ?? 0)) spendByThreadDay.set(key, spent);
+      for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
+        const key = `${thread(t)}\n${dayMs}`;
+        const existing = spendByThreadDay.get(key);
+        const quarterHours = quartersByDay.get(key);
+        // Of two equal copies, only one with quarter hours can be put in the viewer's day.
+        const isFiner = quarterHours !== undefined && existing?.quarterHours === undefined;
+        if (!existing || usd > existing.usd || (usd === existing.usd && isFiner)) {
+          spendByThreadDay.set(key, { dayMs, usd, quarterHours });
+        }
       }
     }
     if (seen && own) {
@@ -749,7 +748,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>, dayOf: (at: nu
     turns,
     tasks,
     spend: Array.from(spendByKey.values()),
-    spendByDay: Array.from(spendByThreadDay.values()).flatMap(({ parts }) => parts),
+    spendByDay: Array.from(spendByThreadDay.values()),
     spendSince: Number.isFinite(spendSince) ? spendSince : null,
   };
 }
@@ -759,7 +758,7 @@ const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
 
 function spendReport(
   items: ReadonlyArray<SpendItem>,
-  byDay: ReadonlyArray<TimedSpend>,
+  byDay: ReadonlyArray<DaySpend>,
   sinceAt: number | null,
   prompts: ReadonlyArray<Prompt>,
   dayOf: (at: number) => string,
@@ -811,8 +810,15 @@ function spendReport(
       : undefined;
 
   const dailySpend = new Map<string, number>();
-  for (const { day, usd } of byDay) {
+  const addSpend = (day: string, usd: number) =>
     dailySpend.set(day, (dailySpend.get(day) ?? 0) + usd);
+  for (const { dayMs, usd, quarterHours } of byDay) {
+    if (quarterHours) {
+      for (const [at, part] of quarterHours) addSpend(dayOf(at), part);
+    } else {
+      // UTC day start maps directly to its YYYY-MM-DD date.
+      addSpend(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayMs)), usd);
+    }
   }
   const [peakDayEntry] = Array.from(dailySpend, ([day, usd]) => ({ day, usd })).sort(
     (a, b) => b.usd - a.usd,
@@ -820,7 +826,7 @@ function spendReport(
   const peakDay = peakDayEntry && peakDayEntry.usd >= 1 ? peakDayEntry : undefined;
 
   const recentUsd = byDay.reduce(
-    (total, { at, usd }) => (at >= COMPARED_FROM_MS ? total + usd : total),
+    (total, { dayMs, usd }) => (dayMs >= COMPARED_FROM_MS ? total + usd : total),
     0,
   );
   const place = topPercent(recentUsd, EVERYONE.stats.spend);
@@ -854,6 +860,7 @@ export function buildWrappedReport(
   histories: ReadonlyArray<WrappedHistory>,
   systemTimeZone: string,
 ): WrappedReport {
+  const history = mergeHistories(histories);
   const timeZone = supportedTimeZone(systemTimeZone);
   const dayFormat = new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -880,7 +887,6 @@ export function buildWrappedReport(
     return entry;
   };
   const dayOf = (at: number) => localOf(at).day;
-  const history = mergeHistories(histories, dayOf);
   const all = history.prompts.map((prompt) => {
     const { day, hour } = localOf(prompt.sentAt);
     return { ...prompt, day, hour };

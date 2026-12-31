@@ -26,8 +26,6 @@ const readFailed = (cause: unknown) => new WrappedReadError({ cause });
 const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
 const WRAPPED_UNTIL_MS = Date.parse(WRAPPED_UNTIL);
 const LIVE_CACHE_TTL_MS = 60_000;
-/** Finer than a cent, so many cheap turns still add up. */
-const roundUsd = (usd: number) => Math.round(usd * 10_000) / 10_000;
 
 export class WrappedService extends Context.Service<
   WrappedService,
@@ -224,6 +222,7 @@ const make = Effect.gen(function* () {
       string,
       { t: number; m: number | undefined; d: string; usd: number }
     >();
+    const dayTotals = new Map<string, { t: number; dayMs: number; usd: number }>();
     const quarterTotals = new Map<string, { t: number; at: number; usd: number }>();
     let earliestAt = Infinity;
 
@@ -261,6 +260,11 @@ const make = Effect.gen(function* () {
       if (existing) existing.usd += usd;
       else spendTotals.set(key, { t, m, d: row.ranBy ?? "", usd });
       if (Number.isFinite(endedAt)) {
+        const dayMs = Math.floor(endedAt / 86_400_000) * 86_400_000;
+        const dayKey = `${t}:${dayMs}`;
+        const existingDay = dayTotals.get(dayKey);
+        if (existingDay) existingDay.usd += usd;
+        else dayTotals.set(dayKey, { t, dayMs, usd });
         const at = Math.floor(endedAt / QUARTER_HOUR_MS) * QUARTER_HOUR_MS;
         const quarterKey = `${t}:${at}`;
         const existingQuarter = quarterTotals.get(quarterKey);
@@ -279,11 +283,15 @@ const make = Effect.gen(function* () {
                 t,
                 ...(m === undefined ? {} : { m }),
                 d,
-                usd: roundUsd(usd),
+                usd: Math.round(usd * 100) / 100,
               }))
               .filter((item) => item.usd > 0),
-            byDay: Array.from(quarterTotals.values())
-              .map(({ t, at, usd }) => [t, at, roundUsd(usd)] as const)
+            byDay: Array.from(dayTotals.values())
+              .map(({ t, dayMs, usd }) => [t, dayMs, Math.round(usd * 100) / 100] as const)
+              .filter(([, , usd]) => usd > 0),
+            // Finer than a cent, so many cheap quarter hours still add up to their day.
+            byQuarterHour: Array.from(quarterTotals.values())
+              .map(({ t, at, usd }) => [t, at, Math.round(usd * 10_000) / 10_000] as const)
               .filter(([, , usd]) => usd > 0),
           };
 
@@ -328,7 +336,6 @@ const make = Effect.gen(function* () {
       models,
       namesRetired: 1,
       countsPaths: 1,
-      spendByQuarterHour: 1,
     } satisfies WrappedHistory;
   });
 

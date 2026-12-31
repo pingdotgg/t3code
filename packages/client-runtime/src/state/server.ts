@@ -1909,8 +1909,7 @@ export function createServerEnvironmentAtoms<R, E>(
         saved.value.fromThreads !== 1 &&
         saved.value.namesRetired === 1 &&
         saved.value.countsPaths === 1 &&
-        saved.value.spendByQuarterHour === 1 &&
-        saved.value.spend?.byDay !== undefined &&
+        saved.value.spend?.byQuarterHour !== undefined &&
         saved.value.spend.items.every(({ d }) => d !== undefined)
           ? Effect.succeed(saved.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
