@@ -368,3 +368,12 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+it("loads settings saved before the header artwork setting was removed", () => {
+  const decoded = decodeClientSettings({
+    environmentIdentificationMode: "nightly-artwork",
+    confirmThreadArchive: true,
+  });
+  expect(decoded.confirmThreadArchive).toBe(true);
+  expect(decoded).not.toHaveProperty("environmentIdentificationMode");
+});

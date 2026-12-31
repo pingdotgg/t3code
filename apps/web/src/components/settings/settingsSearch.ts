@@ -433,12 +433,6 @@ const SETTINGS_ROWS = [
     to: "/settings/appearance",
   },
   {
-    id: "environment-identification",
-    title: msg("Environment identification"),
-    to: "/settings/appearance",
-    searchTerms: [msg("dev nightly latest channel artwork pill label hide none")],
-  },
-  {
     id: "interface-font",
     title: msg("Interface font"),
     to: "/settings/appearance",
@@ -1622,7 +1616,6 @@ const SETTINGS_SUBSECTIONS = {
       "effort-display",
       "math-rendering",
       "panel-animations",
-      "environment-identification",
       "composer-context",
     ],
   },
