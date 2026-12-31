@@ -60,6 +60,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -133,10 +134,16 @@ export function ScheduledTasksScreen() {
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
   const [now, setNow] = useState(Date.now);
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  // A task saved in the editor counts from now, not from this screen's last tick.
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    if (!focused || !foreground) return;
+    const updateNow = () => setNow(Date.now());
+    updateNow();
+    const timer = setInterval(updateNow, 60_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [focused, foreground]);
   return (
     <SettingsPage lazy>
       {targets.length === 0 ? (
