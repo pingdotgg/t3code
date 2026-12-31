@@ -1,5 +1,6 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
+  IssueOperationError,
   IssueTrackerKind,
   type IssueComment,
   type IssueCommentsPage,
@@ -244,7 +245,7 @@ it.effect("opens an issue from the copy this device saved, held until the tracke
     const saved = new Map<string, string>();
     const { projectId, tracker, host, scope, key, ...row } = entry({ key: "1" });
     const input = { projectId, tracker, host, scope, key };
-    let answer: Effect.Effect<IssueDetail> = Effect.succeed({
+    let answer: Effect.Effect<IssueDetail, IssueOperationError> = Effect.succeed({
       ...input,
       ...row,
       body: "",
@@ -328,5 +329,17 @@ it.effect("opens an issue from the copy this device saved, held until the tracke
     yield* Deferred.succeed(trackerAnswers, undefined);
     const fresh = yield* answered(reopened);
     expect(fresh).toEqual({ ...first, title: "Renamed" });
+
+    answer = Effect.fail(
+      new IssueOperationError({ operation: "detail", detail: "Gone", reason: "not-found" }),
+    );
+    const refused = yield* open;
+    yield* AtomRegistry.toStreamResult(refused.registry, refused.atom).pipe(
+      Stream.runDrain,
+      Effect.flip,
+    );
+    const again = yield* open;
+    const error = yield* AtomRegistry.getResult(again.registry, again.atom).pipe(Effect.flip);
+    expect(error).toMatchObject({ reason: "not-found" });
   }).pipe(Effect.scoped),
 );

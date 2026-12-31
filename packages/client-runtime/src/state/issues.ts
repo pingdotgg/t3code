@@ -37,10 +37,11 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
   isAwaitingAnswer,
+  queryPersistenceKey,
   selectEnvironmentQueryData,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
-import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
+import { EnvironmentQueryStore, persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -86,6 +87,23 @@ const issueDetailPersistence: QueryPersistence<ShownIssueDetail> = {
     ),
   save: savedDetail.save,
 };
+
+const issueDetailLabel = "environment-data:issues:detail";
+
+/** After a refusal, a later open must not show what this account may no longer read. */
+const forgetRefusedIssue = Effect.fnUntraced(function* (
+  environmentId: EnvironmentId,
+  input: IssueRef,
+  error: { readonly _tag: string; readonly reason?: unknown },
+) {
+  const refused =
+    error._tag === "IssueUnavailableError" ||
+    (error._tag === "IssueOperationError" && error.reason === "not-found");
+  const store = yield* EnvironmentQueryStore;
+  if (!refused || store === null) return;
+  // The store has no removal; a payload that is no issue loads as nothing saved.
+  yield* store.save(environmentId, queryPersistenceKey(issueDetailLabel, input), "null");
+});
 
 /** For screens that edit an issue: a held copy counts as still loading. */
 export const answeredIssue = (detail: ShownIssueDetail | null): IssueDetail | null =>
@@ -413,7 +431,7 @@ export function createIssueEnvironmentAtoms<R, E>(
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
-    label: "environment-data:issues:detail",
+    label: issueDetailLabel,
     persistence: issueDetailPersistence,
     onAnswer: (target: IssueTarget, issue: ShownIssueDetail, registry) =>
       Effect.sync(() => {
@@ -450,7 +468,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       return yield* readOwing(detail({ environmentId, input }), (refresh) =>
         request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
-      );
+      ).pipe(Effect.tapError((error) => forgetRefusedIssue(environmentId, input, error)));
     }),
   });
   const queryForLink = (input: IssueRef, trackers: SummaryTrackers) =>
