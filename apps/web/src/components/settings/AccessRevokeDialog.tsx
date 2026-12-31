@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { type M, msg, T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -65,7 +66,7 @@ const revokeChecks = {
 
 /**
  * Offers to require approval before a T3 Connect device is revoked, on the one environment it
- * concerns. Older servers have no such setting.
+ * concerns. Older servers have no such setting, and a managed policy can lock it off.
  */
 export function offerApproval(
   environments: ReadonlyArray<AccessEnvironment>,
@@ -77,7 +78,12 @@ export function offerApproval(
     !signsBackIn ||
     environments.length !== 1 ||
     environment?.approvalRequired !== false ||
-    !environment.canWrite
+    !environment.canWrite ||
+    isManagedSettingPath(
+      appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environment.environmentId)
+        ?.serverConfig?.managedPolicy,
+      "requireConnectDeviceApproval",
+    )
   ) {
     return {};
   }

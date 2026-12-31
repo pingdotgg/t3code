@@ -14,6 +14,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import { AuthRelayWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   connectReachabilityHelpUrl,
   formatConnectReachable,
@@ -705,11 +706,13 @@ function ConfiguredCloudLinkRow({
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   // The server unlinks and refuses relay changes under such a policy; unlinking stays possible.
   const messages = useMessages();
-  const connectDenial = managedCapabilityDenial(
-    useManagedPolicy(environmentId),
-    "connect",
-    messages,
-  );
+  const policy = useManagedPolicy(environmentId);
+  const connectDenial = managedCapabilityDenial(policy, "connect", messages);
+  const deviceApprovalDenial =
+    connectDenial ??
+    (policy !== undefined && isManagedSettingPath(policy, "requireConnectDeviceApproval")
+      ? gt`Managed by ${{ organization: policy.organization }}.`
+      : undefined);
   const turnOn = useT3ConnectTurnOn(environmentId);
   const accessSettings = useAccessSettingsEnvironment(environmentId);
   const tunnelOffBlocked =
@@ -960,7 +963,7 @@ function ConfiguredCloudLinkRow({
         <SettingsRow
           title={setting("connect-device-approval").title}
           description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}
-          managed={connectDenial}
+          managed={deviceApprovalDenial}
           control={
             <CloudLinkSwitch
               ariaLabel={gt`Require approval for new T3 Connect devices`}
