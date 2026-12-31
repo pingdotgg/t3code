@@ -37,7 +37,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { useId, useImperativeHandle, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
@@ -52,7 +52,8 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
-import { useSendQueuedRun } from "./useSendQueuedRun";
+import { useAtom } from "@effect/atom-react";
+import { queueBusyRunAtom, useSendQueuedRun } from "./useSendQueuedRun";
 import { toastManager } from "../ui/toast";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -130,14 +131,7 @@ export function QueuedRunsControl({
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const threadKey = scopedThreadKey(props);
-  const pendingRef = useRef(new Map<string, RunId>());
-  const [pending, setPending] = useState<ReadonlyMap<string, RunId>>(() => new Map());
-  const busyRunId = pending.get(threadKey) ?? null;
-  const setBusyRunId = (runId: RunId | null) => {
-    if (runId === null) pendingRef.current.delete(threadKey);
-    else pendingRef.current.set(threadKey, runId);
-    setPending(new Map(pendingRef.current));
-  };
+  const [busyRunId, setBusyRunId] = useAtom(queueBusyRunAtom(threadKey));
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
   const queuedImageAttachmentResources = queuedImageResources(projection);
@@ -206,10 +200,8 @@ export function QueuedRunsControl({
     const startsOwnTurn = queued.some(
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
     );
-    if (!canSendRun(startsOwnTurn) || pendingRef.current.has(threadKey)) return;
-    setBusyRunId(queuedRunId);
+    if (!canSendRun(startsOwnTurn)) return;
     await sendQueuedRun(props.environmentId, props.threadId, queuedRunId, activeRun);
-    setBusyRunId(null);
   };
 
   useImperativeHandle(ref, () => ({

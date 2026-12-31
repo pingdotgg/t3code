@@ -269,10 +269,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           confirmText: restart.confirmText,
           cancelText: restart.cancelText,
           onConfirm: async () => {
+            if (busyRef.current) return;
+            busyRef.current = true;
+            setBusyRunId(runId);
             const retry = await promote({
               ...target,
               input: { threadId: target.threadId, queuedRunId: runId, ...restart.input },
             });
+            busyRef.current = false;
+            setBusyRunId(null);
             if (retry._tag === "Failure" && !isAtomCommandInterrupted(retry)) {
               Dialog.alert(
                 m(msg("Could not send queued message")),
