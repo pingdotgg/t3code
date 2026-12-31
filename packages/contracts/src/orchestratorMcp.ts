@@ -61,7 +61,10 @@ import { ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
-const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+export const ORCHESTRATOR_MCP_TITLE_MAX_LENGTH = 512;
+const OrchestratorMcpTitle = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(ORCHESTRATOR_MCP_TITLE_MAX_LENGTH),
+);
 export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(256))
   .check(
     Schema.makeFilter((value) =>
@@ -594,6 +597,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   status: OrchestratorMcpThreadStatus,
   latestRunId: Schema.NullOr(RunId),
   lastErrorClass: OrchestrationV2ThreadShell.fields.lastErrorClass,
+  /** The latest run's failure code. Only for clients outside a thread, and missing from older peers. */
+  lastErrorCode: OrchestrationV2ThreadShell.fields.lastErrorCode,
   usageLimitResetAt: OrchestrationV2ThreadShell.fields.usageLimitResetAt,
   activeRunId: Schema.NullOr(RunId),
   providerInstanceId: ProviderInstanceId,
@@ -944,7 +949,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   /** A No project move carries its folder as a pending tar upload instead of a project. */
   projectId: Schema.optional(ProjectId),
   scratch: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  title: OrchestratorMcpTitle,
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),

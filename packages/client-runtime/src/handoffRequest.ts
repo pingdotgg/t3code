@@ -5,6 +5,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
 import type { LinkableMachine } from "./linkRequest.ts";
+import type { EnvironmentProject } from "./state/models.ts";
 
 export type HandoffRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -94,3 +95,10 @@ export const handoffRequestTarget = <
       option.environmentId === wanted &&
       (option.reason === null || option.projectSelectionRequired),
   );
+
+/** Projects there that can receive a Git checkout. The No project folder is not a repository. */
+export const handoffTargetProjects = (
+  projects: ReadonlyArray<EnvironmentProject>,
+  targetId: EnvironmentId | undefined,
+): ReadonlyArray<EnvironmentProject> =>
+  projects.filter((project) => project.environmentId === targetId && !project.isScratch);

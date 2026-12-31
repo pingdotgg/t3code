@@ -1808,13 +1808,17 @@ describe("finite environment subscription lifecycle", () => {
         const releaseFinal = yield* Deferred.make<void>();
         const sawEarly = yield* Deferred.make<void>();
         const sawFinal = yield* Deferred.make<void>();
-        const closed = yield* Deferred.make<void>();
-        const stream = Stream.concat(
+        const scopeExit = yield* Deferred.make<Exit.Exit<unknown, unknown>>();
+        const values = Stream.concat(
           Stream.succeed({ complete: false, count: 1 }),
           Stream.fromEffect(
             Deferred.await(releaseFinal).pipe(Effect.as({ complete: true, count: 123 })),
           ),
-        ).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)));
+        );
+        // RpcClient opens its span in this scope, so the scope's exit is the span's status.
+        const stream = Stream.unwrap(
+          Effect.addFinalizer((exit) => Deferred.succeed(scopeExit, exit)).pipe(Effect.as(values)),
+        );
         const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
           followStream: (_environmentId: EnvironmentId, source: typeof stream) =>
             Stream.concat(source, Stream.never),
@@ -1857,7 +1861,7 @@ describe("finite environment subscription lifecycle", () => {
         expect(early.waiting).toBe(true);
         yield* Deferred.succeed(releaseFinal, undefined);
         yield* Deferred.await(sawFinal);
-        yield* Deferred.await(closed);
+        expect(Exit.isSuccess(yield* Deferred.await(scopeExit))).toBe(true);
         const final = registry.get(atom);
         expect(AsyncResult.isSuccess(final) && final.value.count).toBe(123);
         expect(final.waiting).toBe(false);
