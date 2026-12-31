@@ -9192,8 +9192,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               continue;
             }
-            // A tool with output already ran and is asking again, for example to retry.
-            if (context.tools.get(request.toolCallId)?.data.rawOutput !== undefined) continue;
+            // A tool with output already ran and is asking again, for example to retry. A command
+            // can print through content alone; an edit's content is the diff it proposes.
+            const data = context.tools.get(request.toolCallId)?.data;
+            if (
+              data?.rawOutput !== undefined ||
+              (context.liveCommandRows.has(request.toolCallId) && textFromUnknown(data?.content))
+            ) {
+              continue;
+            }
             context.stoppedAwaitingApprovalToolCallIds.add(request.toolCallId);
           }
         });

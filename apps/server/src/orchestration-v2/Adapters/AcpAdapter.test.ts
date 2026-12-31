@@ -4109,6 +4109,38 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("leaves a stopped command that printed output before asking again unmarked", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            ctrl.emitSessionUpdate(u.tc("make-1", "make", "execute", "in_progress")).pipe(
+              // Output as content alone, with no rawOutput.
+              Effect.andThen(ctrl.emitSessionUpdate(u.tcc("make-1", "cc -c main.c\n"))),
+              Effect.andThen(Effect.never),
+            ),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("build");
+      yield* acp.harness.awaitEventOf("command_output.delta", () => true);
+      yield* acp
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "make-1", title: "make", kind: "execute" },
+          options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped);
+      yield* turn.awaitRequest();
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      const command = acp.harness.turnItems(turn).find((item) => item.type === "command_execution");
+      assert.equal(command?.status, "interrupted");
+      assert.isUndefined(command?.toolNonExecutionKind);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #37368 open tool call must end as failed when agent exits or prompt RPC fails.
   it.effect.each(
     [false, true].flatMap((followAgentWorkState) => [
