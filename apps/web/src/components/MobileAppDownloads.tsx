@@ -1,6 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
-import { GOOGLE_PLAY_URL, TESTFLIGHT_URL } from "../branding";
+import { GOOGLE_PLAY_URL, PLAY_INTERNAL, TESTFLIGHT_URL } from "../branding";
 import { AndroidIcon, AppleIcon } from "./Icons";
 import { Button } from "./ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
@@ -21,7 +21,7 @@ const stores = [
     store: "Google Play",
     url: GOOGLE_PLAY_URL,
     guidance: msg(
-      "Open your Google Play testing invitation on Android with the invited Google account. Ask your administrator for access if you need it.",
+      "Internal testing only. Open this link with the Google account invited to test The Hub.",
     ),
     Icon: AndroidIcon,
   },
@@ -43,8 +43,12 @@ export function MobileAppDownloads() {
               <PopoverTitle>{store}</PopoverTitle>
               {url ? (
                 <>
-                  <p className="text-xs text-muted-foreground">
-                    <T>Scan with your phone camera.</T>
+                  <p className="max-w-60 text-center text-xs text-muted-foreground">
+                    {PLAY_INTERNAL && url === GOOGLE_PLAY_URL ? (
+                      m(guidance)
+                    ) : (
+                      <T>Scan with your phone camera.</T>
+                    )}
                   </p>
                   <div className="rounded-lg bg-white p-1.5">
                     <QRCodeSvg

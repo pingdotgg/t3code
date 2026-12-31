@@ -37,7 +37,7 @@ export const TESTFLIGHT_URL =
   inviteCode && /^[a-zA-Z0-9]+$/.test(inviteCode)
     ? `https://testflight.apple.com/join/${inviteCode}`
     : null;
-export const GOOGLE_PLAY_URL =
-  import.meta.env.VITE_HUB_GOOGLE_PLAY === "true"
-    ? `https://play.google.com/store/apps/details?id=${MOBILE_IDENTITY.appId}`
-    : null;
+export const PLAY_INTERNAL = import.meta.env.VITE_HUB_GOOGLE_PLAY !== "true";
+export const GOOGLE_PLAY_URL = PLAY_INTERNAL
+  ? "https://play.google.com/apps/internaltest/4701494586717469333"
+  : `https://play.google.com/store/apps/details?id=${MOBILE_IDENTITY.appId}`;
