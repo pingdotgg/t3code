@@ -33,6 +33,7 @@ jobs:
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
+      ghostty: ${{ steps.detect.outputs.ghostty }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
     steps:
       # Only the package manifests the script reads to build the dependency graph.
@@ -55,6 +56,56 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
+  # Always runs, and only reads: a fork archive ships only when the fork's own CI built it.
+  fork_archives:
+    name: Fork archives
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /.github/scripts/fork-archives.cjs
+            /apps/*/deps/
+            /packages/audio-cpp/src/runtime.ts
+          sparse-checkout-cone-mode: false
+
+      - name: Require archives to come from the fork's CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/fork-archives.cjs
+
+  # Rebuilds the vendored terminal libraries from the pinned Ghostty revision, only when they change:
+  # nobody can review a binary, so the committed ones must be what the source gives.
+  ghostty:
+    name: Ghostty binaries (${{ matrix.target }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ghostty != 'false' }}
+    # Zig 0.17 crashes on Blacksmith's runners.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Each compile takes minutes, so none waits for another.
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web-ios, arm64-v8a, armeabi-v7a, x86, x86_64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /.github/scripts/ghostty-binaries.sh
+            /native/libghostty-vt/
+            /packages/terminal-ghostty/src/vendor/
+            /apps/web/scripts/
+            /apps/mobile/modules/t3-terminal/
+          sparse-checkout-cone-mode: false
+
+      - name: Rebuild and compare
+        run: bash .github/scripts/ghostty-binaries.sh "${{ matrix.target }}"
+
   # Lint and the desktop build each get a runner so they run side by side.
   # Lint always runs: it formats every file, docs included, and type checks
   # the whole workspace. The `Check` job at the end of this file passes only
@@ -67,14 +118,24 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
+      # With a sparse checkout, actions/checkout fetches file contents in a second round
+      # trip, slower than one shallow fetch of everything. The repository is public, so Git
+      # needs no credentials.
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+        run: &shallow_checkout |
+          export GIT_TERMINAL_PROMPT=0
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # A hung HTTPS fetch otherwise consumes the whole job without reaching the retries.
+          fetch() { timeout -k 5 45 git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; }
+          fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
+          git sparse-checkout set --no-cone --stdin <<< "$SPARSE_PATTERNS"
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
       - name: Reject repository-owned PR assets
         run: |
@@ -91,8 +152,9 @@ jobs:
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Electron download
+        id: electron_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
@@ -100,28 +162,55 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
-      # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      - name: Check unused code
-        run: vp run knip:check
+      # Only main saves this and Chromium. A pull request's copy is readable by its own
+      # reruns alone, saves them a 2s download, and evicts caches every branch reads.
+      - name: Save Electron download
+        if: github.event_name == 'push' && steps.electron_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: ${{ steps.electron_cache.outputs.cache-primary-key }}
 
-      - name: Check generated GitHub GraphQL operations
-        run: vp run --filter @t3tools/source-control-github generate --check
-
-      - name: Check generated Expo GraphQL operations
-        run: vp run --filter t3 generate --check
-
-      - name: Check generated Linear GraphQL operations
-        run: vp run --filter @t3tools/issue-tracker-linear generate --check
-
-      - name: Check generated HTML preview assets
-        run: vp run html-render:generate --check
-
-      - name: Check i18n catalogs
-        run: vp run i18n:check
-
-      # Format, lint and type errors in one pass, with the Effect diagnostics.
+      # These only read the checkout and keep separate caches, so they run at once.
+      # A check added here must not write a file another one reads.
       - name: Check
-        run: vpr check
+        run: |
+          log_dir=$(mktemp -d)
+          pids=() titles=()
+          # Runs a check in the background with its own log: start <title> <command...>.
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
+
+          start "Check generated GitHub GraphQL operations" \
+            vp run --filter @t3tools/source-control-github generate --check
+          start "Check generated Expo GraphQL operations" vp run --filter t3 generate --check
+          start "Check generated Linear GraphQL operations" \
+            vp run --filter @t3tools/issue-tracker-linear generate --check
+          start "Check generated HTML preview assets" vp run html-render:generate --check
+          start "Check i18n catalogs" vp run i18n:check
+          # Files/dependencies are repo-wide; export checks cover clean workspaces only.
+          start "Check unused code" vp run knip:check
+          # Format, lint and type errors in one pass, with the Effect diagnostics.
+          start "Format, lint and type check" vpr check
+
+          # Waits by PID: `wait -n` loses the PID and status of a check that a signal killed.
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status, ${SECONDS}s)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   build:
     permissions:
@@ -133,14 +222,32 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
+      # The desktop build and its checks read no source from the apps excluded here. Their
+      # manifests and vendored deps stay: the lockfile check needs every workspace package.
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+            !/apps/mobile/*
+            /apps/mobile/package.json
+            /apps/mobile/deps/
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/assets/nightly/
+            !/docs/
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
+        run: *shallow_checkout
 
       - uses: ./.github/actions/setup-apt-mirrors
         if: needs.changes.outputs.build != 'false'
@@ -172,11 +279,14 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          install-args: --filter=@t3tools/desktop... --filter=@t3tools/web... --filter=t3... --filter=@t3tools/scripts --filter=@t3tools/monorepo
+          # Lint saves the full store, and this install restores that one.
+          save-pnpm-store: false
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Electron download
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
@@ -207,10 +317,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
         run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - name: Restore Chromium
         id: chromium_cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
@@ -316,26 +426,41 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    name: Test
+    name: ${{ matrix.suite == 'mobile' && 'Test Mobile' || 'Test' }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
+    # Mobile's compiler and React transforms compete with the desktop build.
+    # Split only when both packages are selected. Match the whole name so
+    # @t3tools/mobile-nitro alone never schedules @t3tools/mobile.
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: >-
+          ${{ fromJSON((needs.changes.outputs.test_packages == '' ||
+            (contains(needs.changes.outputs.test_packages, '@t3tools/desktop') &&
+             contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/mobile ')))
+            && '["packages","mobile"]' || '["packages"]') }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+        run: *shallow_checkout
 
       - uses: ./.github/actions/setup-apt-mirrors
+        if: &test_desktop >-
+          matrix.suite == 'packages' &&
+          (needs.changes.outputs.test_packages == '' ||
+          contains(needs.changes.outputs.test_packages, '@t3tools/desktop'))
 
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
+        if: *test_desktop
         run: |
           # Fetch only the indexes these main and universe packages need. The full set is ~42 MB,
           # which a slow mirror can stretch past the wait below.
@@ -362,22 +487,27 @@ jobs:
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Electron download
+        if: *test_desktop
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: *test_desktop
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test preview artifact validation
+        if: matrix.suite == 'packages'
         run: python3 -B .github/scripts/stage-preview-bundle.test.py
 
       - name: Test release checks
-        run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs .github/scripts/thread-transfer-report.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
+        if: matrix.suite == 'packages'
+        run: node --test .github/scripts/*.test.mjs .github/scripts/*.test.cjs
 
       - name: Finish installing browser secret helper build libraries
+        if: *test_desktop
         timeout-minutes: 5
         run: |
           # Give up before the step timeout so a stuck install still prints its log.
@@ -386,18 +516,32 @@ jobs:
           test -s "$RUNNER_TEMP/apt-status" || { echo "::error::apt did not finish in 280s"; exit 1; }
           exit "$(cat "$RUNNER_TEMP/apt-status")"
 
+      # Main saves mobile separately. On a single runner prefer its compiler
+      # results; restoring both archives would overwrite the same Vite+ database.
+      - name: Restore fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: >-
+            ${{ strategy.job-total == 1 &&
+              contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/mobile ')
+              && 'mobile' || matrix.suite }}
+
       # `changes` lists the affected packages, or nothing when all of them are.
       - name: Test
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
-          T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-client-wire-benchmark.md
-          T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
         run: |
           set -o pipefail
           filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
+          fi
+          if [[ "${{ matrix.suite }}" == mobile ]]; then
+            filters=(--filter @t3tools/mobile)
+          elif [[ "${{ strategy.job-total }}" == 2 ]]; then
+            filters+=(--filter '!@t3tools/mobile')
           fi
           # The runner's trace writer can crash on surrogate pairs in test output.
           vp run --parallel --concurrency-limit 4 "${filters[@]}" test 2>&1 | python3 -u -c '
@@ -406,9 +550,29 @@ jobs:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
 
+      - name: Save fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: ${{ matrix.suite }}
+
+      # `@t3tools/client-runtime#test` is remotely cached, so run the wire benchmark
+      # uncached whenever client-runtime is in scope so `Check` always gets its artifact.
+      # It also runs after a failed suite: a budget regression must still publish its numbers.
+      - name: Measure client wire benchmark
+        if: >-
+          !cancelled() && matrix.suite == 'packages' &&
+          (needs.changes.outputs.test_packages == '' ||
+          contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime'))
+        working-directory: packages/client-runtime
+        env:
+          T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-client-wire-benchmark.md
+          T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
+        run: vp test run benchmarks/wireEfficiency.test.ts
+
       - name: Detect client wire benchmark report
         id: client_wire_benchmark
-        if: always()
+        if: always() && matrix.suite == 'packages'
         run: |
           if test -f "${{ runner.temp }}/client-wire-benchmark.json"; then
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -473,9 +637,9 @@ jobs:
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - name: Restore Chromium
         id: chromium_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
@@ -483,6 +647,13 @@ jobs:
       - name: Install Chromium for web browser tests
         if: steps.chromium_cache.outputs.cache-hit != 'true'
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Save Chromium
+        if: github.event_name == 'push' && matrix.shard == 1 && steps.chromium_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.chromium_cache.outputs.cache-primary-key }}
 
       - name: Install missing Chromium system dependencies
         run: |
@@ -492,22 +663,30 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      - name: Restore fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: web-${{ matrix.shard }}
+
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
-  # apps/server sets `fileParallelism: false`, so its test files run strictly
-  # one at a time. Sharding spreads them over separate runners instead of
-  # separate workers, so no two server test files ever share a machine and the
-  # isolation that flag buys is preserved exactly. One file at a time keeps
-  # about 1.5 cores busy, so 4 vCPU runners lose nothing against 8. The shards
-  # split files by recorded duration (apps/server/src/testUtils/weightedShardSequencer.ts).
-  # The shards are the longest jobs, so they gate themselves instead of waiting
-  # ~15s for `changes`: a shard the change cannot affect stops after checkout.
+      - name: Save fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: web-${{ matrix.shard }}
+
+  # Gate the matrix before allocating eight runners. Changes already resolved
+  # the diff, so each shard needs only the commit under test.
   test_server:
     permissions:
       contents: read
       id-token: write
     name: Test Server ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_server != 'false' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     # Shards take 2-5 minutes. When the shared task cache throttles reads, each
     # failed fetch stalls vp for 15-90s, which pushed shards past 10 minutes.
@@ -517,26 +696,48 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
-      # Depth 2 brings the base commit the change is diffed against.
+      # Server tests read no source from the apps excluded here. Their manifests and vendored
+      # deps stay: ci-changes and the lockfile check need every workspace package.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 2
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/web/*
+            /apps/web/package.json
+            /apps/web/deps/
+            !/apps/mobile/*
+            /apps/mobile/package.json
+            /apps/mobile/deps/
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/assets/dev/
+            !/assets/nightly/
+            !/docs/*
+            /docs/README.md
+            /docs/user/t3-connect-troubleshooting.md
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
-      - name: Detect affected jobs
-        id: changes
-        uses: ./.github/actions/ci-changes
-
       - name: Setup Vite+
-        if: steps.changes.outputs.test_server != 'false'
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=!@t3tools/web
+          save-pnpm-store: ${{ matrix.shard == 1 }}
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
@@ -544,23 +745,20 @@ jobs:
       # Cache the pinned browser and skip apt unless shared libraries are missing.
       - name: Resolve Playwright version
         id: playwright_version
-        if: steps.changes.outputs.test_server != 'false'
         run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - name: Restore Chromium
         id: chromium_cache
-        if: steps.changes.outputs.test_server != 'false'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
 
       - name: Install Chromium for server browser integration tests
-        if: steps.changes.outputs.test_server != 'false' && steps.chromium_cache.outputs.cache-hit != 'true'
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
         run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
 
       - name: Install missing Chromium system dependencies
-        if: steps.changes.outputs.test_server != 'false'
         run: |
           browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
           test -n "$browser"
@@ -572,15 +770,19 @@ jobs:
       # Vitest's content-keyed module cache empty, so every file re-transformed its imports.
       # Only pushes to main save it, so pull requests never evict each other's entries.
       - name: Restore Vitest module cache
-        if: steps.changes.outputs.test_server != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vitest-cache
           key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
+      - name: Restore fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: server-${{ matrix.shard }}
+
       - name: Test
-        if: steps.changes.outputs.test_server != 'false'
         env:
           T3CODE_TRANSFER_BUDGET_REPORT_PATH: ${{ runner.temp }}/t3code-transfer-budget.md
           T3CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
@@ -594,8 +796,14 @@ jobs:
           --uncached apps/server/benchmarks/wireTransferBenchmark.integration.test.ts
           --verify-hits 1 apps/server
 
+      - name: Save fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: server-${{ matrix.shard }}
+
       - name: Save Vitest module cache
-        if: github.event_name == 'push' && steps.changes.outputs.test_server != 'false'
+        if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vitest-cache
@@ -671,17 +879,22 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cargo-target
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            /.cargo/
+            /native/resource-monitor/
+            /native/kde-snap-shot/
+            /native/hyprland-snap-shot/
           sparse-checkout-cone-mode: false
 
       - name: Setup Rust
+        id: rust_toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -692,6 +905,18 @@ jobs:
           for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            .cargo-target
+          key: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust_toolchain.outputs.cachekey }}-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/kde-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.lock') }}
+          # Same toolchain only: older toolchains' artifacts are dead weight every later save would keep.
+          restore-keys: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust_toolchain.outputs.cachekey }}-
 
       - name: Test Rust crates
         run: |
@@ -706,25 +931,69 @@ jobs:
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 10
     steps:
+      # The excluded paths hold no Swift or Kotlin that lint:mobile checks. Manifests and
+      # vendored deps stay: the lockfile check needs every workspace package.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/web/*
+            /apps/web/package.json
+            /apps/web/deps/
+            !/apps/server/*
+            /apps/server/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/apps/mobile/src/
+            !/apps/mobile/assets/
+            !/apps/mobile/modules/t3-terminal/Vendor/
+            !/apps/mobile/modules/t3-highlights/Vendor/
+            !/packages/client-runtime/*
+            /packages/client-runtime/package.json
+            !/assets/dev/
+            !/assets/nightly/
+            !/docs/
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
-        with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/scripts...
+      # Runs in the background while Vite+ installs; the step before linting waits for it.
+      - name: Start installing mobile native static analysis tools
+        run: |
+          (
+            set +e
+            brew bundle install --file apps/mobile/Brewfile
+            echo "$?" > "$RUNNER_TEMP/brew-status"
+          ) > "$RUNNER_TEMP/brew.log" 2>&1 < /dev/null &
 
-      - name: Install mobile native static analysis tools
-        run: brew bundle install --file apps/mobile/Brewfile
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+          # The uncached install finishes while brew runs, so a save adds ~9s for nothing.
+          save-pnpm-store: false
+
+      - name: Finish installing mobile native static analysis tools
+        timeout-minutes: 5
+        run: |
+          # Give up before the step timeout so a stuck install still prints its log.
+          for _ in $(seq 280); do test -s "$RUNNER_TEMP/brew-status" && break; sleep 1; done
+          cat "$RUNNER_TEMP/brew.log"
+          test -s "$RUNNER_TEMP/brew-status" || { echo "::error::brew bundle install did not finish in 280s"; exit 1; }
+          exit "$(cat "$RUNNER_TEMP/brew-status")"
 
       - name: Lint mobile native sources
         run: vp run lint:mobile
@@ -756,9 +1025,11 @@ jobs:
       - name: Exercise release-only workflow steps
         run: node scripts/release-smoke.ts
 
-  # Branch protection requires this job by its name, `Check`. It fails when any
-  # other job fails, is cancelled, or is skipped without a reason, so splitting
+  # The `main` ruleset requires only this job, by its name, `Check`. It fails when
+  # any other job fails, is cancelled, or is skipped without a reason, so splitting
   # or resharding jobs needs no ruleset change. Add every new job to `needs`.
+  # Never require a matrix job there: when its `if` skips it, GitHub reports one
+  # check with the unexpanded name, and the PR waits forever for the numbered ones.
   # `always()` rather than `!cancelled()`: a skipped job reports success to
   # branch protection, so a cancelled run must still produce a failing check.
   check:
@@ -767,6 +1038,8 @@ jobs:
     needs:
       [
         changes,
+        fork_archives,
+        ghostty,
         lint,
         build,
         test,
@@ -778,6 +1051,10 @@ jobs:
       ]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # Lists this run's artifacts.
+      actions: read
     steps:
       - name: Require every job to pass
         env:
@@ -795,27 +1072,43 @@ jobs:
                   and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null
 
       # thread-transfer-report.yml reads these artifacts after CI, so a run whose
-      # server tests ran must have produced them.
-      - name: Require transfer measurements
-        if: needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: thread-transfer-results
-          path: ${{ runner.temp }}/thread-transfer
-
-      - name: Require wire benchmark measurements
-        if: needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wire-transfer-benchmark-results
-          path: ${{ runner.temp }}/wire-transfer-benchmark
-
-      - name: Require client wire measurements
-        if: >-
-          needs.test.result == 'success' &&
-          needs.changes.outputs.test != 'false' &&
-          (needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime'))
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: client-wire-benchmark-results
-          path: ${{ runner.temp }}/client-wire-benchmark
+      # server or client tests ran must have produced them. The list covers every attempt
+      # of this run, so rerunning only failed jobs still finds them.
+      - name: Require transfer and wire measurements
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER_RAN: ${{ needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false' }}
+          CLIENT_RAN: >-
+            ${{ needs.test.result == 'success' &&
+            needs.changes.outputs.test != 'false' &&
+            (needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime')) }}
+        run: |
+          required=()
+          if [ "$SERVER_RAN" != "false" ]; then required+=(thread-transfer-results wire-transfer-benchmark-results); fi
+          if [ "$CLIENT_RAN" != "false" ]; then required+=(client-wire-benchmark-results); fi
+          if [ "${#required[@]}" -eq 0 ]; then exit 0; fi
+          # A name alone would accept an empty or corrupt upload, so unpack the newest of each.
+          readable() {
+            local id
+            id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$1&per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | .id' | sort -n | tail -1)" &&
+              [ -n "$id" ] &&
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$1.zip" &&
+              unzip -tq "$RUNNER_TEMP/$1.zip"
+          }
+          # Wait for each PID: a bare `wait` succeeds even when a check failed.
+          pids=()
+          for name in "${required[@]}"; do
+            (
+              readable "$name" || { sleep 2 && readable "$name"; } || { sleep 5 && readable "$name"; } || {
+                echo "::error::Measurement artifact $name is missing or unreadable."
+                exit 1
+              }
+            ) &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          exit "$failed"

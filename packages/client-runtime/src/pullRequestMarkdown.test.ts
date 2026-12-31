@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -542,6 +542,14 @@ describe("change request media urls", () => {
       url: "https://git.cafe/pingdotgg/t3code/pulls/31251",
     };
     expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  // regression: images written relative to a GitHub pull request page rendered as missing local files
+  it("resolves GitHub's page-relative links against the pull request", () => {
+    const changeRequest = { provider: "github", url: "https://github.com/acme/web/pull/7" };
+    expect(resolveChangeRequestMediaUrl("../blob/abc123/shot.png?raw=true", changeRequest)).toBe(
+      "https://github.com/acme/web/blob/abc123/shot.png?raw=true",
+    );
   });
 
   // regression: GitLab's project-relative `/uploads/<secret>/<name>` resolved against the origin

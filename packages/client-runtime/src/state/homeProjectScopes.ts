@@ -1,10 +1,9 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedProjectRef,
   SidebarProjectGroupingMode,
   SidebarProjectSortOrder,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { mSource, type M } from "gt-i18n";
@@ -14,6 +13,7 @@ import {
   buildProjectGroups,
   memberIconFallbacks,
   pickableProjectGroups,
+  projectDisplayNamesByKey,
   resolveScratchProjectScopeKey,
 } from "./projectGrouping.ts";
 import { getThreadSortTimestamp, toSortableTimestamp } from "./threadSort.ts";
@@ -90,6 +90,20 @@ export function homeProjectIconFallbacksByKey(scopes: ReadonlyArray<HomeProjectS
           : [];
       }),
     ),
+  );
+}
+
+export function homeProjectDisplayNamesByKey(
+  projects: ReadonlyArray<EnvironmentProject>,
+  scopes: ReadonlyArray<HomeProjectScope>,
+) {
+  return projectDisplayNamesByKey(
+    projects,
+    scopes.map((scope) => ({
+      key: scope.key,
+      label: scope.title,
+      memberProjectRefs: scope.projectRefs,
+    })),
   );
 }
 

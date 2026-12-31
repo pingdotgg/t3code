@@ -1,14 +1,13 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-  type EnvironmentTheme,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-  type ServerLifecycleLegacyThreadMigrationPayload,
-  type ServerLifecycleWelcomePayload,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentTheme,
+  ServerConfig,
+  ServerConfigStreamEvent,
+  ServerLifecycleLegacyThreadMigrationPayload,
+  ServerLifecycleWelcomePayload,
+  ServerProvider,
+} from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   AVAILABLE_CONNECTION_STATE,
   presentConnectionState,
@@ -19,7 +18,8 @@ import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
@@ -29,9 +29,10 @@ import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvir
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 import {
-  reuseProviderUpdateCandidates,
   type ProviderUpdateCandidate,
-} from "../components/ProviderUpdateLaunchNotification.logic";
+  uncheckedProviderNames,
+} from "@t3tools/client-runtime/provider-update-all";
+import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunchNotification.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
@@ -237,9 +238,9 @@ export const themeServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
 
-function sameProviderMaps(
-  left: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
-  right: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+function sameProviderMaps<T>(
+  left: ReadonlyMap<EnvironmentId, T>,
+  right: ReadonlyMap<EnvironmentId, T>,
 ): boolean {
   if (left.size !== right.size) return false;
   for (const [environmentId, providers] of left) {
@@ -295,6 +296,26 @@ export const providerUpdateCandidatesByEnvironmentAtom = Atom.make((get) => {
   );
   return previous !== null && sameProviderMaps(previous, next) ? previous : next;
 }).pipe(Atom.withLabel("web-provider-update-candidates-by-environment"));
+
+// A string per environment, so usage, model and progress pushes do not re-render its readers.
+const environmentUncheckedProvidersAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): string =>
+    uncheckedProviderNames(
+      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    ),
+  ).pipe(Atom.withLabel(`web-unchecked-providers:${environmentId}`)),
+);
+
+/** Providers T3 Code could update, by environment, whose latest version it could not look up. */
+export const uncheckedProvidersByEnvironmentAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, string>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    const names = get(environmentUncheckedProvidersAtom(environmentId));
+    if (names !== "") next.set(environmentId, names);
+  }
+  const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, string>>());
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-unchecked-providers-by-environment"));
 
 export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
   const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();

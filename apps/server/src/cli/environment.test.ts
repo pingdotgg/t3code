@@ -2,9 +2,9 @@
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { expect, it } from "@effect/vitest";
@@ -129,14 +129,14 @@ it.effect("links a file of environments, reports each line, and fails when one d
         secrets,
         [
           `${withSecrets(one.url)} ${firstCode}`,
-          `${withSecrets("http://192.168.1.20:3773")} some-code`,
+          `${withSecrets("http://203.0.113.7:3773")} some-code`,
           `ftp://alice:hunter2@files.example/?token=s3cret some-code`,
         ].join("\n"),
       );
       yield* link(secrets).pipe(Effect.flip);
       const redacted = (yield* reports).at(-1) ?? "";
       expect(redacted).toContain(`${new URL(one.url).origin}: already linked as VM 1`);
-      expect(redacted).toContain("http://192.168.1.20:3773: unreachable: ");
+      expect(redacted).toContain("http://203.0.113.7:3773: unreachable: ");
       expect(redacted).toContain("line 3: unreachable: ");
       expect(redacted).not.toMatch(/alice|hunter2|s3cret/);
     }),

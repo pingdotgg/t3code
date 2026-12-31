@@ -6,14 +6,16 @@ import * as NodePath from "node:path";
 import {
   SNAP_SHOT_ACCESSIBILITY_MAX_NODES,
   SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS,
+  type SnapShotAccessibilityNode,
+} from "@t3tools/contracts/chatAttachment";
+import {
   isModifierPairShortcut,
   snapShotModifierPairLabel,
   snapShotShortcutModifierPair,
-  type SnapShotAccessibilityNode,
   type SnapShotKeyChord,
   type SnapShotModifier,
   type SnapShotShortcut,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 interface AccessibilityTreeNode {
   readonly name?: string;
@@ -25,6 +27,7 @@ const MAX_ACCESSIBILITY_TREE_NODES = 10_000;
 // Some apps (seen in Microsoft Outlook) expose cyclic accessibility trees. xa11y's native tree()
 // recursion cannot be interrupted, and both walks recurse, so the depth must be capped.
 export const MAX_ACCESSIBILITY_TREE_DEPTH = 512;
+export const SHORTCUT_HELPER_READY_TIMEOUT_MS = 10_000;
 
 export const WINDOWS_MODIFIER_PAIR_VIRTUAL_KEYS: Record<
   SnapShotModifier,

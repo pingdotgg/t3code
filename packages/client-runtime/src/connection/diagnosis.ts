@@ -1,7 +1,7 @@
 import {
   t3ConnectTroubleshootingUrl,
   type T3ConnectTroubleshootingSection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 
@@ -45,6 +45,7 @@ export interface ConnectionDiagnosisInput {
     "status" | "endpointFailure" | "endpointStatus" | "offlineReason"
   > | null;
   readonly clientVersion?: string | undefined;
+  /** From the last connection; the host may have been updated since. */
   readonly serverVersion?: string | null | undefined;
 }
 
@@ -132,6 +133,8 @@ function headline(
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
       return resolve(msg("T3 Connect returned an error"));
+    case "server_error":
+      return resolve(msg`T3 Code on ${{ host }} returned an error`);
     case "tunnel_pending":
       return resolve(msg`${{ host }}'s tunnel is still being set up`);
     case "tunnel_not_enabled":
@@ -159,6 +162,9 @@ function headline(
     case "device":
       return resolve(msg("This device could not prepare the connection"));
     case "relay":
+      if (failure?.reason === "timeout") {
+        return resolve(msg`${{ host: T3_CONNECT_NAME }} did not answer in time`);
+      }
       return failure?.reason === "authentication"
         ? resolve(msg("T3 Connect did not accept this device's sign-in"))
         : resolve(msg("This device can't reach T3 Connect"));
@@ -276,6 +282,13 @@ function steps(
         resolve(msg("Wait a few minutes. T3 Code retries on its own.")),
         resolve(msg("If it keeps failing, copy the diagnostics and report it.")),
       ];
+    case "server_error":
+      return [
+        resolve(msg`Retry. If it keeps failing, restart T3 Code on ${{ host }}.`),
+        resolve(
+          msg`If that doesn't help, copy the diagnostics and check T3 Code's log on ${{ host }} for the trace ID.`,
+        ),
+      ];
     case "tunnel_not_enabled":
       return [
         resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
@@ -309,6 +322,13 @@ function steps(
         resolve(msg`If it keeps failing, remove ${{ host }} from this device and add it again.`),
       ];
     case "relay":
+      if (failure?.reason === "timeout") {
+        return [
+          resolve(msg("Wait a few minutes. T3 Code retries on its own.")),
+          resolve(msg("A VPN, firewall, or ad blocker on this device can block T3 Connect.")),
+          resolve(msg("Try another network, or add a direct route such as a Tailscale address.")),
+        ];
+      }
       return failure?.reason === "authentication"
         ? [resolve(msg("Sign out of T3 Connect and sign in again."))]
         : [
@@ -380,6 +400,8 @@ function helpSection(
     case "tunnel_down":
     case "tunnel_pending":
       return "the-hosts-tunnel-is-offline";
+    case "server_error":
+      return "t3-code-on-the-host-returned-an-error";
     case "origin_unreachable":
     case "invalid_response":
       return "the-tunnel-works-but-t3-code-does-not-answer";
@@ -488,7 +510,7 @@ export function presentConnectionDiagnosis(
     relayPath ? "T3 Connect" : resolve(msg({ context: "connection route" })`Direct`),
   );
   add(resolve(msg("App version")), input.clientVersion);
-  add(resolve(msg("Host version")), input.serverVersion);
+  add(resolve(msg("Last known host version")), input.serverVersion);
   add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 

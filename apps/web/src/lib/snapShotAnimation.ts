@@ -1,7 +1,9 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef, SnapShotSource } from "@t3tools/contracts";
+import type { SnapShotSource } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { DraftId } from "../composerDraftStore";
+import { useThreadPopoutStore } from "../threadPopoutStore";
 import { getDesktopSnapShotBridge } from "./desktopSnapShot";
 
 type SnapShotTarget = DraftId | ScopedThreadRef;
@@ -113,9 +115,13 @@ export function setSnapShotAnimationDestination(
   const style = window.getComputedStyle(target);
   const cornerRadius = Number.parseFloat(style.borderTopLeftRadius);
   const borderWidth = Number.parseFloat(style.borderTopWidth);
+  const popout = useThreadPopoutStore
+    .getState()
+    .popouts.find((open) => open.window === target.ownerDocument.defaultView);
   const request = bridge
     .setSnapShotAnimationDestination({
       id,
+      ...(popout ? { popoutName: popout.name } : {}),
       viewportFrame: {
         x: frame.x,
         y: frame.y,

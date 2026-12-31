@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   pullRequestLinkProject,
   resolveLinkPullRequestInput,
@@ -23,7 +24,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { textDirection } from "~/textDirection";
 import { threadPopoutWindow } from "~/threadPopoutStore";
 import { registerChatOverlay } from "../chat/threadOverlayRetention";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -222,35 +223,44 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
           <DialogDescription>{gt`Paste a pull request URL or enter 123 / #123.`}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <InputGroup>
-            <InputGroupAddon>
-              <PullRequestGlyph.link aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              ref={inputRef}
-              font="mono"
-              placeholder={gt`Pull request URL or #42`}
-              value={reference}
-              readOnly={pending}
-              onChange={(event) => {
-                setDirty(true);
-                setReference(event.target.value);
-                setSubmitError(null);
-              }}
-              onKeyDown={(event) => {
-                if (
-                  event.key !== "Enter" ||
-                  event.repeat ||
-                  event.nativeEvent.isComposing ||
-                  event.keyCode === 229
-                ) {
-                  return;
-                }
-                event.preventDefault();
-                void submit();
-              }}
-            />
-          </InputGroup>
+          <div>
+            <InputGroup>
+              <InputGroupAddon>
+                <PullRequestGlyph.link aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={inputRef}
+                font="mono"
+                placeholder={gt`Pull request URL or #42`}
+                value={reference}
+                readOnly={pending}
+                onChange={(event) => {
+                  setDirty(true);
+                  setReference(event.target.value);
+                  setSubmitError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "Enter" ||
+                    event.repeat ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  void submit();
+                }}
+              />
+            </InputGroup>
+            <p
+              aria-live="polite"
+              aria-atomic="true"
+              className={validation === null ? "sr-only" : "mt-4 text-destructive text-xs"}
+            >
+              {validation}
+            </p>
+          </div>
           {resolved !== null && "link" in resolved ? (
             <LinkPullRequestPreview
               environmentId={threadRef.environmentId}
@@ -258,8 +268,10 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
               link={resolved.link}
             />
           ) : null}
-          {(validation ?? submitError) ? (
-            <p className="text-destructive text-xs">{validation ?? submitError}</p>
+          {validation === null && submitError ? (
+            <p role="alert" className="text-destructive text-xs">
+              {submitError}
+            </p>
           ) : null}
         </DialogPanel>
         <DialogFooter>

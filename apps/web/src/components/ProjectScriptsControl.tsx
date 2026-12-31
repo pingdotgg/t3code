@@ -1,11 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProjectScript,
-  type T3ProjectFileScript,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
 import { useAtomValue } from "@effect/atom-react";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
@@ -234,16 +232,16 @@ export default function ProjectScriptsControl({
             </MenuItemLabel>
             <span className="relative ms-auto flex h-6 min-w-6 items-center justify-end">
               {shortcutLabel && (
-                <span className="transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
+                <span className="transition-opacity pointer-coarse:opacity-0 group-hover:opacity-0 group-focus-visible:opacity-0">
                   <MenuShortcut className="ms-0">{shortcutLabel}</MenuShortcut>
                 </span>
               )}
-              <span className="absolute right-0 top-1/2 flex -translate-y-1/2 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto">
+              <span className="absolute right-0 top-1/2 flex -translate-y-1/2 opacity-0 pointer-events-none transition-opacity pointer-coarse:opacity-100 pointer-coarse:[pointer-events:inherit] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto">
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="size-6"
+                  className="size-6 pointer-coarse:after:min-h-7"
                   aria-label={gt`Edit ${{ name: script.name }}`}
                   onPointerDown={(event) => {
                     event.preventDefault();

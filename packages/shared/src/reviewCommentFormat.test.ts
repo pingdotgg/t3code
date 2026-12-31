@@ -2,7 +2,7 @@ import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS as LABEL_MAX,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS as MAX,
   ReviewCommentContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

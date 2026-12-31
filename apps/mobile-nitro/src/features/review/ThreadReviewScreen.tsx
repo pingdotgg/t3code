@@ -1,3 +1,8 @@
+import {
+  type FileDiffFoldChoices,
+  isFileDiffCollapsed,
+  withFileDiffFold,
+} from "@t3tools/client-runtime/pull-request-diff-fold";
 import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
@@ -7,13 +12,16 @@ import {
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
-import type { EnvironmentId, ScopedThreadRef, ThreadId, VcsStatusResult } from "@t3tools/contracts";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import {
   buildReviewCommentTarget,
   formatReviewSelectedRangeLabel,
   getSelectedReviewCommentLines,
 } from "@t3tools/shared/reviewCommentFormat";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -21,6 +29,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -80,6 +89,7 @@ function useGitPreview(
   cwd: string | null,
   sourceKind: ReviewGitSectionKind,
   status: VcsStatusResult | null,
+  ignoreWhitespace: boolean,
 ) {
   const detail =
     sourceKind === "working-tree"
@@ -89,7 +99,10 @@ function useGitPreview(
     cwd === null
       ? null
       : revisionedQuery(
-          reviewEnvironment.diffPreview({ environmentId, input: { cwd, sourceKind } }),
+          reviewEnvironment.diffPreview({
+            environmentId,
+            input: { cwd, sourceKind, ...(ignoreWhitespace ? { ignoreWhitespace } : {}) },
+          }),
           null,
           detail === undefined ? {} : { detail },
         );
@@ -132,8 +145,15 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     gitCwd === null ? null : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } }),
   );
   const status = statusResult === null ? null : AsyncResult.getOrElse(statusResult, () => null);
-  const workingTree = useGitPreview(environmentId, gitCwd, "working-tree", status);
-  const branch = useGitPreview(environmentId, gitCwd, "branch-range", status);
+  const ignoreWhitespace = useAtomValue(preferencesAtom, (p) => p.diffIgnoreWhitespace);
+  const workingTree = useGitPreview(
+    environmentId,
+    gitCwd,
+    "working-tree",
+    status,
+    ignoreWhitespace,
+  );
+  const branch = useGitPreview(environmentId, gitCwd, "branch-range", status, ignoreWhitespace);
   const previewFor = (kind: ReviewGitSectionKind) =>
     kind === "working-tree" ? workingTree : branch;
   const gitSections = [workingTree, branch].flatMap(
@@ -184,14 +204,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       threadId,
       fromTurnCount: checkpoint === null ? null : Math.max(0, checkpoint.checkpointTurnCount - 1),
       toTurnCount: checkpoint?.checkpointTurnCount ?? null,
-      ignoreWhitespace: false,
+      ignoreWhitespace,
     });
     return targets.fullThread !== null
       ? orchestrationEnvironment.fullThreadDiff(targets.fullThread)
       : targets.turn !== null
         ? orchestrationEnvironment.turnDiff(targets.turn)
         : null;
-  }, [checkpoint, environmentId, threadId]);
+  }, [checkpoint, environmentId, ignoreWhitespace, threadId]);
   const turnResult = useOptionalAtomValue(turnAtom);
   const turnDiff = turnResult === null ? null : AsyncResult.getOrElse(turnResult, () => null);
   const turnText = useMemo(
@@ -249,7 +269,23 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const startsFolded = useAtomValue(preferencesAtom, (p) => p.diffFilesCollapsed);
+  const [folds, setFolds] = useState<FileDiffFoldChoices>(new Map());
+  const openedFileId =
+    target?.path !== undefined &&
+    target.turnCount !== undefined &&
+    section?.id === getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount })
+      ? data.files.find((file) => file.path === target.path)?.id
+      : undefined;
+  const collapsed = data.files
+    .filter((file) =>
+      isFileDiffCollapsed(
+        file.id,
+        startsFolded && file.id !== openedFileId ? "folded" : null,
+        folds,
+      ),
+    )
+    .map((file) => file.id);
   const [collapsedComments, setCollapsedComments] = useState<ReadonlySet<string>>(new Set());
   // Like apps/mobile's review sheet, viewed marks are the reader's own and last for the screen.
   const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
@@ -380,11 +416,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const scrollToChangedFile = (fileId: string) => {
     setSelectedFileId(fileId);
-    setCollapsed((current) => {
-      const next = new Set(current);
-      next.delete(fileId);
-      return next;
-    });
+    setFolds((current) => withFileDiffFold(current, fileId, false));
     handle.current?.scrollToFile(fileId);
   };
   const jumpToFile = () => {
@@ -429,14 +461,16 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ],
         };
 
-  const refresh = () => {
+  const reload = async () => {
+    const options = { refresh: true, reportFailure: false, reportDefect: false };
     if (section?.kind === "turn") {
-      if (turnAtom !== null) appAtomRegistry.refresh(turnAtom);
+      if (turnAtom !== null) await executeAtomQuery(appAtomRegistry, turnAtom, options);
       return;
     }
     const { atom } = section === null ? branch : previewFor(section.kind);
-    if (atom !== null) appAtomRegistry.refresh(atom);
+    if (atom !== null) await executeAtomQuery(appAtomRegistry, atom, options);
   };
+  const pull = usePullRefresh(reload);
 
   const commentCount = pending.length;
   const subtitle = [
@@ -517,36 +551,29 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         <ReviewDiffView
           data={data}
           contentResetKey={sectionKey}
-          initialFileId={
-            target?.path !== undefined &&
-            target.turnCount !== undefined &&
-            section?.id ===
-              getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount })
-              ? data.files.find((file) => file.path === target.path)?.id
-              : undefined
-          }
-          collapsedFileIds={[...collapsed]}
+          initialFileId={openedFileId}
+          collapsedFileIds={collapsed}
           viewedFileIds={[...viewed]}
           selectedRowIds={selectedRowIds}
           collapsedCommentIds={[...collapsedComments]}
           wordWrap={wordWrap}
           extraBottomInset={selectionTitle !== null ? 80 : 0}
           handle={handle}
-          refreshing={loading}
+          refreshing={loading || pull.refreshing}
           onPressLine={onPressLine}
           onToggleComment={(commentId) =>
             setCollapsedComments((current) => toggled(current, commentId))
           }
-          onToggleFile={(fileId) => setCollapsed((current) => toggled(current, fileId))}
+          onToggleFile={(fileId) =>
+            setFolds((current) => withFileDiffFold(current, fileId, !collapsed.includes(fileId)))
+          }
           onToggleViewedFile={(fileId) => {
             const marking = !viewed.has(fileId);
             setViewed((current) => toggled(current, fileId));
             // Marking a file viewed closes it; unmarking opens it again.
-            setCollapsed((current) =>
-              marking === current.has(fileId) ? current : toggled(current, fileId),
-            );
+            setFolds((current) => withFileDiffFold(current, fileId, marking));
           }}
-          onPullToRefresh={refresh}
+          onPullToRefresh={pull.onRefresh}
         />
       )}
       {selectionTitle === null ? null : (
@@ -596,6 +623,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ) : null}
           <Pressable
             onPress={clearSelection}
+            accessibilityTitle={m(msg("Clear line selection"))}
             layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
           >
             <Icon name="xmark" size={15} color={theme.secondary} />
