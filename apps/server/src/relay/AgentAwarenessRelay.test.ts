@@ -723,11 +723,15 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications[0]?.state?.phase, "waiting_for_approval");
         const before = publications.length;
-        // A later thread event moves the thread's time without changing the wait.
+        // A model pick moves the thread's time without changing the wait.
         yield* Ref.update(currentShell, (thread) =>
           thread === null
             ? null
-            : { ...thread, updatedAt: DateTime.makeUnsafe("2026-09-04T12:00:00.013Z") },
+            : {
+                ...thread,
+                modelSelection: { ...thread.modelSelection, model: "new-model" },
+                updatedAt: DateTime.makeUnsafe("2026-09-04T12:00:00.013Z"),
+              },
         );
         yield* TestClock.adjust("12 minutes");
         yield* relay.drain;
@@ -834,11 +838,22 @@ describe("AgentAwarenessRelay", () => {
         yield* TestClock.adjust("5 seconds");
         yield* relay.drain;
       });
+      const completed = sideChat({ status: "completed", latestRunCompletedAt });
+      const resumed = sideChat({ activeRunId: RunId.make("next-run") });
+      const resumeDuringHold = Effect.gen(function* () {
+        yield* Ref.set(currentShell, completed);
+        yield* relay.publishThread(THREAD_ID);
+        yield* publish(resumed);
+      });
       yield* publish(sideChat());
+      // The relay never saw a result that is still held, so its next run has nothing to clear.
+      yield* resumeDuringHold;
       assert.equal(publications.length, 0);
-      yield* publish(sideChat({ status: "completed", latestRunCompletedAt }));
-      // Its next run clears the result, so the one after alerts again.
-      yield* publish(sideChat());
+      yield* publish(completed);
+      // Its next run clears the result at once, so even a quick one alerts again.
+      yield* Ref.set(currentShell, resumed);
+      yield* relay.publishThread(THREAD_ID);
+      yield* resumeDuringHold;
       yield* publish(sideChat({ status: "failed", latestRunCompletedAt }));
       assert.deepEqual(
         publications.map((publication) => publication.state?.phase ?? null),
@@ -941,6 +956,35 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 2);
     }),
+  );
+
+  it.effect.each(["completed", "failed"] as const)(
+    "alerts once per %s run when the thread's model changes",
+    (status) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        const publish = Effect.fnUntraced(function* (thread: OrchestrationV2ThreadShell) {
+          yield* Ref.set(currentShell, thread);
+          yield* relay.publishThread(THREAD_ID);
+          yield* TestClock.adjust("5 seconds");
+          yield* relay.drain;
+        });
+        yield* relay.publishThread(THREAD_ID);
+        const finished = shell({ status, latestRunId: RunId.make("first") });
+        yield* publish(finished);
+        const switched = {
+          ...finished,
+          modelSelection: { ...finished.modelSelection, model: "new-model" },
+        };
+        yield* publish(switched);
+        const results = () => publications.filter((p) => p.state?.phase === status);
+        assert.equal(results().length, 1);
+
+        // The next run can finish before the relay observes its running phase.
+        yield* publish({ ...switched, latestRunId: RunId.make("second") });
+        assert.equal(results().length, 2);
+        assert.equal(results()[1]?.state?.modelTitle, "new-model");
+      }),
   );
 
   it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>

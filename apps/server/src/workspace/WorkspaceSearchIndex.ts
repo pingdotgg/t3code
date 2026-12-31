@@ -36,11 +36,17 @@ import type {
 } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
+import {
+  type IgnoreDecision,
+  type IgnoreFile,
+  globBytes,
+  parseIgnoreFile,
+} from "./IgnorePatterns.ts";
 
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
@@ -354,7 +360,9 @@ const SIGNIFICANT_REGEX_WHITESPACE = /^ | $|  |\t/;
 // mode, escapes or braced syntax like a{1, 2}.
 function preserveRegexWhitespace(query: string): string {
   if (!SIGNIFICANT_REGEX_WHITESPACE.test(query) || !query.trim()) return query;
-  if (/\(\?[A-Za-z]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
+  if (/\(\?[A-Za-z]*x|\\[ \t]/.test(query)) return query;
+  // A literal \{ starts no quantifier. Pair off escaped backslashes before checking the brace.
+  if (/(?<!\\)\{[^{}]*[ \t]/.test(query.replaceAll("\\\\", "_"))) return query;
 
   let result = "";
   let index = 0;
@@ -367,7 +375,7 @@ function preserveRegexWhitespace(query: string): string {
       result += raw;
     } else {
       const encoded = raw.replaceAll(" ", "\\x20").replaceAll("\t", "\\x09");
-      result += isGrepFilterWord(encoded) ? raw : encoded;
+      result += isGrepFilterWord(encoded) ? `\\x00{0}${encoded}` : encoded;
     }
     runStart = -1;
     hasFilterEscape = false;
@@ -414,7 +422,7 @@ function isLonePathSearchWord(word: string, wordCount: number): boolean {
 // Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
 // (`{a,b}`, `x{a,b}y`) as a filter, but plain mode searches it as text.
 function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
-  if (isLonePathSearchWord(word, wordCount) || !isGrepFilterWord(word)) return false;
+  if (wordCount === 1 || !isGrepFilterWord(word)) return false;
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
@@ -483,10 +491,22 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       regexMode: true,
     };
   }
-  if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
-  return foldsCase(input.query)
-    ? { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true }
-    : { searchQuery: input.query.toLowerCase(), regexMode: false };
+  if (!input.caseSensitive && foldsCase(input.query)) {
+    return { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true };
+  }
+  const lone = input.query.trim();
+  // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
+  if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
+    // In regex mode fff turns every `\n` into a line break, even behind an escaped backslash.
+    const text = input.caseSensitive
+      ? escapeRegExp(lone).replaceAll("\\n", "\\[n]")
+      : foldCaseForLiteralSearch(lone);
+    return { searchQuery: `\\x00{0}${text}`, regexMode: true };
+  }
+  return {
+    searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
+    regexMode: false,
+  };
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
@@ -578,41 +598,66 @@ interface WholeWordPrefilter {
   readonly word: RegExp;
   // The JS check's boundaries, for truncated lines and files.
   readonly exact: string;
+  // Queries with a space keep overlapping hits, as plain search does: `a a` is in `a a a` twice.
+  readonly overlapping: boolean;
 }
 
-// The ends of user.id need word boundaries just like a bare word. Leave fff's filters
-// and escapes (such as \n) to its query parser.
-function canPrefilterWholeWord({
+// The ends of "user.id" and "WHERE thread" need word boundaries just like a bare word. File filters
+// around the text (`src/ WHERE thread *.sql`) stay apart for fff. Leave filters inside the text,
+// escapes (such as \n) and unusual spacing to its query parser.
+function splitWholeWordQuery({
   wholeWord,
   useRegex,
+  caseSensitive,
   query,
 }: Omit<ProjectSearchContentsInput, "cwd">) {
-  return (
-    wholeWord &&
-    !useRegex &&
-    WORD_CHARACTER.test(codePointAt(query, 0) ?? "") &&
-    WORD_CHARACTER.test(codePointBefore(query, query.length) ?? "") &&
-    !/[\s\u0085\\]/u.test(query) &&
-    !isGrepFilterWord(query)
-  );
+  const words = query.split(" ");
+  if (!wholeWord || useRegex || words.some((word) => word === "" || /[\s\u0085\\]/u.test(word))) {
+    return undefined;
+  }
+  const isFilter = (word: string) => isPlainGrepFilterWord(word, words.length);
+  // Plain search lowercases the query first, which makes TYPE:sql a filter.
+  if (words.some((word) => isFilter(word) !== isFilter(word.toLowerCase()))) return undefined;
+  const start = words.findIndex((word) => !isFilter(word));
+  const end = words.findLastIndex((word) => !isFilter(word)) + 1;
+  const textWords = words.slice(Math.max(0, start), end);
+  const text = textWords.join(" ");
+  if (
+    textWords.some(isGrepFilterWord) ||
+    !WORD_CHARACTER.test(codePointAt(text, 0) ?? "") ||
+    !WORD_CHARACTER.test(codePointBefore(text, text.length) ?? "")
+  ) {
+    return undefined;
+  }
+  const filters = [...words.slice(0, start), ...words.slice(end)];
+  return { text, filters: filters.map((word) => (caseSensitive ? word : word.toLowerCase())) };
 }
 
 function buildWholeWordPrefilter(
   input: Omit<ProjectSearchContentsInput, "cwd">,
+  { text, filters }: NonNullable<ReturnType<typeof splitWholeWordQuery>>,
 ): WholeWordPrefilter {
-  if (/^\p{ASCII}+$/u.test(input.query)) {
-    const escaped = escapeRegExp(input.query);
+  // fff splits a regex at spaces and could read the pieces, or a pattern holding a/b, as filters.
+  // Filters go first: fff takes far longer over a regex with a filter after it.
+  const asQuery = (pattern: string) =>
+    [...filters, `\\x00{0}${pattern.replaceAll(" ", "\\x20")}`].join(" ");
+  const hasSpace = input.query.includes(" ");
+  if (/^\p{ASCII}+$/u.test(text)) {
+    const escaped = escapeRegExp(text);
     const flags = `${input.caseSensitive ? "" : "i"}-u`;
+    const exact = asQuery(`${WORD_START}(?${flags}:${escaped})${WORD_END}`);
     return {
       // `-u` keeps `\b` and `i` to ASCII: plain search does not fold `ſ` or `K`, and any non-ASCII
-      // neighbour stays a candidate.
-      pattern: `(?${flags})\\b${escaped}\\b`,
+      // neighbour stays a candidate. A query with a space searches for the exact edges right
+      // away, which takes slightly longer but never needs a second scan.
+      pattern: hasSpace ? exact : asQuery(`(?${flags})\\b${escaped}\\b`),
       // No `u` flag: with it, `i` would fold `ſ` and `K` onto ASCII letters.
       word: new RegExp(escaped, input.caseSensitive ? "g" : "gi"),
-      exact: `${WORD_START}(?${flags}:${escaped})${WORD_END}`,
+      exact,
+      overlapping: hasSpace,
     };
   }
-  const { searchQuery, regexMode } = buildContentSearchQuery(input);
+  const { searchQuery, regexMode } = buildContentSearchQuery({ ...input, query: text });
   const literal = regexMode ? searchQuery : escapeRegExp(searchQuery);
   // As plain search does: fff folds ASCII letters only, and not at all while an uppercase
   // character is left in the lowercased query.
@@ -620,8 +665,13 @@ function buildWholeWordPrefilter(
     input.caseSensitive || regexMode || /\p{Uppercase}/u.test(searchQuery)
       ? literal
       : literal.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
-  const pattern = `${WORD_START}${word}${WORD_END}`;
-  return { pattern, word: new RegExp(word, "gu"), exact: pattern };
+  const pattern = asQuery(`${WORD_START}${word}${WORD_END}`);
+  return {
+    pattern,
+    word: new RegExp(word, "gu"),
+    exact: pattern,
+    overlapping: hasSpace && !regexMode,
+  };
 }
 
 // Patterns that only match word characters need the exact outer boundaries. Other patterns can
@@ -665,21 +715,27 @@ function mayHaveMoreLineContent(line: string): boolean {
   return Buffer.byteLength(line) > FFF_LINE_PREVIEW_BYTES - 4;
 }
 
-// The JS word check decides, on every hit in the line.
+// The Git fallback passes the full line so a preview cut cannot create a word boundary.
 // With `wholeWord`, a rejected hit is retried one character on, so `a-a` still finds the
 // overlapping whole word in `xa-a-a`.
 function findWordRanges(
   line: string,
   word: RegExp,
   wholeWord: boolean,
+  previewLength = line.length,
+  overlapping = false,
 ): Array<{ readonly start: number; readonly end: number }> {
   const ranges: Array<{ readonly start: number; readonly end: number }> = [];
   word.lastIndex = 0;
   for (let match = word.exec(line); match !== null; match = word.exec(line)) {
     const range = { start: match.index, end: match.index + match[0].length };
-    if (!wholeWord) ranges.push(range);
-    else if (isWholeWordRange(line, range)) ranges.push(range);
-    else word.lastIndex = range.start + (codePointAt(line, range.start)?.length ?? 1);
+    const accepted = !wholeWord || isWholeWordRange(line, range);
+    if (accepted) ranges.push(range);
+    if (!accepted || overlapping) {
+      word.lastIndex = range.start + (codePointAt(line, range.start)?.length ?? 1);
+    }
+    // Past the preview we only need the first valid hit to keep the line.
+    if (word.lastIndex >= previewLength && ranges.length > 0) break;
   }
   return ranges;
 }
@@ -694,11 +750,18 @@ function mapContentMatchRanges(
     return byteRanges.map(([start, end]) => ({ start: clamp(start), end: clamp(end) }));
   }
   const lineBytes = rawLine ?? Buffer.from(line);
-  const toStringIndex = (byteOffset: number) =>
-    Math.min(
-      line.length,
-      lineBytes.subarray(0, Math.max(0, Math.min(lineBytes.length, byteOffset))).toString().length,
-    );
+  let decodedBytes = 0;
+  let decodedLength = 0;
+  const toStringIndex = (byteOffset: number) => {
+    const end = Math.max(0, Math.min(lineBytes.length, byteOffset));
+    // Reuse the previous prefix only at a UTF-8 boundary. A partial character decodes as U+FFFD.
+    if (end < decodedBytes || (end < lineBytes.length && (lineBytes[end]! & 0xc0) === 0x80)) {
+      return Math.min(line.length, lineBytes.toString("utf8", 0, end).length);
+    }
+    decodedLength += lineBytes.toString("utf8", decodedBytes, end).length;
+    decodedBytes = end;
+    return Math.min(line.length, decodedLength);
+  };
   return byteRanges.map(([startByte, endByte]) => ({
     start: toStringIndex(startByte),
     end: toStringIndex(endByte),
@@ -1093,9 +1156,18 @@ function minTokenLength(tokens: ReadonlyArray<GlobToken>): number {
   return total;
 }
 
-// fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
-// typed glob costs its length times the path length, however many wildcards or braces it has.
+// fff's `*` and `?` cross folders, and `?` consumes one UTF-8 byte. Matching tracks every
+// reachable path offset at once, so a typed glob costs its length times the path length,
+// however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
+  if (glob.includes("?")) {
+    const match = compileGlobMatcher(globBytes(glob));
+    return (path) => match(globBytes(path));
+  }
+  return compileGlobMatcher(glob);
+}
+
+function compileGlobMatcher(glob: string): (path: string) => boolean {
   const tokens = parseGlob(glob, 0, glob.length, 0);
   if (tokens.length === 0) return (path) => path.length === 0;
   const firstToken = tokens[0]!;
@@ -1520,27 +1592,44 @@ function mergeSymlinkMatches(
   // fff's watcher indexes links created after its scan, under a kind of its own choosing, so a
   // path it already returned takes the link's kind (or drops out of a kind-filtered search).
   const symlinkByPath = new Map(symlinks.map((entry) => [entry.path, entry]));
-  const { fuzzy, matches } = parseGlobQuery(query);
-  const score = (entry: ProjectEntry) => {
-    if (!matches(entry.path)) return Number.POSITIVE_INFINITY;
-    const lowerPath = entry.path.toLowerCase();
-    let total = 0;
-    for (const word of fuzzy) {
-      const wordScore = scoreSubsequenceMatch(lowerPath, word);
-      if (wordScore === null) return Number.POSITIVE_INFINITY;
-      total += wordScore;
-    }
-    return total;
+  const createScore = (scoredQuery: string) => {
+    const { fuzzy, matches } = parseGlobQuery(scoredQuery);
+    return (entry: ProjectEntry) => {
+      if (!matches(entry.path)) return Number.POSITIVE_INFINITY;
+      const lowerPath = entry.path.toLowerCase();
+      let total = 0;
+      for (const word of fuzzy) {
+        const wordScore = scoreSubsequenceMatch(lowerPath, word);
+        if (wordScore === null) return Number.POSITIVE_INFINITY;
+        total += wordScore;
+      }
+      return total;
+    };
   };
+  const rankMatches = (candidates: ReadonlyArray<ProjectEntry>) =>
+    candidates
+      .flatMap((entry) => {
+        const entryScore = score(entry);
+        return Number.isFinite(entryScore) ? [{ entry, score: entryScore }] : [];
+      })
+      .toSorted((left, right) => left.score - right.score);
+  let score = createScore(query);
+  let matched = rankMatches(symlinks);
+  // Outside globs, fff ignores a `:line:column` ending the query. A filename can also hold a
+  // colon, so file links drop the position only when no entry matches the query as typed.
+  const { path: unpositionedQuery } = splitFilePathPosition(query);
+  if (
+    matched.length === 0 &&
+    unpositionedQuery &&
+    unpositionedQuery !== query &&
+    !GLOB_WORD.test(query) &&
+    !indexed.entries.some((entry) => Number.isFinite(score(entry)))
+  ) {
+    score = createScore(unpositionedQuery);
+    matched = rankMatches(symlinks.filter((entry) => entry.kind === "file"));
+  }
   const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
-  const pending = symlinks
-    .flatMap((entry) => {
-      const entryScore = score(entry);
-      return Number.isFinite(entryScore) && !indexedPaths.has(entry.path)
-        ? [{ entry, score: entryScore }]
-        : [];
-    })
-    .toSorted((left, right) => left.score - right.score);
+  const pending = matched.filter(({ entry }) => !indexedPaths.has(entry.path));
   const entries: ProjectEntry[] = [];
   let nextPending = 0;
   for (const indexedEntry of indexed.entries) {
@@ -2003,7 +2092,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     prefilterWholeWord: boolean,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
     // Git would search a filter word (`src/ foo`, `foo *.ts`) as text, so filtered queries wait for
-    // fff. A lone word is never a filter to fff.
+    // fff. A lone word only filters in regex mode.
     const words = input.query.trim().split(/\s+/);
     if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
@@ -2132,7 +2221,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           : CONTENT_LINE_MAX_LENGTH,
       );
       const ranges = literal
-        ? findWordRanges(input.wholeWord ? line : lineContent, literal, input.wholeWord)
+        ? findWordRanges(
+            input.wholeWord ? line : lineContent,
+            literal,
+            input.wholeWord,
+            lineContent.length,
+          )
         : // A match can take in the `\r` of a CRLF line, which `line` leaves out.
           locateRegexMatches(rawLine, regexMatches.get(key))
             .flatMap(({ start, end }) =>
@@ -2141,14 +2235,16 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             .filter((range) => !input.wholeWord || isWholeWordRange(line, range));
       const fileMatches = matchesPerFile.get(relativePath) ?? 0;
       // Git's -w treats non-ASCII letters as separators. If rejected rows used up -m,
-      // the index must check for whole words later in the file.
+      // the index must check for whole words later in the file. A phrase does not wait for
+      // it and reports the file as cut off.
       fileCandidates += 1;
       if (
         prefilterWholeWord &&
         fileCandidates === options.maxMatchesPerFile &&
         (ranges.length === 0 || fileMatches < CONTENT_SEARCH_MAX_MATCHES_PER_FILE)
       ) {
-        return Option.none();
+        if (!input.query.includes(" ")) return Option.none();
+        fileCapped = true;
       }
       if (input.wholeWord && ranges.length === 0) continue;
       if (fileMatches >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) {
@@ -2717,6 +2813,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (mapped.entries.length === 0 && query.includes("{")) {
       const fuzzyQuery = lowercasePlainWords(query.replaceAll("{", ""));
       mapped = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
+    } else if (mapped.entries.length === 0 && query.includes("?")) {
+      // fff reads a word with "?" as a glob for the whole path. A "?" also ends a question
+      // ("@src/main.ts?"), so only paths that hold one count.
+      const fuzzyQuery = lowercasePlainWords(query.replaceAll("?", ""));
+      const { entries, truncated } = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
+      const named = entries.filter((entry) => entry.path.includes("?"));
+      mapped = { entries: named, truncated: truncated && named.length > 0 };
     }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
   });
@@ -2728,13 +2831,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       input.wholeWord && input.useRegex ? simplifyWholeWordRegex(input.query) : undefined;
     if (wordRegex === "") return { matches: [], truncated: false };
     const searchInput = wordRegex === undefined ? input : { ...input, query: wordRegex };
-    const prefilterWholeWord = canPrefilterWholeWord(input);
+    const wholeWordQuery = splitWholeWordQuery(input);
     // Path reads subscribe through the symlink scan; content reads never reach it.
     yield* ensureWatching();
     yield* reloadIgnoredPaths(true);
     const indexReady = yield* isContentIndexReady();
     if (!indexReady) {
-      const gitResult = yield* searchContentsWithGit(searchInput, prefilterWholeWord);
+      const gitResult = yield* searchContentsWithGit(searchInput, wholeWordQuery !== undefined);
       if (Option.isSome(gitResult)) return gitResult.value;
       yield* waitForIndexReady(
         cwd,
@@ -2750,7 +2853,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       );
       contentIndexPending = false;
     }
-    const wholeWordPrefilter = prefilterWholeWord ? buildWholeWordPrefilter(input) : undefined;
+    const wholeWordPrefilter = wholeWordQuery
+      ? buildWholeWordPrefilter(input, wholeWordQuery)
+      : undefined;
     // After git's ASCII word check fell short, go straight to the exact boundaries.
     let { searchQuery, regexMode } = wholeWordPrefilter
       ? {
@@ -2813,6 +2918,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (retryPage && fallbackError !== undefined) {
         regexFallbackError = stripInternalRegexFlags(fallbackError);
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
+        wordQuery = undefined;
         continue;
       }
 
@@ -2831,7 +2937,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
       const itemRanges = visibleItems.map((match) =>
         wholeWordPrefilter
-          ? findWordRanges(match.lineContent, wholeWordPrefilter.word, true)
+          ? findWordRanges(
+              match.lineContent,
+              wholeWordPrefilter.word,
+              true,
+              match.lineContent.length,
+              wholeWordPrefilter.overlapping,
+            )
           : mapContentMatchRanges(
               match.lineContent,
               match.matchRanges,

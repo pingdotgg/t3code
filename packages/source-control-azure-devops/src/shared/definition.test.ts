@@ -105,6 +105,7 @@ describe("Azure DevOps repository keys", () => {
   it("gives a project with spaces in its name the same key over SSH as over HTTPS", () => {
     for (const remote of [
       "git@ssh.dev.azure.com:v3/Org/My Project/My Repo",
+      "git@ssh.dev.azure.com:v3/Org/My%20Project/My%20Repo",
       "ssh.dev.azure.com:v3/Org/My Project/My Repo",
       "https://dev.azure.com/Org/My%20Project/_git/My%20Repo",
     ]) {
@@ -120,6 +121,7 @@ describe("Azure DevOps repository keys", () => {
       "vs-ssh.visualstudio.com/v3/org/project/repo",
       "org.visualstudio.com/project/_git/repo",
       "org.visualstudio.com/defaultcollection/project/_git/repo",
+      "org.visualstudio.com/org/project/_git/repo",
       "dev.azure.com/org/project/_git/repo",
     ]) {
       expect(registry.canonicalRepositoryKey(key), key).toBe("dev.azure.com/org/project/_git/repo");
@@ -134,6 +136,13 @@ describe("Azure DevOps repository keys", () => {
     ]) {
       expect(registry.canonicalRepositoryKey(key), key).toBe("dev.azure.com/org/repo/_git/repo");
     }
+    // A project may share its organization's name, and another organization is another repository.
+    expect(registry.canonicalRepositoryKey("org.visualstudio.com/org/_git/repo")).toBe(
+      "dev.azure.com/org/org/_git/repo",
+    );
+    expect(
+      registry.findByRepositoryKey("org.visualstudio.com/other/project/_git/repo"),
+    ).toBeUndefined();
     expect(registry.findByRepositoryKey("tfs/foo.visualstudio.com/_git/repo")).toBeUndefined();
     expect(registry.canonicalRepositoryKey("tfs.example/c/p/_git/r")).toBe(
       "tfs.example/c/p/_git/r",
