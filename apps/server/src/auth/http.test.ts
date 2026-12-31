@@ -20,6 +20,7 @@ import * as Etag from "effect/http/Etag";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -310,5 +311,101 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
       reason: "invalid_credential",
     });
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("returns a key-bound RPC ticket from /oauth/token only to a DPoP client that asks", () =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+        Layer.provideMerge(NodeHttpServer.layerTest),
+      ),
+    );
+    const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const client = Context.get(services, HttpClient.HttpClient);
+    const server = Context.get(services, HttpServer.HttpServer);
+    const baseUrl = HttpServer.formatAddress(server.address);
+    const key = makeDpopKey();
+
+    const sign = (method: string, path: string, token: string) =>
+      Effect.map(DateTime.now, (now) =>
+        key.sign({
+          method,
+          url: `${baseUrl}${path}`,
+          token,
+          iat: Math.floor(now.epochMilliseconds / 1_000),
+        }),
+      );
+    const exchange = Effect.fnUntraced(function* (
+      subject: { readonly type: string; readonly token: string },
+      options: { readonly dpop: boolean; readonly ticket: boolean },
+    ) {
+      const request = HttpClientRequest.post("/oauth/token").pipe(
+        HttpClientRequest.bodyUrlParams({
+          grant_type: AuthTokenExchangeGrantType,
+          subject_token: subject.token,
+          subject_token_type: subject.type,
+          requested_token_type: AuthAccessTokenType,
+          ...(options.ticket ? { websocket_ticket_use: "rpc" } : {}),
+        }),
+      );
+      const response = yield* client.execute(
+        options.dpop
+          ? HttpClientRequest.setHeader(request, "dpop", yield* sign("POST", "/oauth/token", ""))
+          : request,
+      );
+      const body = (yield* response.json) as {
+        readonly reason?: string;
+        readonly access_token: string;
+        readonly websocket_ticket?: { readonly ticket: string };
+      };
+      return { status: response.status, body };
+    });
+    const upgrade = (ticket: string, proof?: string) =>
+      serverAuth.authenticateWebSocketUpgrade(
+        {
+          method: "GET",
+          url: `/ws?wsTicket=${ticket}${proof === undefined ? "" : `&dpop=${proof}`}`,
+          cookies: {},
+          headers: { host: new URL(baseUrl).host },
+        } as never,
+        "rpc",
+      );
+
+    // The refusal comes before the pairing link is spent, so the DPoP exchange below still works.
+    const { credential } = yield* serverAuth.createPairingLink();
+    const pairing = { type: AuthEnvironmentBootstrapTokenType, token: credential };
+    const bearer = yield* exchange(pairing, { dpop: false, ticket: true });
+    expect(bearer.status).toBe(400);
+    expect(bearer.body.reason).toBe("session_key_required");
+
+    const paired = yield* exchange(pairing, { dpop: true, ticket: true });
+    expect(paired.status).toBe(200);
+    const pairedTicket = paired.body.websocket_ticket!.ticket;
+    expect((yield* Effect.flip(upgrade(pairedTicket)))._tag).toBe(
+      "ServerAuthInvalidCredentialError",
+    );
+    const session = yield* upgrade(pairedTicket, yield* sign("GET", "/ws", pairedTicket));
+    expect(session.proofKeyThumbprint).toBe(key.thumbprint);
+
+    const plain = yield* exchange(
+      { type: AuthAccessTokenType, token: paired.body.access_token },
+      { dpop: true, ticket: false },
+    );
+    expect(plain.status).toBe(200);
+    expect(plain.body).not.toHaveProperty("websocket_ticket");
+
+    const renewed = yield* exchange(
+      { type: AuthAccessTokenType, token: plain.body.access_token },
+      { dpop: true, ticket: true },
+    );
+    const renewedTicket = renewed.body.websocket_ticket!.ticket;
+    expect((yield* Effect.flip(upgrade(renewedTicket)))._tag).toBe(
+      "ServerAuthInvalidCredentialError",
+    );
+    const renewedSession = yield* upgrade(renewedTicket, yield* sign("GET", "/ws", renewedTicket));
+    expect(renewedSession.sessionId).toBe(session.sessionId);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

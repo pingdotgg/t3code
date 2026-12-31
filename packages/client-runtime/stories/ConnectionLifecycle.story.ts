@@ -107,6 +107,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         label: "Paired Box",
         httpBaseUrl: "http://192.168.1.70:3773",
         dpopEnabled: true,
+        // An older host, so the ticket is still a request of its own.
+        tokenExchangeWebSocketTicket: false,
       });
       const bearer = Story.Host.define("env-bearer-tickets", {
         label: "Bearer Box",
@@ -186,7 +188,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           Story.Client.awaitPhase(box, "backoff"),
           Story.advance("400 millis"),
           Connection.expectTransport(box, {
-            httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 2 },
+            httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
           }),
           Connection.stepUntil(box, { step: "100 millis", maxSteps: 30, connected: true }),
           Connection.expectState(box, { phase: "connected" }),
@@ -208,6 +210,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       label: "Slow Setup",
       httpBaseUrl: "http://100.64.1.62:3773",
       dpopEnabled: true,
+      // An older host, so the ticket is still a request of its own.
+      tokenExchangeWebSocketTicket: false,
     });
     return Story.make({
       name: "ignored-header-upgrade-slow-setup",
@@ -285,7 +289,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.awaitPhase(box, "backoff"),
       Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, phase: "connecting" }),
       Connection.expectTransport(box, {
-        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 2 },
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
       }),
 
       // The address may be another machine's now, and only the old one has shown who it is.
@@ -336,6 +340,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         httpBaseUrl: relay,
         aliasOrigins: [lan],
         dpopEnabled: true,
+        // Simulates an older host that omits websocket_ticket from /oauth/token so the separate
+        // slow ticket request after a fresh token mint is still exercised.
+        tokenExchangeWebSocketTicket: false,
       });
       return Story.make({
         name: "ignored-header-upgrade-new-token-slow-ticket",

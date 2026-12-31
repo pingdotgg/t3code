@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthAccessTokenType } from "@t3tools/contracts/auth";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
@@ -1126,6 +1129,162 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           connectionId: directRenewId,
           directRenewedFrom: "direct-expiring-token",
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "opens the socket with the ticket its fresh token came with, and asks for one otherwise",
+    () => {
+      const modern = Story.Host.define("env-bundled-ticket", {
+        label: "Modern Box",
+        httpBaseUrl: "https://modern-box.example.test",
+        dpopEnabled: true,
+        capabilities: { repositoryIdentity: true, connectSessionRenewal: true },
+      });
+      const older = Story.Host.define("env-older-ticket", {
+        label: "Older Box",
+        httpBaseUrl: "https://older-box.example.test",
+        dpopEnabled: true,
+        tokenExchangeWebSocketTicket: false,
+      });
+      const directId = `direct-bundled:${modern.environmentId}`;
+      const lastTokenForm = (requests: ReadonlyArray<{ pathname: string; body: string | null }>) =>
+        new URLSearchParams(
+          requests.filter((request) => request.pathname === "/oauth/token").at(-1)?.body ?? "",
+        );
+
+      return Story.make({
+        name: "bundled-rpc-websocket-ticket-traffic-and-fallbacks",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [modern, older],
+      })(
+        Story.Relay.linkHost(modern),
+
+        // Cold T3 Connect connect skips /api/auth/websocket-ticket/rpc and binds GET proof to the bundled ticket.
+        Auth.rememberCounts(modern),
+        Story.Client.registerRelay(modern),
+        Story.Client.awaitConnected(modern, { minGeneration: 1 }),
+        Auth.expectCounts(modern, {
+          relayConnectsDelta: 1,
+          tokenExchangesDelta: 1,
+          wsTicketFetchesDelta: 0,
+          socketsDelta: 1,
+        }),
+        Story.do("verify cold connect requested rpc ticket and bound GET proof", (state) => {
+          const host = state.host(modern);
+          expect(lastTokenForm(host.httpRequests).get("websocket_ticket_use")).toBe("rpc");
+          const socketUrl = new URL(host.sockets[0]!.url);
+          expect(socketUrl.searchParams.get("wsTicket")).toMatch(/^ws-ticket-/);
+          const getProof = state.dpopSigner.proofs.at(-1);
+          expect(getProof).toMatchObject({
+            method: "GET",
+            url: "https://modern-box.example.test/ws",
+            accessToken: socketUrl.searchParams.get("wsTicket"),
+          });
+        }),
+
+        // Cached connect uses /api/auth/websocket-ticket/rpc (bundled ticket is never persisted).
+        Auth.rememberCounts(modern),
+        Auth.authorize(modern, { mode: "dpop" }),
+        Auth.expectCounts(modern, { tokenExchangesDelta: 0, wsTicketFetchesDelta: 1 }),
+
+        // HTTP-only callers never ask for a WebSocket ticket.
+        Auth.setRelayDpop(modern, null),
+        Auth.rememberCounts(modern),
+        Auth.authorize(modern, { mode: "dpop-http", expectTruthyToken: true }),
+        Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
+        Story.do("HTTP-only exchange omitted websocket_ticket_use", (state) => {
+          expect(lastTokenForm(state.host(modern).httpRequests).get("websocket_ticket_use")).toBe(
+            null,
+          );
+        }),
+
+        // Proactive live-socket renewal never asks for a WebSocket ticket.
+        Auth.setRelayDpop(modern, { expiresInMs: 120_000 }),
+        Auth.rememberCounts(modern),
+        Auth.startProactiveRenewal(modern, { mode: "relay" }),
+        Story.advance("60 seconds"),
+        Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
+        Story.do("proactive renewal omitted websocket_ticket_use", (state) => {
+          expect(lastTokenForm(state.host(modern).httpRequests).get("websocket_ticket_use")).toBe(
+            null,
+          );
+        }),
+
+        // Older hosts ignore websocket_ticket_use and omit websocket_ticket; client falls back cleanly.
+        Story.Relay.linkHost(older),
+        Auth.rememberCounts(older),
+        Story.Client.registerRelay(older),
+        Story.Client.awaitConnected(older, { minGeneration: 1 }),
+        Auth.expectCounts(older, {
+          relayConnectsDelta: 1,
+          tokenExchangesDelta: 1,
+          wsTicketFetchesDelta: 1,
+          socketsDelta: 1,
+        }),
+
+        // Expired bundled ticket is rejected and falls back to /api/auth/websocket-ticket/rpc.
+        Auth.setRelayDpop(modern, null),
+        Story.do("return an already-expired bundled ticket once", (state) => {
+          const host = state.host(modern);
+          host.setHttpHandler("/oauth/token", () =>
+            Effect.gen(function* () {
+              host.setHttpHandler("/oauth/token", undefined);
+              const now = yield* Clock.currentTimeMillis;
+              return Response.json({
+                access_token: "access-expired-bundled-ticket",
+                issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                token_type: "DPoP",
+                expires_in: 3_600,
+                scope: "orchestration:read",
+                websocket_ticket: {
+                  ticket: "stale-bundled-ticket",
+                  expiresAt: DateTime.formatIso(DateTime.makeUnsafe(now - 1_000)),
+                },
+              });
+            }),
+          );
+        }),
+        Auth.rememberCounts(modern),
+        Auth.authorize(modern, { mode: "dpop" }),
+        Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 1 }),
+
+        // Coalesced concurrent connects share one /oauth/token; and its ticket.
+        Auth.setRelayDpop(modern, null),
+        Story.HttpAuth.setTokenExchange(modern, { stall: true }),
+        Auth.rememberCounts(modern),
+        Auth.startAttempt(modern, { as: "coalesced-connect", kind: "dpop", count: 2 }),
+        Story.HttpAuth.awaitRequest(modern, "token"),
+        Story.HttpAuth.setTokenExchange(modern, null),
+        Auth.expectAttempt("coalesced-connect", { sharedToken: { count: 2 } }),
+        Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
+
+        // Outage renewal during connect requests a bundled ticket and skips /api/auth/websocket-ticket/rpc.
+        Auth.setRelay(modern, { connectFault: { kind: "unavailable", status: 503 } }),
+        Auth.setRelayDpop(modern, { expiresInMs: -1_000 }),
+        Auth.rememberCounts(modern),
+        Auth.authorize(modern, { mode: "dpop" }),
+        Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
+        Story.do("outage connect renewal requested websocket_ticket_use=rpc", (state) => {
+          const form = lastTokenForm(state.host(modern).httpRequests);
+          expect(form.get("subject_token_type")).toBe(AuthAccessTokenType);
+          expect(form.get("websocket_ticket_use")).toBe("rpc");
+        }),
+
+        // Direct DPoP renewal during connect skips /api/auth/websocket-ticket/rpc.
+        Auth.seedDirectDpop(modern, {
+          connectionId: directId,
+          accessToken: "expired-direct-bundled",
+          expiresInMs: -1_000,
+        }),
+        Auth.rememberCounts(modern),
+        Auth.authorize(modern, {
+          mode: "direct-dpop",
+          connectionId: directId,
+          expectRenewedFrom: "expired-direct-bundled",
+        }),
+        Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
       );
     },
   );

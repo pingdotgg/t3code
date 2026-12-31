@@ -573,6 +573,7 @@ export const Shell = {
         }
 
         if (options.holdWsTicket === true) {
+          host.setTokenExchangeWebSocketTicket(false);
           const ticketGate = yield* makeGate();
           ctx.ticketGate = ticketGate;
           host.setHttpHandler("/api/auth/websocket-ticket/rpc", () =>

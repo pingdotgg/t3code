@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -118,13 +119,18 @@ const setUp = Effect.gen(function* () {
         },
       );
     });
-  const tryRenew = (accessToken: string, proofKeyThumbprint = DEVICE) =>
+  const tryRenew = (
+    accessToken: string,
+    proofKeyThumbprint = DEVICE,
+    includeRpcWebSocketTicket = false,
+  ) =>
     renew({
       accessToken,
       accountToken: "live",
       proofKeyThumbprint,
       consumeProof: Effect.void,
       requestMetadata: { deviceType: "mobile" },
+      includeRpcWebSocketTicket,
     }).pipe(Effect.option);
   return { auth, sessions, secrets, connect, tryRenew };
 });
@@ -140,7 +146,17 @@ it.effect("lets an approved device back in during an outage, for a day", () => {
     const renewed = Option.getOrThrow(yield* tryRenew(first.access_token));
     expect(renewed.expires_in).toBe(first.expires_in);
     expect(renewed.scope).toBe(first.scope);
+    expect(renewed.websocket_ticket).toBeUndefined();
     yield* sessions.verify(renewed.access_token);
+
+    // Requesting an RPC ticket with outage renewal binds it to the renewed session and device key.
+    const bundled = Option.getOrThrow(yield* tryRenew(renewed.access_token, DEVICE, true));
+    expect(bundled.websocket_ticket).toBeDefined();
+    const verifiedTicket = yield* sessions.verifyWebSocketToken(
+      Redacted.value(bundled.websocket_ticket!.ticket),
+    );
+    expect(verifiedTicket.audience).toBe("rpc");
+    expect(verifiedTicket.proofKeyThumbprint).toBe(DEVICE);
 
     // Renewing doesn't move the approval, so a chain of them ends too.
     yield* TestClock.adjust("20 hours");

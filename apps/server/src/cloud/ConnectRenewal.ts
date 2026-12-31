@@ -118,7 +118,11 @@ const make = Effect.gen(function* () {
         credential,
         undefined,
         request.requestMetadata,
-        { proofKeyThumbprint, connectApproval },
+        {
+          proofKeyThumbprint,
+          connectApproval,
+          includeRpcWebSocketTicket: request.includeRpcWebSocketTicket,
+        },
       );
     }),
   };

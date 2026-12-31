@@ -15,6 +15,7 @@ export interface ConnectRenewalRequest {
     EnvironmentAuth.ServerAuthInvalidCredentialError | EnvironmentAuth.ServerAuthInternalError
   >;
   readonly requestMetadata: AuthClientMetadata;
+  readonly includeRpcWebSocketTicket: boolean;
 }
 
 /**
