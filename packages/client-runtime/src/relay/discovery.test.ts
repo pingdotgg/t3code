@@ -62,7 +62,9 @@ function status(
   };
 }
 
-const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
+const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
+  reportsFirstNetworkStatus = true,
+) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
   const listCallCount = yield* SubscriptionRef.make(0);
@@ -139,7 +141,9 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   } satisfies ManagedRelay.ManagedRelayClient["Service"]);
   const connectivity = Connectivity.Connectivity.of({
     status: SubscriptionRef.get(networkStatus),
-    changes: SubscriptionRef.changes(networkStatus),
+    changes: SubscriptionRef.changes(networkStatus).pipe(
+      Stream.drop(reportsFirstNetworkStatus ? 0 : 1),
+    ),
   });
   const layer = RelayEnvironmentDiscovery.layer.pipe(
     Layer.provide(
@@ -381,6 +385,36 @@ describe("RelayEnvironmentDiscovery", () => {
           expect(yield* Ref.get(harness.listCalls)).toBe(2);
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect("lists again once online when the first list was offline or failed", () =>
+    Effect.gen(function* () {
+      // Browsers report only changes, so the first status they send is the reconnect.
+      const harness = yield* makeHarness(false);
+      yield* SubscriptionRef.set(harness.networkStatus, "offline");
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        yield* TestClock.adjust("1 second");
+        yield* discovery.refresh;
+        expect(yield* Ref.get(harness.listCalls)).toBe(0);
+
+        yield* Ref.set(
+          harness.listFailure,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "list relay-managed environments",
+            cause: new Error("Not reachable yet."),
+          }),
+        );
+        yield* SubscriptionRef.set(harness.networkStatus, "online");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
+
+        yield* Ref.set(harness.listFailure, null);
+        yield* SubscriptionRef.set(harness.networkStatus, "unknown");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(2);
+      }).pipe(Effect.provide(harness.layer, { local: true }));
+    }),
   );
 
   it.effect("lists once when the account the list used loads, and again when it changes", () =>

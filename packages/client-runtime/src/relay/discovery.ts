@@ -465,8 +465,6 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
 
   yield* connectivity.changes.pipe(
     Stream.changes,
-    // The first status says how the device is, not that it came back online.
-    Stream.dropWhile((networkStatus) => networkStatus !== "offline"),
     Stream.runForEach((networkStatus) =>
       networkStatus === "offline"
         ? SubscriptionRef.update(state, (current) => ({
@@ -474,9 +472,17 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
             refreshing: false,
             offline: true,
           }))
-        : Ref.get(hasRefreshed).pipe(
-            Effect.flatMap((shouldRefresh) => (shouldRefresh ? refresh : Effect.void)),
-          ),
+        : Effect.gen(function* () {
+            // An online status can also be the first one, which is no reconnect. A list still
+            // running has yet to say whether it found the device offline, so wait for it.
+            const current = yield* refreshLock.withPermits(1)(SubscriptionRef.get(state));
+            if (
+              (yield* Ref.get(hasRefreshed)) &&
+              (current.offline || Option.isSome(current.error))
+            ) {
+              yield* refresh;
+            }
+          }),
     ),
     Effect.forkScoped,
   );
