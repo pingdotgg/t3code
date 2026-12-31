@@ -73,7 +73,7 @@ describe("Open VSX themes", () => {
   it("reads token colors from a packaged TextMate theme file", async () => {
     using _openVsx = await serveExtension({
       "themes/demo.json": JSON.stringify({
-        colors: { "editor.background": "#151521" },
+        colors: { "editor.background": "#151521", "editor.foreground": "#f8f8f2" },
         tokenColors: "./syntax/demo.tmTheme",
       }),
       "themes/syntax/demo.tmTheme": tmTheme(
@@ -84,10 +84,28 @@ describe("Open VSX themes", () => {
     const [theme] = await importOpenVsxThemeExtension(EXTENSION);
 
     expect(theme?.syntax?.dark).toMatchObject({
-      foreground: { color: "#ddeeff" },
+      foreground: { color: "#f8f8f2" },
       keyword: { color: "#ff22cc" },
       string: { color: "#22ccff" },
     });
+  });
+
+  it("keeps an earlier unscoped foreground when a later rule has no foreground", async () => {
+    using _openVsx = await serveExtension({
+      "themes/demo.json": JSON.stringify({
+        colors: { "editor.background": "#151521" },
+        tokenColors: "./syntax/demo.tmTheme",
+      }),
+      "themes/syntax/demo.tmTheme": tmTheme(
+        defaults("#ddeeff") +
+          rule("keyword", "#ff22cc") +
+          "<dict><key>settings</key><dict><key>fontStyle</key><string>italic</string></dict></dict>",
+      ),
+    });
+
+    const [theme] = await importOpenVsxThemeExtension(EXTENSION);
+
+    expect(theme?.syntax?.dark?.foreground).toEqual({ color: "#ddeeff" });
   });
 });
 
