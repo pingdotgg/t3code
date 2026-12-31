@@ -424,9 +424,12 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shortcut sheet is drawn at the app root and asks the chat on screen for its context when it opens.
   useEffect(() => {
     if (!inMainWindow) return;
-    const pane = composerElement?.closest("[data-side-chat-pane]") ?? null;
-    if (embedded && pane === null) return;
-    return registerChatShortcutSource(pane, () => readShortcutSource());
+    const pane = composerElement?.closest("[data-side-chat-pane]");
+    if (embedded && !pane) return;
+    return registerChatShortcutSource(
+      pane ? () => sideChatOwnerFor(document.activeElement) === pane : null,
+      () => readShortcutSource(),
+    );
   }, [composerElement, embedded, inMainWindow]);
   return findStepRef;
 }

@@ -22,14 +22,14 @@ interface ChatShortcutSource {
 }
 
 /** The chats in the main window. Each alone knows its composer and whether a turn is running. */
-const chats = new Map<() => ChatShortcutSource, Element | null>();
+const chats = new Map<() => ChatShortcutSource, (() => boolean) | null>();
 
-/** `pane` is the side chat's pane, or null for the chat of the page. */
+/** `ownsFocus` tells whether a side chat or a popup it opened has focus. Null for the page's chat. */
 export function registerChatShortcutSource(
-  pane: Element | null,
+  ownsFocus: (() => boolean) | null,
   read: () => ChatShortcutSource,
 ): () => void {
-  chats.set(read, pane);
+  chats.set(read, ownsFocus);
   return () => {
     chats.delete(read);
   };
@@ -37,9 +37,9 @@ export function registerChatShortcutSource(
 
 function focusedChat() {
   const entries = [...chats];
-  const side = entries.find(([, pane]) => pane?.contains(document.activeElement));
-  const [read, pane] = side ?? entries.findLast(([, owner]) => owner === null) ?? [];
-  return read ? { ...read(), page: pane ? ("sideChat" as const) : ("chat" as const) } : null;
+  const side = entries.find(([, ownsFocus]) => ownsFocus?.());
+  const [read] = side ?? entries.findLast(([, ownsFocus]) => ownsFocus === null) ?? [];
+  return read ? { ...read(), page: side ? ("sideChat" as const) : ("chat" as const) } : null;
 }
 
 /**
