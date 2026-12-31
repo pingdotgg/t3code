@@ -4,13 +4,12 @@ export function searchIconNames(
   names: ReadonlyArray<string>,
   query: string,
 ): ReadonlyArray<string> | undefined {
-  // Kebab-cased Lucide names split dimensions after the x: Grid2x2 is "grid-2x-2".
+  // Kebab-cased Lucide names split before every number: Grid2x2 is "grid-2x-2".
   const filter = query
     .trim()
     .toLowerCase()
     .replaceAll(/\s+/g, "-")
-    .replaceAll(/([a-z])(?=\d)/g, "$1-")
-    .replaceAll(/(\d)x(?=\d)/g, "$1x-");
+    .replaceAll(/([a-z])(?=\d)/g, "$1-");
   if (!filter) return undefined;
   const matches = names.includes(filter) ? [filter] : [];
   for (const name of names) {
