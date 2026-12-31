@@ -119,6 +119,7 @@ interface ActiveConnector {
   readonly config: RelayManagedEndpointRuntimeConfig;
   readonly startedAtMillis: number;
   readonly registered: Deferred.Deferred<void>;
+  readonly rootCaRetryUntil: Ref.Ref<number>;
   readonly metricsAddress: Deferred.Deferred<string>;
   readonly protocol: Ref.Ref<string | null>;
   /** `--protocol http2` came from the automatic fallback, so it rolls back if it never registers. */
@@ -509,6 +510,11 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // Replacing a tunnel cannot repair the shared root CA download. Resume recovery if retries go quiet.
+  const waitingForRootCa = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    return (yield* Clock.currentTimeMillis) < (yield* Ref.get(connector.rootCaRetryUntil));
+  });
+
   // Lives until connector exit and starts replacements; avoid nested lifetime spans.
   const superviseConnector = Effect.fnUntraced(
     function* (connector: ActiveConnector) {
@@ -627,7 +633,9 @@ export const make = Effect.gen(function* () {
             tunnelId: connector.config.tunnelId,
             tunnelName: connector.config.tunnelName,
           });
-          yield* offerRecovery(connector.config);
+          if (registered || !(yield* waitingForRootCa(connector))) {
+            yield* offerRecovery(connector.config);
+          }
           yield* reconcileConfig(desiredConfig);
         }),
       );
@@ -749,6 +757,7 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.ignore);
         return true;
       }
+      if (yield* waitingForRootCa(connector)) return false;
       yield* Effect.logWarning(
         "Relay client has not registered a tunnel connection; requesting recovery",
         {
@@ -1000,6 +1009,16 @@ export const make = Effect.gen(function* () {
           case "unregistered":
             return Effect.logInfo("Relay client tunnel connection unregistered", attributes);
           case "warning":
+            if (/\bBootstrap request failed\b.*\berror="fetch \/v1\/root-ca:/u.test(line)) {
+              return Effect.gen(function* () {
+                const now = yield* Clock.currentTimeMillis;
+                yield* Ref.set(
+                  connector.rootCaRetryUntil,
+                  now + Duration.toMillis(CONNECTOR_REGISTRATION_TIMEOUT),
+                );
+                yield* Effect.logWarning("Relay client reported a transport warning", attributes);
+              });
+            }
             if (isQuicTimeoutOutput(line)) {
               return noteQuicStall(line).pipe(
                 Effect.andThen(
@@ -1194,6 +1213,7 @@ export const make = Effect.gen(function* () {
                   config,
                   startedAtMillis: yield* Clock.currentTimeMillis,
                   registered: yield* Deferred.make<void>(),
+                  rootCaRetryUntil: yield* Ref.make(0),
                   metricsAddress: yield* Deferred.make<string>(),
                   protocol: yield* Ref.make<string | null>(null),
                   automaticHttp2: http2,

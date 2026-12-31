@@ -628,6 +628,38 @@ describe("CloudManagedEndpointRuntime", () => {
     }
   });
 
+  it.effect("defers recovery during root CA retries but resumes after a quiet interval", () =>
+    withObservedOutput((observed) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        const retry =
+          'WRN Bootstrap request failed; retrying error="fetch /v1/root-ca: context deadline exceeded"\n';
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        const recovery = yield* Stream.runHead(runtime.recoveryRequests).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.minutes(2));
+        yield* fixture.emit(0, retry);
+        yield* awaitObserved(observed, retry);
+        yield* TestClock.adjust(Duration.minutes(1));
+        expect(recovery.pollUnsafe()).toBeUndefined();
+
+        yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(1));
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        yield* TestClock.adjust(Duration.minutes(2));
+        yield* fixture.emit(1, retry);
+        yield* awaitObserved(observed, retry);
+        yield* TestClock.adjust(Duration.minutes(1));
+        expect(recovery.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust(Duration.minutes(3));
+        expect(Option.getOrNull(yield* Fiber.join(recovery))).toMatchObject({
+          config: tunnelConfig,
+          tunnelRejected: false,
+        });
+      }),
+    ),
+  );
+
   it.effect("falls back to HTTP/2 when QUIC registration keeps timing out at startup", () =>
     withObservedOutput((observed) =>
       Effect.gen(function* () {
