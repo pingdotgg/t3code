@@ -2734,6 +2734,31 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #69861
+  it.effect("keeps Codex's reason with an MCP startup failure", () =>
+    Effect.gen(function* () {
+      const { controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "mcp-startup-failed-reason",
+      });
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* controller.emitNotification("mcpServer/startupStatus/updated", {
+        threadId: nativeThreadId(),
+        name: "node_repl",
+        status: "failed",
+        error: "MCP startup failed: The system cannot find the path specified. (os error 3)",
+        failureReason: null,
+      });
+      const failures = yield* sessions.startupFailureChanges.pipe(
+        Stream.filter((rows) => rows.length === 1),
+        Stream.runHead,
+      );
+      assert.include(
+        JSON.stringify(failures),
+        "The system cannot find the path specified. (os error 3)",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #66532
   it.effect("stops holding an MCP startup failure once its thread is no longer loaded", () =>
     Effect.gen(function* () {
