@@ -6938,21 +6938,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               // OpenCode confirmed this Stop, but the event that ends the run can be late or never sent,
               // such as when its disk is full.
               if (stopped?.interruptConfirmed === true && busy.has(sessionId)) {
-                const { starts } = state;
+                const starts = new Map(
+                  sessionsOf(state).map((session) => [session, session.starts]),
+                );
                 const active = yield* client.session
                   .active()
                   .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
                 yield* lock.withPermit(
-                  Effect.suspend(() =>
-                    active._tag === "Some" &&
-                    !(sessionId in active.value) &&
-                    state.active === stopped &&
-                    state.starts === starts &&
-                    // A reconnect reads what the turn missed before it settles the turn.
-                    streamFailure === undefined
-                      ? finishLostTurn(state)
-                      : Effect.void,
-                  ),
+                  Effect.suspend(() => {
+                    if (
+                      active._tag === "None" ||
+                      sessionId in active.value ||
+                      state.active !== stopped ||
+                      state.starts !== starts.get(state) ||
+                      // A reconnect reads what the turn missed before it settles the turn.
+                      streamFailure !== undefined
+                    ) {
+                      return Effect.void;
+                    }
+                    // Its subagents' ends can be lost with it, which would keep the thread loaded.
+                    for (const [session, seen] of starts) {
+                      if (!(session.sessionId in active.value) && session.starts === seen) {
+                        busy.delete(session.sessionId);
+                      }
+                    }
+                    return finishLostTurn(state);
+                  }),
                 );
               }
               if (state.active !== undefined) {
