@@ -13,7 +13,7 @@ export function parseWorkflowRunHref(href: string): WorkflowRunLink | null {
   if (!href.startsWith("/workflows?")) return null;
   const query = href.slice("/workflows?".length).split("#", 1)[0] ?? "";
   const params = new URLSearchParams(query);
-  const environmentId = params.get("env");
+  const environmentId = params.get("env")?.trim();
   const runId = params.get("run");
   if (!isEnvironmentId(environmentId) || !runId?.trim()) return null;
   return { environmentId, runId: runId.trim() };
