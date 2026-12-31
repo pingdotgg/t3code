@@ -5,6 +5,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { CodexSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -56,6 +57,11 @@ const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
   "thread-writer-locks",
   ".sqlite-maintenance.lock",
 ]);
+
+const isSharedEntryName = (entryName: string) =>
+  !isPrivateEntryName(entryName) &&
+  !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
+  !SQLITE_ENTRY_PATTERN.test(entryName);
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
   const expanded =
@@ -467,13 +473,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
-    if (
-      !isPrivateEntryName(entryName) &&
-      !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
-      !SQLITE_ENTRY_PATTERN.test(entryName)
-    ) {
-      entries.add(entryName);
-    }
+    if (isSharedEntryName(entryName)) entries.add(entryName);
   }
 
   yield* Effect.forEach(
@@ -530,6 +530,68 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     effectiveHomePath,
   });
 });
+
+// Safe to duplicate where the homes are on different volumes. Others, like .credentials.json, are not.
+const COPYABLE_CONFIG_FILES = new Set(["config.toml", "AGENTS.md", "AGENTS.override.md"]);
+
+/**
+ * Brings a shared file into a shadow home T3 Code owns where Windows refuses to symlink it. A hard
+ * link needs no privilege, but an editor that replaces the file breaks it, so a newer shared file
+ * replaces the local one.
+ */
+export const shareCodexFileWithoutSymlink = Effect.fn("shareCodexFileWithoutSymlink")(function* (
+  layout: CodexHomeLayout,
+  entryName: string,
+) {
+  if (layout.effectiveHomePath === undefined) return;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const shared = path.join(layout.sharedHomePath, entryName);
+  const local = path.join(layout.effectiveHomePath, entryName);
+  const staged = `${local}.t3code-staged`;
+  const modifiedAt = (info: FileSystem.File.Info) =>
+    Option.match(info.mtime, { onNone: () => 0, onSome: (mtime) => mtime.getTime() });
+
+  yield* Effect.gen(function* () {
+    if (Option.isSome(yield* Effect.option(fileSystem.readLink(local)))) return;
+    const sharedInfo = yield* fileSystem.stat(shared);
+    if (sharedInfo.type !== "File") return;
+    const localInfo = yield* Effect.option(fileSystem.stat(local));
+    if (Option.isSome(localInfo) && modifiedAt(localInfo.value) >= modifiedAt(sharedInfo)) return;
+    yield* fileSystem.remove(staged, { force: true });
+    yield* fileSystem
+      .link(shared, staged)
+      .pipe(
+        Effect.catch((error) =>
+          COPYABLE_CONFIG_FILES.has(entryName)
+            ? fileSystem.copyFile(shared, staged)
+            : Effect.fail(error),
+        ),
+      );
+    yield* fileSystem.rename(staged, local);
+  }).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+    Effect.catch((cause) =>
+      Effect.logWarning("Codex account folder could not share a file.", { entryName, cause }),
+    ),
+  );
+});
+
+/** `shareCodexFileWithoutSymlink` for every shared file. Does nothing where symlinks work. */
+export const shareCodexFilesWithoutSymlinks = Effect.fn("shareCodexFilesWithoutSymlinks")(
+  function* (layout: CodexHomeLayout) {
+    if (!(yield* HostProcess.isWindows)) return;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const entryNames = yield* fileSystem
+      .readDirectory(layout.sharedHomePath)
+      .pipe(Effect.orElseSucceed(() => []));
+    yield* Effect.forEach(
+      entryNames.filter(isSharedEntryName),
+      (entryName) => shareCodexFileWithoutSymlink(layout, entryName),
+      { concurrency: 8, discard: true },
+    );
+  },
+);
 
 /** Edits of the shared config.toml. Watches its folder, because editors often replace the file. */
 export const codexSharedConfigChanges = (layout: CodexHomeLayout) =>

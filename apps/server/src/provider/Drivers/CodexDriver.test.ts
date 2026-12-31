@@ -566,6 +566,84 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
+  it.effect("gives an added Codex the shared settings when Windows refuses symlinks", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-shared-" });
+      const sharedConfig = path.join(sharedHome, "config.toml");
+      yield* fs.writeFileString(sharedConfig, 'model_provider = "first"\n');
+      yield* fs.writeFileString(path.join(sharedHome, "AGENTS.md"), "Be brief.\n");
+      yield* fs.writeFileString(path.join(sharedHome, "auth.json"), "{}");
+      const launchedHomes: Array<string> = [];
+      const startSession = Effect.gen(function* () {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex_no_symlinks"),
+          displayName: "Codex",
+          enabled: false,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+        });
+        yield* instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("no-symlinks-thread"),
+            providerSessionId: ProviderSessionId.make("no-symlinks-session"),
+            modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: sharedHome,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.exit);
+        return launchedHomes.at(-1)!;
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.Environment, { CODEX_HOME: sharedHome }),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.FileSystem.of({
+            ...fs,
+            symlink: (_target, link) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "FileSystem",
+                  method: "symlink",
+                  pathOrDescriptor: link,
+                  cause: Object.assign(new Error("EPERM"), { code: "EPERM" }),
+                }),
+              ),
+          }),
+        ),
+        Effect.provideService(
+          CodexAdapterSupport.CodexAppServerClientFactory,
+          CodexAdapterSupport.CodexAppServerClientFactory.of({
+            open: ({ settings }) =>
+              Effect.sync(() => launchedHomes.push(settings.homePath)).pipe(
+                Effect.andThen(Effect.die("The fixture stops after recording the launch")),
+              ),
+          }),
+        ),
+      );
+
+      const home = yield* startSession;
+      expect(home).not.toBe(sharedHome);
+      expect(yield* fs.readFileString(path.join(home, "config.toml"))).toContain("first");
+      expect(yield* fs.readFileString(path.join(home, "AGENTS.md"))).toBe("Be brief.\n");
+      expect(yield* fs.exists(path.join(home, "auth.json"))).toBe(false);
+
+      // Editors replace the file, which breaks a hard link.
+      const replacement = path.join(sharedHome, "replacement");
+      yield* fs.writeFileString(replacement, 'model_provider = "second"\n');
+      const later = 4_000_000_000;
+      yield* fs.utimes(replacement, later, later);
+      yield* fs.rename(replacement, sharedConfig);
+      expect(yield* startSession).toBe(home);
+      expect(yield* fs.readFileString(path.join(home, "config.toml"))).toContain("second");
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+  );
+
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -448,7 +448,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
       } else yield* Fiber.interrupt(b);
       yield* Fiber.join(ended);
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("retires the adapter only when a runtime setting changes", () =>
@@ -474,7 +474,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
       });
       yield* Fiber.join(retiredFiber);
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("lists a blocked driver's instances as unavailable without running them", () =>

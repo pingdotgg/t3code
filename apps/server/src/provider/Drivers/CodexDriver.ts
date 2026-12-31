@@ -9,6 +9,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
@@ -80,6 +81,8 @@ import {
   codexSharedConfigChanges,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  shareCodexFilesWithoutSymlinks,
+  shareCodexFileWithoutSymlink,
   withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
@@ -244,6 +247,7 @@ export const CodexDriver: ProviderDriver<
       config,
       environment,
     );
+    const ownsAccountFolder = accountConfig !== config;
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...accountConfig, homePath: environmentHome }
@@ -267,7 +271,15 @@ export const CodexDriver: ProviderDriver<
         canInstall: ["", "codex"].includes(config.binaryPath.trim()),
       },
     });
-    yield* materializeCodexShadowHome(homeLayout).pipe(
+    // Checked before setup starts, which creates this folder.
+    const alreadySetUp =
+      ownsAccountFolder &&
+      homeLayout.effectiveHomePath !== undefined &&
+      (yield* fileSystem
+        .exists(pathService.join(homeLayout.effectiveHomePath, "sessions"))
+        .pipe(Effect.orElseSucceed(() => false)));
+    const setUpHome = materializeCodexShadowHome(homeLayout).pipe(
+      Effect.andThen(ownsAccountFolder ? shareCodexFilesWithoutSymlinks(homeLayout) : Effect.void),
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
@@ -278,6 +290,15 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
+    // Server startup waits for this driver, so a folder from an earlier run is refreshed behind it.
+    // Uninterruptible, so closing the instance waits for its file operations.
+    const homeRefresh = alreadySetUp
+      ? yield* setUpHome.pipe(
+          Effect.ignoreCause({ log: true }),
+          Effect.uninterruptible,
+          Effect.forkScoped,
+        )
+      : yield* setUpHome.pipe(Effect.as(undefined));
     const effectiveConfig = {
       ...config,
       enabled,
@@ -316,24 +337,28 @@ export const CodexDriver: ProviderDriver<
       hasNeedsOwnTurn: true,
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
       create: ({ createCodexAdapter }) =>
-        createCodexAdapter(
-          {
-            instanceId,
-            displayName,
-            accentColor,
-            environment,
-            enabled,
-            config: homeConfig,
-          },
-          {
-            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-            usageLogin: () => login,
-            models: Effect.suspend(() => snapshot.getSnapshot).pipe(
-              Effect.map((value) => value.models),
+        (homeRefresh === undefined ? Effect.void : Fiber.await(homeRefresh)).pipe(
+          Effect.andThen(
+            createCodexAdapter(
+              {
+                instanceId,
+                displayName,
+                accentColor,
+                environment,
+                enabled,
+                config: homeConfig,
+              },
+              {
+                onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+                usageLogin: () => login,
+                models: Effect.suspend(() => snapshot.getSnapshot).pipe(
+                  Effect.map((value) => value.models),
+                ),
+                compatibility: installation.compatibility,
+                skillNamesByCwd,
+              },
             ),
-            compatibility: installation.compatibility,
-            skillNamesByCwd,
-          },
+          ),
         ),
     });
 
@@ -567,6 +592,9 @@ export const CodexDriver: ProviderDriver<
       // A shared config created after overlay setup has no link yet. Only add the
       // missing file before debouncing both events. Leave local files and live locks alone.
       const linkSharedConfig = Effect.gen(function* () {
+        if (ownsAccountFolder && (yield* HostProcess.isWindows)) {
+          return yield* shareCodexFileWithoutSymlink(homeLayout, "config.toml");
+        }
         const shared = pathService.join(homeLayout.sharedHomePath, "config.toml");
         const local = pathService.join(accountKey, "config.toml");
         if ((yield* fileSystem.exists(local)) || !(yield* fileSystem.exists(shared))) return;
