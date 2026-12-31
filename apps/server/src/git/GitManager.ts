@@ -466,7 +466,8 @@ export function pullRequestRepositoryKey(value: string): string | null {
 }
 
 // Hosting CLIs may target upstream; the PR URL identifies its actual repository. Projects are
-// keyed by their remote, so a same-repo PR keeps that name after a rename or transfer.
+// keyed by their remote, so a same-repo PR keeps that name after a rename or transfer. Without a
+// known remote, a fork's checkout is not marked as one, so only the URL is safe.
 function branchPullRequestRepositoryKey(pr: PullRequestInfo, head: BranchHeadContext) {
   const urlKey = pullRequestRepositoryKey(pr.url);
   const remoteKey = head.remoteName === null ? null : head.headRemoteUrlKey;
@@ -605,11 +606,12 @@ export function matchesBranchHeadContext(
     return false;
   }
 
-  const expectedHead = resolveExpectedHeadIdentity(headContext);
-  const pullRequestHead = resolvePullRequestHeadIdentity(pr);
   // A same-repo PR's head is the repository the host listed it from; the remote URL may
   // still carry that repository's name or owner from before a rename or transfer.
   if (!headContext.isCrossRepository && pr.isCrossRepository === false) return true;
+
+  const expectedHead = resolveExpectedHeadIdentity(headContext);
+  const pullRequestHead = resolvePullRequestHeadIdentity(pr);
 
   if (expectedHead.repositoryNameWithOwner) {
     if (pullRequestHead.repositoryNameWithOwner) {

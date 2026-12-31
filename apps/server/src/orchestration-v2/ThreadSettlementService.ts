@@ -56,6 +56,8 @@ import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt"> & {
   readonly key?: string;
+  /** The key under the project's own repository name, which differs from the URL's after a move. */
+  readonly projectKey?: string;
   readonly explicitlyLinked?: boolean;
 };
 
@@ -100,11 +102,12 @@ function pullRequestMatchesProject(
   );
 }
 
-function branchPullRequestKey(pullRequest: GitManager.GitBranchPullRequest): string | null {
+function branchPullRequestUrlKey(pullRequest: GitManager.GitBranchPullRequest): string | null {
   const parsed = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link;
-  if (parsed !== undefined && parsed.number === pullRequest.number) {
-    return threadPullRequestKeyOf(parsed);
-  }
+  return parsed?.number === pullRequest.number ? threadPullRequestKeyOf(parsed) : null;
+}
+
+function branchPullRequestProjectKey(pullRequest: GitManager.GitBranchPullRequest): string | null {
   const separator = pullRequest.repositoryKey?.indexOf("/") ?? -1;
   if (pullRequest.repositoryKey == null || separator <= 0) return null;
   return threadPullRequestKeyOf({
@@ -119,11 +122,13 @@ const branchSettlementResult = <E, R>(
   explicitlyLinked: Effect.Effect<ReadonlySet<string>, E, R>,
 ): Effect.Effect<SettlementPullRequest | null, E, R> => {
   if (pullRequest === null || pullRequest.state === "open") return Effect.succeed(pullRequest);
-  const key = branchPullRequestKey(pullRequest);
+  const projectKey = branchPullRequestProjectKey(pullRequest);
+  const key = branchPullRequestUrlKey(pullRequest) ?? projectKey;
   if (key === null) return Effect.succeed(pullRequest);
   return Effect.map(explicitlyLinked, (linked) => ({
     ...pullRequest,
     key,
+    ...(projectKey === null ? {} : { projectKey }),
     explicitlyLinked: linked.has(key),
   }));
 };
@@ -236,8 +241,10 @@ function pullRequestSettles(
   if (pullRequest.state === "open") return false;
   if (pullRequest.state === "merged") {
     if (!autoSettleOnMerge) return false;
-    if (pullRequest.key !== undefined && thread.settleOnMerge?.[pullRequest.key] === false)
-      return false;
+    const { key, projectKey } = pullRequest;
+    // A merge named by number saves its choice under the project's repository name.
+    if (key !== undefined && thread.settleOnMerge?.[key] === false) return false;
+    if (projectKey !== undefined && thread.settleOnMerge?.[projectKey] === false) return false;
   }
   const terminalAt = pullRequest.state === "merged" ? pullRequest.mergedAt : pullRequest.closedAt;
   if (terminalAt == null) return false;
@@ -737,8 +744,10 @@ export const make = Effect.gen(function* () {
         ) {
           quietOpenReadAt.set(readKey, nowMs);
         }
+        const urlKey = legacyThreadPullRequestKey(reference);
         const terminal = {
-          key: threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)),
+          key: threadPullRequestKeyOf(urlKey),
+          projectKey: threadPullRequestKeyOf({ ...urlKey, repository: reference.repository }),
           state: summary.state,
           closedAt: summary.closedAt ?? null,
           mergedAt: summary.mergedAt ?? null,
