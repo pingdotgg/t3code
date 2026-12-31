@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { HtmlPreviewColor } from "@t3tools/contracts/preview";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Atom from "effect/reactivity/Atom";
@@ -21,6 +22,7 @@ export function createPreviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   const lifecycleScheduler = createAtomCommandScheduler();
+  const closeScheduler = createAtomCommandScheduler();
   const statusScheduler = createAtomCommandScheduler();
   const htmlPreviewTheme = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:preview:html-theme",
@@ -90,7 +92,14 @@ export function createPreviewEnvironmentAtoms<R, E>(
     close: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:close",
       tag: WS_METHODS.previewClose,
-      // Its own lane: a page waiting for a silent site takes seconds to unload, and opens must not wait.
+      // A close waits for what was asked before it, but a page can take seconds to unload, so what is
+      // asked after it does not wait for the close.
+      scheduler: {
+        schedule: (registry, concurrency, input, effect) =>
+          lifecycleScheduler
+            .schedule(registry, concurrency, input, Effect.void)
+            .pipe(Effect.andThen(closeScheduler.schedule(registry, concurrency, input, effect))),
+      },
       concurrency: lifecycleConcurrency,
     }),
     clearProfile: createEnvironmentRpcCommand(runtime, {
