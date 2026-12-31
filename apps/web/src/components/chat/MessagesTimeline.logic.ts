@@ -11,6 +11,7 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
+import { isRunlessFoldRunId, runlessFoldRunId } from "@t3tools/client-runtime/work-log/run-folds";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
@@ -1074,6 +1075,10 @@ function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null):
   return null;
 }
 
+function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
+  return RunId.make(`${runId}:steer:${steerEntryId}`);
+}
+
 function timelineEntryIsSteer(entry: TimelineEntry): boolean {
   return (
     entry.kind === "message" &&
@@ -1685,7 +1690,7 @@ function deriveTurnFolds(input: {
           ) ?? steer.createdAt,
       );
       foldsByAnchorEntryId.set(anchorEntry.id, {
-        runId: RunId.make(`${runId}:steer:${steer.id}`),
+        runId: steerFoldRunId(runId, steer.id),
         anchorEntryId: anchorEntry.id,
         createdAt: steer.createdAt,
         hiddenEntryIds: segmentHiddenIds(entries),
@@ -3225,6 +3230,38 @@ export function timelineTurnFoldRunIdsByEntryId(
     for (const entryId of fold.hiddenEntryIds) byEntryId.set(entryId, fold.runId);
   }
   return byEntryId;
+}
+
+/** The key the last response folds under when it has no app run. */
+export function lastRunlessFoldRunId(timelineEntries: ReadonlyArray<TimelineEntry>): RunId | null {
+  const boundary = timelineEntries.findLast(timelineEntryStartsResponse);
+  return boundary !== undefined && responseBoundaryRunId(boundary) === null
+    ? runlessFoldRunId(boundary.id)
+    : null;
+}
+
+/** The folds holding a run's rows: its own, one per steer, or the turn a wake folds into. */
+export function timelineRunFoldIds(
+  input: Parameters<typeof timelineTurnFoldRunIdsByEntryId>[0],
+  runId: RunId,
+  m: M,
+): ReadonlyArray<RunId> {
+  if (isRunlessFoldRunId(runId)) {
+    // Answering a child chat's question steers it, and the rows after the answer fold apart.
+    const prompt = input.timelineEntries.findLastIndex(
+      (entry) => runlessFoldRunId(entry.id) === runId,
+    );
+    const steers = input.timelineEntries.slice(prompt + 1).filter(timelineEntryIsSteer);
+    return [runId, ...steers.map((steer) => steerFoldRunId(runId, steer.id))];
+  }
+  const isOwn = (entry: TimelineEntry) => timelineEntryFoldRunId(entry, null) === runId;
+  const foldIdByEntryId = timelineTurnFoldRunIdsByEntryId(input, m);
+  const foldIds = new Set<RunId>();
+  for (const entry of input.timelineEntries) {
+    const foldId = foldIdByEntryId.get(entry.id);
+    if (foldId !== undefined && isOwn(entry)) foldIds.add(foldId);
+  }
+  return [...foldIds];
 }
 
 function sameCheckpointSummaries(

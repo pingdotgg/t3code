@@ -1,16 +1,19 @@
-import { runFoldsAfterLatestRunChange } from "@t3tools/client-runtime/work-log/run-folds";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  INITIAL_RUN_FOLDS,
+  toggleRunFold,
+  type RunFolds,
+} from "@t3tools/client-runtime/work-log/run-folds";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 
 export interface RunFoldExpansionState {
-  readonly expandedRuns: ReadonlySet<RunId>;
+  readonly runFolds: RunFolds;
   /** Maps each failed run fold to the joined anchor IDs key that failed. */
   readonly failedAnchorsByRun: ReadonlyMap<RunId, string>;
 }
 
 export const INITIAL_RUN_FOLD_EXPANSION_STATE: RunFoldExpansionState = {
-  expandedRuns: new Set(),
+  runFolds: INITIAL_RUN_FOLDS,
   failedAnchorsByRun: new Map(),
 };
 
@@ -30,16 +33,14 @@ export function isRunFoldLoadFailed(
   return key.length > 0 && failedAnchorsByRun.get(entry.runId) === key;
 }
 
-interface LatestRun {
-  readonly runId: RunId;
-  readonly status: OrchestrationV2RunStatus;
-}
-
 export interface RunFoldExpansionController {
   readonly getState: () => RunFoldExpansionState;
   readonly toggle: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
-  /** Opens the fold of a run that was just stopped, and closes it again when the next run starts. */
-  readonly latestRunChanged: (previous: LatestRun, latest: LatestRun) => void;
+  /**
+   * Applies client-runtime's fold rules for the pass presenting them, so it notifies only when a
+   * closed fold drops its load failure.
+   */
+  readonly updateFolds: (update: (folds: RunFolds) => RunFolds) => RunFolds;
   readonly syncPresentedFolds: (presented: ReadonlyArray<ThreadFeedEntry>) => void;
   readonly activate: () => void;
   readonly dispose: () => void;
@@ -54,22 +55,22 @@ export function createRunFoldExpansionController(input: {
   const attemptedByRun = new Map<RunId, string>();
   let nextToken = 0;
   let disposed = false;
-  let autoExpandedRunId: RunId | null = null;
 
   const setState = (next: RunFoldExpansionState) => {
     state = next;
     input.onStateChange(state);
   };
 
-  const collapse = (runId: RunId) => {
-    const expandedRuns = new Set(state.expandedRuns);
-    expandedRuns.delete(runId);
+  /** Drops the load records of folds that just closed, so opening one again loads its work again. */
+  const withFolds = (runFolds: RunFolds): RunFoldExpansionState => {
     const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
-    failedAnchorsByRun.delete(runId);
-    inFlight.delete(runId);
-    attemptedByRun.delete(runId);
-    if (autoExpandedRunId === runId) autoExpandedRunId = null;
-    setState({ expandedRuns, failedAnchorsByRun });
+    for (const runId of state.runFolds.expandedRunIds) {
+      if (runFolds.expandedRunIds.has(runId)) continue;
+      failedAnchorsByRun.delete(runId);
+      inFlight.delete(runId);
+      attemptedByRun.delete(runId);
+    }
+    return { runFolds, failedAnchorsByRun };
   };
 
   const loadAnchors = (runId: RunId, anchors: ReadonlyArray<string>, force: boolean) => {
@@ -86,17 +87,17 @@ export function createRunFoldExpansionController(input: {
     ).then((results) => {
       if (disposed || inFlight.get(runId)?.token !== token) return;
       inFlight.delete(runId);
-      if (!state.expandedRuns.has(runId)) return;
+      if (!state.runFolds.expandedRunIds.has(runId)) return;
       const failed = results.some((ok) => !ok);
       if (failed) {
         if (state.failedAnchorsByRun.get(runId) === anchorsKey) return;
         const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
         failedAnchorsByRun.set(runId, anchorsKey);
-        setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun });
+        setState({ ...state, failedAnchorsByRun });
       } else if (state.failedAnchorsByRun.has(runId)) {
         const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
         failedAnchorsByRun.delete(runId);
-        setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun });
+        setState({ ...state, failedAnchorsByRun });
       }
     });
   };
@@ -107,38 +108,32 @@ export function createRunFoldExpansionController(input: {
       if (disposed) return;
       const anchors = deferredWorkItemIds ?? [];
       const anchorsKey = deferredWorkAnchorsKey(anchors);
-      if (state.expandedRuns.has(runId)) {
+      if (state.runFolds.expandedRunIds.has(runId)) {
         if (anchorsKey.length > 0 && state.failedAnchorsByRun.get(runId) === anchorsKey) {
           const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
           failedAnchorsByRun.delete(runId);
-          setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun });
+          setState({ ...state, failedAnchorsByRun });
           loadAnchors(runId, anchors, true);
           return;
         }
-        collapse(runId);
+        setState(withFolds(toggleRunFold(state.runFolds, runId)));
         return;
       }
-      const expandedRuns = new Set(state.expandedRuns);
-      expandedRuns.add(runId);
       const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
       failedAnchorsByRun.delete(runId);
-      setState({ expandedRuns, failedAnchorsByRun });
+      setState({ runFolds: toggleRunFold(state.runFolds, runId), failedAnchorsByRun });
       if (anchorsKey.length > 0) {
         loadAnchors(runId, anchors, true);
       }
     },
-    latestRunChanged: (previous, latest) => {
-      if (disposed) return;
-      const folds = { expandedRunIds: state.expandedRuns, autoExpandedRunId };
-      const next = runFoldsAfterLatestRunChange(folds, previous, latest);
-      if (next === folds) return;
-      if (!next.expandedRunIds.has(previous.runId) && state.expandedRuns.has(previous.runId)) {
-        collapse(previous.runId);
-        return;
+    updateFolds: (update) => {
+      const runFolds = update(state.runFolds);
+      if (runFolds !== state.runFolds) {
+        const next = withFolds(runFolds);
+        if (next.failedAnchorsByRun.size < state.failedAnchorsByRun.size) setState(next);
+        else state = next;
       }
-      // The next presentation loads the fold's deferred work through syncPresentedFolds.
-      autoExpandedRunId = next.autoExpandedRunId;
-      setState({ expandedRuns: next.expandedRunIds, failedAnchorsByRun: state.failedAnchorsByRun });
+      return runFolds;
     },
     syncPresentedFolds: (presented) => {
       if (disposed) return;

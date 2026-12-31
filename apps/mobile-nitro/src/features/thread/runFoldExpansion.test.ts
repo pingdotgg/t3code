@@ -1,3 +1,4 @@
+import { runFoldsAfterLatestTurnChange } from "@t3tools/client-runtime/work-log/run-folds";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -147,7 +148,7 @@ describe("runFoldExpansion", () => {
 
     // First expand fails and keeps the fold expanded in retryable error state.
     controller.toggle(fold!.runId, fold!.deferredWorkItemIds);
-    expect(controller.getState().expandedRuns.has(fold!.runId)).toBe(true);
+    expect(controller.getState().runFolds.expandedRunIds.has(fold!.runId)).toBe(true);
     expect(requested).toEqual(["item-anchor"]);
     await drainPromises();
 
@@ -172,7 +173,7 @@ describe("runFoldExpansion", () => {
     // Tapping a failed expanded fold retries instead of collapsing.
     shouldSucceed = true;
     controller.toggle(fold!.runId, fold!.deferredWorkItemIds);
-    expect(controller.getState().expandedRuns.has(fold!.runId)).toBe(true);
+    expect(controller.getState().runFolds.expandedRunIds.has(fold!.runId)).toBe(true);
     expect(isRunFoldLoadFailed(fold!, controller.getState().failedAnchorsByRun)).toBe(false);
     await drainPromises();
 
@@ -181,7 +182,7 @@ describe("runFoldExpansion", () => {
 
     // Tapping an expanded non-failed fold collapses it.
     controller.toggle(fold!.runId, undefined);
-    expect(controller.getState().expandedRuns.has(fold!.runId)).toBe(false);
+    expect(controller.getState().runFolds.expandedRunIds.has(fold!.runId)).toBe(false);
     controller.dispose();
   });
 
@@ -212,7 +213,7 @@ describe("runFoldExpansion", () => {
     controller.toggle(runId, expandedFold.deferredWorkItemIds);
     pending.splice(0).forEach((resolve) => resolve(false));
     await drainPromises();
-    expect(controller.getState().expandedRuns.has(runId)).toBe(false);
+    expect(controller.getState().runFolds.expandedRunIds.has(runId)).toBe(false);
     expect(controller.getState().failedAnchorsByRun.size).toBe(0);
 
     // Expanding again starts a fresh load; once hydrated and later re-deferred, sync loads again.
@@ -243,7 +244,7 @@ describe("runFoldExpansion", () => {
     controller.dispose();
     controller.activate();
     controller.toggle(runId, ["anchor-1"]);
-    expect(controller.getState().expandedRuns.has(runId)).toBe(true);
+    expect(controller.getState().runFolds.expandedRunIds.has(runId)).toBe(true);
     expect(pending).toHaveLength(2);
 
     pending[0]!(false);
@@ -253,27 +254,46 @@ describe("runFoldExpansion", () => {
     controller.dispose();
   });
 
-  it("opens the fold of a run that was just stopped and closes it when the next run starts", () => {
-    const stoppedRunId = RunId.make("run-stopped");
+  it("loads a fold's work again when the timeline reopens a fold it closed", async () => {
+    const runId = RunId.make("run-stopped");
     const readerRunId = RunId.make("run-reader");
+    const requested: string[] = [];
     const controller = createRunFoldExpansionController({
-      loadAnchor: () => Promise.resolve(true),
+      loadAnchor: async (workAnchorId) => {
+        requested.push(workAnchorId);
+        return false;
+      },
       onStateChange: () => {},
     });
+    const latestTurnChanged = (
+      previous: Parameters<typeof runFoldsAfterLatestTurnChange>[1],
+      latest: Parameters<typeof runFoldsAfterLatestTurnChange>[2],
+    ) =>
+      controller.updateFolds((folds) =>
+        runFoldsAfterLatestTurnChange(folds, previous, latest, {
+          followsEnd: true,
+          endedRunFoldIds: (id) => [id],
+        }),
+      );
+    const running = { runId, status: "running" } as const;
+    const stopped = { runId, status: "interrupted" } as const;
+    const fold = makeFoldEntry(runId, { expanded: true, deferredWorkItemIds: ["anchor"] });
 
     controller.toggle(readerRunId);
-    controller.latestRunChanged(
-      { runId: stoppedRunId, status: "running" },
-      { runId: stoppedRunId, status: "interrupted" },
-    );
-    expect([...controller.getState().expandedRuns]).toEqual([readerRunId, stoppedRunId]);
+    latestTurnChanged(running, stopped);
+    expect([...controller.getState().runFolds.expandedRunIds]).toEqual([readerRunId, runId]);
+    controller.syncPresentedFolds([fold]);
+    await drainPromises();
+    expect(isRunFoldLoadFailed(fold, controller.getState().failedAnchorsByRun)).toBe(true);
 
-    controller.latestRunChanged(
-      { runId: stoppedRunId, status: "interrupted" },
-      { runId: RunId.make("run-next"), status: "running" },
-    );
-    // Only the fold the timeline opened closes; the one the reader opened stays.
-    expect([...controller.getState().expandedRuns]).toEqual([readerRunId]);
+    // Only the fold the timeline opened closes, and its failed load goes with it.
+    latestTurnChanged(stopped, { runId: RunId.make("run-next"), status: "running" });
+    expect([...controller.getState().runFolds.expandedRunIds]).toEqual([readerRunId]);
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+
+    latestTurnChanged(running, stopped);
+    controller.syncPresentedFolds([fold]);
+    expect(requested).toEqual(["anchor", "anchor"]);
     controller.dispose();
   });
 });

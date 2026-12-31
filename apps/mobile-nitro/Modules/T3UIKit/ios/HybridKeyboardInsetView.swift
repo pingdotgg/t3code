@@ -17,6 +17,10 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  func setOnFollowsEndChange(listener: (any Callback<(Bool), Void>)?) throws {
+    view.onFollowsEndChange = listener
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -35,6 +39,9 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+  var onFollowsEndChange: (any Callback<(Bool), Void>)?
+  private var followsEnd = true
+  private var followsEndCheckScheduled = false
   /// The list painted with an ancestor's color so a theme change can repaint it.
   private weak var edgeFilledScrollView: UIScrollView?
 
@@ -205,6 +212,7 @@ final class KeyboardInsetHostView: UIView {
     if anchorsToEnd, offsetObservation == nil {
       offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
         self?.updateScrollToEnd()
+        self?.scheduleFollowsEndCheck()
       }
     } else if !anchorsToEnd {
       offsetObservation = nil
@@ -321,6 +329,21 @@ final class KeyboardInsetHostView: UIView {
       self.scrollToEnd.alpha = show ? 1 : 0
     } completion: { _ in
       if !self.scrollToEndShown { self.scrollToEnd.isHidden = true }
+    }
+  }
+
+  /// The list updates its pin after the offset change that this view observes, so read it afterwards.
+  private func scheduleFollowsEndCheck() {
+    guard !followsEndCheckScheduled else { return }
+    followsEndCheckScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.followsEndCheckScheduled = false
+      guard let list = self.insetScrollView as? EndAnchoredList, self.anchorsToEnd,
+        list.isPinnedToEnd != self.followsEnd
+      else { return }
+      self.followsEnd = list.isPinnedToEnd
+      self.onFollowsEndChange?.callAndForget(self.followsEnd)
     }
   }
 

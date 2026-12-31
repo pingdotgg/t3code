@@ -29,6 +29,7 @@ import {
   withStreamedText,
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import {
   computeStableMessagesTimelineRows,
@@ -36,6 +37,7 @@ import {
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
+  timelineRunFoldIds,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
@@ -3226,6 +3228,81 @@ it.each([false, true])(
     }
   },
 );
+
+it("finds an ended run's folds in turns above its own prompt", () => {
+  const createdAt = "2026-01-01T00:00:00Z";
+  const ended = RunId.make("ended");
+  const message = (id: string, run: string, role: "user" | "assistant"): TimelineEntry => ({
+    kind: "message",
+    id,
+    createdAt,
+    message: {
+      id: MessageId.make(id),
+      role,
+      text: id,
+      runId: RunId.make(run),
+      createdAt,
+      updatedAt: createdAt,
+      streaming: false,
+    },
+  });
+  const work = (id: string, run: string, item?: object): TimelineEntry => ({
+    kind: "work",
+    id,
+    createdAt,
+    entry: {
+      id,
+      runId: RunId.make(run),
+      createdAt,
+      label: id,
+      tone: "info",
+      ...(item ? { itemType: "notification" as const, projectedItem: { item } as never } : {}),
+    },
+  });
+  const resumedSubagent: TimelineEntry = {
+    kind: "event",
+    id: "resumed",
+    createdAt,
+    projectedItem: {
+      item: { type: "subagent", runId: ended, subagentId: "review", status: "completed" },
+    } as never,
+  };
+  const monitorNotice = work("notice", "ended", {
+    type: "notification",
+    source: { kind: "monitor" },
+    outcome: "updated",
+  });
+  const foldIds = (above: TimelineEntry, foldBackgroundUpdates: boolean) =>
+    timelineRunFoldIds(
+      {
+        timelineEntries: [
+          message("first-prompt", "first", "user"),
+          work("first-work", "first"),
+          ...(above === resumedSubagent ? [above] : []),
+          message("first-answer", "first", "assistant"),
+          ...(above === resumedSubagent ? [] : [above]),
+          message("prompt", "ended", "user"),
+          work("ended-work", "ended"),
+          message("answer", "ended", "assistant"),
+        ],
+        latestRun: {
+          runId: ended,
+          status: "completed",
+          startedAt: createdAt,
+          completedAt: createdAt,
+        },
+        isWorking: false,
+        toolCallVisibility: "showAll",
+        foldBackgroundUpdates,
+      },
+      ended,
+      mSource,
+    );
+
+  expect(foldIds(resumedSubagent, false)).toEqual(["first", "ended"]);
+  // The Labs toggle folds the whole run into the turn above it.
+  expect(foldIds(monitorNotice, true)).toEqual(["first"]);
+});
 
 it.each([
   ["before", 2],

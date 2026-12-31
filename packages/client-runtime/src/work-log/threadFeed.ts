@@ -21,6 +21,7 @@ import {
   isMonitorWake,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
+import { isRunlessFoldRunId, runlessFoldRunId } from "./runFolds.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
@@ -1564,6 +1565,49 @@ export function messageFoldRunId(
     }
   }
   return null;
+}
+
+/** The key the last response folds under when its prompt has no app run. */
+export function lastRunlessFoldRunId(feed: ReadonlyArray<ThreadFeedEntry>): RunId | null {
+  const prompt = feed.findLast(isUserMessageEntry);
+  return prompt !== undefined && feedEntryRunId(prompt) === null
+    ? runlessFoldRunId(prompt.id)
+    : null;
+}
+
+/**
+ * The keys of the folds holding a run's rows: its own, one per steer, or those of the turn a wake
+ * folds into.
+ */
+export function runFoldIds(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  runId: RunId,
+  latestRun: ThreadFeedLatestRun | null,
+  display: ThreadFeedFoldDisplay,
+): ReadonlyArray<RunId> {
+  // Here a steer with no run starts a runless response of its own, so that key is the only one.
+  if (isRunlessFoldRunId(runId)) return [runId];
+  const isOwn = (entry: ThreadFeedEntry) => feedEntryFoldRunId(entry, null) === runId;
+  const { groupsByRunId, wakeTargetByRunId } = groupFeedEntriesByRun(
+    // Output hidden before a steer leaves no split, so the segments have to come from the shown rows.
+    feed.flatMap((entry) => shownFeedEntry(entry, display) ?? []),
+    separateSubagentWakeRunIds(latestRun),
+    foldsBackgroundUpdates(display),
+  );
+  const foldId = wakeTargetByRunId.get(runId) ?? runId;
+  const group = groupsByRunId.get(foldId);
+  if (group === undefined) return [];
+  return [
+    { startIndex: 0, foldId },
+    ...group.steerSegments.map(({ startIndex, steer }) => ({
+      startIndex,
+      foldId: steerFoldRunId(foldId, steer.id),
+    })),
+  ].flatMap((segment, index, segments) =>
+    group.entries.slice(segment.startIndex, segments[index + 1]?.startIndex).some(isOwn)
+      ? [segment.foldId]
+      : [],
+  );
 }
 
 function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
