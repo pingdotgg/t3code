@@ -185,9 +185,8 @@ import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
-  ThreadInlineWorkflowCards,
   ThreadStatusPills,
-  useThreadHasSubagents,
+  useThreadAgentsStatus,
 } from "./ThreadAgentsScreen.tsx";
 import {
   ThreadInspectorPreviewContext,
@@ -715,7 +714,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
-  const hasSubagents = useThreadHasSubagents(threadRef);
+  const { hasSubagents, agentsSegment } = useThreadAgentsStatus(threadRef);
   const openAgents = useCallback(() => {
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
@@ -784,6 +783,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
+    ...(hasSubagents && inspectorPreview === undefined
+      ? [{ id: "thread-agents", title: m(msg("Agents")), icon: "person.2", onPress: openAgents }]
+      : []),
     ...(canShowSideChats
       ? [
           {
@@ -810,7 +812,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -820,16 +821,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
             disabled: !canOperate,
             onPress: () => void openInDevin(),
-          },
-        ]
-      : []),
-    ...(hasSubagents
-      ? [
-          {
-            id: "thread-agents",
-            title: m(msg("Agents")),
-            icon: "person.2",
-            onPress: openAgents,
           },
         ]
       : []),
@@ -1274,10 +1265,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : navigation.push("ThreadReview", { environmentId, threadId }),
     [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
   );
-  const toggleAgentsInspector = useCallback(
-    () => toggleInspectorMode("agents"),
-    [toggleInspectorMode],
-  );
   const runHandlersRef = useRef({ stop, resume });
   useLayoutEffect(() => {
     runHandlersRef.current = { stop, resume };
@@ -1339,12 +1326,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             onClose={accessory === "background" ? hideAccessory : null}
           />
         ) : null}
-        <ThreadInlineWorkflowCards threadRef={threadRef} />
         <ThreadStatusPills
           threadRef={threadRef}
           queuedCount={runControls.queuedCount}
-          hasSubagents={hasSubagents}
-          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+          agents={agentsSegment}
+          onOpenAgents={openAgents}
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
         {approval ? (
@@ -1359,22 +1345,30 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ),
     [
       accessory,
+      agentsSegment,
       approval,
       backgroundTasks.length,
       canOperate,
-      canUseInspectorColumn,
       environmentId,
       guestShare,
-      hasSubagents,
       hideAccessory,
       missingWorkspace,
+      openAgents,
       openThreadReview,
       runControls.queuedCount,
       shell,
       sideChatsShown,
       threadRef,
-      toggleAgentsInspector,
     ],
+  );
+  // For threads that show a bar instead of the composer, which has its own pill.
+  const agentsPill = (
+    <ThreadStatusPills
+      threadRef={threadRef}
+      queuedCount={0}
+      agents={agentsSegment}
+      onOpenAgents={openAgents}
+    />
   );
 
   return (
@@ -1399,7 +1393,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     id: "git",
                     title: gitMenu.title,
                     icon: "point.topleft.down.curvedto.point.bottomright.up",
-                    items: [...gitMenu.items, ...threadMenuItems],
+                    items: [...activityMenuItems, ...gitMenu.items, ...threadMenuItems],
                   },
                   ...(terminalMenuItems.length === 0
                     ? []
@@ -1455,6 +1449,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
           hasSubagents={hasSubagents}
+          agentsPillLiveCount={agentsSegment?.liveCount}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
           openAgents={openAgents}
@@ -1481,6 +1476,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
+            {agentsPill}
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1525,6 +1521,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
+            {agentsPill}
             <ThreadHandoffCard thread={shell} />
           </View>
         ) : (
@@ -1551,6 +1548,7 @@ interface ThreadTimelinePaneProps {
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
   readonly hasSubagents: boolean;
+  readonly agentsPillLiveCount: number | undefined;
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
   readonly openAgents: () => void;
@@ -1575,6 +1573,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     runlessWorkStartedAt,
     activeWorkStartedAt,
     hasSubagents,
+    agentsPillLiveCount,
     cwd,
     canQuoteBase,
     openAgents,
@@ -1792,6 +1791,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         windowsHost,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
         hasSubagents,
+        agentsPillLiveCount,
         environmentId,
         childThreadInputs,
       },
@@ -2113,6 +2113,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasMoreHistory,
     childThreadInputs,
     hasSubagents,
+    agentsPillLiveCount,
     historyError,
     historyLoading,
     items,

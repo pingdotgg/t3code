@@ -19,6 +19,7 @@ import {
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
+  subagentCountLabel,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
@@ -321,6 +322,8 @@ type ThreadFeedEntryContent =
       readonly workingSince?: string;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
+      /** Every agent running in the thread, on the latest fold only. */
+      readonly threadActiveAgents?: number;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -2178,6 +2181,8 @@ function presentationRestart(
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
     previous.display.hasSubagents !== display.hasSubagents ||
+    (previous.display.agentsPillLiveCount === undefined) !==
+      (display.agentsPillLiveCount === undefined) ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -2439,6 +2444,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
+  /** Undefined when there is no pill. A visible pill can have zero running agents. */
+  readonly agentsPillLiveCount?: number | undefined;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -2971,7 +2978,11 @@ export function deriveThreadFeedPresentation(
     }
   }
   // Zen and pruned histories can have an agent family without a visible work fold.
-  if (display.hasSubagents && !result.some((row) => row.type === "run-fold" && row.agents)) {
+  if (
+    display.hasSubagents &&
+    display.agentsPillLiveCount === undefined &&
+    !result.some((row) => row.type === "run-fold" && row.agents)
+  ) {
     const last = result.at(-1);
     const runId = RunId.make("runless:agents");
     result.push({
@@ -3032,7 +3043,44 @@ export function deriveThreadFeedPresentation(
       failedRunIds,
     };
   }
-  return result;
+  return display.hasSubagents && display.agentsPillLiveCount !== undefined
+    ? withThreadActiveAgents(result, display.agentsPillLiveCount)
+    : result;
+}
+
+type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
+
+const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
+
+/** Leaves `rows` alone: the next build reuses them, and by then another fold can be the latest. */
+function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadFeedEntry[] {
+  const index = rows.findLastIndex((row) => row.type === "run-fold");
+  const fold = rows[index];
+  if (fold?.type !== "run-fold" || (fold.agents?.active ?? 0) === count) return rows;
+  let counted = threadActiveAgentRows.get(fold);
+  if (counted?.threadActiveAgents !== count) {
+    counted = { ...fold, threadActiveAgents: count };
+    threadActiveAgentRows.set(fold, counted);
+  }
+  const next = rows.slice();
+  next[index] = counted;
+  return next;
+}
+
+/** A fold's agents link. An open fold lists its own agents, so it only counts ones running elsewhere. */
+export function runFoldAgentsLink(
+  fold: ThreadFeedRunFoldRow,
+  resolve: M,
+): { readonly label: string; readonly active: boolean } | null {
+  const own = fold.agents?.active ?? 0;
+  const running = fold.threadActiveAgents ?? own;
+  if (running > (fold.expanded ? own : 0)) {
+    return { label: subagentCountLabel(running, resolve, true), active: true };
+  }
+  if (fold.agentsOnly) return { label: fold.label, active: false };
+  const count = fold.agents?.total ?? 0;
+  if (fold.expanded || count === 0) return null;
+  return { label: subagentCountLabel(count, resolve), active: false };
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();

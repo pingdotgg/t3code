@@ -4,12 +4,11 @@ import { LegendList } from "@legendapp/list/react-native";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
-  deriveThreadTurnSubagents,
+  resolveThreadSubagentsPillSegment,
   hasAnyThreadSubagents,
   subagentThreadTarget,
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
-  type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
@@ -242,8 +241,8 @@ function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "she
   );
 }
 
-/** This turn's agents, without the archived children the agents sheet leaves out. */
-export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnSubagents | null {
+export function useThreadAgentsPill(target: AgentsTarget | null) {
+  const messages = useMessages();
   const familySettled = useAtomValue(
     target === null
       ? NO_FAMILY_READ_ATOM
@@ -260,11 +259,16 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
       ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
       : environmentThreadShells.descendantSubagentsAtom(target),
   );
-  if (subagentsSource === null) return null;
-  return deriveThreadTurnSubagents(subagentsSource, {
-    shells: descendantShells,
-    childShellsComplete: familySettled,
-  });
+  if (target === null) return null;
+  return resolveThreadSubagentsPillSegment(
+    {
+      currentThreadId: target.threadId,
+      projection: subagentsSource,
+      shells: descendantShells,
+      childShellsComplete: familySettled,
+    },
+    messages,
+  );
 }
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
