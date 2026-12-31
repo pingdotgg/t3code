@@ -1,26 +1,19 @@
 <?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="864" viewBox="0 0 640 432">
-  <defs>
-    <linearGradient id="veil" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#B7B7B7" stop-opacity="0"/>
-      <stop offset=".55" stop-color="#A5A5A5" stop-opacity=".24"/>
-      <stop offset="1" stop-color="#D1D1D1" stop-opacity=".4"/>
-    </linearGradient>
-    <linearGradient id="silk" x1="0" y1="0" x2="1" y2="0">
-      <stop stop-color="#C8C8C8"/>
-      <stop offset=".5" stop-color="#DBDBDB"/>
-      <stop offset="1" stop-color="#B5B5B5"/>
-    </linearGradient>
-  </defs>
-  <rect width="640" height="432" fill="#E9E9EB"/>
-  <path d="M-60 293C95 220 214 304 362 256S559 191 707 257" stroke="url(#veil)" stroke-width="146" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M-60 306C113 252 223 298 367 272S553 242 707 280" stroke="url(#silk)" stroke-width="86" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M-60 266C113 212 223 258 367 232S553 202 707 240" stroke="#F5F5F5" stroke-width="0.8" fill="none" opacity="0.42" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Placeholder mark from apps/web/src/components/dumeWordmarkPath.ts. -->
-  <svg x="32" y="23" width="30" height="18" viewBox="0 0 64 64" fill="#303034">
-    <path d="M12 8H32A24 24 0 0 1 32 56H12ZM24 20V44H32A12 12 0 0 0 32 20Z"/>
+  <rect width="640" height="432" fill="#E4EFEA"/>
+  <!-- assets/brand/logo/dum-e-logo-on-light.svg -->
+  <svg x="32" y="20" width="76.4" height="28" viewBox="-6 -14 546 200">
+    <path fill="#0B3B36" fill-rule="evenodd" d="M10 60H54A60 60 0 0 1 54 180H10A10 10 0 0 1 0 170V70A10 10 0 0 1 10 60ZM80 120A25 25 0 1 0 30 120A25 25 0 1 0 80 120Z"/>
+    <path fill="#FFD23F" transform="translate(88 63) rotate(31) scale(1)" d="M-30 -2L-5 -70Q0 -80 5 -70L30 -2Q0 9 -30 -2Z"/>
+    <path fill="#0B3B36" d="M126 96V140A40 40 0 0 0 206 140V96H178V140A12 12 0 0 1 154 140V96Z"/>
+    <path fill="#0B3B36" d="M220 180V136A40 40 0 0 1 286 105.6A40 40 0 0 1 352 136V180H324V136A12 12 0 0 0 300 136V180H272V136A12 12 0 0 0 248 136V180Z"/>
+    <rect x="366" y="108" width="50" height="24" rx="12" fill="#FFD23F"/>
+    <path fill="#0B3B36" d="M438 60H490A12 12 0 0 1 490 84H456V108H490A12 12 0 0 1 490 132H456V156H490A12 12 0 0 1 490 180H438A10 10 0 0 1 428 170V70A10 10 0 0 1 438 60Z"/>
+    <circle cx="522" cy="72" r="12" fill="#FFD23F"/>
+    <circle cx="522" cy="120" r="12" fill="#FFD23F"/>
+    <circle cx="522" cy="168" r="12" fill="#FFD23F"/>
   </svg>
-  <text x="320" y="104" fill="#303034" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag Dum-E into Applications.</text>
-  <path d="M270 204Q320 179 370 204M358 190L370 204L351 209" stroke="#505057" stroke-width="2.2" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="320" y="367" fill="#626269" font-family="Helvetica" font-size="12" font-weight="400" text-anchor="middle">Once copied, open it from Applications.</text>
+  <text x="320" y="104" fill="#0B3B36" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag Dum-E into Applications.</text>
+  <path d="M270 204Q320 179 370 204M358 190L370 204L351 209" stroke="#0B3B36" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="367" fill="#0B3B36" font-family="Helvetica" font-size="12" font-weight="400" text-anchor="middle">Once copied, open it from Applications.</text>
 </svg>

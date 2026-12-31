@@ -1,0 +1,9 @@
+:root {
+  --dume-pine: #0B3B36; /* Main background and dark text */
+  --dume-white: #FFFFFF; /* Letters and mascot body */
+  --dume-yolk: #FFD23F; /* Cap, beak, hyphen, dots */
+  --dume-mist: #E4EFEA; /* Light backgrounds */
+  --dume-coral: #F0525A; /* Mascot moods only */
+  --dume-sky: #8FD0FF; /* Mascot moods only */
+  --dume-font: "Outfit", system-ui, sans-serif;
+}
