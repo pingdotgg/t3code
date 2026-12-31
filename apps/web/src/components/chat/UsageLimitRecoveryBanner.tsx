@@ -221,7 +221,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
         {pendingAction === "snooze"
           ? gt`Saving...`
           : snoozed
-            ? gt`Wake now`
+            ? gt({ context: "verb, thread action" })`Unsnooze`
             : gt`Snooze until reset`}
       </InlineButton>
     </span>

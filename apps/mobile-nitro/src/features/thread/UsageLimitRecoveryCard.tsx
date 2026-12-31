@@ -242,7 +242,11 @@ function UsageLimitRecoveryCardContent(props: {
                   onPress={() => void toggle("resume")}
                 />
                 <RecoveryAction
-                  label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
+                  label={
+                    snoozed
+                      ? m(msg({ context: "verb, thread action" })`Unsnooze`)
+                      : m(msg("Snooze until reset"))
+                  }
                   disabled={pending || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />

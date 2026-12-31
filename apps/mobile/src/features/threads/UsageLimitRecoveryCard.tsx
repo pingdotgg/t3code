@@ -222,7 +222,11 @@ export function UsageLimitRecoveryCard({
                   onPress={() => void toggle("resume")}
                 />
                 <RecoveryAction
-                  label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
+                  label={
+                    snoozed
+                      ? gt({ context: "verb, thread action" })`Unsnooze`
+                      : gt`Snooze until reset`
+                  }
                   disabled={pending || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />

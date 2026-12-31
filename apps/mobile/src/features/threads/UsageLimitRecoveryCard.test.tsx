@@ -64,6 +64,14 @@ function failedThread(
   } as unknown as EnvironmentThreadShell;
 }
 
+function snoozedFailedThread(resetAt: string): EnvironmentThreadShell {
+  return {
+    ...failedThread(resetAt),
+    snoozedUntil: resetAt,
+    limitRecovery: { runId: "run-1", resetAt, autoResume: true, snooze: true },
+  } as unknown as EnvironmentThreadShell;
+}
+
 function themedColor(element: Element, prefix: "bg" | "text", variables: MobileThemeVariables) {
   const color = [...element.classList]
     .filter((name) => name.startsWith(`${prefix}-`))
@@ -74,6 +82,26 @@ function themedColor(element: Element, prefix: "bg" | "text", variables: MobileT
 }
 
 describe("UsageLimitRecoveryCard", () => {
+  it("shows the current unsnooze action for a recovery-owned snooze", () => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers({ now: 0 });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    act(() =>
+      root.render(
+        <UsageLimitRecoveryCard
+          thread={snoozedFailedThread(new Date(DAY_MS).toISOString())}
+          environmentId={"env-1" as EnvironmentId}
+        />,
+      ),
+    );
+    expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+      "Cancel auto-resume",
+      "Unsnooze",
+    ]);
+  });
+
   it.each(MOBILE_THEME_IDS)("keeps its actions readable on the card in %s", (themeId) => {
     using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
     vi.useFakeTimers({ now: 0 });
