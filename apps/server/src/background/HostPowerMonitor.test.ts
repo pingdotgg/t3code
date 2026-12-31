@@ -15,6 +15,21 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as HostPowerMonitor from "./HostPowerMonitor.ts";
 
+const layerProcessRunner = (stdout: (input: ProcessRunner.ProcessRunInput) => string) =>
+  Layer.succeed(ProcessRunner.ProcessRunner, {
+    run: (input) =>
+      Effect.sync(() => ({
+        stdout: stdout(input),
+        stderr: "",
+        code: ChildProcessSpawner.ExitCode(0),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      })),
+  });
+
 describe("HostPowerMonitor", () => {
   it.effect("samples enabled signals on a standalone Mac and drops ones that stop reading", () =>
     Effect.gen(function* () {
@@ -24,27 +39,26 @@ describe("HostPowerMonitor", () => {
       let battery = "Now drawing from 'AC Power'\n";
       let live = "Currently in use:\n lowpowermode         0\n";
       let root = `  "IOConsoleLocked" = No\n  ${session("")}\n`;
-      const processRunner = ProcessRunner.ProcessRunner.of({
-        run: ({ command, args }) =>
-          Effect.sync(() => {
-            calls += 1;
-            return {
-              stdout: command.endsWith("ioreg") ? root : args.includes("batt") ? battery : live,
-              stderr: "",
-              code: ChildProcessSpawner.ExitCode(0),
-              timedOut: false,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-              stdoutInvalidUtf8: false,
-              stderrInvalidUtf8: false,
-            };
-          }),
+      const processRunner = layerProcessRunner(({ command, args }) => {
+        calls += 1;
+        return command.endsWith("ioreg") ? root : args.includes("batt") ? battery : live;
       });
       const settings = getBackgroundActivityPresetSettings("battery-saver");
       yield* Effect.gen(function* () {
-        const { sample } = yield* HostPowerMonitor.HostPowerMonitor;
+        const monitor = yield* HostPowerMonitor.HostPowerMonitor;
+        const { sample } = monitor;
         if (!sample) throw new Error("missing sampler");
-        const next = TestClock.adjust("60 seconds").pipe(Effect.andThen(sample(settings, true)));
+        // An expired sample still answers at once; the refresh shows up as a change.
+        const next = Effect.gen(function* () {
+          const before = yield* monitor.snapshot;
+          const change = yield* monitor.streamChanges.pipe(
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* TestClock.adjust("60 seconds");
+          expect(yield* sample(settings, true)).toEqual(before);
+          return Option.getOrThrow(yield* Fiber.join(change));
+        });
 
         const nominal = { onBattery: "false", locked: "false", lowPowerMode: "false" };
         const shared = yield* Effect.all([sample(settings, true), sample(settings, true)], {
@@ -75,11 +89,59 @@ describe("HostPowerMonitor", () => {
         Effect.provide(
           HostPowerMonitor.layerForHost(undefined).pipe(
             Layer.provide(DesktopTelemetryReceiver.layerTest()),
-            Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, processRunner)),
+            Layer.provide(processRunner),
           ),
         ),
         Effect.provideService(HostProcess.Platform, "darwin"),
       );
+    }),
+  );
+
+  it.effect("reads battery, lock and power saver on a standalone Linux host", () =>
+    Effect.gen(function* () {
+      const supply = (name: string, fields: Record<string, string>) =>
+        Object.entries(fields)
+          .map(([field, value]) => `${name}/${field}:${value}\n`)
+          .join("");
+      const mouse = supply("hid-mouse", { status: "Discharging", scope: "Device" });
+      const laptop = (online: string) =>
+        supply("AC", { online }) + supply("BAT0", { status: "Discharging" });
+      const sampleWith = (battery: string, profile: string, locked: string) =>
+        Effect.gen(function* () {
+          const { sample } = yield* HostPowerMonitor.HostPowerMonitor;
+          if (!sample) throw new Error("missing sampler");
+          return yield* sample(getBackgroundActivityPresetSettings("battery-saver"), true);
+        }).pipe(
+          Effect.provide(
+            HostPowerMonitor.layerForHost(undefined).pipe(
+              Layer.provide(DesktopTelemetryReceiver.layerTest()),
+              Layer.provide(
+                layerProcessRunner(({ args }) => {
+                  const script = args[1] ?? "";
+                  if (script.includes("power_supply")) return battery;
+                  return script.includes("loginctl") ? locked : profile;
+                }),
+              ),
+            ),
+          ),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+      expect(yield* sampleWith(laptop("0") + mouse, 's "power-saver"\n', "yes\n")).toMatchObject({
+        source: "node-linux",
+        onBattery: "true",
+        lowPowerMode: "true",
+        locked: "true",
+      });
+      expect(yield* sampleWith(laptop("1"), 's "balanced"\n', "no\n")).toMatchObject({
+        onBattery: "false",
+        lowPowerMode: "false",
+        locked: "false",
+      });
+      // A headless desktop computer with a wireless mouse.
+      expect(yield* sampleWith(mouse, "", "")).toMatchObject({
+        onBattery: "false",
+        locked: "false",
+      });
     }),
   );
 
