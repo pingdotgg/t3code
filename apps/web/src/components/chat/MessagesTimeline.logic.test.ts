@@ -731,7 +731,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(rows.at(-1)).toMatchObject({ kind: "thinking" });
   });
 
-  it("does not show Thinking once the provider turn has ended or its reply is streaming", () => {
+  it("does not show Thinking once the provider turn has ended or below its latest reply", () => {
     const input = {
       timelineEntries: [
         {
@@ -790,6 +790,32 @@ describe("deriveMessagesTimelineRows", () => {
     });
     expect(streamingReply.at(-1)?.id).toBe("assistant-entry");
     expect(streamingReply.some((row) => row.kind === "thinking")).toBe(false);
+
+    const completedReply = (phase?: "final_answer") =>
+      deriveMessagesTimelineRows({
+        ...input,
+        timelineEntries: [
+          ...input.timelineEntries,
+          {
+            id: "assistant-entry",
+            kind: "message" as const,
+            createdAt: "2026-01-01T00:00:05Z",
+            message: {
+              id: "assistant" as never,
+              role: "assistant" as const,
+              text: "Done",
+              runId: "turn-1" as never,
+              createdAt: "2026-01-01T00:00:05Z",
+              updatedAt: "2026-01-01T00:00:06Z",
+              streaming: false,
+            },
+            projectedItem: { item: { type: "assistant_message", phase } } as never,
+          },
+        ],
+      });
+    expect(completedReply("final_answer").some((row) => row.kind === "thinking")).toBe(false);
+    // Untagged replies may be narration before a slow tool call, so Thinking stays.
+    expect(completedReply().at(-1)?.kind).toBe("thinking");
   });
 
   it("keeps an actually running tool in the shared activity row", () => {
