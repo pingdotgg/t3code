@@ -103,6 +103,7 @@ export function V2LifecycleRow(props: {
   const { item } = props;
   const gt = useGT();
   const m = useMessages();
+  const canOpenThreads = use(SideThreadsOpenContext);
   if (item.type === "run_interrupt_result") {
     const reason = runStopReasonLabel(item.message, m);
     return (
@@ -154,8 +155,13 @@ export function V2LifecycleRow(props: {
       <TimelineSystemDivider
         label={item.source.type === "run" ? gt`Forked from conversation` : gt`Conversation fork`}
         icon={GitForkIcon}
-        actionLabel={item.source.type === "run" ? gt`Open source conversation` : gt`Open fork`}
-        onAction={() => props.onOpenThread(relatedThreadId)}
+        {...(canOpenThreads
+          ? {
+              actionLabel:
+                item.source.type === "run" ? gt`Open source conversation` : gt`Open fork`,
+              onAction: () => props.onOpenThread(relatedThreadId),
+            }
+          : {})}
       />
     );
   }
@@ -175,16 +181,18 @@ export function V2LifecycleRow(props: {
           >
             {item.title ?? gt`Created thread`}
           </span>
-          <Button
-            size="xs"
-            variant="outline"
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </Button>
+          {canOpenThreads ? (
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={
+                item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
+              }
+              onClick={() => props.onOpenThread(item.targetThreadId)}
+            >
+              <T>Open chat</T>
+            </Button>
+          ) : null}
         </div>
       );
     }
