@@ -334,7 +334,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     title: String, message: String, fields: [SecretPromptField], confirmTitle: String
   ) throws -> any Promise<[String]?> {
     return .async { @MainActor in
-      guard let presenter = topViewController() else { return nil }
+      guard !fields.isEmpty, let presenter = topViewController() else { return nil }
       return await withCheckedContinuation { (continuation: CheckedContinuation<[String]?, Never>) in
         let alert = UIAlertController(
           title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
@@ -350,10 +350,21 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         }
         confirm.isEnabled = false
         let validate = UIAction { [weak alert, weak confirm] _ in
-          confirm?.isEnabled =
-            alert?.textFields?.allSatisfy {
-              !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            } ?? false
+          guard let textFields = alert?.textFields, textFields.count == fields.count else {
+            confirm?.isEnabled = false
+            return
+          }
+          var hasValue = false
+          for (field, textField) in zip(fields, textFields) {
+            let filled = !(textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if filled {
+              hasValue = true
+            } else if field.optional != true {
+              confirm?.isEnabled = false
+              return
+            }
+          }
+          confirm?.isEnabled = hasValue
         }
         for field in fields {
           alert.addTextField { textField in

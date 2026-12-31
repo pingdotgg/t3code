@@ -1,13 +1,26 @@
+export interface PromptSecretFieldRequirement {
+  readonly optional?: boolean;
+}
+
 /**
- * Validates native `promptSecrets` results against the requested field count. Any blank or
- * whitespace-only entry rejects the submission so a native dialog cannot submit empty secrets.
+ * Validates native `promptSecrets` results against the requested fields. Every required field
+ * (and at least one field overall) must be non-blank, matching `secretRequestAnswerInput`.
  */
 export function validatePromptSecretsValues(
-  fieldCount: number,
+  fields: ReadonlyArray<PromptSecretFieldRequirement>,
   values: ReadonlyArray<string> | undefined,
 ): ReadonlyArray<string> | undefined {
-  if (fieldCount <= 0 || values === undefined || values.length !== fieldCount) {
+  if (fields.length === 0 || values === undefined || values.length !== fields.length) {
     return undefined;
   }
-  return values.every((value) => value.trim().length > 0) ? values : undefined;
+  let hasValue = false;
+  for (let index = 0; index < fields.length; index += 1) {
+    const filled = (values[index] ?? "").trim().length > 0;
+    if (filled) {
+      hasValue = true;
+    } else if (fields[index]?.optional !== true) {
+      return undefined;
+    }
+  }
+  return hasValue ? values : undefined;
 }

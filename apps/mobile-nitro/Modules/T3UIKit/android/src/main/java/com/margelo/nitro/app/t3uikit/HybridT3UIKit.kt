@@ -851,8 +851,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               ) or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             }
           }
-          fun allFieldsFilled(): Boolean =
-            inputs.isNotEmpty() && inputs.all { !it.text.isNullOrBlank() }
+          fun canSubmit(): Boolean {
+            if (inputs.isEmpty()) return false
+            var hasValue = false
+            for (index in inputs.indices) {
+              val filled = !inputs[index].text.isNullOrBlank()
+              if (filled) {
+                hasValue = true
+              } else if (fields[index].optional != true) {
+                return false
+              }
+            }
+            return hasValue
+          }
+
+          fun firstMissingInput(): EditText? {
+            for (index in inputs.indices) {
+              if (fields[index].optional != true && inputs[index].text.isNullOrBlank()) {
+                return inputs[index]
+              }
+            }
+            return inputs.firstOrNull { it.text.isNullOrBlank() }
+          }
 
           // Emptied before the dialog closes so Android Autofill never offers to save one-time secrets.
           fun clearInputs() {
@@ -886,20 +906,25 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             it.window?.decorView?.importantForAutofill =
               View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
           }
-          dialog.window?.decorView?.importantForAutofill =
-            View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
           val positiveButton = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
           fun updateConfirmEnabled() {
-            positiveButton?.isEnabled = allFieldsFilled()
+            positiveButton?.isEnabled = canSubmit()
           }
           fun submitIfValid(): Boolean {
-            if (resolved || !allFieldsFilled()) return false
+            if (resolved || !canSubmit()) return false
             val values = inputs.map { it.text?.toString() ?: "" }.toTypedArray()
             clearInputs()
             resolved = true
             dialog.dismiss()
             if (cont.isActive) cont.resume(values)
             return true
+          }
+          fun handleAdvanceOrSubmit(index: Int) {
+            if (index < fields.lastIndex) {
+              inputs[index + 1].requestFocus()
+            } else if (!submitIfValid()) {
+              firstMissingInput()?.requestFocus()
+            }
           }
           updateConfirmEnabled()
           positiveButton?.setOnClickListener { submitIfValid() }
@@ -913,12 +938,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           inputs.forEachIndexed { index, input ->
             input.addTextChangedListener(watcher)
             input.setOnEditorActionListener { _, actionId, event ->
-              if (event?.keyCode == KeyEvent.KEYCODE_ENTER) {
-                if (event.action != KeyEvent.ACTION_DOWN) return@setOnEditorActionListener true
-                if (index < fields.lastIndex) {
-                  inputs[index + 1].requestFocus()
-                } else if (!submitIfValid()) {
-                  inputs.firstOrNull { it.text.isNullOrBlank() }?.requestFocus()
+              if (
+                event?.keyCode == KeyEvent.KEYCODE_ENTER ||
+                event?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+              ) {
+                // Consume DOWN without moving focus so TextView delivers UP to this same input
+                // instead of falling through to shouldAdvanceFocusOnEnter() on the next field.
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                  handleAdvanceOrSubmit(index)
                 }
                 return@setOnEditorActionListener true
               }
@@ -929,7 +956,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
                 }
                 EditorInfo.IME_ACTION_DONE -> {
                   if (!submitIfValid()) {
-                    inputs.firstOrNull { it.text.isNullOrBlank() }?.requestFocus()
+                    firstMissingInput()?.requestFocus()
                   }
                   true
                 }

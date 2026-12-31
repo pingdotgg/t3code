@@ -213,13 +213,14 @@ export async function promptSecrets(input: {
     readonly label: string;
     readonly placeholder: string;
     readonly secure: boolean;
+    readonly optional?: boolean;
   }>;
   readonly confirmText: string;
 }): Promise<ReadonlyArray<string> | undefined> {
   if (input.fields.length === 0) return undefined;
   native ??= new T3UIKit();
   return validatePromptSecretsValues(
-    input.fields.length,
+    input.fields,
     await native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText),
   );
 }
