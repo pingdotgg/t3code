@@ -319,12 +319,19 @@ it.effect("pullRequests.act pins merges to expectedHeadSha and refuses moved hea
     }> = [];
     const pr = { project: workspaceRoot, url: "https://github.com/Me/App/pull/7" };
     yield* Effect.gen(function* () {
+      assert.throws(
+        () => forgeApi.pullRequests.act(pr, "merge", { expectedHeadSha: undefined }),
+        /expectedHeadSha/,
+      );
+      assert.lengthOf(actions, 0);
+
       const moved = yield* Effect.flip(
         forgeApi.pullRequests.act(pr, "merge", {
           expectedHeadSha: "0".repeat(40),
         }),
       );
       assert.equal(moved._tag, "WorkflowForgeError");
+      assert.include(String(moved.cause), HEAD_SHA);
       assert.lengthOf(actions, 0);
 
       yield* forgeApi.pullRequests.act(pr, "merge", {

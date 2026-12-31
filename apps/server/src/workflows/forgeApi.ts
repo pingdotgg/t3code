@@ -71,6 +71,15 @@ export const pullRequests = {
     options?: Parameters<WorkflowForge["Service"]["pullRequests"]["act"]>[2],
   ) => {
     checkOptions("pullRequests.act", options, ["mergeMethod", "expectedHeadSha"]);
+    if (
+      options != null &&
+      Object.hasOwn(options, "expectedHeadSha") &&
+      (typeof options.expectedHeadSha !== "string" || options.expectedHeadSha.trim().length === 0)
+    ) {
+      throw new Error(
+        "pullRequests.act's `expectedHeadSha` must be a non-empty commit SHA string. Omit `expectedHeadSha` to run unpinned.",
+      );
+    }
     return forge((all) => all.pullRequests.act(pullRequest, action, options));
   },
   /**
