@@ -947,7 +947,11 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
       ...(rateLimits ? { rateLimits } : {}),
       version,
       models: Result.isSuccess(list) ? list.success : undefined,
-      discoveryError: discoveryError?.message,
+      discoveryError:
+        discoveryError?.message ??
+        (!input.skipNativeUsage && Result.isSuccess(list) && list.success && !skillsResponse
+          ? "Codex did not return its skills in time"
+          : undefined),
       reasoningEffort: config?.model_reasoning_effort ?? undefined,
       serviceTier: config?.service_tier ?? undefined,
       daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
@@ -1499,7 +1503,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     },
   });
   return (previous && snapshot.models === undefined) ||
-    (snapshot.models !== undefined && snapshot.discoveryError !== undefined)
+    (snapshot.models?.length && snapshot.discoveryError !== undefined)
     ? // Models that did arrive stay offered when only the skills read failed.
       { ...provider, modelsRetained: snapshot.models !== undefined || !!sameCatalog }
     : provider;
