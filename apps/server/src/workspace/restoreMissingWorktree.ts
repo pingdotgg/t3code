@@ -117,18 +117,28 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+  const projects = yield* ProjectService.ProjectService;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
-    thread: Pick<WorktreeThread, "worktreePath" | "branch">,
+    thread: Pick<WorktreeThread, "projectId" | "worktreePath" | "branch">,
   ) {
     const { worktreePath } = thread;
     if (worktreePath === null) return Option.none<string>();
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder === null) {
-      return (yield* isRemoved(worktreePath)) && (yield* isManagedWorktreePath(worktreePath))
-        ? Option.some(worktreePath)
-        : Option.none<string>();
+      if (!(yield* isRemoved(worktreePath)) || !(yield* isManagedWorktreePath(worktreePath)))
+        return Option.none<string>();
+      if (thread.branch !== null) return Option.some(worktreePath);
+      return yield* projects.getById(thread.projectId).pipe(
+        Effect.flatMap(Effect.fromOption),
+        Effect.flatMap(({ workspaceRoot: cwd }) =>
+          gitWorkflow.holdsDeletedWorktreeHead({ cwd, path: worktreePath, save: false }),
+        ),
+        Effect.map((held) => (held ? Option.some(worktreePath) : Option.none<string>())),
+        Effect.orElseSucceed(() => Option.none<string>()),
+      );
     }
     if (thread.branch === null) return Option.none<string>();
     // A project folder that is not a checkout itself may hold nothing but its repositories' links.
@@ -498,12 +508,12 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       // Without a branch only the commit Git still holds for this folder can come back. With none,
       // turn start reports the missing folder.
       if (branch === null) {
-        const saved = yield* gitWorkflow
-          .saveDeletedWorktreeHead({ cwd: project.workspaceRoot, path: worktreePath })
+        const held = yield* gitWorkflow
+          .holdsDeletedWorktreeHead({ cwd: project.workspaceRoot, path: worktreePath, save: true })
           .pipe(
             Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
           );
-        if (saved === null) return;
+        if (!held) return;
       }
       yield* Effect.logWarning("recreating missing worktree", {
         threadId: thread.id,

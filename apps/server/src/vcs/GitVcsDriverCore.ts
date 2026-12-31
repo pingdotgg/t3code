@@ -12374,9 +12374,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ]);
   });
 
-  const saveDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["saveDeletedWorktreeHead"] =
-    Effect.fn("GitVcsDriver.saveDeletedWorktreeHead")(function* (input) {
-      const operation = "GitVcsDriver.saveDeletedWorktreeHead";
+  const holdsDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["holdsDeletedWorktreeHead"] =
+    Effect.fn("GitVcsDriver.holdsDeletedWorktreeHead")(function* (input) {
+      const operation = "GitVcsDriver.holdsDeletedWorktreeHead";
       const { stdout } = yield* executeWorktreeList(operation, input.cwd, []);
       const key = yield* workspaceKey(input.path);
       for (const record of stdout.split("\0\0")) {
@@ -12388,6 +12388,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // An unborn branch lists an all-zero commit.
         if (worktree === undefined || head === undefined || /^0+$/.test(head)) continue;
         if ((yield* workspaceKey(worktree)) !== key) continue;
+        if (!input.save) return true;
         const savedRef = `${yield* savedHeadPrefix(input.path)}${value("branch")?.slice("refs/".length) ?? "detached"}`;
         const stale = yield* findSavedWorktreeHead(input);
         if (stale !== null && stale.savedRef !== savedRef)
@@ -12399,9 +12400,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           savedRef,
           head,
         ]);
-        break;
+        return true;
       }
-      return yield* findSavedWorktreeHead(input);
+      return (yield* findSavedWorktreeHead(input)) !== null;
     });
 
   // Runs in the worktree itself: Git can refuse the bare repository behind it, and another
@@ -13355,7 +13356,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     removeKeepingHead,
     findSavedWorktreeHead,
-    saveDeletedWorktreeHead,
+    holdsDeletedWorktreeHead,
     forgetWorktreeHead,
     deleteLocalBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, deleteLocalBranch(input));

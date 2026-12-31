@@ -157,7 +157,7 @@ export class GitWorkflowService extends Context.Service<
     readonly pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"];
     readonly removeKeepingHead: GitVcsDriver.GitVcsDriver["Service"]["removeKeepingHead"];
     readonly findSavedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["findSavedWorktreeHead"];
-    readonly saveDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["saveDeletedWorktreeHead"];
+    readonly holdsDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["holdsDeletedWorktreeHead"];
     readonly forgetWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["forgetWorktreeHead"];
     readonly deleteLocalBranch: (
       input: GitVcsDriver.GitDeleteLocalBranchInput,
@@ -634,10 +634,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(git.findSavedWorktreeHead(input)),
       );
     }),
-    saveDeletedWorktreeHead: Effect.fn("GitWorkflowService.saveDeletedWorktreeHead")(
+    holdsDeletedWorktreeHead: Effect.fn("GitWorkflowService.holdsDeletedWorktreeHead")(
       function (input) {
-        return ensureGitCommand("GitWorkflowService.saveDeletedWorktreeHead", input.cwd).pipe(
-          Effect.andThen(git.saveDeletedWorktreeHead(input)),
+        return ensureGitCommand("GitWorkflowService.holdsDeletedWorktreeHead", input.cwd).pipe(
+          Effect.andThen(git.holdsDeletedWorktreeHead(input)),
         );
       },
     ),
