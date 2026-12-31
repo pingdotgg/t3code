@@ -17,6 +17,7 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonLinks,
   secretRequestReasonParts,
+  secretRequestValuesValid,
   configuredSecretSources,
 } from "./secretRequest.ts";
 
@@ -76,6 +77,26 @@ describe("secretRequestAnswerInput", () => {
     // An unset field named like an Object.prototype member is empty, not that member.
     const named = { ...single, fields: [{ name: "constructor", label: "Key" }] } as const;
     expect(secretRequestAnswerInput(named as never, { type: "save", values: {} })).toBe(null);
+  });
+});
+
+describe("secretRequestValuesValid", () => {
+  it("requires matching fields, every required value, and at least one value", () => {
+    expect(secretRequestValuesValid([], [])).toBe(false);
+    expect(secretRequestValuesValid([{}], undefined)).toBe(false);
+    expect(secretRequestValuesValid([{}], ["   \t\n"])).toBe(false);
+    expect(secretRequestValuesValid([{}, {}], ["valid-user", "   "])).toBe(false);
+    expect(secretRequestValuesValid([{}, {}], ["only-one"])).toBe(false);
+    expect(secretRequestValuesValid([{}, { optional: true }], ["", "optional-only"])).toBe(false);
+  });
+
+  it("allows blank optional values while preserving the positional result", () => {
+    const values = ["required-token", ""];
+    expect(secretRequestValuesValid([{}, { optional: true }], values)).toBe(true);
+    expect(values).toEqual(["required-token", ""]);
+    expect(secretRequestValuesValid([{ optional: true }, { optional: true }], ["", "filled"])).toBe(
+      true,
+    );
   });
 });
 

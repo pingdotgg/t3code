@@ -94,6 +94,26 @@ export function secretRequestInputs(
   });
 }
 
+/** Every required field and at least one field overall must contain non-blank text. */
+export function secretRequestValuesValid(
+  fields: ReadonlyArray<{ readonly optional?: boolean }>,
+  values: ReadonlyArray<string> | undefined,
+): values is ReadonlyArray<string> {
+  if (fields.length === 0 || values === undefined || values.length !== fields.length) {
+    return false;
+  }
+  let hasValue = false;
+  for (let index = 0; index < fields.length; index += 1) {
+    const filled = (values[index] ?? "").trim().length > 0;
+    if (filled) {
+      hasValue = true;
+    } else if (fields[index]?.optional !== true) {
+      return false;
+    }
+  }
+  return hasValue;
+}
+
 // Backticks, <angle brackets> and markdown link targets (balanced parentheses allowed) keep their
 // exact text; a bare link drops trailing sentence punctuation.
 const REASON_LINK =
@@ -442,11 +462,15 @@ export function secretRequestAnswerInput(
         : undefined;
     return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
   }
+  const inputs = secretRequestInputs(item);
+  const values = inputs.map((input) => secretRequestValue(answer.values, input.key));
+  if (!secretRequestValuesValid(inputs, values)) return null;
+
   const entries: Array<readonly [string, string]> = [];
-  for (const input of secretRequestInputs(item)) {
-    const value = secretRequestValue(answer.values, input.key).trim();
+  for (let index = 0; index < inputs.length; index += 1) {
+    const input = inputs[index]!;
+    const value = values[index]!.trim();
     if (value.length > 0) entries.push([input.key, value]);
-    else if (!input.optional) return null;
   }
   if (entries.length === 0) return null;
   if (item.fields === undefined) {

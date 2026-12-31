@@ -1,3 +1,4 @@
+import { secretRequestValuesValid } from "@t3tools/client-runtime/secret-request";
 import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
@@ -5,7 +6,6 @@ import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
-import { validatePromptSecretsValues } from "./promptSecrets.logic.ts";
 
 let native: T3UIKit | undefined;
 
@@ -219,10 +219,13 @@ export async function promptSecrets(input: {
 }): Promise<ReadonlyArray<string> | undefined> {
   if (input.fields.length === 0) return undefined;
   native ??= new T3UIKit();
-  return validatePromptSecretsValues(
-    input.fields,
-    await native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText),
+  const values = await native.promptSecrets(
+    input.title,
+    input.message,
+    [...input.fields],
+    input.confirmText,
   );
+  return secretRequestValuesValid(input.fields, values) ? values : undefined;
 }
 
 /**

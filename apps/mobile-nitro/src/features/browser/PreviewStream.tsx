@@ -315,8 +315,18 @@ function PreviewStreamDocumentView(
         title: dialog.message,
         message: "",
         fields: [
-          { label: m(msg("Username")), placeholder: m(msg("Username")), secure: false },
-          { label: m(msg("Password")), placeholder: m(msg("Password")), secure: true },
+          {
+            label: m(msg("Username")),
+            placeholder: m(msg("Username")),
+            secure: false,
+            optional: true,
+          },
+          {
+            label: m(msg("Password")),
+            placeholder: m(msg("Password")),
+            secure: true,
+            optional: true,
+          },
         ],
         confirmText: m(msg({ context: "accepts a page dialog" })`Accept`),
       });
