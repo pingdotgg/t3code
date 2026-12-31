@@ -262,7 +262,7 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..18337fc52acddd8f3800da6b8d88e7e1
          checkRecordingPermission()
          if (recorder.isPrepared) {
 diff --git a/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/android/src/main/java/expo/modules/audio/AudioPlayer.kt
-index fb2d0b57fb8718df04e5c073b70837b2658f2c16..ea770167f0a602e0ad6f329f9193c8fe9f2bb5e1 100644
+index fb2d0b57fb8718df04e5c073b70837b2658f2c16..a087f18a903778d5e4276977c06f8b6c366576dd 100644
 --- a/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 +++ b/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 @@ -19,6 +19,7 @@ import androidx.media3.session.MediaSession
@@ -281,7 +281,7 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..ea770167f0a602e0ad6f329f9193c8fe
    updateInterval: Double,
    bufferDurationMs: Long = 0
  ) : BaseAudioPlayer(
-@@ -89,10 +89,81 @@ class AudioPlayer(
+@@ -89,10 +89,90 @@ class AudioPlayer(
        ?: throw Exceptions.ReactContextLost()
    }
  
@@ -362,10 +362,19 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..ea770167f0a602e0ad6f329f9193c8fe
 +    statusHeldBack = !isFinal && synchronized(snapshotLock) { pendingWrites > 0 }
 +    if (!statusHeldBack) {
 +      super.sendStatusUpdate(map)
++    }
++  }
++
++  // JS has to hear of a play from the lock screen even when its own pause is queued behind it.
++  // Otherwise that pause wins and JS never learns that the user asked to play.
++  override fun requestPlay() {
++    super<BaseAudioPlayer>.requestPlay()
++    if (statusHeldBack && ref.isPlaying) {
++      super.sendStatusUpdate(null)
      }
    }
  
-@@ -146,7 +217,7 @@ class AudioPlayer(
+@@ -146,7 +226,7 @@ class AudioPlayer(
    }
  
    override fun setPlaybackRate(rate: Float) {
@@ -374,7 +383,7 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..ea770167f0a602e0ad6f329f9193c8fe
      val pitch = if (preservesPitch) {
        1f
      } else {
-@@ -160,7 +231,9 @@ class AudioPlayer(
+@@ -160,7 +240,9 @@ class AudioPlayer(
      ((unsignedByte - 128).toDouble() / 128.0).toFloat()
    }
  
@@ -385,7 +394,20 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..ea770167f0a602e0ad6f329f9193c8fe
      val isMuted = ref.volume == 0f
      val isLooping = ref.repeatMode == Player.REPEAT_MODE_ONE
      val isLoaded = ref.playbackState == Player.STATE_READY
-@@ -269,5 +342,7 @@ class AudioPlayer(
+@@ -258,10 +340,11 @@ class AudioPlayer(
+   }
+ 
+   override fun releasePlayer() {
+-    mediaSession.release()
+     if (isActiveForLockScreen) {
+       serviceConnection.playbackServiceBinder?.service?.unregisterPlayable()
+     }
++    // Last, because unregistering gives the player a new basic session.
++    mediaSession.release()
+     serviceConnection.unbind()
+     visualizer?.release()
+     super.releasePlayer()
+@@ -269,5 +352,7 @@ class AudioPlayer(
  
    companion object {
      val TAG = AudioPlayer::class.simpleName
@@ -811,6 +833,56 @@ index 0000000000000000000000000000000000000000..372ab7554df73f043b9cb832a6b1d769
 +    }
 +  }
 +}
+diff --git a/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+index 53c36f7e3c0a0bcb8b4de1f5e6d2d3e214d3fbf2..79bceb7311e1f6fb3a965e360ae2284e616f252a 100644
+--- a/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
++++ b/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+@@ -51,6 +51,9 @@ class AudioControlsService : MediaSessionService() {
+   private var currentArtworkUrl: URL? = null
+   private var currentArtwork: Bitmap? = null
+   private var artworkLoadJob: Job? = null
++
++  // JS does not wait for the main thread, so a newer call or a release can overtake a queued session.
++  private var sessionJob: Job? = null
+   private val notificationId: Int
+     get() = currentPlayable?.hashCode() ?: CHANNEL_ID.hashCode()
+ 
+@@ -449,7 +452,8 @@ class AudioControlsService : MediaSessionService() {
+       mediaSession?.release()
+       sessionMetadataPlayer = null
+ 
+-      appContext?.mainQueue?.launch {
++      sessionJob?.cancel()
++      sessionJob = appContext?.mainQueue?.launch {
+         val context = appContext?.reactContext ?: return@launch
+         val sessionPlayer = MetadataInjectingPlayer(resolveSessionPlayer(playable, options)).apply {
+           updateMetadata(metadata)
+@@ -494,6 +498,7 @@ class AudioControlsService : MediaSessionService() {
+   }
+ 
+   private fun clearSessionInternal() {
++    sessionJob?.cancel()
+     val playable = currentPlayable
+     playable?.isActiveForLockScreen = false
+     removePlayerListener()
+@@ -525,14 +530,15 @@ class AudioControlsService : MediaSessionService() {
+     metadata: Metadata?,
+     options: AudioLockScreenOptions?
+   ) {
+-    if (playable == currentPlayable) {
++    // While the first session is still queued, start over: it also starts the foreground service.
++    if (playable == currentPlayable && sessionJob?.isActive != true) {
+       currentMetadata = metadata
+       currentOptions = options
+       updateArtwork(metadata, postUpdate = false)
+ 
+       mediaSession?.release()
+       sessionMetadataPlayer = null
+-      appContext?.mainQueue?.launch {
++      sessionJob = appContext?.mainQueue?.launch {
+         val context = appContext?.reactContext ?: return@launch
+         val sessionPlayer = MetadataInjectingPlayer(resolveSessionPlayer(playable, options)).apply {
+           updateMetadata(metadata)
 diff --git a/android/src/test/java/expo/modules/audio/RecordingInputIdentityTest.kt b/android/src/test/java/expo/modules/audio/RecordingInputIdentityTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..4dd0567e2170770e9b0f6a17dc4581bc769d5c6a
