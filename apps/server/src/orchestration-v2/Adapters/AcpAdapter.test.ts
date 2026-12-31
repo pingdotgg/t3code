@@ -1424,10 +1424,11 @@ describe("AcpAdapter", () => {
     // regression: #39880 omp advertises a loaded session's commands shortly after session/load.
     { active: "plan", target: "compact", allowed: true, delayedLoad: true },
     { active: "compact", target: "plan", allowed: false },
-    { active: "compact", target: undefined, allowed: false },
+    { active: "plan", target: "compact", allowed: true, listedDuringPrompt: true },
+    { active: "plan", target: undefined, allowed: true },
   ])(
     "validates the target session's compact command ($active -> $target)",
-    ({ active, target, allowed, delayedLoad }) =>
+    ({ active, target, allowed, delayedLoad, listedDuringPrompt }) =>
       Effect.gen(function* () {
         const commandsReady = yield* Deferred.make<void>();
         const emitTarget = Effect.fn("targetCompact.emit")(function* (
@@ -1435,7 +1436,7 @@ describe("AcpAdapter", () => {
           _a: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
           ctrl: FakeAcpRuntimeController,
         ) {
-          if (target !== undefined) {
+          if (target !== undefined && !listedDuringPrompt) {
             const eff = ctrl.emitAvailableCommands([{ name: target, description: target }], id);
             if (delayedLoad)
               yield* Effect.sleep("50 millis").pipe(Effect.andThen(eff), Effect.forkDetach);
@@ -1455,6 +1456,14 @@ describe("AcpAdapter", () => {
             }),
             onLoadSession: emitTarget,
             onResumeSession: emitTarget,
+            onPrompt: Effect.fn("targetCompact.onPrompt")(function* (_p, _o, ctrl) {
+              if (listedDuringPrompt)
+                yield* ctrl.emitAvailableCommands(
+                  [{ name: "compact", description: "compact" }],
+                  "other-session",
+                );
+              return END_TURN;
+            }),
           },
         });
         yield* Deferred.await(commandsReady);
@@ -1469,7 +1478,7 @@ describe("AcpAdapter", () => {
         const compactFiber = yield* acp.harness.session.compactThread!(
           yield* acp.turnInputFor(otherThread, "Compact"),
         ).pipe(Effect.exit, Effect.forkScoped);
-        if (delayedLoad || target === undefined) {
+        if (delayedLoad || listedDuringPrompt || target === undefined) {
           yield* Effect.yieldNow;
           yield* TestClock.adjust("5 seconds");
         }
@@ -1480,6 +1489,10 @@ describe("AcpAdapter", () => {
           assert.deepEqual(promptTextBlocks(acp.controller().prompts().at(-1)), [
             { type: "text", text: "/compact" },
           ]);
+          assert.lengthOf(
+            acp.harness.turnItems().filter((item) => item.type === "compaction"),
+            target === "compact" ? 1 : 0,
+          );
         } else {
           const error = Exit.isFailure(result) ? Cause.squash(result.cause) : undefined;
           assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
