@@ -19,6 +19,8 @@ export function hashQueryKey(key: string): string {
 
 export const queryCachePath = (environmentId: EnvironmentId, key: string) =>
   `${encodeURIComponent(environmentId)}/queries/${hashQueryKey(key)}.json`;
+const queryCacheDirectoryPath = (environmentId: EnvironmentId) =>
+  `${encodeURIComponent(environmentId)}/queries`;
 
 const StoredQueryEntry = Schema.Struct({
   key: Schema.String,
@@ -30,6 +32,7 @@ const encodeStoredQueryEntry = Schema.encodeSync(Schema.fromJsonString(StoredQue
 export interface QueryStoreBackend {
   readonly readFile: (path: string) => Promise<string | undefined>;
   readonly writeFile: (path: string, contents: string) => Promise<void>;
+  readonly removeFiles: (path: string) => Promise<void>;
   readonly waitUntilIdle?: Effect.Effect<void>;
   readonly maxEntries?: number;
 }
@@ -42,15 +45,23 @@ export interface QueryStoreBackend {
 export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
   const maxEntries = backend.maxEntries ?? MAX_MEMORY_QUERY_ENTRIES;
   const memory = new Map<string, string>();
+  const memoryVersions = new Map<string, number>();
   const generations = new Map<EnvironmentId, number>();
+  const clears = new Map<EnvironmentId, Promise<void>>();
+  const writes = new Map<EnvironmentId, Promise<void>>();
+  let nextMemoryVersion = 0;
 
   const cacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}\0${key}`;
   const remember = (fullKey: string, payload: string) => {
     memory.delete(fullKey);
     memory.set(fullKey, payload);
+    memoryVersions.set(fullKey, ++nextMemoryVersion);
     if (memory.size > maxEntries) {
       const oldest = memory.keys().next().value;
-      if (oldest !== undefined) memory.delete(oldest);
+      if (oldest !== undefined) {
+        memory.delete(oldest);
+        memoryVersions.delete(oldest);
+      }
     }
   };
 
@@ -58,8 +69,23 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
     generations.set(environmentId, (generations.get(environmentId) ?? 0) + 1);
     const prefix = `${environmentId}\0`;
     for (const key of memory.keys()) {
-      if (key.startsWith(prefix)) memory.delete(key);
+      if (key.startsWith(prefix)) {
+        memory.delete(key);
+        memoryVersions.delete(key);
+      }
     }
+    const previous = clears.get(environmentId) ?? Promise.resolve();
+    const clear = previous
+      .then(async () => {
+        await writes.get(environmentId);
+        await backend.removeFiles(queryCacheDirectoryPath(environmentId));
+      })
+      .catch(() => undefined);
+    clears.set(environmentId, clear);
+    void clear.finally(() => {
+      if (clears.get(environmentId) === clear) clears.delete(environmentId);
+    });
+    return clear;
   };
 
   const store = {
@@ -70,7 +96,13 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
         remember(fullKey, cached);
         return Option.some(cached);
       }
+      const clear = clears.get(environmentId);
+      if (clear !== undefined) {
+        yield* Effect.promise(() => clear);
+        return Option.none<string>();
+      }
       const generation = generations.get(environmentId) ?? 0;
+      const memoryVersion = memoryVersions.get(fullKey) ?? 0;
       const raw = yield* Effect.tryPromise({
         try: () => backend.readFile(queryCachePath(environmentId, key)),
         catch: () => undefined,
@@ -79,6 +111,10 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       const decoded = decodeStoredQueryEntry(raw);
       if (Option.isNone(decoded) || decoded.value.key !== key) return Option.none<string>();
       if ((generations.get(environmentId) ?? 0) !== generation) return Option.none<string>();
+      if ((memoryVersions.get(fullKey) ?? 0) !== memoryVersion) {
+        const current = memory.get(fullKey);
+        return current === undefined ? Option.none<string>() : Option.some(current);
+      }
       remember(fullKey, decoded.value.payload);
       return Option.some(decoded.value.payload);
     }),
@@ -88,20 +124,38 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       payload: string,
     ) {
       const fullKey = cacheKey(environmentId, key);
+      if (clears.has(environmentId)) return;
       const generation = generations.get(environmentId) ?? 0;
       remember(fullKey, payload);
       if (backend.waitUntilIdle !== undefined) yield* backend.waitUntilIdle;
-      if ((generations.get(environmentId) ?? 0) !== generation || memory.get(fullKey) !== payload) {
+      if (
+        clears.has(environmentId) ||
+        (generations.get(environmentId) ?? 0) !== generation ||
+        memory.get(fullKey) !== payload
+      ) {
         return;
       }
-      yield* Effect.tryPromise({
-        try: () =>
-          backend.writeFile(
+      const previous = writes.get(environmentId) ?? Promise.resolve();
+      const write = previous
+        .then(async () => {
+          if (
+            clears.has(environmentId) ||
+            (generations.get(environmentId) ?? 0) !== generation ||
+            memory.get(fullKey) !== payload
+          ) {
+            return;
+          }
+          await backend.writeFile(
             queryCachePath(environmentId, key),
             encodeStoredQueryEntry({ key, payload }),
-          ),
-        catch: () => undefined,
-      }).pipe(Effect.ignore);
+          );
+        })
+        .catch(() => undefined);
+      writes.set(environmentId, write);
+      void write.finally(() => {
+        if (writes.get(environmentId) === write) writes.delete(environmentId);
+      });
+      yield* Effect.promise(() => write);
     }),
   };
 

@@ -23,6 +23,11 @@ describe("createEnvironmentQueryStore", () => {
         writeFile: async (path: string, contents: string) => {
           files.set(path, contents);
         },
+        removeFiles: async (directory: string) => {
+          for (const path of files.keys()) {
+            if (path.startsWith(`${directory}/`)) files.delete(path);
+          }
+        },
       };
 
       const first = createEnvironmentQueryStore(backend);
@@ -46,6 +51,11 @@ describe("createEnvironmentQueryStore", () => {
         readFile: async (path) => files.get(path),
         writeFile: async (path, contents) => {
           files.set(path, contents);
+        },
+        removeFiles: async (directory) => {
+          for (const path of files.keys()) {
+            if (path.startsWith(`${directory}/`)) files.delete(path);
+          }
         },
       });
 
@@ -82,6 +92,7 @@ describe("createEnvironmentQueryStore", () => {
           return releaseRead.promise;
         },
         writeFile: async () => {},
+        removeFiles: async () => {},
       });
 
       const loading = yield* Effect.forkChild(queryStore.store.load(envA, "key"));
@@ -90,6 +101,102 @@ describe("createEnvironmentQueryStore", () => {
       releaseRead.resolve(JSON.stringify({ key: "key", payload: "stale" }));
 
       expect(yield* Fiber.join(loading)).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("waits for query files to be removed before loading during a clear", () =>
+    Effect.gen(function* () {
+      const removeStarted = Promise.withResolvers<void>();
+      const releaseRemove = Promise.withResolvers<void>();
+      const key = "key";
+      const path = `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`;
+      const files = new Map([[path, JSON.stringify({ key, payload: "stale" })]]);
+      const queryStore = createEnvironmentQueryStore({
+        readFile: async (file) => files.get(file),
+        writeFile: async (file, contents) => {
+          files.set(file, contents);
+        },
+        removeFiles: async (directory) => {
+          removeStarted.resolve();
+          await releaseRemove.promise;
+          for (const file of files.keys()) {
+            if (file.startsWith(`${directory}/`)) files.delete(file);
+          }
+        },
+      });
+
+      const clearing = queryStore.clearEnvironment(envA);
+      yield* Effect.promise(() => removeStarted.promise);
+      const loading = yield* Effect.forkChild(queryStore.store.load(envA, key));
+      releaseRemove.resolve();
+
+      yield* Effect.promise(() => clearing);
+      expect(yield* Fiber.join(loading)).toEqual(Option.none());
+      expect(files.has(path)).toBe(false);
+    }),
+  );
+
+  it.effect("drains a native query write before removing cleared files", () =>
+    Effect.gen(function* () {
+      const writeStarted = Promise.withResolvers<void>();
+      const releaseWrite = Promise.withResolvers<void>();
+      const key = "key";
+      const path = `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`;
+      const files = new Map<string, string>();
+      const queryStore = createEnvironmentQueryStore({
+        readFile: async (file) => files.get(file),
+        writeFile: async (file, contents) => {
+          writeStarted.resolve();
+          await releaseWrite.promise;
+          files.set(file, contents);
+        },
+        removeFiles: async (directory) => {
+          for (const file of files.keys()) {
+            if (file.startsWith(`${directory}/`)) files.delete(file);
+          }
+        },
+      });
+
+      const saving = yield* Effect.forkChild(queryStore.store.save(envA, key, "stale"));
+      yield* Effect.promise(() => writeStarted.promise);
+      const clearing = queryStore.clearEnvironment(envA);
+      releaseWrite.resolve();
+
+      yield* Fiber.join(saving);
+      yield* Effect.promise(() => clearing);
+      expect(files.has(path)).toBe(false);
+    }),
+  );
+
+  it.effect("does not let a disk load overwrite a concurrent save", () =>
+    Effect.gen(function* () {
+      const readStarted = Promise.withResolvers<void>();
+      const releaseRead = Promise.withResolvers<string | undefined>();
+      const writeStarted = Promise.withResolvers<void>();
+      const key = "key";
+      const path = `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`;
+      const files = new Map([[path, JSON.stringify({ key, payload: "old" })]]);
+      const queryStore = createEnvironmentQueryStore({
+        readFile: async () => {
+          readStarted.resolve();
+          return releaseRead.promise;
+        },
+        writeFile: async (file, contents) => {
+          files.set(file, contents);
+          writeStarted.resolve();
+        },
+        removeFiles: async () => {},
+      });
+
+      const loading = yield* Effect.forkChild(queryStore.store.load(envA, key));
+      yield* Effect.promise(() => readStarted.promise);
+      const saving = yield* Effect.forkChild(queryStore.store.save(envA, key, "new"));
+      yield* Effect.promise(() => writeStarted.promise);
+      releaseRead.resolve(JSON.stringify({ key, payload: "old" }));
+
+      expect(yield* Fiber.join(loading)).toEqual(Option.some("new"));
+      yield* Fiber.join(saving);
+      expect(files.get(path)).toBe(JSON.stringify({ key, payload: "new" }));
     }),
   );
 });
