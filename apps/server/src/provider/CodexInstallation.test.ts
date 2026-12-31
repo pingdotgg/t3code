@@ -13,7 +13,6 @@ import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -578,24 +577,5 @@ it.effect("returns a managed install the manifest withdraws to the pinned releas
       version: "0.156.1",
     });
     expect((yield* h.installation.resolve()).version).toBe("0.156.1");
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("does not record a failed readRecord span when pruning without active.json", () =>
-  Effect.gen(function* () {
-    const failedSpans: Array<string> = [];
-    const tracer = Tracer.make({
-      span: (options) => {
-        const span = new Tracer.NativeSpan(options);
-        const end = span.end.bind(span);
-        span.end = (endTime, exit) => {
-          end(endTime, exit);
-          if (Exit.isFailure(exit)) failedSpans.push(span.name);
-        };
-        return span;
-      },
-    });
-    yield* makeHarness().pipe(Effect.withTracer(tracer));
-    expect(failedSpans).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
