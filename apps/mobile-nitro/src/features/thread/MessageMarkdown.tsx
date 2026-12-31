@@ -1569,7 +1569,7 @@ function DirectMessageImage(props: {
   useImageLayoutNotification();
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
-  const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
+  const forgeAsset = useImageAssetUrlState(props.environmentId, props.forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, props.forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
   const cacheKey = props.uri;

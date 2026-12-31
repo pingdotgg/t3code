@@ -2,7 +2,7 @@ import type { appLinkIcon } from "@t3tools/client-runtime/app-links";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { useFileMetadata } from "../../hooks/useFileMetadata";
-import { useAssetUrlState } from "../../assets/assetUrls";
+import { useAssetUrlState, useShownImageAssetUrlState } from "../../assets/assetUrls";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import {
   isAtomCommandInterrupted,
@@ -506,10 +506,15 @@ function areMarkdownFileLinkPropsEqual(
 }
 
 function AppLinkIcon(props: { environmentId: EnvironmentId | null; path: string }) {
-  const asset = useAssetUrlState(props.environmentId, {
+  const resource = {
     _tag: "native-app-icon",
     app: { _tag: "app-path", path: props.path },
-  });
+  } as const;
+  const asset = useShownImageAssetUrlState(
+    props.environmentId,
+    resource,
+    useAssetUrlState(props.environmentId, resource),
+  );
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const url = asset._tag === "Success" && asset.url !== failedUrl ? asset.url : null;

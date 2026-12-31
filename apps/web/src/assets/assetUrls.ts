@@ -108,45 +108,57 @@ export function useAssetUrlRefresh(
   };
 }
 
+/** The URLs of images shown in place, which stay as {@link useShownImageAssetUrlState}'s do. */
 export function useAssetUrls(
   environmentId: EnvironmentId,
   resources: ReadonlyArray<AssetResource>,
 ): ReadonlyArray<string | null> {
   const preparedConnection = usePreparedConnection(environmentId);
-  const { canReadFiles } = useFilesystemReadAccess(environmentId);
-  const allowedResources = canReadFiles
-    ? resources
-    : resources.filter((resource) => !isFileResource(resource));
+  const httpBaseUrl =
+    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
+  const fileAccess = useFilesystemReadAccess(environmentId);
+  const blocked = resources.map((resource) => blockedAssetUrlState(resource, fileAccess));
   const results = useAtomValue(
     assetEnvironment.createUrls({
       environmentId,
-      resources: allowedResources,
+      resources: resources.filter((_, index) => blocked[index] === null),
     }),
   );
-  if (preparedConnection._tag === "None") return resources.map(() => null);
-  const urls: Array<string | null> = [];
+  const assets: Array<{ key: string; state: RuntimeAssetUrlState; waiting: boolean }> = [];
   let resultIndex = 0;
-  for (const resource of resources) {
-    if (!canReadFiles && isFileResource(resource)) {
-      urls.push(null);
+  for (const [index, resource] of resources.entries()) {
+    const key = JSON.stringify([environmentId, resource]);
+    const blockedState = blocked[index];
+    if (blockedState) {
+      assets.push({ key, state: blockedState, waiting: false });
       continue;
     }
-    const result = results[resultIndex];
+    const result = results[resultIndex] ?? AsyncResult.initial();
     resultIndex += 1;
-    urls.push(
-      result && AsyncResult.isSuccess(result)
-        ? resolveAssetUrl(preparedConnection.value.httpBaseUrl, result.value.relativeUrl)
-        : null,
-    );
+    assets.push({
+      key,
+      state: assetUrlStateFromResult(result, httpBaseUrl),
+      waiting: result.waiting,
+    });
   }
-  return urls;
-}
-
-function isFileResource(resource: AssetResource): boolean {
-  return (
-    resource._tag === "workspace-file" ||
-    resource._tag === "media-file" ||
-    resource._tag === "draft-workspace-file" ||
-    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
+  const connectionPhase = useAtomValue(
+    assets.some(({ state }) => state._tag === "Failure")
+      ? environmentPresentations.connectionPhaseAtom(environmentId)
+      : NO_CONNECTION_PHASE_ATOM,
   );
+  const [shown, setShown] = useState<ReadonlyMap<string, ShownAssetUrl>>(() => new Map());
+  const next = new Map<string, ShownAssetUrl>();
+  for (const { key, state, waiting } of assets) {
+    const kept = retainShownAssetUrl(
+      shown.get(key) ?? null,
+      key,
+      state,
+      isAssetUrlRefused(state, connectionPhase, waiting),
+    );
+    if (kept !== null) next.set(key, kept);
+  }
+  if (next.size !== shown.size || [...next].some(([key, entry]) => shown.get(key) !== entry)) {
+    setShown(next);
+  }
+  return assets.map(({ key }) => next.get(key)?.state.url ?? null);
 }

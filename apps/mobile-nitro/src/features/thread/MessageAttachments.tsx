@@ -13,7 +13,7 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -89,8 +89,9 @@ export function AttachmentImage(props: {
   const open = useOpenAttachment(props.threadRef);
   const { environmentId } = props.threadRef;
   const resource = attachmentResource(attachment);
-  const state = useAssetUrlState(environmentId, resource);
-  const url = state._tag === "Success" ? state.url : null;
+  const state = useImageAssetUrlState(environmentId, resource);
+  // The image stays while its machine is away, but saving and opening it have to load from there.
+  const menu = useAssetUrlState(environmentId, resource);
   const loader = useAssetImageLoader(environmentId, resource, state);
   const cacheKey = `${props.threadRef.environmentId}:attachment:${attachment.id}`;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
@@ -123,7 +124,7 @@ export function AttachmentImage(props: {
         ? { width: Math.min(fit, 480), height: Math.round(Math.min(fit, 480) / 1.3) }
         : displaySize(fit, dimensions);
   const style = { background: props.background, cornerRadius: props.cornerRadius };
-  if (url === null || loader === null) {
+  if (state._tag !== "Success" || loader === null) {
     return (
       <View layout={{ ...layout, alignItems: "center", justifyContent: "center" }} style={style}>
         {state._tag === "Failure" ? null : <ActivityIndicator />}
@@ -131,7 +132,10 @@ export function AttachmentImage(props: {
     );
   }
   return (
-    <MediaMenu url={url} media={{ name: attachment.name, mimeType: attachment.mimeType }}>
+    <MediaMenu
+      url={menu._tag === "Success" ? menu.url : null}
+      media={{ name: attachment.name, mimeType: attachment.mimeType }}
+    >
       <Pressable onPress={() => open(attachment, props.gallery, views)}>
         <Image
           ref={(view: NativeView | null) => {

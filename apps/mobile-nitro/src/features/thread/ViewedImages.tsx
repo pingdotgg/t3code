@@ -12,7 +12,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { useImageAssetUrlState } from "../../state/assets.ts";
 import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -83,7 +83,7 @@ export function ViewedImage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const state = useAssetUrlState(props.environmentId, props.asset.resource);
+  const state = useImageAssetUrlState(props.environmentId, props.asset.resource);
   const svg = /\.svg$/i.test(props.asset.resource.path);
   const bitmap = useAssetImageLoader(props.environmentId, props.asset.resource, svg ? null : state);
   const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;

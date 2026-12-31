@@ -32,7 +32,11 @@ import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFavico
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
-import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtime.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  createRuntimeCommand,
+  environmentConnectionAtom,
+} from "./runtime.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
@@ -356,18 +360,33 @@ export function createAssetEnvironmentAtoms<R, E>(
       targets: ReturnType<typeof nativeAppLinkTargets>;
     }) =>
       Atom.make((get) => {
+        // A dropped connection clears what is read here, so only an answer removes a shown icon.
+        const shown = Option.getOrElse(get.self<typeof emptyIcons>(), () => emptyIcons);
         const os = get(session.initialConfigValueAtom(environmentId))?.environment.platform.os;
+        if (os === undefined) return shown;
         if (os !== "darwin") return emptyIcons;
         const auth = get(session.sessionStateValueAtom(environmentId));
-        if (!auth || !sessionGrantsScope(auth, AuthFilesystemReadScope)) return emptyIcons;
+        if (!auth) return shown;
+        if (!sessionGrantsScope(auth, AuthFilesystemReadScope)) return emptyIcons;
         const connection = get(session.preparedConnectionValueAtom(environmentId));
-        if (Option.isNone(connection)) return emptyIcons;
+        if (Option.isNone(connection)) return shown;
         const icons = new Map<string, string>();
         for (const { href, path } of targets) {
           const resource = { _tag: "native-app-icon", app: { _tag: "app-path", path } } as const;
           const result = get(createUrl({ environmentId, input: { resource } }));
           const asset = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-          if (asset._tag === "Success") icons.set(href, asset.url);
+          if (asset._tag === "Success") {
+            icons.set(href, asset.url);
+            continue;
+          }
+          const shownUrl = shown.get(href);
+          if (shownUrl === undefined) continue;
+          const state = AsyncResult.getOrElse(
+            get(environmentConnectionAtom(runtime, environmentId)),
+            () => null,
+          )?.[0];
+          const phase = state?.phase === "connected" ? "connected" : undefined;
+          if (!isAssetUrlRefused(asset, phase, result.waiting)) icons.set(href, shownUrl);
         }
         return icons;
       }).pipe(Atom.withLabel("markdown-app-icons")),

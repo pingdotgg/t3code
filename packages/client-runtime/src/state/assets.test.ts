@@ -37,6 +37,7 @@ import {
   isAssetUrlRefused,
   retainShownAssetUrl,
 } from "./assets.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 
 it.effect(
   "shares a host icon across app links and skips sites, network paths and other platforms",
@@ -64,8 +65,10 @@ it.effect(
       Story.Client.awaitConnected(remote),
       Story.do("render file links", (state) =>
         Effect.gen(function* () {
-          const assets = createAssetEnvironmentAtoms(
-            yield* makeAtomRuntime(state, AssetUrlMinter.layer),
+          const runtime = yield* makeAtomRuntime(state, AssetUrlMinter.layer);
+          const assets = createAssetEnvironmentAtoms(runtime);
+          const connection = createEnvironmentSessionAtoms(runtime).preparedConnectionValueAtom(
+            remote.environmentId,
           );
           const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
             Effect.sync(() => value.dispose()),
@@ -81,14 +84,23 @@ it.effect(
               "./Game.app/Contents/Info.plist",
             ],
           );
+          registry.mount(icons);
           const result = yield* Stream.runHead(
             AtomRegistry.toStream(registry, icons).pipe(Stream.filter((map) => map.size > 0)),
           );
-          expect(Option.getOrThrow(result)).toEqual(
-            new Map(
-              links.map((link) => [link, "https://remote.example.test/api/assets/abc/icon.png"]),
-            ),
+          const shown = new Map(
+            links.map((link) => [link, "https://remote.example.test/api/assets/abc/icon.png"]),
           );
+          expect(Option.getOrThrow(result)).toEqual(shown);
+
+          // The icons stay while the host is away: its route is gone, not its answer.
+          yield* state.platform.setNetworkStatus("offline");
+          state.host(remote).dropSockets();
+          yield* AtomRegistry.toStream(registry, connection).pipe(
+            Stream.filter(Option.isNone),
+            Stream.runHead,
+          );
+          expect(registry.get(icons)).toEqual(shown);
           expect(requests).toEqual([
             {
               resource: {
