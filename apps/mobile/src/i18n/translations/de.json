@@ -8408,7 +8408,7 @@
   "4cdc2d7b7cd5c7bb": "Noch keine",
   "0e59aa604cecfd47": [["shown"], " von ", ["total"], " angezeigt"],
   "c2d0e4704ad13ae2": [["count", "plural", { "one": [["count"], " Modell ausblenden?"], "other": ["Alle ", ["count"], " Modelle ausblenden?"] }]],
-  "806253588c3c3610": ["Sie verschwinden aus der Modellauswahl auf ", ["environment"], ". Welche du vorher ausgeblendet hattest, wird nicht gespeichert."],
+  "cf2520c465f62429": ["Sie verschwinden aus der Modellauswahl und den @-Vorschlägen auf ", ["environment"], ". Welche du vorher ausgeblendet hattest, wird nicht gespeichert."],
   "88a0640fe7a05a52": "Diese Modelle gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
   "d625821545e3ae43": "Native Sitzungen",
   "e5bba258ea355254": "Um ein gespeichertes Geheimnis umzubenennen oder in Klartext umzuwandeln, gib seinen Wert erneut ein.",

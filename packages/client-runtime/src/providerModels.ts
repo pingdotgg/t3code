@@ -338,7 +338,7 @@ export const hideAllQuestion = (count: number, environment: string, resolve: M) 
     )}`,
   ),
   message: resolve(
-    msg`They leave the model picker on ${{ environment }}. Which ones you had hidden before isn't kept.`,
+    msg`They leave the model picker and @ suggestions on ${{ environment }}. Which ones you had hidden before isn't kept.`,
   ),
   confirmText: resolve(msg("Hide all")),
 });
