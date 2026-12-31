@@ -4,7 +4,7 @@ In **Settings → Tools**, select the environment and **All projects**. Choose *
 
 Mark credentials **Secret**. Supply keys and sign in again on each host. To connect another app to T3 Code see [Outside agents](./outside-agents.md).
 
-Command servers normally start on demand. Enable **Start with every session** for file watchers or ports. Codex picks up changes on the next message after background work finishes. On Claude, a skill or one of Claude's own MCP servers you turn off stays available until the thread's background work and scheduled wakeups or jobs end; restarting the session applies it right away and cancels that work. For stale tools or startup failures run **Restart agent session** in the command palette.
+Command servers normally start on demand. Enable **Start with every session** for file watchers or ports. Codex picks up changes on the next message after background work finishes. For stale tools or startup failures run **Restart agent session** in the command palette.
 
 ## MCP servers
 
