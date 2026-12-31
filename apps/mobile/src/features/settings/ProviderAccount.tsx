@@ -9,18 +9,21 @@ import {
   signInChoices,
 } from "@t3tools/client-runtime/chatgpt-accounts";
 import {
-  plaintextStorageQuestion,
-  providerSignOutNote,
-} from "@t3tools/client-runtime/provider-sign-in";
-import {
-  isProviderAuthActive,
-  type ProviderAuthError,
-  providerAuthErrorApplies,
-} from "@t3tools/client-runtime/state/provider-auth";
-import {
   canProviderAuthenticate,
-  isProviderCheckPending,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+  isDiscoveringSignInMethods,
+  isProviderSignedIn,
+  isProviderSignInActive,
+  plaintextStorageQuestion,
+  providerAccountHasContent,
+  providerAccountStatus,
+  providerNames,
+  type ProviderSignInError,
+  providerSignInErrorApplies,
+  providerSignOutBlocked,
+  providerSignOutNote,
+  providerUsesCredentials,
+  signsInOutsideApp,
+} from "@t3tools/client-runtime/provider-sign-in";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -32,7 +35,6 @@ import {
   providerInstallStep,
   providerNeedsInstall,
 } from "@t3tools/client-runtime/provider-install";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -56,16 +58,22 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { ProblemRow } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
+import type { ProviderSignInKeyRow } from "./ProviderFields";
 import { type SettingsTarget } from "./settings-environment-filter";
 
 export function ProviderAccount({
   environment,
   provider,
   title,
+  always = false,
+  signInKey = null,
 }: {
   readonly environment: Pick<SettingsTarget, "environmentId" | "label">;
   /** Replaces "Account", such as where several environments each have one. */
   readonly title?: string | undefined;
+  /** Kept without anything to say or do, where the page would otherwise be empty. */
+  readonly always?: boolean;
+  readonly signInKey?: ProviderSignInKeyRow | null;
   readonly provider: ServerProvider;
 }) {
   const m = useMessages();
@@ -110,66 +118,46 @@ export function ProviderAccount({
   );
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
-  const [pending, setPending] = useState<"cancel" | "other" | null>(null);
+  const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const [attemptError, setAttemptError] = useState<ProviderAuthError | null>(null);
-  const [linkError, setLinkError] = useState<{ id: string; action: "copy" | "open" } | null>(null);
+  const [attemptError, setAttemptError] = useState<ProviderSignInError | null>(null);
+  const [linkError, setLinkError] = useState<{ id: string; message: string } | null>(null);
   // The account chosen here, so the status can name it while OpenAI waits for it.
   const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
-  // Success can win the race against a cancel.
-  const stopping = pending === "cancel" && state?.phase !== "succeeded";
-  const interaction = stopping ? null : state?.interaction;
+  const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
-  const active = isProviderAuthActive(state);
-  const signedIn =
-    provider.auth.status === "authenticated" ||
-    (provider.auth.status === "unknown" && state?.phase === "succeeded");
+  const active = isProviderSignInActive(state);
+  const signedIn = isProviderSignedIn(provider, state);
+  const isDiscovering = auth.error === null && isDiscoveringSignInMethods(provider, state);
+  const needsExternalSetup = signsInOutsideApp(provider, state);
   const error =
-    attemptError !== null && providerAuthErrorApplies(attemptError, state, signedIn)
+    attemptError !== null && providerSignInErrorApplies(attemptError, state, signedIn)
       ? attemptError.message
       : null;
-  const isDiscovering =
-    provider.driver === "acpRegistry" &&
-    !active &&
-    !signedIn &&
-    !auth.error &&
-    state?.methods === undefined;
-  const canAuthenticate = canProviderAuthenticate(provider, state);
-  const needsExternalSetup =
-    !active &&
-    !signedIn &&
-    (!canAuthenticate || (provider.driver === "acpRegistry" && state?.methods?.length === 0));
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
-      : stopping
-        ? null
-        : state?.authorizationUrl;
-  const disabled = pending !== null || auth.error !== null || isDiscovering;
+      : state?.authorizationUrl;
+  const disabled = pending || auth.error !== null || isDiscovering;
   function setError(message: string | null) {
     setAttemptError(message === null ? null : { message, signedIn, from: state });
   }
-  function settleLinkAction(action: "copy" | "open", succeeded: boolean) {
-    setLinkError((current) =>
-      succeeded ? (current?.action === action ? null : current) : { id: draftId, action },
-    );
+  function settleLinkAction(succeeded: boolean, message: string) {
+    setLinkError(succeeded ? null : { id: draftId, message });
   }
-  async function run(
-    command: () => Promise<AtomCommandResult<unknown, unknown>>,
-    action: NonNullable<typeof pending> = "other",
-  ) {
+  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
-    setPending(action);
+    setPending(true);
     setError(null);
     const result = await command();
     pendingRef.current = false;
-    setPending(null);
+    setPending(false);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
@@ -202,66 +190,47 @@ export function ProviderAccount({
   const clearDraft = (sent: boolean) => {
     if (sent) setDraft({ id: "", values: {} });
   };
-  const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
-  const name = provider.displayName ?? providerName;
-  const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
+  const { name, program } = providerNames(provider);
+  const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
   const methods = signInChoices(state?.methods ?? []);
   const hasSavedAccounts = savedChatGptAccounts(methods).length > 0;
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
-    !active && !needsExternalSetup && canAuthenticate && provider.enabled && provider.installed;
+    !active &&
+    !needsExternalSetup &&
+    canProviderAuthenticate(provider, state) &&
+    provider.enabled &&
+    provider.installed;
   const signInDisabled = disabled || state === null;
   const signOutOfAgent = canSignOutOfAcpAgent(provider);
   const canSignOut =
     !active &&
     (signOutOfAgent || (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate)));
+  const signOutBlocked = active ? null : providerSignOutBlocked(provider);
   const agentAction = active ? undefined : provider.auth.action;
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const showCallback =
     Boolean(url) && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction);
-  const usesCredentials =
-    provider.driver === "antigravity" &&
-    (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const usesCredentials = providerUsesCredentials(provider);
   const signInHint = chatGptSignInHint(state, requestedMethod);
   const signInFailure = state?.phase === "failed" ? state.message : null;
-  const shownLinkError =
-    linkError?.id === draftId && state?.phase === "waiting"
-      ? linkError.action === "copy"
-        ? gt`Could not copy`
-        : gt`Could not open the sign-in page.`
-      : null;
   const failure =
     error ??
-    shownLinkError ??
+    (linkError?.id === draftId && state?.phase === "waiting" ? linkError.message : null) ??
     auth.error ??
     installation.error ??
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
-  const status = stopping
-    ? gt`Stopping…`
-    : active || state?.phase === "cancelled"
+  const status =
+    state !== null && (active || state.phase === "cancelled")
       ? signInHint === null
         ? state.message
         : m(signInHint)
-      : !provider.enabled
-        ? gt`Turned off`
-        : signedIn
-          ? gt`Signed in`
-          : isDiscovering
-            ? gt`Discovering sign-in methods…`
-            : signedOutOfAgent
-              ? gt`Signed out`
-              : needsExternalSetup
-                ? gt`Sign in outside ${{ product: "T3 Code" }}`
-                : install !== null && install.kind !== "offer"
-                  ? install.status
-                  : isProviderCheckPending(provider)
-                    ? gt`Checking…`
-                    : !provider.installed
-                      ? gt`Not installed`
-                      : usesCredentials
-                        ? gt`Connect to load models`
-                        : gt`Not signed in`;
+      : signedOutOfAgent && !signedIn && provider.enabled
+        ? gt`Signed out.`
+        : install !== null && install.kind !== "offer" && !signedIn
+          ? install.status
+          : providerAccountStatus(provider, state, { discovering: isDiscovering }, m);
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -287,6 +256,10 @@ export function ProviderAccount({
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
   function signOut() {
+    if (signOutBlocked !== null) {
+      Dialog.alert(gt`Can't sign out`, m(signOutBlocked));
+      return;
+    }
     const warning = gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`;
     const note = providerSignOutNote(provider, environment.label);
     Dialog.alert(gt`Sign out?`, note === null ? warning : `${warning}\n\n${m(note)}`, [
@@ -359,7 +332,7 @@ export function ProviderAccount({
       ? [
           {
             id: "change",
-            title: gt`Change account`,
+            title: gt`Switch account`,
             image: "person.crop.circle",
             attributes: { disabled: signInDisabled },
             ...(methodActions.length > 1
@@ -373,7 +346,7 @@ export function ProviderAccount({
           },
         ]
       : []),
-    ...(canSignOut
+    ...(canSignOut || signOutBlocked !== null
       ? [
           {
             id: "signOut",
@@ -381,7 +354,7 @@ export function ProviderAccount({
             image: "rectangle.portrait.and.arrow.right",
             attributes: {
               destructive: true,
-              disabled: signOutOfAgent ? pending !== null : disabled || state === null,
+              disabled: signOutOfAgent ? pending : disabled || state === null,
             },
           },
         ]
@@ -399,7 +372,7 @@ export function ProviderAccount({
           ? gt({ context: "verb, installs again after it failed" })`Retry`
           : gt({ context: "verb, installs a provider's program" })`Install`
       }
-      accessibilityLabel={gt`Install ${{ provider: providerName }} on ${{ environment: environment.label }}`}
+      accessibilityLabel={gt`Install ${{ provider: program }} on ${{ environment: environment.label }}`}
       disabled={installation.error !== null}
       onPress={() => void run(() => startInstall(target))}
     />
@@ -407,7 +380,7 @@ export function ProviderAccount({
     <ControlPill
       variant="pill"
       label={gt`Cancel`}
-      accessibilityLabel={gt`Cancel installing ${{ provider: providerName }}`}
+      accessibilityLabel={gt`Cancel installing ${{ provider: program }}`}
       onPress={() => {
         const operationId = install.operationId!;
         void run(() => cancelInstall({ environmentId, input: { instanceId, operationId } }));
@@ -422,10 +395,7 @@ export function ProviderAccount({
       accessibilityLabel={gt`Cancel ${{ provider: name }} sign-in`}
       disabled={disabled}
       onPress={() => {
-        void run(
-          () => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }),
-          "cancel",
-        );
+        void run(() => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }));
       }}
     />
   ) : (signedIn || signOutOfAgent) && !active && accountActions.length > 0 ? (
@@ -489,6 +459,20 @@ export function ProviderAccount({
         />
       </Menu>
     );
+  if (
+    !always &&
+    failure === null &&
+    install === null &&
+    !agentAction &&
+    !canSignOut &&
+    !providerAccountHasContent(provider, state)
+  ) {
+    return signInKey === null ? null : (
+      <SettingsSection title={title ?? gt`Account`} footer={signInKey.footer}>
+        {signInKey.row}
+      </SettingsSection>
+    );
+  }
   return (
     <SettingsSection
       title={title ?? gt`Account`}
@@ -502,7 +486,7 @@ export function ProviderAccount({
               ? m(CHATGPT_SIGN_OUT_HINT)
               : hasSavedAccounts && canSignIn
                 ? m(CHATGPT_ACCOUNT_HINT)
-                : undefined
+                : signInKey?.footer
       }
     >
       <View
@@ -516,12 +500,9 @@ export function ProviderAccount({
           <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={22} />
           <ProviderAccountSummary
             key={email}
-            name={name}
-            status={
-              name === providerName || provider.driver === "acpRegistry"
-                ? status
-                : [providerName, status].filter(Boolean).join(" · ")
-            }
+            name={always ? name : null}
+            program={name === program ? null : program}
+            status={status}
             email={email}
           />
         </View>
@@ -554,14 +535,14 @@ export function ProviderAccount({
         <Progress
           className="px-4 py-3"
           percent={install.percent ?? undefined}
-          label={gt`Installing ${{ provider: providerName }}`}
+          label={gt`Installing ${{ provider: program }}`}
         />
       ) : null}
       {agentAction ? (
         <SettingsActionRow
           icon="globe"
           label={gt`Continue authentication`}
-          disabled={pending !== null}
+          disabled={pending}
           onPress={() => continueAuthentication(agentAction)}
         />
       ) : null}
@@ -578,8 +559,11 @@ export function ProviderAccount({
                 !(await send({ type: "browser", action: "accept" }))
               )
                 return;
-              settleLinkAction("open", await tryOpenExternalUrl(url, "provider-auth"));
-            })().catch(() => settleLinkAction("open", false));
+              settleLinkAction(
+                await tryOpenExternalUrl(url, "provider-auth"),
+                gt`Could not open the sign-in page.`,
+              );
+            })().catch(() => settleLinkAction(false, gt`Could not open the sign-in page.`));
           }}
         />
       ) : null}
@@ -597,7 +581,7 @@ export function ProviderAccount({
               disabled={disabled}
               onPress={() => {
                 void tryCopyTextWithHaptic(interaction.userCode, { target: "sign-in code" }).then(
-                  (copied) => settleLinkAction("copy", copied),
+                  (copied) => settleLinkAction(copied, gt`Could not copy`),
                 );
               }}
             />,
@@ -702,41 +686,55 @@ export function ProviderAccount({
             />,
           ]
         : null}
+      {active ? null : signInKey?.row}
     </SettingsSection>
   );
 }
 
 function ProviderAccountSummary({
   name,
+  program,
   status,
   email,
 }: {
-  readonly name: string;
+  /** Null where the page is about this provider, and so says its name. */
+  readonly name: string | null;
+  /** What it runs, when its own name doesn't say. */
+  readonly program: string | null;
   readonly status: string | null | undefined;
   readonly email: string | undefined;
 }) {
   const gt = useGT();
   const [revealed, setRevealed] = useState(false);
+  const says = email ? gt`Signed in as ${{ email: revealed ? email : "••••••@••••••" }}` : status;
+  const under = name === null ? program : [program, says].filter(Boolean).join(" · ");
   const content = (
     <>
-      <Text textRole="body" className="text-foreground" numberOfLines={1}>
-        {name}
-      </Text>
       <Text
-        accessibilityLiveRegion="polite"
-        textRole="footnote"
-        className="text-foreground-muted"
-        numberOfLines={1}
+        accessibilityLiveRegion={name === null ? "polite" : "none"}
+        textRole="body"
+        className="text-foreground"
+        numberOfLines={name === null ? 2 : 1}
       >
-        {email ? `${status} · ${revealed ? email : "••••••@••••••"}` : status}
+        {name ?? says}
       </Text>
+      {under ? (
+        <Text
+          accessibilityLiveRegion={name === null ? "none" : "polite"}
+          textRole="footnote"
+          className="text-foreground-muted"
+          numberOfLines={email ? 1 : 2}
+        >
+          {under}
+        </Text>
+      ) : null}
     </>
   );
   if (!email) {
     return (
       <View
         accessible
-        accessibilityLabel={[name, status].filter(Boolean).join(", ")}
+        accessibilityLabel={[name, program, status].filter(Boolean).join(", ")}
         className="min-w-0 shrink grow gap-0.5"
       >
         {content}
@@ -746,7 +744,9 @@ function ProviderAccountSummary({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[name, status, revealed ? email : null].filter(Boolean).join(", ")}
+      accessibilityLabel={[name, program, status, revealed ? email : null]
+        .filter(Boolean)
+        .join(", ")}
       accessibilityHint={revealed ? gt`Hides the account email` : gt`Reveals the account email`}
       onPress={() => setRevealed((value) => !value)}
       className="min-w-0 shrink grow gap-0.5"

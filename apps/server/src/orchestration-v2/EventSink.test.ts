@@ -1,3 +1,4 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -47,6 +48,7 @@ import * as Result from "effect/Result";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -145,6 +147,57 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     assert.isFalse(replayed.committed);
     const missing = yield* projections.getThread(targetId).pipe(Effect.flip);
     assert.instanceOf(missing, ProjectionStore.ProjectionStoreThreadNotFoundError);
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect("guards sparse provider rows without ignoring changes or unknown fields", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const id = ThreadId.make("guard");
+    const empty = makeProviderThread(id, ProviderThreadId.make("guard-source"), now);
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("create", makeThread(id, now)),
+        providerThreadUpdatedEvent("source", {
+          ...empty,
+          pendingBackgroundTasks: [{ taskId: "work", kind: "background_task" }],
+        }),
+      ],
+    });
+    const {
+      providerThreads: [expected],
+    } = yield* store.getThreadRecords(id, ["providerThreads"]);
+    assert.isDefined(expected);
+    const clearTasks = sink.writeIfProviderThreadUnchanged({
+      expected,
+      events: [providerThreadUpdatedEvent("cleared", empty)],
+    });
+    const readPayload = sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_provider_threads
+      WHERE provider_thread_id = ${empty.id}
+    `.pipe(Effect.map((rows) => rows[0]?.payload_json));
+    const original = yield* readPayload;
+    assert.isDefined(original);
+    assert.doesNotHaveAnyKeys(JSON.parse(original), ["contextUsage", "nativeMetadata", "goal"]);
+    assert.isNull(expected.nativeMetadata);
+    for (const field of [
+      "$.future",
+      "$.nativeMetadata.title",
+      "$.pendingBackgroundTasks[0].kind",
+    ]) {
+      yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json =
+        json_set(${original}, ${field}, 'new') WHERE provider_thread_id = ${empty.id}`;
+      const changed = yield* readPayload;
+      assert.notEqual(changed, original, field);
+      assert.isFalse((yield* clearTasks).committed, field);
+      assert.equal(yield* readPayload, changed);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json =
+      ${original} WHERE provider_thread_id = ${empty.id}`;
+    assert.isTrue((yield* clearTasks).committed);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
@@ -453,6 +506,45 @@ const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("EventSinkV2 batching and isolation", () => {
+  it.effect("does not start a provider batch while another process locks the database", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-batch-" });
+      const filename = path.join(directory, "statev2.sqlite");
+      const layerDatabase = SqlitePersistence.layerFromPath(filename);
+      const layerSink = EventSink.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            EventStore.layer,
+            ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          ),
+        ),
+        Layer.provideMerge(layerDatabase),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA busy_timeout = 0`;
+        const other = yield* Effect.acquireRelease(
+          Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+          (database) => Effect.sync(() => database.close()),
+        );
+        yield* Effect.sync(() => other.exec("BEGIN IMMEDIATE"));
+        let runs = 0;
+        const batch = sink.withProviderBatch(Effect.sync(() => ++runs));
+        const error = yield* Effect.flip(batch);
+        assert.isTrue(
+          SqlError.isSqlError(error.cause) && error.cause.reason._tag === "LockTimeoutError",
+        );
+        // Normalization mutates run-local state, so a retry is only safe before it starts.
+        assert.equal(runs, 0);
+        yield* Effect.sync(() => other.exec("ROLLBACK"));
+        assert.equal(yield* batch, 1);
+      }).pipe(Effect.provide(layerSink));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "commits an ordered provider batch atomically and publishes only after the outer commit",
     () =>
@@ -600,6 +692,9 @@ describe("EventSinkV2 batching and isolation", () => {
           const writeProgress = (event: typeof first) =>
             sink.write({ events: [event], skipUnchangedNode: true });
           assert.deepEqual(yield* writeProgress(repeat), []);
+          // The same event again must not read its payload from another insert.
+          assert.deepEqual(yield* writeProgress(first), []);
+          assert.isTrue(yield* projections.isNodeStored(first.payload));
 
           const acquired = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
@@ -647,6 +742,45 @@ describe("EventSinkV2 batching and isolation", () => {
               WHERE projection_name = 'thread-projections'`,
             [{ last_sequence: before + 1 }],
           );
+
+          // Settling keeps the node's IDs. A late parent changes one, so it takes the full update.
+          // Cleanup is not thread activity.
+          for (const [minutes, parentNodeId, cleanup] of [
+            [2, null, false],
+            [3, NodeId.make("node:late-parent"), false],
+            [4, null, true],
+          ] as const) {
+            const at = DateTime.add(now, { minutes });
+            const settled = {
+              ...first,
+              id: EventId.make(`settled:${minutes}`),
+              occurredAt: at,
+              ...(cleanup ? { cleanup } : {}),
+              payload: {
+                ...first.payload,
+                status: "completed" as const,
+                completedAt: at,
+                parentNodeId,
+              },
+            };
+            assert.lengthOf(yield* writeProgress(settled), 1);
+            assert.isTrue(yield* projections.isNodeStored(settled.payload));
+            assert.deepEqual(
+              yield* sql`SELECT status, completed_at, parent_node_id
+                FROM orchestration_v2_projection_nodes WHERE node_id = ${first.payload.id}`,
+              [
+                {
+                  status: "completed",
+                  completed_at: DateTime.formatIso(at),
+                  parent_node_id: parentNodeId,
+                },
+              ],
+            );
+            assert.deepEqual(
+              (yield* projections.getThread(first.threadId)).updatedAt,
+              cleanup ? DateTime.add(now, { minutes: 3 }) : at,
+            );
+          }
         }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -1528,6 +1662,103 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
         `;
         assert.equal(checkpointRows[0]?.count, 0);
       }),
+  );
+
+  it.effect("keeps a prompt whose provider completion is already being stored", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:stopped-history");
+      const runId = RunId.make("run:checked-start");
+      const activeAttemptId = RunAttemptId.make("attempt:checked-start");
+      const oldRun = RunId.make("run:previous");
+      const stopped = {
+        id: ProviderTurnId.make("turn:stopped"),
+        providerThreadId: ProviderThreadId.make("provider-thread:stopped"),
+        nodeId: NodeId.make("node:stopped"),
+        runAttemptId: RunAttemptId.make("attempt:stopped"),
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "interrupted" as const,
+        startedAt: now,
+        completedAt: now,
+      };
+      const prior = {
+        id: EventId.make("event:stopped"),
+        type: "provider-turn.updated" as const,
+        threadId,
+        runId: oldRun,
+        occurredAt: now,
+        payload: stopped,
+      };
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("stopped:thread", makeThread(threadId, now)),
+          runEvent(
+            "stopped:previous",
+            "run.created",
+            makeRun(threadId, oldRun, now, {
+              status: "interrupted",
+              activeAttemptId: stopped.runAttemptId,
+              completedAt: now,
+            }),
+          ),
+          runEvent(
+            "stopped:current",
+            "run.created",
+            makeRun(threadId, runId, now, { status: "starting", ordinal: 2, activeAttemptId }),
+          ),
+          prior,
+        ],
+      });
+      const received = yield* Deferred.make<void>();
+      const store = yield* Deferred.make<void>();
+      const finished = { ...stopped, status: "completed" as const };
+      const consumer = yield* sink
+        .consumeProviderEvents(
+          Stream.make({
+            type: "provider_turn.updated",
+            driver: TEST_PROVIDER_DRIVER,
+            providerTurn: finished,
+          } satisfies ProviderAdapter.ProviderAdapterEvent),
+          ({ providerTurn }) =>
+            Deferred.succeed(received, undefined).pipe(
+              Effect.andThen(Deferred.await(store)),
+              Effect.andThen(
+                sink.write({
+                  events: [
+                    { ...prior, id: EventId.make("event:completed"), payload: providerTurn },
+                  ],
+                }),
+              ),
+              Effect.asVoid,
+            ),
+          Effect.succeed(true),
+          Effect.succeed(true),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(received);
+      // Start recovery before letting the provider store the completion.
+      const marking = yield* sink
+        .writeIfRunCurrent({
+          threadId,
+          runId,
+          activeAttemptId,
+          expectedStatus: "starting",
+          whileProviderTurnsStopped: [stopped.id],
+          events: [
+            {
+              ...prior,
+              id: EventId.make("event:lost"),
+              payload: { ...stopped, promptDropped: true },
+            },
+          ],
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(store, undefined);
+      yield* Fiber.join(consumer);
+      assert.isFalse((yield* Fiber.join(marking)).committed);
+    }),
   );
 
   it.effect("does not publish a stale provider start after an interrupt wins", () =>

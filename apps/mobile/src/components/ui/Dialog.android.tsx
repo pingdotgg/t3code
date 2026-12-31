@@ -124,12 +124,13 @@ export function Host() {
   };
 
   if (presented?.kind === "alert") {
-    const buttons = presented.request.buttons;
+    const { buttons, options } = presented.request;
     const actions: AlertButton[] = presented.request.choiceList
       ? [...(buttons ?? []), { text: m(msg("Cancel")), style: "cancel" }]
       : buttons?.length
         ? buttons.slice(0, 3)
         : [{}];
+    const cancelAction = actions.find((action) => action.style === "cancel");
     return (
       <DialogPresentation
         key={presented.id}
@@ -142,12 +143,17 @@ export function Host() {
           index === actions.length - 1 ? { ...action, text: action.text || m(msg("OK")) } : action,
         )}
         choiceList={presented.request.choiceList === true}
-        dismissable={presented.request.options?.cancelable ?? false}
+        closesOnBack={options?.cancelable ?? cancelAction !== undefined}
+        closesOnOutsideTap={options?.cancelable ?? false}
         onAlertAction={(action) => {
           dismiss(presented.id);
           action.onPress?.();
         }}
-        onCancel={handleCancel}
+        onCancel={() => {
+          if (!dismiss(presented.id)) return;
+          if (options?.onDismiss) options.onDismiss();
+          else cancelAction?.onPress?.();
+        }}
         onConfirm={handleConfirm}
       />
     );
@@ -220,8 +226,8 @@ function DialogPresentation(props: DialogPresentationProps) {
       <AlertDialog
         onDismissRequest={props.onCancel}
         properties={{
-          dismissOnBackPress: props.dismissable ?? true,
-          dismissOnClickOutside: props.dismissable ?? true,
+          dismissOnBackPress: props.closesOnBack ?? true,
+          dismissOnClickOutside: props.closesOnOutsideTap ?? true,
         }}
         tonalElevation={0}
         colors={{
@@ -307,7 +313,8 @@ interface DialogPresentationProps {
   readonly choiceList?: boolean;
   readonly alertActions?: readonly AlertButton[];
   readonly onAlertAction?: (action: AlertButton) => void;
-  readonly dismissable?: boolean;
+  readonly closesOnBack?: boolean;
+  readonly closesOnOutsideTap?: boolean;
   readonly request: Pick<
     ConfirmDialogRequest,
     "title" | "message" | "cancelText" | "confirmText" | "destructive"

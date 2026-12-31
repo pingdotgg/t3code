@@ -74,6 +74,29 @@ describe("toActivity", () => {
     assert.strictEqual(result.reviewThreads[0]?.isResolved, resolvedAt !== null);
     assert.strictEqual(result.reviewThreads[0]?.comments.length, 2);
   });
+
+  it("drops deleted comments but keeps the resolution of a thread whose root was deleted", () => {
+    const deleted = { body: null, deletedAt: timestamp };
+    const result = activity([
+      { ...lineComment, ...deleted, id: "root", threadId: "root", resolvedAt: timestamp },
+      { ...lineComment, id: "reply", threadId: "root" },
+      { ...lineComment, ...deleted, id: "gone", threadId: "gone" },
+      { ...lineComment, ...deleted, id: "note", threadId: "note", path: null, line: null },
+    ]);
+    assert.deepStrictEqual(
+      result.comments.map((comment) => comment.id),
+      ["reply"],
+    );
+    assert.strictEqual(result.commentCount, 1);
+    assert.deepStrictEqual(
+      result.reviewThreads.map((thread) => [
+        thread.id,
+        thread.isResolved,
+        thread.comments.map((comment) => comment.id),
+      ]),
+      [["root", true, ["reply"]]],
+    );
+  });
 });
 
 describe("toStack", () => {
