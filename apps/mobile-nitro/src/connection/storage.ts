@@ -10,6 +10,7 @@ import {
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   lastConnectedRoutesFromCatalog,
+  makeConnectionCatalogDecoder,
   Persistence,
   markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
@@ -40,6 +41,7 @@ import { markStartupPhase } from "../platform/startupTrace.ts";
 import { nitroThreadTriageOutboxStore } from "../state/threadTriageOutboxStore.ts";
 
 const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
+const UNREADABLE_CATALOG_ENTRIES_KEY = "t3code.connection-catalog.v1.unreadable";
 
 // Re-pairing and relay sign-out both erase removal records. Bind queued chats to one
 // registration instead, keeping its id through route changes but not removal.
@@ -51,7 +53,7 @@ const NitroCatalog = Schema.Struct({
 });
 type NitroCatalog = typeof NitroCatalog.Type;
 const CatalogJson = Schema.fromJsonString(NitroCatalog);
-const decodeCatalog = Schema.decodeEffect(CatalogJson);
+const decodeCatalog = makeConnectionCatalogDecoder(NitroCatalog);
 const encodeCatalog = Schema.encodeEffect(CatalogJson);
 
 const CATALOG_ERROR_MESSAGES = {
@@ -66,6 +68,19 @@ const catalogError = (action: keyof typeof CATALOG_ERROR_MESSAGES) => (cause: un
     reason: "remote-unavailable",
     detail: mNow(CATALOG_ERROR_MESSAGES[action](String(cause))),
   });
+
+const setAsideUnreadableEntries = (entries: string, error: Schema.SchemaError) =>
+  Effect.logWarning("Setting aside unreadable connection catalog entries", error).pipe(
+    Effect.andThen(
+      Effect.try({
+        try: () => t3Platform().setSecureItem(UNREADABLE_CATALOG_ENTRIES_KEY, entries),
+        catch: catalogError("save"),
+      }),
+    ),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not set aside unreadable catalog entries", cause),
+    ),
+  );
 
 /** The whole catalog is one Keychain item, cached in memory and written under a lock. */
 const makeCatalog = Effect.gen(function* () {
@@ -87,7 +102,15 @@ const makeCatalog = Effect.gen(function* () {
     const document: NitroCatalog =
       raw === undefined || raw.trim() === ""
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* decodeCatalog(raw).pipe(Effect.mapError(catalogError("decode")));
+        : yield* decodeCatalog(raw).pipe(
+            Effect.mapError(catalogError("decode")),
+            Effect.tap(({ unreadable }) =>
+              unreadable === null
+                ? Effect.void
+                : setAsideUnreadableEntries(unreadable.entries, unreadable.error),
+            ),
+            Effect.map(({ document }) => document),
+          );
     yield* Ref.set(cached, Option.some(document));
     markStartupPhase("Connection catalog decoded");
     return document;

@@ -4,6 +4,7 @@ import {
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   decodeOrDiscardOrchestrationCache,
+  makeConnectionCatalogDecoder,
   lastConnectedRoutesFromCatalog,
   markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
@@ -95,7 +96,7 @@ const isPackedThread = Schema.is(
 );
 const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schema.Number }));
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
-const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
+const decodeConnectionCatalogDocument = makeConnectionCatalogDecoder(ConnectionCatalogDocument);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeStoredShellSnapshot = (raw: string) =>
@@ -644,35 +645,46 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
       return cached.value;
     }
     const raw = yield* backend.read;
-    let catalog = EMPTY_CONNECTION_CATALOG_DOCUMENT;
+    let catalog: ConnectionCatalogDocumentType = EMPTY_CONNECTION_CATALOG_DOCUMENT;
     if (raw !== null && raw.trim() !== "") {
-      catalog = yield* decodeCatalog(raw).pipe(
+      const decoded = yield* decodeCatalog(raw).pipe(
+        Effect.map(({ document, unreadable }) => ({
+          document,
+          discarded:
+            unreadable === null
+              ? null
+              : { raw: unreadable.entries, error: unreadable.error.message },
+        })),
         Effect.catch((error) =>
-          Effect.gen(function* () {
-            yield* Effect.logWarning("Discarding a corrupt web connection catalog.", {
-              error: error.message,
-            });
-            if (backend.quarantine !== undefined) {
-              yield* backend.quarantine(raw).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Could not quarantine the corrupt web connection catalog.", {
-                    error: cause.message,
-                  }),
-                ),
-              );
-            }
-            const encoded = yield* encodeCatalog(EMPTY_CONNECTION_CATALOG_DOCUMENT);
-            yield* backend.write(encoded).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Could not persist the recovered web connection catalog.", {
-                  error: cause.message,
-                }),
-              ),
-            );
-            return EMPTY_CONNECTION_CATALOG_DOCUMENT;
+          Effect.succeed({
+            document: EMPTY_CONNECTION_CATALOG_DOCUMENT,
+            discarded: { raw, error: error.message },
           }),
         ),
       );
+      catalog = decoded.document;
+      if (decoded.discarded !== null) {
+        const { discarded } = decoded;
+        yield* Effect.logWarning("Discarding unreadable web connection catalog data.", {
+          error: discarded.error,
+        });
+        if (backend.quarantine !== undefined) {
+          yield* backend.quarantine(discarded.raw).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not quarantine unreadable web connection catalog data.", {
+                error: cause.message,
+              }),
+            ),
+          );
+        }
+        yield* backend.write(yield* encodeCatalog(catalog)).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not persist the recovered web connection catalog.", {
+              error: cause.message,
+            }),
+          ),
+        );
+      }
     }
     yield* Ref.set(state, Option.some(catalog));
     return catalog;

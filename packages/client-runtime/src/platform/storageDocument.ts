@@ -59,6 +59,65 @@ export const EMPTY_CONNECTION_CATALOG_DOCUMENT: ConnectionCatalogDocument = Obje
   pinnedEnvironmentIds: [],
 });
 
+const UnknownJson = Schema.fromJsonString(Schema.Unknown);
+const decodeUnknownJson = Schema.decodeEffect(UnknownJson);
+const encodeUnknownJson = Schema.encodeEffect(UnknownJson);
+const decodeRecord = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown));
+
+export interface DecodedConnectionCatalog<Document> {
+  readonly document: Document;
+  /** What was left out, for the platform to set aside before it saves `document`. */
+  readonly unreadable: {
+    /** The left out entries as JSON, by catalog field. */
+    readonly entries: string;
+    readonly error: Schema.SchemaError;
+  } | null;
+}
+
+/**
+ * Leaves out list entries that cannot be decoded, so one of them does not cost the user every
+ * saved environment. Fails when the document is unreadable beyond its entries.
+ */
+export function makeConnectionCatalogDecoder<Document extends ConnectionCatalogDocument, Encoded>(
+  schema: Schema.Codec<Document, Encoded>,
+) {
+  const decodeStored = Schema.decodeEffect(Schema.fromJsonString(schema));
+  const decodeDocument = Schema.decodeUnknownEffect(schema);
+  const isReadable = Schema.decodeUnknownOption(schema);
+
+  const decodeReadable = Effect.fnUntraced(function* (raw: string, error: Schema.SchemaError) {
+    const stored = yield* decodeRecord(yield* decodeUnknownJson(raw));
+    const readable: Record<string, unknown> = { ...stored };
+    const unreadable: Record<string, ReadonlyArray<unknown>> = {};
+    for (const [field, entries] of Object.entries(stored)) {
+      if (!Array.isArray(entries)) continue;
+      const accepted: unknown[] = [];
+      const rejected: unknown[] = [];
+      for (const entry of entries) {
+        const alone = { ...EMPTY_CONNECTION_CATALOG_DOCUMENT, [field]: [entry] };
+        (Option.isSome(isReadable(alone)) ? accepted : rejected).push(entry);
+      }
+      if (rejected.length === 0) continue;
+      readable[field] = accepted;
+      unreadable[field] = rejected;
+    }
+    return {
+      document: yield* decodeDocument(readable),
+      unreadable: { entries: yield* encodeUnknownJson(unreadable), error },
+    };
+  });
+
+  return Effect.fn("ConnectionCatalog.decode")(function* (raw: string) {
+    return yield* decodeStored(raw).pipe(
+      Effect.map((document): DecodedConnectionCatalog<Document> => ({
+        document,
+        unreadable: null,
+      })),
+      Effect.catch((error) => decodeReadable(raw, error).pipe(Effect.mapError(() => error))),
+    );
+  });
+}
+
 export function replaceCatalogValue<A>(
   values: ReadonlyArray<A>,
   key: (value: A) => string,

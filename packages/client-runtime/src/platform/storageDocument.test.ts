@@ -24,6 +24,7 @@ import {
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   catalogRoutes,
   lastConnectedRoutesFromCatalog,
+  makeConnectionCatalogDecoder,
   setRoutesInCatalog,
   markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
@@ -465,4 +466,41 @@ describe("ConnectionCatalogDocument", () => {
       ),
     ).toBeUndefined();
   });
+});
+
+describe("makeConnectionCatalogDecoder", () => {
+  const decode = makeConnectionCatalogDecoder(ConnectionCatalogDocument);
+  const readable = { _tag: "RelayConnectionTarget", environmentId: "one", label: "one" };
+
+  it.effect("sets aside only the entries it cannot decode", () =>
+    Effect.gen(function* () {
+      const target = { ...readable, _tag: "UnknownConnectionTarget" };
+      const credential = { connectionId: "bearer:two", credential: { _tag: "Unknown" } };
+      const { document, unreadable } = yield* decode(
+        JSON.stringify({
+          ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+          targets: [target, readable],
+          credentials: [credential],
+          pinnedEnvironmentIds: ["one"],
+        }),
+      );
+
+      expect(document).toMatchObject({
+        targets: [readable],
+        credentials: [],
+        pinnedEnvironmentIds: ["one"],
+      });
+      expect(JSON.parse(unreadable!.entries)).toEqual({
+        targets: [target],
+        credentials: [credential],
+      });
+    }),
+  );
+
+  it.effect("fails when more than the entries is unreadable", () =>
+    Effect.gen(function* () {
+      const newer = { ...EMPTY_CONNECTION_CATALOG_DOCUMENT, schemaVersion: 2, targets: [readable] };
+      expect((yield* Effect.flip(decode(JSON.stringify(newer))))._tag).toBe("SchemaError");
+    }),
+  );
 });
