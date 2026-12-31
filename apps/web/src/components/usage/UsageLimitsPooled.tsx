@@ -262,11 +262,11 @@ function SegmentPopover({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={redeem.busy || !redeem.canManageProviders}
+                  disabled={redeem.busyKey !== null || !redeem.canManageProviders}
                   className="ms-auto"
                   onClick={() => onRedeem(choice)}
                 >
-                  {redeem.busy ? gt`Using…` : choice.actionLabel}
+                  {redeem.busyKey === choice.key ? gt`Using…` : choice.actionLabel}
                 </Button>
               ) : null}
             </span>
@@ -380,10 +380,10 @@ function RedeemableSegment({
         disabled={!redeem.canManageProviders}
       />
       {/* The popover closed before the confirm, so progress and the outcome need a home outside it. */}
-      {redeem.busy || redeem.status ? (
+      {redeem.busyKey !== null || redeem.status ? (
         <span role="status" className="col-span-full text-xs text-muted-foreground">
           <AccountName account={props.account} className="font-medium text-foreground" />{" "}
-          {redeem.busy ? gt`Using reset credit…` : redeem.status}
+          {redeem.busyKey !== null ? gt`Using reset credit…` : redeem.status}
         </span>
       ) : null}
     </>
@@ -413,9 +413,9 @@ function SegmentTriggers({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(
-    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
-  );
+  const pacePercent = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const [segmentRef, paceMark] = usePaceMark(pacePercent);
+  const fullHeightMarker = !showAccountName && pacePercent !== null;
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
@@ -492,21 +492,30 @@ function SegmentTriggers({
               }}
             />
           ) : null}
-          {paceMark
-            ? (["top", "bottom"] as const).map((edge) => (
-                <span
-                  key={edge}
-                  className={
-                    edge === "top"
-                      ? "absolute top-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px"
-                      : "absolute bottom-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px"
-                  }
-                  style={paceMark.tick}
-                >
-                  <span className="h-full w-0.5 rounded-full bg-foreground" />
-                </span>
-              ))
-            : null}
+          {paceMark ? (
+            <span
+              className="absolute inset-y-0 flex w-1.5 -translate-x-1/2 flex-col justify-between"
+              style={paceMark.tick}
+            >
+              {/* Keep the middle clear when the bar carries an account name or a segment number. */}
+              <span
+                className={cn(
+                  "flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                  fullHeightMarker && "@2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5",
+                )}
+              >
+                <span className="w-0.5 rounded-full bg-foreground" />
+              </span>
+              <span
+                className={cn(
+                  "flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                  fullHeightMarker && "@2xl/pool:hidden",
+                )}
+              >
+                <span className="w-0.5 rounded-full bg-foreground" />
+              </span>
+            </span>
+          ) : null}
         </div>
         <span
           aria-hidden
@@ -528,7 +537,15 @@ function SegmentTriggers({
             </span>
           ) : null}
           {resetsIn || credits ? (
-            <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
+            <span
+              className={cn(
+                "flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums",
+                // The marker uses physical left even in RTL. Keep the badge in the opposite half.
+                fullHeightMarker
+                  ? ["max-w-[calc(50%-0.5rem)]", pacePercent > 50 ? "mr-auto" : "ml-auto"]
+                  : "ms-auto",
+              )}
+            >
               {refillIn ?? ""}
               {credits ? (
                 <>

@@ -925,12 +925,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       "imports a whitespace-ending worktree apart from its trimmed sibling",
       () =>
         Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
           yield* TestClock.setTime(nowMs);
           const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
           const codexHomePath = yield* makeTempDir("t3code-codex-home-");
-          const repo = yield* makeTempDir("t3code-workspace-repo-");
+          const repo = yield* fileSystem.realPath(yield* makeTempDir("t3code-workspace-repo-"));
           const worktree = path.join(repo, ".claude", "worktrees", "feature");
           yield* Effect.sync(() => {
             const git = (...args: string[]) =>
@@ -1512,6 +1513,148 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           { path: otherDir, threadCount: 1 },
         ]);
       }),
+    );
+
+    it.effect.each([".codex-global-state.json", ".codex-global-state.sqlite"])(
+      "imports scratch Codex chats that Codex Desktop assigned to a local project in %s",
+      (globalState) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+          const homeDir = yield* makeTempDir("t3code-home-");
+          const projectDir = path.join(homeDir, "code", "my-project");
+          const scratchDir = path.join(homeDir, "Documents", "Codex", "2026-11-08", "new-chat");
+          yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+          yield* fileSystem.makeDirectory(scratchDir, { recursive: true });
+
+          const projectId = "local-project-1";
+          const assignedId = "019a5f00-0000-7000-8000-00000000001a";
+          const chats = [
+            { id: assignedId, message: "Moved into the project" },
+            { id: "019a5f00-0000-7000-8000-00000000001b", message: "Still has no project" },
+          ];
+          const rolloutPaths: Array<string> = [];
+          for (const [index, chat] of chats.entries()) {
+            const filePath = path.join(
+              codexHomePath,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              `rollout-2026-11-08T08-0${index}-00-${chat.id}.jsonl`,
+            );
+            rolloutPaths.push(filePath);
+            yield* writeTranscript({
+              filePath,
+              contents: [
+                encodeTranscriptRecord({
+                  type: "session_meta",
+                  payload: { id: chat.id, cwd: scratchDir },
+                }),
+                encodeTranscriptRecord({ type: "turn_context", payload: { cwd: scratchDir } }),
+                encodeTranscriptRecord({
+                  type: "event_msg",
+                  payload: { type: "user_message", message: chat.message },
+                }),
+              ].join("\n"),
+              mtimeMs: nowMs - 60_000 + index,
+            });
+          }
+          // Codex Desktop keeps the assignment only in its global state, a JSON file until it moved to
+          // SQLite; threads.project_id stays NULL.
+          const settings = {
+            "thread-project-assignments": { [assignedId]: { projectKind: "local", projectId } },
+            "local-projects": { [projectId]: { rootPaths: [projectDir] } },
+          };
+          const globalStatePath = path.join(codexHomePath, globalState);
+          if (globalState.endsWith(".json")) {
+            yield* fileSystem.writeFileString(globalStatePath, JSON.stringify(settings));
+          } else {
+            // The JSON file stays behind after the move to SQLite and must not count any more.
+            yield* fileSystem.writeFileString(
+              path.join(codexHomePath, ".codex-global-state.json"),
+              JSON.stringify({
+                ...settings,
+                "thread-project-assignments": {
+                  [chats[1]!.id]: { projectKind: "local", projectId },
+                },
+              }),
+            );
+            yield* Effect.sync(() => {
+              const db = new NodeSqlite.DatabaseSync(globalStatePath);
+              try {
+                db.exec(`
+                CREATE TABLE settings (
+                  scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+                  PRIMARY KEY (scope, key)
+                ) WITHOUT ROWID;
+              `);
+                const insert = db.prepare("INSERT INTO settings VALUES ('global', ?, ?)");
+                for (const [key, value] of Object.entries(settings)) {
+                  insert.run(key, JSON.stringify(value));
+                }
+              } finally {
+                db.close();
+              }
+            });
+          }
+          yield* Effect.sync(() => {
+            const db = new NodeSqlite.DatabaseSync(path.join(codexHomePath, "state_5.sqlite"));
+            try {
+              db.exec(`
+              CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+              CREATE TABLE project_roots (
+                project_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                path TEXT NOT NULL,
+                PRIMARY KEY (project_id, position)
+              );
+              CREATE TABLE threads (
+                id TEXT PRIMARY KEY,
+                rollout_path TEXT NOT NULL,
+                cwd TEXT NOT NULL,
+                project_id TEXT
+              );
+            `);
+              const insertThread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, NULL)");
+              for (const [index, chat] of chats.entries()) {
+                insertThread.run(chat.id, rolloutPaths[index]!, scratchDir);
+              }
+            } finally {
+              db.close();
+            }
+          });
+
+          const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
+            Effect.provideService(HostProcess.HomeDirectory, homeDir),
+          );
+          expect(result.candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual(
+            [{ path: projectDir, threadCount: 1 }],
+          );
+          expect(result.candidates[0]?.lastActiveAt).toBe(
+            DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000)),
+          );
+
+          if (globalState.endsWith(".sqlite")) {
+            // A store that exists but cannot be read must not bring the stale JSON file back.
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const db = new NodeSqlite.DatabaseSync(globalStatePath);
+                db.exec("BEGIN EXCLUSIVE");
+                return db;
+              }),
+              (db) => Effect.sync(() => db.close()),
+            );
+            const lockedResult = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
+              Effect.provideService(HostProcess.HomeDirectory, homeDir),
+            );
+            expect(lockedResult.candidates).toEqual([]);
+          }
+        }),
     );
 
     it.effect("imports Codex history whose base rollout was archived", () =>
@@ -2307,6 +2450,12 @@ describe("parseAgentSessionTranscript", () => {
             role: "assistant",
             model: "claude-sonnet-5",
             content: [{ type: "text", text: "Updated the login flow" }],
+            usage: {
+              input_tokens: 2,
+              cache_creation_input_tokens: null,
+              cache_read_input_tokens: 300_000,
+              output_tokens: 500,
+            },
           },
         }),
         JSON.stringify({
@@ -2316,6 +2465,7 @@ describe("parseAgentSessionTranscript", () => {
             role: "assistant",
             model: "<synthetic>",
             content: [{ type: "text", text: "The provider request failed" }],
+            usage: { input_tokens: 0, output_tokens: 0 },
           },
         }),
       ].join("\n"),
@@ -2329,6 +2479,7 @@ describe("parseAgentSessionTranscript", () => {
       providerSessionId: "claude-session",
       title: "Fix authentication",
       model: "claude-sonnet-5",
+      contextTokens: 300_502,
       messages: [
         { role: "user", text: "Fix authentication" },
         { role: "user", text: "/review the login flow" },

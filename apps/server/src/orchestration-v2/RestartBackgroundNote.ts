@@ -3,6 +3,7 @@ import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -143,6 +144,28 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
     id: task.taskId,
     ...(task.awaited === true ? { awaited: true as const } : {}),
     ...owner,
+  };
+}
+
+/** The roster's entry for work that also has a turn item, listed under the item's native id or its own. */
+export function rosterTaskOfItem(
+  item: Pick<OrchestrationV2TurnItem, "nativeItemRef">,
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+): OrchestrationV2PendingBackgroundTask | undefined {
+  const nativeId = item.nativeItemRef?.nativeId;
+  if (nativeId == null) return undefined;
+  return tasks.find((task) => task.taskId === nativeId || task.nativeItemId === nativeId);
+}
+
+/** One entry for work that has both: the item describes it, and only the roster may know it is awaited. */
+export function withRosterTask(
+  work: Work,
+  task: OrchestrationV2PendingBackgroundTask | undefined,
+): Work {
+  return {
+    ...(task?.runId === undefined ? {} : { runId: task.runId }),
+    ...work,
+    ...(task?.awaited === true ? { awaited: true as const } : {}),
   };
 }
 
@@ -387,6 +410,33 @@ export function carriesAwaitedWorkOf(
   );
 }
 
+function awaitedWorkOwners(
+  source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  return (source.restartCancelledBackgroundWork ?? [])
+    .filter(isAwaitedWork)
+    .map((work) => work.runId ?? source.id);
+}
+
+/** The runs whose awaited work a continuation of `source` redoes, or none when `source` has its own. */
+export function otherLostWorkOwners(
+  source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = awaitedWorkOwners(source);
+  return owners.includes(source.id) ? [] : owners;
+}
+
+/**
+ * The runs whose work the continuation of `source` carries on. Lost work is recorded on the
+ * thread's latest run, so a completed source can be linked only to restart an earlier run's work.
+ */
+export function restartContinuedRunIds(
+  source: Pick<OrchestrationV2Run, "id" | "status" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = awaitedWorkOwners(source);
+  return source.status === "completed" && owners.length > 0 ? owners : [source.id, ...owners];
+}
+
 export function runOutcome(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
 ): OrchestrationV2Run["status"] {
@@ -426,6 +476,41 @@ export function cancelledBeforeStart(
   run: Pick<OrchestrationV2Run, "status" | "startedAt" | "restartContinuationOfRunId">,
 ): boolean {
   return run.status === "cancelled" && neverStarted(run);
+}
+
+/**
+ * A follow-up another agent's message started on a finished child. The parent tracks it and can
+ * read it, but its result wakes the parent only after the parent opts into wakes. It has no wake
+ * policy: restart recovery turns "settled_only", a blocking wait, into a wake.
+ */
+export function isQuietFollowup(
+  task: Pick<OrchestrationV2Subagent, "id" | "completionWake">,
+  child: Pick<OrchestrationV2AppThread, "forkedFrom">,
+): boolean {
+  return (
+    task.completionWake === undefined &&
+    child.forkedFrom?.type === "node" &&
+    task.id !== child.forkedFrom.nodeId
+  );
+}
+
+/** The parent or the user also wrote into a follow-up's runs, so the parent is owed its result. */
+export function parentJoinedFollowup(
+  messages: ReadonlyArray<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      "role" | "createdBy" | "senderThreadId" | "notification" | "delegatedCompletion"
+    >
+  >,
+  parentThreadId: OrchestrationV2AppThread["id"],
+): boolean {
+  return messages.some(
+    (message) =>
+      message.role === "user" &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      (message.createdBy === "user" || message.senderThreadId === parentThreadId),
+  );
 }
 
 /** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
@@ -491,13 +576,14 @@ export function delegatedTaskAwaitsWork(
 }
 
 /**
- * A follow-up task's latest run, passing over queued work it no longer waits on, as the original
- * task does. A held answer to its question is still its next work; a cancelled task passes no
- * messages, as it waits for none.
+ * A follow-up task's latest run, passing over queued work it no longer waits on, held or blocked
+ * by a usage limit, as the original task does. A held answer to its question is still its next
+ * work; a cancelled task passes no messages, as it waits for none.
  */
 export function delegatedTaskResultRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
   messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "id" | "runId">>,
+  limitedRunIds: ReadonlySet<RunId>,
 ): OrchestrationV2Run | undefined {
   const answerRunIds = new Set(
     messages.flatMap((message) => (message.id.startsWith("async-answer:") ? [message.runId] : [])),
@@ -506,7 +592,11 @@ export function delegatedTaskResultRun(
   const awaited = taskRuns.filter(
     (run) =>
       !cancelledBeforeStart(run) &&
-      !(run.status === "queued" && run.queueHeld === true && !answerRunIds.has(run.id)),
+      !(
+        run.status === "queued" &&
+        (run.queueHeld === true || limitedRunIds.has(run.id)) &&
+        !answerRunIds.has(run.id)
+      ),
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>
@@ -567,7 +657,8 @@ const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
 
 export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
-  readonly delayMs: number;
+  /** Absent once a background-work refusal has used up the timed retries. */
+  readonly delayMs?: number;
 }
 
 /** The provider never accepted this delegated completion wake's prompt, so retrying repeats nothing. */
@@ -606,7 +697,8 @@ export function delegatedDeliveryStartRetry(
 ): DelegatedDeliveryStartRetryPlan | undefined {
   if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
   // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
+  const failure = latestRootProviderFailure(deliveryRun, projection.turnItems);
+  const failureClass = failure?.class;
   if (
     failureClass === "usage_limit" ||
     failureClass === "permission_error" ||
@@ -614,6 +706,7 @@ export function delegatedDeliveryStartRetry(
   ) {
     return;
   }
+  const blockedByBackgroundWork = failure?.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
   const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();
   for (const message of projection.messages) {
     if (message.delegatedCompletion?.parentRunId === parentRunId) {
@@ -635,15 +728,16 @@ export function delegatedDeliveryStartRetry(
     }
   }
   const retryTaskIds = new Set<NodeId>();
-  let delayMs = 0;
+  let delayMs: number | undefined;
   for (const taskId of deliveryTaskIds) {
     const failedStarts = failedStartsByTaskId.get(taskId) ?? 0;
     const taskDelay = DELEGATED_DELIVERY_START_RETRY_DELAYS_MS[failedStarts - 1];
-    if (taskDelay === undefined) continue;
+    if (taskDelay === undefined && !blockedByBackgroundWork) continue;
     retryTaskIds.add(taskId);
-    if (taskDelay > delayMs) delayMs = taskDelay;
+    if (taskDelay !== undefined) delayMs = Math.max(delayMs ?? 0, taskDelay);
   }
-  return retryTaskIds.size === 0 ? undefined : { retryTaskIds, delayMs };
+  if (retryTaskIds.size === 0) return;
+  return { retryTaskIds, ...(delayMs === undefined ? {} : { delayMs }) };
 }
 
 export function latestRestartContinuation(
@@ -657,6 +751,23 @@ export function latestRestartContinuation(
     current = next;
   }
   return current;
+}
+
+/** The run that answers for `run`: stopping a continuation that only redid other runs' work does not stop it. */
+export function answeringRestartContinuation(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  run: OrchestrationV2Run,
+): OrchestrationV2Run {
+  const latest = latestRestartContinuation(runs, run);
+  if (latest.status !== "interrupted" && latest.status !== "cancelled") return latest;
+  let current = run;
+  while (current.id !== latest.id) {
+    if (current.status === "completed" && otherLostWorkOwners(current).length > 0) return current;
+    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    if (next === undefined) break;
+    current = next;
+  }
+  return latest;
 }
 
 export function restartContinuationBlockReason(
@@ -753,7 +864,10 @@ function continuationLookup(
 
 type ContinuationLookup = ReturnType<typeof continuationLookup>;
 
-/** Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery. */
+/**
+ * Running does not prove prompt acceptance; carry continuation notes until a completed turn, or
+ * `restartNoteRead` on a cut one, proves delivery.
+ */
 export function restartContinuationNote(
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -772,6 +886,7 @@ function continuationNote(
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
+    current.restartNoteRead !== true &&
     !completedRuns.has(current.id) &&
     !(current.activeAttemptId !== null && completedAttempts.has(current.activeAttemptId))
   ) {
@@ -784,6 +899,51 @@ function continuationNote(
   return {
     work: mergeRestartCancelledBackgroundWork(...work.reverse()),
     settled: isNoteSource(current, (attemptId) => cancelledAttempts.has(attemptId)),
+  };
+}
+
+/**
+ * A note the agent read in a request the provider then dropped is lost with it. `restored` is the
+ * work to record on those runs, so later restarts still owe it; `missing` is what the message of
+ * `run`, written before the drop was known, leaves out.
+ */
+export function restoreDroppedRestartNotes(input: {
+  readonly run: Pick<OrchestrationV2Run, "restartContinuationOfRunId">;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly droppedRunIds: ReadonlySet<RunId>;
+  readonly providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>;
+  readonly attempts: ReadonlyArray<Attempt>;
+}): {
+  readonly restored: ReadonlyArray<{
+    readonly run: OrchestrationV2Run;
+    readonly work: ReadonlyArray<Work>;
+  }>;
+  readonly missing: ReadonlyArray<Work>;
+} {
+  const isLost = (run: OrchestrationV2Run) =>
+    run.restartNoteRead === true && input.droppedRunIds.has(run.id);
+  if (!input.runs.some(isLost)) return { restored: [], missing: [] };
+  const unreadRuns = input.runs.map((run) =>
+    isLost(run) ? { ...run, restartNoteRead: undefined } : run,
+  );
+  const owedBy = (id: RunId | undefined, runs: ReadonlyArray<OrchestrationV2Run>) => {
+    const source = runs.find((run) => run.id === id);
+    return source === undefined
+      ? []
+      : restartContinuationNote(source, runs, input.providerTurns, input.attempts).work;
+  };
+  const sourceId = input.run.restartContinuationOfRunId;
+  const told = owedBy(sourceId, input.runs);
+  return {
+    restored: input.runs.filter(isLost).flatMap((run) => {
+      const work = owedBy(run.id, unreadRuns);
+      return work.length === (run.restartCancelledBackgroundWork?.length ?? 0)
+        ? []
+        : [{ run, work }];
+    }),
+    missing: mergeRestartCancelledBackgroundWork(told, owedBy(sourceId, unreadRuns)).slice(
+      told.length,
+    ),
   };
 }
 
@@ -866,7 +1026,9 @@ export function pendingRestartCancelledBackgroundWork(input: {
       candidate.id !== input.run.id &&
       candidate.activeAttemptId !== null &&
       candidate.status !== "rolled_back" &&
-      (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
+      (candidate.restartNoteRead === true ||
+        deliveredAttemptIds.has(candidate.activeAttemptId) ||
+        deliveredRunIds.has(candidate.id)) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||
         isNoteContinuation(
