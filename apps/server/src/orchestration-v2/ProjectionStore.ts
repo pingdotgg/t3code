@@ -318,7 +318,7 @@ export type ProjectionSettlementCandidate = Pick<
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
     readonly hasUnseenPermissionDenial?: boolean;
-    /** A delegated thread's latest run answers a message a person wrote, unopened since it ended. */
+    /** A delegated thread answered a message a person wrote in it, and was not opened since. */
     readonly hasUnseenAnswerToPerson?: boolean;
   };
 
@@ -14155,20 +14155,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
               ) AS unseen_permission_denial,
-              -- Matches the client's hasUnseenCompletion. Only a delegated thread opened before
-              -- its latest run ended looks up the message that started the run.
-              CASE WHEN (
-                json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
+              -- Only a delegated thread looks up the last message a person wrote in it. The run
+              -- that message went to (its own, or the one it steered) is the answer, even when
+              -- automatic runs followed it. Read like the client's hasUnseenCompletion.
+              CASE WHEN json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
                 OR ${indexedField("$.lineage.relationshipToParent")} IS 'subagent'
-              )
-                AND r.status NOT IN ('interrupted', 'cancelled')
-                AND julianday(json_extract(t.payload_json, '$.lastVisitedAt'))
-                  < julianday(r.completed_at)
               THEN EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_messages asked
-                WHERE asked.message_id = json_extract(r.payload_json, '$.userMessageId')
-                  AND json_extract(asked.payload_json, '$.createdBy') = 'user'
-                  AND json_extract(asked.payload_json, '$.scheduledTaskId') IS NULL
+                SELECT 1 FROM orchestration_v2_projection_runs answer
+                WHERE answer.run_id = (
+                  SELECT asked.run_id
+                  FROM orchestration_v2_projection_messages asked
+                  WHERE asked.thread_id = t.thread_id AND asked.role = 'user'
+                    AND ${sql.literal(resumingMessageCondition("asked.payload_json"))}
+                    AND json_extract(asked.payload_json, '$.createdBy') = 'user'
+                    AND json_extract(asked.payload_json, '$.scheduledTaskId') IS NULL
+                  ORDER BY asked.updated_at DESC, asked.message_id DESC
+                  LIMIT 1
+                )
+                  AND answer.status NOT IN ('interrupted', 'cancelled')
+                  AND julianday(json_extract(t.payload_json, '$.lastVisitedAt'))
+                    < julianday(answer.completed_at)
               ) END AS unseen_answer_to_person,
               (
                 SELECT message.updated_at

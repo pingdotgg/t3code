@@ -945,42 +945,65 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
         lastVisitedAt: DateTime.subtract(now, { minutes: 2 }),
       });
       yield* createRun(answered);
-      const followUp = yield* createRun(answered, "completed", 2, {
+      const answeredAt = {
         requestedAt: DateTime.subtract(now, { minutes: 3 }),
         startedAt: DateTime.subtract(now, { minutes: 3 }),
         completedAt: DateTime.subtract(now, { minutes: 1 }),
+      };
+      const personWrites = (threadId: ThreadId, runId: RunId, messageId: MessageId) =>
+        store.apply({
+          id: EventId.make(`event:settlement:${messageId}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: old,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: messageId,
+            threadId,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: "One more question",
+            attachments: [],
+            streaming: false,
+            createdAt: DateTime.subtract(now, { minutes: 3 }),
+            updatedAt: DateTime.subtract(now, { minutes: 3 }),
+          },
+        });
+      const followUp = yield* createRun(answered, "completed", 2, answeredAt);
+      yield* personWrites(answered, followUp, MessageId.make(`message:${followUp}`));
+      // A message sent while the task still ran steers that run instead of starting one.
+      const steered = yield* createThread("delegated-steered", {
+        ...delegated,
+        lastVisitedAt: DateTime.subtract(now, { minutes: 2 }),
       });
-      yield* store.apply({
-        id: EventId.make("event:settlement:follow-up"),
-        type: "message.updated",
-        threadId: answered,
-        occurredAt: old,
-        payload: {
-          createdBy: "user",
-          creationSource: "web",
-          id: MessageId.make(`message:${followUp}`),
-          threadId: answered,
-          runId: followUp,
-          nodeId: null,
-          role: "user",
-          text: "One more question",
-          attachments: [],
-          streaming: false,
-          createdAt: DateTime.subtract(now, { minutes: 3 }),
-          updatedAt: DateTime.subtract(now, { minutes: 3 }),
-        },
+      const steeredRun = yield* createRun(steered, "completed", 1, answeredAt);
+      yield* personWrites(steered, steeredRun, MessageId.make("message:settlement:steer"));
+      // A background wake ran after the answer, so the latest run is no longer the person's.
+      const woken = yield* createThread("delegated-woken", {
+        ...delegated,
+        lastVisitedAt: DateTime.subtract(now, { minutes: 2 }),
       });
+      yield* createRun(woken);
+      const wokenAnswer = yield* createRun(woken, "completed", 2, answeredAt);
+      yield* personWrites(woken, wokenAnswer, MessageId.make(`message:${wokenAnswer}`));
+      yield* createRun(woken, "completed", 3, { ...answeredAt, completedAt: now });
+
       const service = yield* ThreadSettlementService.make;
       yield* service.start();
-      // The first sweep settles the finished task nobody wrote to, so it has run by then.
-      yield* store.getThread(untouched).pipe(
-        Effect.tap(() => service.drain),
-        Effect.repeat({ until: (thread) => thread.settledAt !== null, times: 100 }),
-      );
-      assert.isNotNull((yield* store.getThread(untouched)).settledAt);
-      const unread = yield* store.getThread(answered);
-      assert.isNull(unread.settledAt);
+      yield* TestClock.adjust("1 minute");
+      yield* service.drain;
+      const settled = (threadId: ThreadId) =>
+        store.getThread(threadId).pipe(Effect.map((thread) => thread.settledAt !== null));
+      assert.deepEqual(yield* Effect.forEach([untouched, answered, steered, woken], settled), [
+        true,
+        false,
+        false,
+        false,
+      ]);
       // Opening the thread releases it to the next sweep.
+      const unread = yield* store.getThread(answered);
       yield* store.apply({
         id: EventId.make("event:settlement:visit"),
         type: "thread.metadata-updated",
@@ -989,11 +1012,12 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
         payload: { ...unread, lastVisitedAt: now },
       });
       yield* TestClock.adjust("1 minute");
-      yield* store.getThread(answered).pipe(
-        Effect.tap(() => service.drain),
-        Effect.repeat({ until: (thread) => thread.settledAt !== null, times: 100 }),
-      );
-      assert.isNotNull((yield* store.getThread(answered)).settledAt);
+      yield* service.drain;
+      assert.deepEqual(yield* Effect.forEach([answered, steered, woken], settled), [
+        true,
+        false,
+        false,
+      ]);
     }).pipe(Effect.provide(dependencies));
   }),
 );

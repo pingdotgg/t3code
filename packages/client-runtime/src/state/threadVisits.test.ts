@@ -28,6 +28,7 @@ import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts
 import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
   createThreadVisitTracker,
+  createWakeAwareVisitShellAtom,
   layer,
   ThreadViewing,
   ThreadVisits,
@@ -525,5 +526,27 @@ it("bypasses throttling for unvisited wakes even when wokeAt equals updatedAt, a
     t.update({ updatedAt: at(15), wokeAt: at(20) });
     expect(t.visits).toEqual([]);
     expect(t.localVisits).toEqual([at(10), at(15), at(20)]);
+  }
+});
+
+it("names a timed wake on the visited shell once its time passes, without a shell update", () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+  try {
+    const ref = { environmentId, threadId: ThreadId.make("thread-timed-wake") };
+    const shell = {
+      snoozedUntil: at(30),
+      snoozedAt: at(0),
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+    };
+    const registry = AtomRegistry.make();
+    const visited = createWakeAwareVisitShellAtom(() => Atom.make(shell))(ref);
+    const release = registry.mount(visited);
+    expect(registry.get(visited)?.wokeAt).toBeNull();
+    vi.advanceTimersByTime(31_000);
+    expect(registry.get(visited)?.wokeAt).toBe(at(30));
+    release();
+  } finally {
+    vi.useRealTimers();
   }
 });

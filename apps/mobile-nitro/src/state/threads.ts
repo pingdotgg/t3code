@@ -27,7 +27,10 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
-import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import {
+  createThreadVisitTracker,
+  createWakeAwareVisitShellAtom,
+} from "@t3tools/client-runtime/state/thread-visits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -510,14 +513,17 @@ export function sendMessage(
 }
 
 /**
- * While mounted, the thread counts as on screen: its row stops showing an unseen completion,
- * for a result that arrives while the user watches as well.
+ * While mounted with the app in the foreground, the thread counts as on screen: its row stops
+ * showing an unseen completion or wake, for one that arrives while the user watches as well.
  */
 export const threadVisitTracker = createThreadVisitTracker({
   threadOpens: appThreadOpens,
-  threadShellAtom: environmentThreadShells.threadShellAtom,
+  threadShellAtom: createWakeAwareVisitShellAtom(environmentThreadShells.threadShellAtom),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  viewingAtom: Atom.make((get) => get(appOpenedAtAtom) !== null).pipe(
+    Atom.withLabel("nitro:app-viewed"),
+  ),
 });
 
 /**
