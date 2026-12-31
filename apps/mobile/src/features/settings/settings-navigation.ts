@@ -7,6 +7,7 @@ import {
   type RootStackNavigation,
 } from "../../lib/root-stack-reset";
 import { threadSelectionDeferral } from "../layout/deferred-navigation";
+import { SETTINGS_PAGE_TARGETS, type SettingsPageTarget } from "./components/settings-page-targets";
 
 type RootParams = ReactNavigation.RootParamList;
 
@@ -24,6 +25,64 @@ export type SettingsPageName = Exclude<SettingsRouteName, "Settings">;
 
 export function isSettingsRoute(name: string): boolean {
   return name.startsWith("Settings") && !SETTINGS_MODAL_ROUTES.has(name);
+}
+
+const SETTINGS_PAGE_TARGET_SET: ReadonlySet<string> = new Set(SETTINGS_PAGE_TARGETS);
+
+const SETTINGS_ROW_TARGET: Readonly<
+  Record<Exclude<SettingsPageName, SettingsPageTarget>, SettingsPageTarget | null> &
+    Partial<Record<SettingsPageTarget, SettingsPageTarget | null>>
+> = {
+  SettingsEnvironmentDetail: "SettingsEnvironments",
+  SettingsEnvironmentNew: "SettingsEnvironments",
+  SettingsLinkEnvironment: "SettingsEnvironments",
+  SettingsLinkedEnvironments: "SettingsEnvironments",
+  SettingsEnvironmentRoute: "SettingsEnvironments",
+  SettingsEnvironmentDiagnosis: "SettingsEnvironments",
+  SettingsPullRequestRouting: "SettingsEnvironments",
+  SettingsAccessClient: "SettingsAccess",
+  SettingsAccessPermissions: "SettingsAccess",
+  SettingsPairingLink: "SettingsAccess",
+  SettingsProjectGrouping: "SettingsOrganization",
+  SettingsLanguage: "SettingsOrganization",
+  SettingsVoiceAdvanced: "SettingsVoice",
+  SettingsVoiceModels: "SettingsVoice",
+  SettingsProviderEnvironments: "SettingsProviderAccounts",
+  SettingsProvider: "SettingsProviderAccounts",
+  SettingsProviderModels: "SettingsProviderAccounts",
+  SettingsProviderSessions: "SettingsProviderAccounts",
+  SettingsUsageSource: "SettingsProviderAccounts",
+  SettingsTextGenerator: "SettingsProviderAccounts",
+  SettingsTextGeneratorModels: "SettingsProviderAccounts",
+  SettingsEnvironmentNewThreads: "SettingsThreads",
+  SettingsEnvironmentAgentBehavior: "SettingsThreads",
+  SettingsModel: "SettingsThreads",
+  SettingsScheduledTaskNew: "SettingsScheduledTasks",
+  SettingsScheduledTaskEdit: "SettingsScheduledTasks",
+  SettingsScheduledTaskBranch: "SettingsScheduledTasks",
+  SettingsScheduledTaskThread: "SettingsScheduledTasks",
+  SettingsScheduledTaskModel: "SettingsScheduledTasks",
+  SettingsToolsServer: "SettingsTools",
+  SettingsSourceControlHost: "SettingsEnvironmentSourceControl",
+  SettingsSourceControlProvider: "SettingsEnvironmentSourceControl",
+  SettingsIssueTrackerOverview: "SettingsEnvironmentSourceControl",
+  SettingsIssueTracker: "SettingsEnvironmentSourceControl",
+  SettingsModelPicker: "SettingsEnvironmentSourceControl",
+  SettingsClientStorage: "SettingsAbout",
+  SettingsDiagnostics: "SettingsAbout",
+  SettingsOpenSourceLicenses: "SettingsAbout",
+  SettingsOpenSourceLicense: "SettingsAbout",
+  SettingsUsage: null,
+  SettingsUsageAccount: null,
+};
+
+/** The top-level Settings sidebar row that owns `routeName`, or `null` when none does. */
+export function selectedSettingsRowTarget(routeName: string | null): SettingsPageTarget | null {
+  if (routeName === null) return null;
+  if (Object.hasOwn(SETTINGS_ROW_TARGET, routeName)) {
+    return SETTINGS_ROW_TARGET[routeName as keyof typeof SETTINGS_ROW_TARGET] ?? null;
+  }
+  return SETTINGS_PAGE_TARGET_SET.has(routeName) ? (routeName as SettingsPageTarget) : null;
 }
 
 /**

@@ -35,10 +35,11 @@ export function getCachedPullRequestDiffPages(
   terminology: ChangeRequestTerminology,
   resolve: MessageResolver = mSource,
   locale = "",
+  ignoreWhitespace = false,
 ): ReviewParsedDiff {
   const first = pages[0];
   if (!first) return { kind: "empty" };
-  const key = JSON.stringify([scope, terminology.singular, first.cursor, locale]);
+  const key = JSON.stringify([scope, terminology.singular, first.cursor, locale, ignoreWhitespace]);
   let snapshots = parsedSnapshots.get(first.result);
   if (!snapshots) {
     snapshots = new Map();
@@ -54,7 +55,14 @@ export function getCachedPullRequestDiffPages(
   )
     return previous.parsed;
   const cache = previous?.cache ?? new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
-  const parsed = combinePullRequestDiffPages(pages, cache, scope, terminology, resolve);
+  const parsed = combinePullRequestDiffPages(
+    pages,
+    cache,
+    scope,
+    terminology,
+    resolve,
+    ignoreWhitespace,
+  );
   snapshots.set(key, { pages, cache, parsed });
   return parsed;
 }
@@ -87,6 +95,7 @@ export function combinePullRequestDiffPages(
   scope: string,
   terminology: ChangeRequestTerminology,
   resolve: MessageResolver = mSource,
+  ignoreWhitespace = false,
 ): ReviewParsedDiff {
   const parsed = pages.map((page) => {
     const cached = cache.get(page.result);
@@ -95,6 +104,7 @@ export function combinePullRequestDiffPages(
       page.result.patch,
       `${scope}:${page.cursor ?? "first"}`,
       resolve,
+      ignoreWhitespace,
     );
     if (value.kind === "files" && page.result.omittedFileStats?.length) {
       const omittedFileStats = new Map(
@@ -154,7 +164,11 @@ export type WithheldFileLoad =
 
 const withheldFileParses = new WeakMap<
   PullRequestDiffResult,
-  { readonly locale: string; readonly files: ReadonlyArray<ReviewRenderableFile> }
+  {
+    readonly locale: string;
+    readonly ignoreWhitespace: boolean;
+    readonly files: ReadonlyArray<ReviewRenderableFile>;
+  }
 >();
 
 function parseWithheldFiles(
@@ -162,12 +176,14 @@ function parseWithheldFiles(
   scope: string,
   resolve: MessageResolver,
   locale: string,
+  ignoreWhitespace: boolean,
 ) {
   const cached = withheldFileParses.get(result);
-  if (cached?.locale === locale) return cached.files;
-  const parsed = buildReviewParsedDiff(result.patch, scope, resolve);
+  if (cached?.locale === locale && cached.ignoreWhitespace === ignoreWhitespace)
+    return cached.files;
+  const parsed = buildReviewParsedDiff(result.patch, scope, resolve, ignoreWhitespace);
   const files = parsed.kind === "files" ? parsed.files : [];
-  withheldFileParses.set(result, { locale, files });
+  withheldFileParses.set(result, { locale, ignoreWhitespace, files });
   return files;
 }
 
@@ -197,6 +213,7 @@ export function withWithheldFiles(
   scope: string,
   resolve: MessageResolver = mSource,
   locale = "",
+  ignoreWhitespace = false,
 ): ReviewParsedDiff {
   if (parsed.kind !== "files" || !parsed.files.some((file) => file.withheld)) return parsed;
   const files = parsed.files.map((file): ReviewRenderableFile => {
@@ -205,7 +222,13 @@ export function withWithheldFiles(
     const loaded =
       load?.status === "loaded"
         ? withheldDiffFile(
-            parseWithheldFiles(load.result, `${scope}:withheld:${file.path}`, resolve, locale),
+            parseWithheldFiles(
+              load.result,
+              `${scope}:withheld:${file.path}`,
+              resolve,
+              locale,
+              ignoreWhitespace,
+            ),
             file.changeType,
             (entry) => entry.changeType,
           )

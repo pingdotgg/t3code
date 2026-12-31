@@ -2,6 +2,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  type CommandId,
   NodeId,
   ProviderThreadId,
   RunId,
@@ -295,6 +296,10 @@ export interface CheckpointServiceV2Shape {
     readonly targets: ReadonlyArray<CheckpointRestoreTarget>;
     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+    /** Retries of one request share its first snapshot; another request takes its own. */
+    readonly requestId?: CommandId;
+    /** When the request was made. Tells whether an older server already began this rewind. */
+    readonly requestedAt?: DateTime.Utc;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -317,12 +322,16 @@ export class CheckpointServiceV2 extends Context.Service<
   CheckpointServiceV2Shape
 >()("t3/orchestration-v2/CheckpointService/CheckpointServiceV2") {}
 
-const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: string) {
+const refKey = Effect.fnUntraced(function* (id: string) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
-    .digest(Digest.sha256, new TextEncoder().encode(scopeId))
+    .digest(Digest.sha256, new TextEncoder().encode(id))
     .pipe(Effect.orDie);
-  const scopeKey = Hex.encode(digest).slice(0, 32);
+  return Hex.encode(digest).slice(0, 32);
+});
+
+const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: string) {
+  const scopeKey = yield* refKey(scopeId);
   return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
 });
 
@@ -983,27 +992,30 @@ export const layer: Layer.Layer<
           const files =
             !previousExists || range?.unchanged === true
               ? []
-              : yield* Effect.all([
-                  checkpointStore.diffCheckpoints({
-                    ...refs,
-                    fallbackFromToHead: false,
-                    ignoreWhitespace: false,
-                    format: "numstat",
-                    // An earlier checkpoint can predate a nested folder getting its own scope.
-                    ...(input.excludePaths === undefined
-                      ? {}
-                      : { excludePaths: input.excludePaths }),
-                  }),
-                  checkpointStore.listAuthoredPaths(refs).pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
-                        scopeId: input.scope.id,
-                        checkpointRef,
-                        cause: String(cause),
-                      }).pipe(Effect.as(null)),
+              : yield* Effect.all(
+                  [
+                    checkpointStore.diffCheckpoints({
+                      ...refs,
+                      fallbackFromToHead: false,
+                      ignoreWhitespace: false,
+                      format: "numstat",
+                      // An earlier checkpoint can predate a nested folder getting its own scope.
+                      ...(input.excludePaths === undefined
+                        ? {}
+                        : { excludePaths: input.excludePaths }),
+                    }),
+                    checkpointStore.listAuthoredPaths(refs).pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+                          scopeId: input.scope.id,
+                          checkpointRef,
+                          cause: String(cause),
+                        }).pipe(Effect.as(null)),
+                      ),
                     ),
-                  ),
-                ]).pipe(
+                  ],
+                  { concurrency: 2 },
+                ).pipe(
                   Effect.map(([diff, authoredPaths]) =>
                     parseTurnDiffFilesFromNumstat(diff)
                       .filter((file) => !isGitImport(file, authoredPaths))
@@ -1164,8 +1176,20 @@ export const layer: Layer.Layer<
           readonly cwd: string;
           readonly checkpointRef: CheckpointRef;
         }> = [];
+        // Left by earlier rewinds that failed; kept until one succeeds.
+        const olderRefs: typeof preRewindRefs = [];
         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
         const unrecovered = new Set<string>();
+        const requestedAtSeconds =
+          input.requestedAt === undefined
+            ? Infinity
+            : Math.floor(DateTime.toEpochMillis(input.requestedAt) / 1000);
+        const preRewindName =
+          input.requestId === undefined
+            ? "pre-rewind"
+            : `pre-rewind-${yield* refKey(input.requestId).pipe(
+                Effect.provideService(Digest.Digest, crypto),
+              )}`;
         yield* Effect.forEach(
           input.targets,
           (target, index) =>
@@ -1188,14 +1212,32 @@ export const layer: Layer.Layer<
                   cwd: target.scope.cwd,
                   ...(excludePaths === undefined ? {} : { excludePaths }),
                 };
-                const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
+                const requestRef = yield* scopeRef(target.scope.id, preRewindName).pipe(
                   Effect.provideService(Digest.Digest, crypto),
                 );
-                // One an earlier failed rewind left is still the only copy of how the folder was.
-                const kept = yield* checkpointStore.hasCheckpointRef({
-                  cwd: target.scope.cwd,
-                  checkpointRef: preRewindRef,
+                const sharedRef = CheckpointRef.make(
+                  `${requestRef.slice(0, requestRef.lastIndexOf("/"))}/pre-rewind`,
+                );
+                const leftovers = yield* checkpointStore.listCheckpointRefs({
+                  cwd: folder.cwd,
+                  prefix: sharedRef,
                 });
+                // Older servers gave every request the same ref. One taken since this request was
+                // made is its own, from before the server was updated and replayed it.
+                const preRewindRef = leftovers.some(
+                  (left) =>
+                    left.checkpointRef === sharedRef &&
+                    left.committedAtSeconds >= requestedAtSeconds,
+                )
+                  ? sharedRef
+                  : requestRef;
+                // One this rewind's failed attempt left is still the only copy of how the folder was.
+                const kept = leftovers.some((left) => left.checkpointRef === preRewindRef);
+                for (const { checkpointRef } of leftovers) {
+                  if (checkpointRef !== preRewindRef) {
+                    olderRefs.push({ cwd: folder.cwd, checkpointRef });
+                  }
+                }
                 // Next to a kept snapshot, the index may be what the earlier attempt left behind.
                 let putIndexBack: Effect.Effect<void> = Effect.void;
                 let prepared: CheckpointStore.RestoreCheckpointInput["prepared"];
@@ -1237,6 +1279,7 @@ export const layer: Layer.Layer<
             ).pipe(Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause)))),
           { concurrency: restoreConcurrency, discard: true },
         ).pipe(
+          Effect.tap(() => Effect.sync(() => preRewindRefs.push(...olderRefs))),
           Effect.onError(() =>
             Effect.forEach(
               snapshots.toReversed(),
