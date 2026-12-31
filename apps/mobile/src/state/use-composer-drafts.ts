@@ -458,13 +458,11 @@ export function setComposerDraftContext(
 ): void {
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    if (existing.context !== context) {
-      recordPreLoadDraftEdits(draftKey, ["context"]);
+    if (existing.context === context) {
+      return current;
     }
-    return {
-      ...current,
-      [draftKey]: { ...existing, context },
-    };
+    recordPreLoadDraftEdits(draftKey, ["context"]);
+    return withComposerDraft(current, draftKey, { ...existing, context });
   });
 }
 
@@ -759,6 +757,7 @@ let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
+let pendingDraftMoves: Array<readonly [from: string, to: string]> = [];
 type ComposerDraftField = keyof ComposerDraft;
 const preLoadDraftEdits = createDraftHydrationTracker<ComposerDraftField>();
 const persistenceQueue = new SerializedAsyncQueue();
@@ -801,6 +800,12 @@ function recordPreLoadClearContent(
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  unreadableDrafts = [];
+  pendingDraftMoves = [];
   appAtomRegistry.set(composerDraftsLoadedAtom, false);
   persistRetryNeeded = false;
   preLoadDraftEdits.reset();
@@ -914,6 +919,7 @@ function withComposerDraft(
   draft: ComposerDraft,
 ): Record<string, ComposerDraft> {
   if (isEmptyDraft(draft) && draft.project === undefined) {
+    if (!(draftKey in current)) return current;
     const next = { ...current };
     delete next[draftKey];
     return next;
@@ -1411,12 +1417,24 @@ export function ensureComposerDraftsLoaded(): void {
   }
   const loading = loadPersistedComposerState().then((persisted) => {
     appAtomRegistry.set(composerCloudDraftsAtom, persisted.cloudDrafts);
-    unreadableDrafts = persisted.unreadableDrafts;
+    const edits = preLoadDraftEdits.snapshot();
+    const droppedUnreadable: UnreadableSavedDraft[] = [];
+    const keptUnreadable: UnreadableSavedDraft[] = [];
+    for (const entry of persisted.unreadableDrafts) {
+      if (edits.get(entry.key)?.cleared) {
+        droppedUnreadable.push(entry);
+      } else {
+        keptUnreadable.push(entry);
+      }
+    }
+    unreadableDrafts = keptUnreadable;
     if (unreadableDrafts.length > 0) {
       console.warn("[composer-drafts] kept drafts this build cannot read", unreadableDrafts.length);
     }
-    const edits = preLoadDraftEdits.snapshot();
-    preLoadDraftEdits.reset();
+    let shouldPersist = droppedUnreadable.length > 0;
+    const droppedAttachments: ComposerAttachmentOwnership[] = droppedUnreadable.flatMap(
+      ({ draft }) => unreadableOwnership(draft).attachments,
+    );
     if (Object.keys(persisted.drafts).length > 0) {
       const current = appAtomRegistry.get(composerDraftsAtom);
       const merged = reconcileHydratedDrafts({
@@ -1456,10 +1474,52 @@ export function ensureComposerDraftsLoaded(): void {
           return isEmptyDraft(next) && next.project === undefined ? undefined : next;
         },
       });
-      appAtomRegistry.set(composerDraftsAtom, merged);
-      if (Object.keys(persisted.drafts).some((key) => edits.has(key))) {
-        schedulePersistComposerState();
+      const mergedFileKeys = new Set(
+        Object.values(merged).flatMap((draft) =>
+          draft.attachments.flatMap((attachment) =>
+            attachment.fileUri !== undefined
+              ? [composerAttachmentFileReferenceKey(attachment.fileUri)]
+              : [],
+          ),
+        ),
+      );
+      const mergedUploadKeys = new Set(
+        Object.values(merged).flatMap((draft) =>
+          draft.attachments.flatMap((attachment) =>
+            attachment.uploadEnvironmentId !== undefined &&
+            attachment.uploadedAttachmentId !== undefined
+              ? [
+                  composerAttachmentUploadKey(
+                    attachment.uploadEnvironmentId,
+                    attachment.uploadedAttachmentId,
+                  ),
+                ]
+              : [],
+          ),
+        ),
+      );
+      for (const [key, savedDraft] of Object.entries(persisted.drafts)) {
+        if (!edits.has(key)) continue;
+        shouldPersist = true;
+        for (const attachment of savedDraft.attachments) {
+          const unreferencedFile =
+            attachment.fileUri !== undefined &&
+            !mergedFileKeys.has(composerAttachmentFileReferenceKey(attachment.fileUri));
+          const unreferencedUpload =
+            attachment.uploadEnvironmentId !== undefined &&
+            attachment.uploadedAttachmentId !== undefined &&
+            !mergedUploadKeys.has(
+              composerAttachmentUploadKey(
+                attachment.uploadEnvironmentId,
+                attachment.uploadedAttachmentId,
+              ),
+            );
+          if (unreferencedFile || unreferencedUpload) {
+            droppedAttachments.push(attachment);
+          }
+        }
       }
+      appAtomRegistry.set(composerDraftsAtom, merged);
     }
     if (
       persisted.stickyModelSelection !== null &&
@@ -1480,6 +1540,20 @@ export function ensureComposerDraftsLoaded(): void {
       });
     }
     appAtomRegistry.set(composerDraftsLoadedAtom, true);
+    preLoadDraftEdits.reset();
+    if (pendingDraftMoves.length > 0) {
+      const moves = pendingDraftMoves;
+      pendingDraftMoves = [];
+      for (const [from, to] of moves) {
+        moveComposerDraftContent(from, to);
+      }
+    }
+    if (shouldPersist) {
+      schedulePersistComposerState();
+    }
+    if (droppedAttachments.length > 0) {
+      scheduleUnusedComposerAttachmentCleanup(droppedAttachments);
+    }
   });
   loadPromise = loading;
   void loading.catch((cause) => {
@@ -1760,9 +1834,10 @@ export function insertComposerDraftText(
 }
 
 export function appendComposerDraftText(draftKey: string, value: string): void {
-  if (value.length > 0) {
-    recordPreLoadDraftEdits(draftKey, [["text", "merge"]]);
+  if (value.length === 0) {
+    return;
   }
+  recordPreLoadDraftEdits(draftKey, [["text", "merge"]]);
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
     return {
@@ -2127,6 +2202,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
 
 /** Drafts holding something the user wrote, which a thread's move takes along. */
 export const unsentComposerDraftKeysAtom = Atom.make((get) => {
+  if (!get(composerDraftsLoadedAtom)) return [];
   const keys = new Set(get(composerAttachmentImportKeysAtom));
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (draft.text.length > 0 || draft.attachments.length > 0) keys.add(key);
@@ -2139,6 +2215,11 @@ export const unsentComposerDraftKeysAtom = Atom.make((get) => {
  * attachment uploaded to `from`'s machine uploads again when sent from `to`.
  */
 export function moveComposerDraftContent(from: string, to: string): void {
+  if (!appAtomRegistry.get(composerDraftsLoadedAtom)) {
+    pendingDraftMoves.push([from, to]);
+    ensureComposerDraftsLoaded();
+    return;
+  }
   const existing = getComposerDraftSnapshot(to);
   if (
     existing.text.length > 0 ||
@@ -2154,8 +2235,6 @@ export function moveComposerDraftContent(from: string, to: string): void {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
     if (!source) return current;
-    recordPreLoadDraftEdits(to, ["text", ["attachments", "merge"], "context"]);
-    recordPreLoadClearContent(from);
     const moved = withComposerDraft(current, to, {
       ...destination,
       text: source.text,

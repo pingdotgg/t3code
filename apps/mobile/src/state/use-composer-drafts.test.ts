@@ -197,6 +197,7 @@ import {
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
+  appendComposerDraftText,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
@@ -572,7 +573,8 @@ describe("mobile composer drafts", () => {
     ]);
   });
 
-  it("sends a first attachment still being copied to the machine its thread moved to", () => {
+  it("sends a first attachment still being copied to the machine its thread moved to", async () => {
+    await waitForComposerDraftsLoaded();
     const from = { environmentId: EnvironmentId.make("left"), threadId: ThreadId.make("thread") };
     const to = { environmentId: EnvironmentId.make("joined"), threadId: ThreadId.make("moved") };
     const shellAtom = Atom.make<Pick<EnvironmentThreadShell, "handoff">>({ handoff: null }).pipe(
@@ -1722,6 +1724,286 @@ describe("mobile composer drafts", () => {
       runtimeMode: "full-access",
     });
     expect(written.drafts["environment-1:cleared-all"]).toBeUndefined();
+  });
+
+  it("defers pre-load thread draft moves until hydration finishes without clobbering saved drafts", async () => {
+    const savedImage: DraftComposerAttachment = {
+      id: "saved-move-image",
+      previewUri: "file:///documents/t3-composer-attachments/saved-move.png",
+      type: "image",
+      name: "saved-move.png",
+      mimeType: "image/png",
+      sizeBytes: 12,
+      fileUri: "file:///documents/t3-composer-attachments/saved-move.png",
+    };
+    const fromA = {
+      environmentId: EnvironmentId.make("left"),
+      threadId: ThreadId.make("thread-a"),
+    };
+    const toA = {
+      environmentId: EnvironmentId.make("joined"),
+      threadId: ThreadId.make("moved-a"),
+    };
+    const fromB = {
+      environmentId: EnvironmentId.make("left"),
+      threadId: ThreadId.make("thread-b"),
+    };
+    const toB = {
+      environmentId: EnvironmentId.make("joined"),
+      threadId: ThreadId.make("moved-b"),
+    };
+    const fromAKey = scopedThreadKey(fromA);
+    const toAKey = scopedThreadKey(toA);
+    const fromBKey = scopedThreadKey(fromB);
+    const toBKey = scopedThreadKey(toB);
+
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        [fromAKey]: { text: "saved A", attachments: [savedImage] },
+        [fromBKey]: { text: "saved B", attachments: [savedImage] },
+        [toBKey]: { text: "existing destination B", attachments: [] },
+      },
+    });
+    composerDraftFileMocks.blockRead();
+
+    const shellA = Atom.make<Pick<EnvironmentThreadShell, "handoff">>({
+      handoff: { state: "departed", handoffId: "handoff-a", label: "Joined", ...toA },
+    }).pipe(Atom.keepAlive);
+    const shellB = Atom.make<Pick<EnvironmentThreadShell, "handoff">>({
+      handoff: { state: "departed", handoffId: "handoff-b", label: "Joined", ...toB },
+    }).pipe(Atom.keepAlive);
+
+    onTestFinished(
+      subscribeMovedThreadDrafts({
+        registry: appAtomRegistry,
+        draftKeysAtom: unsentComposerDraftKeysAtom,
+        threadRefsAtom: Atom.make([fromA, fromB]),
+        threadShellAtom: (ref) => (ref.threadId === fromA.threadId ? shellA : shellB),
+        catalogValueAtom: Atom.make({ isReady: true, entries: new Map() }),
+        move: (source, target) =>
+          moveComposerDraftContent(scopedThreadKey(source), scopedThreadKey(target)),
+      }),
+    );
+
+    ensureComposerDraftsLoaded();
+    await Promise.resolve();
+
+    // Typing on `fromA` and `fromB` before hydration must not trigger a premature move.
+    setComposerDraftText(fromAKey, "typed A before load");
+    setComposerDraftText(fromBKey, "typed B before load");
+    moveComposerDraftContent(fromBKey, toBKey);
+
+    expect(appAtomRegistry.get(composerDraftsAtom)[toAKey]).toBeUndefined();
+    expect(appAtomRegistry.get(composerDraftsAtom)[toBKey]).toBeUndefined();
+
+    composerDraftFileMocks.releaseRead();
+    await waitForComposerDraftsLoaded();
+
+    // `fromA` had an empty destination -> full hydrated draft (typed text + saved attachment) moves to `toA`.
+    expect(getComposerDraftSnapshot(toAKey)).toEqual({
+      text: "typed A before load",
+      attachments: [savedImage],
+    });
+    expect(appAtomRegistry.get(composerDraftsAtom)[fromAKey]).toBeUndefined();
+
+    // `toB` already had a saved draft on disk -> neither `toB` nor `fromB` is clobbered.
+    expect(getComposerDraftSnapshot(toBKey)).toEqual({
+      text: "existing destination B",
+      attachments: [],
+    });
+    expect(getComposerDraftSnapshot(fromBKey)).toEqual({
+      text: "typed B before load",
+      attachments: [savedImage],
+    });
+  });
+
+  it("ignores pre-load no-op context and empty append updates without wiping saved drafts", async () => {
+    const savedImage: DraftComposerAttachment = {
+      id: "saved-noop-image",
+      previewUri: "file:///documents/t3-composer-attachments/saved-noop.png",
+      type: "image",
+      name: "saved-noop.png",
+      mimeType: "image/png",
+      sizeBytes: 12,
+      fileUri: "file:///documents/t3-composer-attachments/saved-noop.png",
+    };
+    const contextKey = "environment-1:noop-context";
+    const appendKey = "environment-1:noop-append";
+
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        [contextKey]: { text: "saved context draft", attachments: [savedImage] },
+        [appendKey]: { text: "saved append draft", attachments: [savedImage] },
+      },
+    });
+    composerDraftFileMocks.blockRead();
+
+    ensureComposerDraftsLoaded();
+    await Promise.resolve();
+
+    // Mimics ComposerEditor's initial empty changeText("") sequence before hydration finishes.
+    setComposerDraftText(contextKey, "");
+    setComposerDraftContext(contextKey, undefined);
+    appendComposerDraftText(appendKey, "");
+
+    expect(appAtomRegistry.get(composerDraftsAtom)[contextKey]).toBeUndefined();
+    expect(appAtomRegistry.get(composerDraftsAtom)[appendKey]).toBeUndefined();
+
+    composerDraftFileMocks.releaseRead();
+    await waitForComposerDraftsLoaded();
+
+    expect(getComposerDraftSnapshot(contextKey)).toEqual({
+      text: "saved context draft",
+      attachments: [savedImage],
+    });
+    expect(getComposerDraftSnapshot(appendKey)).toEqual({
+      text: "saved append draft",
+      attachments: [savedImage],
+    });
+  });
+
+  it("clears pre-load unreadable drafts, schedules persistence, and cleans up dropped saved attachments", async () => {
+    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => outboxLoad.mockRestore());
+
+    const readableFile: DraftComposerAttachment = {
+      id: "dropped-readable",
+      type: "file",
+      name: "readable.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 24,
+      fileUri: "file:///documents/t3-composer-attachments/readable.pdf",
+    };
+    const unreadableFile: DraftComposerAttachment = {
+      id: "dropped-unreadable",
+      type: "file",
+      name: "unreadable.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 36,
+      fileUri: "file:///documents/t3-composer-attachments/unreadable.pdf",
+    };
+    const keptUnreadableFile: DraftComposerAttachment = {
+      id: "kept-unreadable",
+      type: "file",
+      name: "kept.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 48,
+      fileUri: "file:///documents/t3-composer-attachments/kept.pdf",
+    };
+    const clearedUnreadableKey = "environment-1:cleared-unreadable";
+    const keptUnreadableKey = "environment-1:kept-unreadable";
+    const clearedReadableKey = "environment-1:cleared-readable";
+    const keptUnreadableEntry = {
+      key: keptUnreadableKey,
+      draft: {
+        text: "keep me",
+        attachments: [keptUnreadableFile],
+        workspaceSelection: { mode: "unknown-mode", branch: null, worktreePath: null },
+      },
+    };
+
+    // Case 1: unreadable-only document still schedules persistence when cleared before load.
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {},
+      unreadableDrafts: [
+        {
+          key: clearedUnreadableKey,
+          draft: {
+            text: "drop me",
+            attachments: [unreadableFile],
+            workspaceSelection: { mode: "unknown-mode", branch: null, worktreePath: null },
+          },
+        },
+        keptUnreadableEntry,
+      ],
+    });
+    composerDraftFileMocks.blockRead();
+    composerDraftFileMocks.resetWrites();
+
+    ensureComposerDraftsLoaded();
+    await Promise.resolve();
+    clearComposerDraft(clearedUnreadableKey);
+
+    composerDraftFileMocks.releaseRead();
+    await flushComposerDrafts();
+
+    expect(composerDraftFileMocks.getWrites().length).toBeGreaterThan(0);
+    expect(JSON.parse(composerDraftFileMocks.getDocument()).unreadableDrafts).toEqual([
+      keptUnreadableEntry,
+    ]);
+    await vi.waitFor(() =>
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(unreadableFile.fileUri),
+    );
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalledWith(
+      keptUnreadableFile.fileUri,
+    );
+
+    // Case 2: clearing a readable draft before load cleans up its dropped saved attachment.
+    resetComposerDraftsLoadState();
+    appAtomRegistry.set(composerDraftsAtom, {});
+    composerAttachmentCleanupMocks.remove.mockClear();
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        [clearedReadableKey]: {
+          text: "Review [readable.pdf](t3-context://v1/file/dropped-readable) ",
+          attachments: [readableFile],
+        },
+      },
+    });
+    composerDraftFileMocks.blockRead();
+
+    ensureComposerDraftsLoaded();
+    await Promise.resolve();
+    clearComposerDraft(clearedReadableKey);
+
+    composerDraftFileMocks.releaseRead();
+    await flushComposerDrafts();
+
+    expect(appAtomRegistry.get(composerDraftsAtom)[clearedReadableKey]).toBeUndefined();
+    await vi.waitFor(() =>
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(readableFile.fileUri),
+    );
+  });
+
+  it("preserves pre-load edits and clears across a failed hydration read and retry", async () => {
+    const savedImage: DraftComposerAttachment = {
+      id: "saved-retry-image",
+      previewUri: "file:///documents/t3-composer-attachments/saved-retry.png",
+      type: "image",
+      name: "saved-retry.png",
+      mimeType: "image/png",
+      sizeBytes: 12,
+      fileUri: "file:///documents/t3-composer-attachments/saved-retry.png",
+    };
+    const editedKey = "environment-1:retry-edited";
+    const clearedKey = "environment-1:retry-cleared";
+
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        [editedKey]: { text: "saved before failure", attachments: [savedImage] },
+        [clearedKey]: { text: "saved to clear", attachments: [savedImage] },
+      },
+    });
+    composerDraftFileMocks.setReadError(new Error("transient storage error"));
+
+    setComposerDraftText(editedKey, "typed before failed load");
+    clearComposerDraft(clearedKey, { deferAttachmentCleanup: true });
+
+    await expect(waitForComposerDraftsLoaded()).rejects.toMatchObject({ operation: "read" });
+
+    composerDraftFileMocks.setReadError(null);
+    await waitForComposerDraftsLoaded();
+
+    expect(getComposerDraftSnapshot(editedKey)).toEqual({
+      text: "typed before failed load",
+      attachments: [savedImage],
+    });
+    expect(appAtomRegistry.get(composerDraftsAtom)[clearedKey]).toBeUndefined();
   });
 
   it.each(["read", "decode"] as const)(

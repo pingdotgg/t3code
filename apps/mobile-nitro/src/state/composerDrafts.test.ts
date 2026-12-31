@@ -169,6 +169,11 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
   };
   setNewChatTarget(preLoadTarget, { attachments: [] });
   forgetNewChatTarget("env:forgotten");
+  const preLoadKeptTarget = {
+    ...preLoadTarget,
+    threadId: ThreadId.make("kept-before-load"),
+  };
+  setNewChatTarget(preLoadKeptTarget, { attachments: [] });
   const raceDocument = JSON.parse(savedDocument);
   raceDocument.drafts["env:text"] = {
     text: "saved text",
@@ -193,6 +198,10 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
     ...savedNewChat("saved new chat", "forgotten-old"),
     newChat: preLoadTarget,
   };
+  raceDocument.drafts["env:kept-before-load"] = {
+    ...savedNewChat("saved kept new chat", "kept-old"),
+    newChat: preLoadKeptTarget,
+  };
   resolveRead(JSON.stringify(raceDocument));
   await waitForComposerDraftsLoaded();
   expect(readComposerDraft("env:text")).toMatchObject({
@@ -205,6 +214,11 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
   });
   expect(readComposerDraft("env:clear")).toEqual({ text: "", records: [] });
   expect(readComposerDraft("env:forgotten")).toEqual({ text: "saved new chat", records: [] });
+  expect(readComposerDraft("env:kept-before-load")).toMatchObject({
+    text: "saved kept new chat",
+    newChatFromCache: true,
+    newChatPicks: { attachments: [{ id: "kept-old" }] },
+  });
   // One copy for the readable drafts and one for the draft this build cannot read.
   await new Promise<void>((resolve) => {
     const copied = () => keepCacheFiles.mock.calls.length >= 2 && resolve();
@@ -212,6 +226,7 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
     copied();
   });
   expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
+    "composer-attachments/kept-old.txt",
     "composer-attachments/new-file.txt",
     "composer-attachments/new.txt",
     "composer-attachments/old-file.txt",

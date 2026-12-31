@@ -4,7 +4,6 @@ import {
   createDraftHydrationTracker,
   mergeSavedDraftAttachmentGroup,
   mergeSavedDraftAttachments,
-  reconcileHydratedDraft,
   reconcileHydratedDrafts,
 } from "./savedDrafts.ts";
 
@@ -132,16 +131,22 @@ describe("savedDrafts", () => {
     tracker.record("k", [["files", "merge"], "mode"]);
 
     expect(
-      reconcileHydratedDraft(saved, { text: "", attachments: [] }, tracker.snapshot().get("k"), {
-        files: (savedFiles, currentFiles) =>
-          currentFiles === undefined
-            ? savedFiles
-            : mergeSavedDraftAttachmentGroup(currentFiles, savedFiles),
+      reconcileHydratedDrafts({
+        saved: { k: saved },
+        current: { k: { text: "", attachments: [] } },
+        edits: tracker.snapshot(),
+        emptyDraft: EMPTY_DRAFT,
+        mergeFields: {
+          files: (savedFiles, currentFiles) =>
+            mergeSavedDraftAttachmentGroup(currentFiles, savedFiles),
+        },
       }),
     ).toEqual({
-      text: "saved",
-      attachments: [],
-      files: { environmentId: "env", attachments: [savedFile] },
+      k: {
+        text: "saved",
+        attachments: [],
+        files: { environmentId: "env", attachments: [savedFile] },
+      },
     });
   });
 });

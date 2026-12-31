@@ -212,16 +212,12 @@ function load() {
         edits: editedBeforeLoad.snapshot(),
         emptyDraft: EMPTY_DRAFT,
         mergeFields: {
+          // The composer cannot show saved files until hydration finishes, so an empty live list
+          // before then is not an instruction to discard files the user has not seen.
           files: (savedFiles, currentFiles) =>
-            // The composer cannot show saved files until hydration finishes, so an empty live list
-            // before then is not an instruction to discard files the user has not seen.
-            currentFiles === undefined
-              ? savedFiles
-              : mergeSavedDraftAttachmentGroup(currentFiles, savedFiles),
+            mergeSavedDraftAttachmentGroup(currentFiles, savedFiles),
           newChatPicks: (savedPicks, currentPicks) =>
-            currentPicks === undefined
-              ? undefined
-              : mergeSavedDraftAttachmentGroup(currentPicks, savedPicks),
+            mergeSavedDraftAttachmentGroup(currentPicks, savedPicks),
         },
       });
       // An edit of a queued message ends with the app, so the draft it left goes back to its
@@ -332,11 +328,11 @@ export function flushComposerDrafts(): Promise<void> {
 function update(
   key: string,
   transform: (draft: ComposerDraft) => ComposerDraft,
-  changedFields: ReadonlyArray<DraftHydrationFieldChange<DraftField>> = [],
+  changedFields: ReadonlyArray<DraftHydrationFieldChange<DraftField>>,
 ) {
   void load();
   const current = appAtomRegistry.get(state);
-  if (!current.ready && changedFields.length > 0) {
+  if (!current.ready) {
     editedBeforeLoad.record(key, changedFields);
   }
   appAtomRegistry.set(state, {
@@ -373,7 +369,7 @@ export function setNewChatTarget(
       newChat: target,
       newChatPicks: picks,
     }),
-    [["files", "merge"], "newChat", "newChatFromCache", ["newChatPicks", "merge"]],
+    [["files", "merge"], "newChat", ["newChatPicks", "merge"]],
   );
 }
 

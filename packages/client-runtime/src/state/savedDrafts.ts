@@ -137,14 +137,13 @@ export type DraftFieldMerge<Draft extends object> = {
 };
 
 /** Reconciles one persisted draft with edits made before async hydration completed. */
-export function reconcileHydratedDraft<Draft extends object>(
+function reconcileHydratedDraft<Draft extends object>(
   saved: Draft,
   current: Draft,
   edits: DraftHydrationEdits<Extract<keyof Draft, string>> | undefined,
   mergeFields?: DraftFieldMerge<Draft>,
 ): Draft {
   if (edits === undefined) return { ...saved, ...current };
-  if (edits.cleared) return current;
   const merged: Record<string, unknown> = { ...(saved as Record<string, unknown>) };
   const currentRecord = current as Record<string, unknown>;
   for (const [field, mode] of edits.fields) {
@@ -171,7 +170,6 @@ export function reconcileHydratedDrafts<Draft extends object>(input: {
   readonly finalize?: (
     merged: Draft,
     context: {
-      readonly key: string;
       readonly saved: Draft;
       readonly current: Draft | undefined;
       readonly edits: DraftHydrationEdits<Extract<keyof Draft, string>> | undefined;
@@ -200,7 +198,7 @@ export function reconcileHydratedDrafts<Draft extends object>(input: {
       input.mergeFields,
     );
     const finalDraft = input.finalize
-      ? input.finalize(reconciled, { key, saved: savedDraft, current: currentDraft, edits })
+      ? input.finalize(reconciled, { saved: savedDraft, current: currentDraft, edits })
       : reconciled;
     if (finalDraft === undefined) delete result[key];
     else result[key] = finalDraft;
