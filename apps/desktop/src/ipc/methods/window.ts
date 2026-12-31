@@ -3,6 +3,7 @@ import {
   DesktopAppBrandingSchema,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
+  DesktopSoundSchema,
   DesktopThemeSchema,
   PickedThemeFileSchema,
   PickFolderOptionsSchema,
@@ -748,4 +749,11 @@ export const restartAudioService = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.Boolean,
   handler: ElectronAudio.restart,
+});
+
+export const playSound = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PLAY_SOUND_CHANNEL,
+  payload: DesktopSoundSchema,
+  result: Schema.Boolean,
+  handler: ElectronAudio.play,
 });

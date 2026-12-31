@@ -1077,6 +1077,14 @@ export const DesktopMediaReadSchema = Schema.Struct({
 });
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
+export const DesktopSoundSchema = Schema.Struct({
+  sampleRate: Schema.Int,
+  channels: Schema.Int,
+  /** Interleaved 32-bit floats in the machine's byte order. */
+  samples: Schema.Uint8Array,
+});
+export type DesktopSound = typeof DesktopSoundSchema.Type;
+
 export const DesktopCopyFileInputSchema = Schema.Struct({
   /** Where `path` is; both are null for media that is not a file of an environment. */
   environmentId: Schema.NullOr(Schema.String),
@@ -1161,6 +1169,8 @@ export interface DesktopBridge {
   getPathForFile: (file: File) => string;
   getClientPlatform: () => string;
   restartAudioService?: () => Promise<boolean>;
+  /** Plays outside Chromium and settles when the sound ends. `false`: the page has to play it. */
+  playSound?: (sound: DesktopSound) => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
   /** Used only on Windows, where Electron drops clicks on a web notification that timed out. */

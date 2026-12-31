@@ -2,8 +2,14 @@
 import * as NodeProcess from "node:process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type { DesktopSound } from "@t3tools/contracts/ipc";
+import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { app, type Details, type Event } from "electron";
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
 class AudioServiceRestartError extends Schema.TaggedError<AudioServiceRestartError>()(
   "AudioServiceRestartError",
@@ -58,4 +64,41 @@ export const restart = Effect.fn("ElectronAudio.restart")(function* () {
       Effect.logWarning("Could not restart the audio service", cause).pipe(Effect.as(false)),
     ),
   );
+});
+
+/** Chromium's audio process stays for the whole session once a page plays a sound; paplay exits. */
+export const play = Effect.fn("ElectronAudio.play")(function* (sound: DesktopSound) {
+  if ((yield* HostProcess.Platform) !== "linux") return false;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const env = stripAppImageRuntimeEnv(yield* HostProcess.Environment);
+  return yield* spawner
+    .exitCode(
+      ChildProcess.make(
+        "paplay",
+        [
+          "--raw",
+          "--format=float32ne",
+          `--rate=${sound.sampleRate}`,
+          `--channels=${sound.channels}`,
+          `--client-name=${app.getName()}`,
+          "--stream-name=Playback",
+          `--property=application.icon_name=${environment.linuxDesktopEntryName.replace(/\.desktop$/u, "")}`,
+        ],
+        {
+          env,
+          extendEnv: false,
+          stdin: Stream.make(sound.samples),
+          stdout: "ignore",
+          stderr: "ignore",
+          forceKillAfter: "1 second",
+        },
+      ),
+    )
+    .pipe(
+      Effect.map((exitCode) => exitCode === 0),
+      Effect.timeout("10 seconds"),
+      // Not installed, or no PulseAudio server: Chromium can still reach ALSA.
+      Effect.orElseSucceed(() => false),
+    );
 });

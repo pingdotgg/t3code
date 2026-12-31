@@ -4,6 +4,7 @@ import { msg, type Msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
+import { isElectron } from "./env";
 
 type NotificationMode = ClientSettings["notificationMode"];
 export const NOTIFICATION_MODE_LABELS = {
@@ -85,8 +86,9 @@ let audioContext: AudioContext | undefined;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 /** When each sound's current playback ends, on the audio context's clock. */
 const playingUntil = new Map<string, number>();
+const playingOutsideChromium = new Set<string>();
 
-function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
+function loadNotificationBuffer(context: BaseAudioContext, url: string): Promise<AudioBuffer> {
   let buffer = buffers.get(url);
   if (!buffer) {
     buffer = fetch(url)
@@ -105,24 +107,63 @@ function loadNotificationBuffer(context: AudioContext, url: string): Promise<Aud
 export function unlockNotificationAudio() {
   // Firefox's dom.webaudio.enabled=false removes AudioContext.
   if (typeof AudioContext === "undefined") return;
+  if (isElectron) {
+    // An AudioContext starts Chromium's audio process, which then stays until the app quits.
+    // Electron needs no gesture, so only decode here and leave that to a chime.
+    if (buffers.size === 0) preloadNotificationSounds(new OfflineAudioContext(1, 1, 44_100));
+    return;
+  }
   const firstUnlock = audioContext === undefined;
   audioContext ??= new AudioContext();
   void audioContext.resume().catch(() => undefined);
-  if (!firstUnlock) return;
+  if (firstUnlock) preloadNotificationSounds(audioContext);
+}
+
+function preloadNotificationSounds(context: BaseAudioContext) {
   // Fetch and decode during interaction so the first alert is ready when the thread finishes.
   for (const url of [completionUrl, inputUrl]) {
-    void loadNotificationBuffer(audioContext, url).catch(() => undefined);
+    void loadNotificationBuffer(context, url).catch(() => undefined);
   }
+}
+
+/** Whether the sound needs no playback in the page. */
+async function playOutsideChromium(url: string, shouldPlay: () => boolean): Promise<boolean> {
+  const bridge = window.desktopBridge;
+  if (!bridge?.playSound || bridge.getClientPlatform() !== "linux") return false;
+  const decoded = await loadNotificationBuffer(new OfflineAudioContext(1, 1, 44_100), url);
+  if (!shouldPlay() || playingOutsideChromium.has(url)) return true;
+  const channels = decoded.numberOfChannels;
+  const samples = new Float32Array(decoded.length * channels);
+  for (let channel = 0; channel < channels; channel += 1) {
+    decoded.getChannelData(channel).forEach((sample, frame) => {
+      samples[frame * channels + channel] = sample;
+    });
+  }
+  playingOutsideChromium.add(url);
+  const played = await bridge
+    .playSound({
+      sampleRate: decoded.sampleRate,
+      channels,
+      samples: new Uint8Array(samples.buffer),
+    })
+    .catch(() => false);
+  playingOutsideChromium.delete(url);
+  return played;
 }
 
 export async function playNotificationSound(
   kind: "completion" | "input",
   shouldPlay: () => boolean,
 ) {
-  if (!audioContext || audioContext.state !== "running") return;
-  const context = audioContext;
   const url = kind === "completion" ? completionUrl : inputUrl;
   try {
+    if (isElectron) {
+      if (await playOutsideChromium(url, shouldPlay)) return;
+      audioContext ??= new AudioContext();
+      await audioContext.resume();
+    }
+    if (!audioContext || audioContext.state !== "running") return;
+    const context = audioContext;
     const decoded = await loadNotificationBuffer(context, url);
     if (!shouldPlay() || context.state !== "running") return;
     // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
