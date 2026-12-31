@@ -25,6 +25,7 @@ import {
   applyUsageLimitsUpdate,
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
+  usageCredentialKeys,
   usageProbeTime,
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
@@ -42,12 +43,16 @@ interface ProviderSnapshotState {
 function withUsageLimits(
   snapshot: ServerProvider,
   usageLimits: ServerProvider["usageLimits"],
+  auth: ServerProvider["auth"],
 ): ServerProvider {
-  if (snapshot.usageLimits === usageLimits) {
-    return snapshot;
+  if (snapshot.auth === auth && snapshot.usageLimits === usageLimits) return snapshot;
+  if (auth !== snapshot.auth) {
+    const credential = usageCredentialKeys.get(snapshot.auth);
+    if (credential) usageCredentialKeys.set(auth, credential);
   }
+  if (usageLimits) return { ...snapshot, auth, usageLimits };
   const { usageLimits: _previous, ...rest } = snapshot;
-  return usageLimits ? { ...rest, usageLimits } : rest;
+  return { ...rest, auth };
 }
 
 // A probe cannot know the latest version, so until enrichment looks it up again, keep the last
@@ -189,13 +194,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }
       // Enrichment must not revert usage updates newer than its input snapshot.
       const merged = withUsageLimits(
-        state.usageAuthLabel === undefined
-          ? nextSnapshot
-          : {
-              ...nextSnapshot,
-              auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
-            },
+        nextSnapshot,
         state.snapshot.usageLimits,
+        state.usageAuthLabel === undefined
+          ? nextSnapshot.auth
+          : { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
       );
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
@@ -356,6 +359,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const differs = (a: string | undefined, b: string | undefined) =>
             a !== undefined && b !== undefined && a !== b;
           const switchedAccount =
+            usageCredentialKeys.get(probedSnapshot.auth) !== usageCredentialKeys.get(previous) ||
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
           const usageLimits = switchedAccount
@@ -379,19 +383,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
               : undefined;
-          const labeledProbe =
-            usageAuthLabel === undefined
-              ? probedSnapshot
-              : {
-                  ...probedSnapshot,
-                  auth: { ...probedSnapshot.auth, label: usageAuthLabel ?? undefined },
-                };
-          const usageSnapshot = withUsageLimits(
-            workspaceId && !probedSnapshot.auth.workspaceId
-              ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
-              : labeledProbe,
-            usageLimits,
-          );
+          let auth = probedSnapshot.auth;
+          if (usageAuthLabel !== undefined) auth = { ...auth, label: usageAuthLabel ?? undefined };
+          if (workspaceId && !auth.workspaceId) auth = { ...auth, workspaceId };
+          const usageSnapshot = withUsageLimits(probedSnapshot, usageLimits, auth);
           const next = input.enrichSnapshot
             ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
             : usageSnapshot;
@@ -452,8 +447,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           return [null, state] as const;
         }
         const snapshot = withUsageLimits(
-          relabel ? { ...state.snapshot, auth: { ...auth, label } } : state.snapshot,
+          state.snapshot,
           usageLimits,
+          relabel ? { ...auth, label } : auth,
         );
         return [
           state.published ? snapshot : null,
@@ -529,6 +525,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const differs = (a: string | undefined, b: string | undefined) =>
         a !== undefined && b !== undefined && a !== b;
       const concurrentSwitch =
+        usageCredentialKeys.get(state.snapshot.auth) !== usageCredentialKeys.get(before.auth) ||
         differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
         differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
       if (concurrentSwitch) return [null, state] as const;
@@ -570,10 +567,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           };
         }
       }
-      const snapshot = withUsageLimits(
-        nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
-        usageLimits,
-      );
+      const snapshot = withUsageLimits(state.snapshot, usageLimits, nextAuth);
       const usageAuthLabel = probedSwitched
         ? undefined
         : (probedAuth?.label ?? state.usageAuthLabel);

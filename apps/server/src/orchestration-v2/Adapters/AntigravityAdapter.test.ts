@@ -4627,9 +4627,9 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect(
-    "reports the settled thread's lost command before clearing it when the agent exits",
-    () =>
+  it.effect.each(["exits", "times out"] as const)(
+    "reports the earlier turn's lost command before clearing it when the agent %s",
+    (reason) =>
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("t3-agy-exit-bg-");
         const agy = yield* openRunningCommand(
@@ -4653,13 +4653,26 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         const eventsBeforeExit = agy.harness.events().length;
         const updatesBeforeExit = new Set(agy.harness.eventsOf("provider_thread.updated"));
 
-        yield* agy.controller().terminate(acpTransportError("agent exited"));
+        if (reason === "times out") {
+          const next = yield* agy.thread.startTurn("Check progress.");
+          yield* TestClock.adjust("15 minutes");
+          assert.equal((yield* next.awaitTerminal()).status, "failed");
+        } else {
+          yield* agy.controller().terminate(acpTransportError("agent exited"));
+        }
         const clearedThread = yield* agy.harness.awaitEventOf(
           "provider_thread.updated",
           (event) =>
             !updatesBeforeExit.has(event) &&
             (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
         );
+        assert.equal(
+          agy.harness
+            .turnItems(turn1)
+            .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId)?.status,
+          "failed",
+        );
+        assert.lengthOf(agy.harness.eventsOf("background_work.lost"), 1);
         const afterExit = agy.harness.events().slice(eventsBeforeExit);
         const lostIndex = afterExit.findIndex((event) => event.type === "background_work.lost");
         const clearIndex = afterExit.findIndex(
@@ -4681,7 +4694,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
             },
           ]);
         }
-        assert.equal(clearedThread.providerThread.status, "idle");
+        assert.equal(clearedThread.providerThread.status, reason === "exits" ? "idle" : "active");
       }).pipe(Effect.provide(layerSession)),
   );
 
