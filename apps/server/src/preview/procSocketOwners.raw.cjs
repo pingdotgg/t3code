@@ -8,12 +8,14 @@ const SOCKET_LINK = /^socket:\[(\d+)\]$/;
 
 parentPort.on("message", ({ pids, inodes, budget }) => {
   const owners = new Map();
+  let failed = false;
   for (const pid of pids) {
     if (owners.size === inodes.size || budget <= 0) break;
     let fds;
     try {
       fds = NodeFS.readdirSync(`/proc/${pid}/fd`);
-    } catch {
+    } catch (error) {
+      failed ||= error.code === "EMFILE" || error.code === "ENFILE";
       continue;
     }
     const walked = fds.length > budget ? fds.slice(0, budget) : fds;
@@ -36,5 +38,5 @@ parentPort.on("message", ({ pids, inodes, budget }) => {
     } catch {}
     for (const inode of matched) owners.set(inode, { pid: Number(pid), processName });
   }
-  parentPort.postMessage({ owners: [...owners], budget });
+  parentPort.postMessage({ owners: [...owners], budget, failed });
 });

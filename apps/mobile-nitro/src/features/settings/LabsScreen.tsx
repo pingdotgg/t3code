@@ -12,7 +12,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -84,15 +83,7 @@ export function LabsScreen() {
         <GroupedSection
           key="groups"
           title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
-          footer={m(
-            Platform.OS === "ios"
-              ? msg(
-                  "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
-                )
-              : msg(
-                  "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
-                ),
-          )}
+          footer={m(msg("Group related threads together by long-pressing any thread."))}
         >
           {threadGroups.map((entry) => (
             <MachineBetaRow
@@ -107,11 +98,7 @@ export function LabsScreen() {
         <GroupedSection
           key="old-tool-calls"
           title={m(msg`Beta: ${{ feature: m(msg("Delete old tool calls")) }}`)}
-          footer={m(
-            msg(
-              "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
-            ),
-          )}
+          footer={m(msg("Permanently delete outdated tool calls from old threads."))}
         >
           {oldToolCalls.map((entry) => (
             <MachineBetaRow
@@ -151,11 +138,7 @@ function HiddenSettingsSection() {
   return (
     <GroupedSection
       title={m(hiddenSettingsTitle)}
-      footer={m(
-        msg(
-          "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
-        ),
-      )}
+      footer={m(msg("Collapse short subagent and PR updates once a newer reply arrives."))}
     >
       <ToggleRow
         title={m(msg("Fold background updates"))}
