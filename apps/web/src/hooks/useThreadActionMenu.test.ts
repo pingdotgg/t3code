@@ -203,11 +203,9 @@ describe("thread menu title generation", () => {
     [false, false],
   ] as const)(
     "shows regeneration only when the environment supports it (%s)",
-    async (supported, expectedVisible) => {
+    (supported, expectedVisible) => {
       state.titleGenerationSupported = supported;
-      createMenu().openMenu(position);
-      await vi.waitFor(() => expect(state.show).toHaveBeenCalled());
-      const items = state.show.mock.calls[0]?.[0] ?? [];
+      const items = createMenu().readMenu()?.items ?? [];
       const hasRegenerateTitle = items.some(
         (item) => "id" in item && item.id === "regenerate-title",
       );
