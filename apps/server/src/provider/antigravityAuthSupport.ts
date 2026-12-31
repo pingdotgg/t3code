@@ -172,6 +172,25 @@ const isHelperResourceFailure = Schema.is(Schema.Struct({ code: AntigravityHelpe
 export const ANTIGRAVITY_HELPER_RESOURCE_MESSAGE =
   "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.";
 
+export const ANTIGRAVITY_APP_REPLACED_MESSAGE =
+  "T3 Code or its runtime changed on disk while it was running. Restart T3 Code, then retry.";
+
+/**
+ * macOS refuses to launch the helper from an app bundle replaced under the running process.
+ * Archives restore the modification time, so only the change time shows the replacement.
+ */
+export const antigravityHelperReplaced = Effect.gen(function* () {
+  // A standalone binary runs the helper with the user's Node.js, not with itself.
+  if (yield* HostProcess.IsExecutable) return false;
+  const executablePath = yield* HostProcess.ExecutablePath;
+  return yield* Effect.promise(() =>
+    NodeFSP.stat(executablePath).then(
+      (info) => info.ctimeMs > performance.timeOrigin,
+      (cause: NodeJS.ErrnoException) => cause.code === "ENOENT",
+    ),
+  );
+});
+
 /** The OS had no process, file or memory capacity to launch the browser helper. */
 export class AntigravityHelperResourceError extends Schema.TaggedError<AntigravityHelperResourceError>()(
   "AntigravityHelperResourceError",

@@ -802,6 +802,17 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(after.models).toEqual(before.models);
         expect(after.auth.status).toBe("authenticated");
         expect(after.status).toBe("error");
+        expect(after.message).toBe("Antigravity browser suppression could not be verified.");
+
+        const replacedApp = h.path.join(h.profileDirectory, "replaced-app");
+        yield* h.fs.writeFileString(replacedApp, "");
+        const replaced = yield* h
+          .refresh()
+          .pipe(Effect.provideService(HostProcess.ExecutablePath, replacedApp), Effect.flip);
+        expect(replaced.detail).toContain("Restart T3 Code");
+
+        h.controls.failBrowserHelper = false;
+        expect((yield* h.instance.snapshot.refresh).status).toBe("ready");
       }),
   );
 

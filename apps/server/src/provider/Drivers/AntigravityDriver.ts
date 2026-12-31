@@ -66,11 +66,13 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_APP_REPLACED_MESSAGE,
   ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
   AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityHelperReplaced,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -655,6 +657,37 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
 
+    let profileFailed = false;
+    const prepareProfile = prepareAntigravityProfile({
+      profileDirectory,
+      baseEnv: processEnvironment,
+      auth,
+      userHome,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          profileFailed = true;
+          const reason = cause.detail ?? cause.message;
+          const detail = isNodeRuntimeUnavailableError(cause.cause)
+            ? nodeRuntimeUnavailableMessage("Antigravity sign-in")
+            : isAntigravityHelperResourceError(cause.cause)
+              ? ANTIGRAVITY_HELPER_RESOURCE_MESSAGE
+              : (yield* antigravityHelperReplaced)
+                ? `${reason} ${ANTIGRAVITY_APP_REPLACED_MESSAGE}`
+                : reason;
+          return yield* new ProviderSetupError({ instanceId, operation: "start", detail, cause });
+        }),
+      ),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          profileFailed = false;
+        }),
+      ),
+    );
+
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
@@ -687,33 +720,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
-        baseEnv: processEnvironment,
-        auth,
-        userHome,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError((cause) =>
-          isNodeRuntimeUnavailableError(cause.cause)
-            ? new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
-                cause,
-              })
-            : isAntigravityHelperResourceError(cause.cause)
-              ? new ProviderSetupError({
-                  instanceId,
-                  operation: "start",
-                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
-                  cause,
-                })
-              : cause,
-        ),
-      );
+      const profile = yield* prepareProfile;
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
@@ -1214,6 +1221,8 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      // Preparing the profile launches a process, so only repeat it to see if a known failure is over.
+      if (profileFailed) yield* prepareProfile;
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
