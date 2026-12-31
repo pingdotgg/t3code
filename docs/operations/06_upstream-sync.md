@@ -49,7 +49,7 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | ----- | ------------------------------------------------------------------------------------------------------------- | ------------------- |
 | 1a    | High-severity security, data loss, crash and hang fixes, with Node 26.15.1, Electron 44.13.3 and Chrome 159   | Ported, 48 commits  |
 | 1b    | The server half of the other 184 audited fixes of the same kinds                                              | Ported, 131 commits |
-| 1c    | The client half, with `49ade3db01`, `b7bffc0949` and the client half of `dad1199131`                          | Open                |
+| 1c    | The client half, with `49ade3db01`, `b7bffc0949` and the client half of `dad1199131`                          | Ported, 50 commits  |
 | 2     | Effect 4.2, the launcher patches left out of batch 4 below, and `6c3188fdb9` and `6ffb658bf4`, which need 4.2 | Open                |
 | 3–5   | Other fixes and performance: server and providers, then web and desktop, then mobile                          | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                        | Open                |
@@ -58,11 +58,16 @@ Some commits came forward because later fixes build on them: `#60345`, `#53260` 
 
 Batch 1b leaves two audited commits out. `ec7ffd5e09` (`#60645`) does not apply: speech model downloads here use a new partial file each time and delete it on failure. `26e708c5cd` (`#60810`) moves to batch 3, right after `9ec833e707` (`#60822`), which adds the option it extends.
 
-The port turned up three gaps that later batches close:
+The port turned up gaps that later batches close:
 
-- `dad1199131` (`#46662`) is in the history but not in the tree. Without its client half, unlinking the pull request of a thread's own branch still leaves it on the thread. Batch 1c ports that half.
-- `e4b5e11e23` (`#49611`) is missing the same way: after `agentvela service uninstall`, installing an older version is refused as a downgrade. It belongs to batch 3.
-- Cursor does not yet confirm that its worker received a prompt. That part of `#64149` needs `@cursor/sdk` 1.7.0 (`27b12d1f74`, `#63729`), which batch 3 decides on.
+- `e4b5e11e23` (`#49611`) is in the history but not in the tree: after `agentvela service uninstall`, installing an older version is refused as a downgrade. It belongs to batch 3.
+- Cursor does not yet confirm that its worker received a prompt. That part of `#64149` needs `@cursor/sdk` 1.7.0 (`27b12d1f74`, `#63729`); the upgrade is approved for batch 3.
+
+Three gaps in the client fixes are the same in `v0.1.18` and stay open here:
+
+- An image dropped on the chat while a queued-message edit is saving is lost if it is still being compressed when the save succeeds (`useQueuedRunEdit.ts`).
+- The recording that `#63659` keeps for a retry is deleted when the connection drops, because a changed voice route cancels the session (`VoiceInputProvider.tsx`).
+- A recording that cannot be decoded is offered for a retry that cannot succeed; dismissing it is the way out.
 
 Four fixes from batch 1 are on hold. `d17952a5c2` depends on the shell-pid guard, which is not approved. `3f9aac7035` compares the launcher with upstream nightly versions that do not exist here, so it needs its own cut-off; `690522a72f` is its prerequisite. `559d92adde` changes a client whose server-side guard is missing here.
 
