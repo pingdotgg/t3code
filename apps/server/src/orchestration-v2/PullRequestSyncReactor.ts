@@ -134,15 +134,18 @@ function heredocBodyEnd(script: string, lineStart: number, tag: string): number 
 // Real scripts nest a few levels; deeper input is read as text instead of overflowing the stack.
 const MAX_SUBSTITUTION_DEPTH = 20;
 
-/** Where a double-quoted string opened at `at` ends, and the code of each `$(...)` it runs. */
+/** Where a double-quoted string opened at `at` ends, and the code of the `$(...)`s it runs. */
 function doubleQuoted(script: string, at: number, depth: number) {
   let runs = "";
   let index = at + 1;
   while (index < script.length && script[index] !== '"') {
-    if (depth < MAX_SUBSTITUTION_DEPTH && script.startsWith("$(", index)) {
+    // `$((` is arithmetic, where `<<` shifts instead of opening a heredoc.
+    const substitutes = script.startsWith("$(", index) && script[index + 2] !== "(";
+    if (depth < MAX_SUBSTITUTION_DEPTH && substitutes) {
       const start = index + 2;
       const { pieces, end } = scanCarriedText(script, start, depth + 1);
-      runs += `$(${replaceCarriedText(script, runningCode(script, true), pieces, start, end)})`;
+      // On a line of its own, so `NAME="$(...)" gh pr create` still reads as an assignment.
+      runs += `\n${runningCode(script, pieces, start, end)}`;
       index = end + 1;
     } else index += script[index] === "\\" ? 2 : 1;
   }
@@ -237,18 +240,32 @@ function replaceCarriedText(
   return result + script.slice(index, end);
 }
 
-const runningCode =
-  (script: string, quoted: boolean) =>
-  ({ start, end, kind, runs = "" }: CarriedText) =>
-    kind === "escape"
-      ? script.slice(start, end)
-      : kind === "heredoc"
-        ? ""
-        : `''${quoted ? runs : ""}`;
+/** The commands a script runs outside its quotes, without the text it carries. */
+const unquotedCode = (
+  script: string,
+  pieces: ReadonlyArray<CarriedText> = carriedText(script),
+  index = 0,
+  scriptEnd = script.length,
+) =>
+  replaceCarriedText(
+    script,
+    ({ start, end, kind }) =>
+      kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "" : "''",
+    pieces,
+    index,
+    scriptEnd,
+  );
 
-/** The commands a script runs, without the text it carries. `quoted` keeps those in `"$(...)"`. */
-const shellCode = (script: string, quoted = true) =>
-  replaceCarriedText(script, runningCode(script, quoted));
+/** `unquotedCode`, then the commands each `"$(...)"` runs. */
+const runningCode = (
+  script: string,
+  pieces: ReadonlyArray<CarriedText>,
+  index?: number,
+  end?: number,
+): string =>
+  unquotedCode(script, pieces, index, end) + pieces.map(({ runs = "" }) => runs).join("");
+
+const shellCode = (script: string) => runningCode(script, carriedText(script));
 
 /**
  * A script split at the command separators in its code, leaving carried text intact and keeping
@@ -301,13 +318,18 @@ export function changeRequestsCreatedBy(input: string, output: string) {
   if (creates === 0) return [];
   // Lookups go before quoted text does, which would hide what they filter by.
   // What a quoted `$(...)` prints goes into its string, not the output.
-  const otherCommands = shellCode(script.replace(ACCOUNT_LOOKUP, ""), false)
+  const otherCommands = unquotedCode(script.replace(ACCOUNT_LOOKUP, ""))
     .split(COMMAND_SEPARATOR)
     .filter((part) => createCommandCount(part) === 0)
     .join("\n");
   if (LISTS_CHANGE_REQUESTS.test(otherCommands)) return [];
   const otherScript = shellSegments(script)
-    .filter((segment) => createCommandCount(shellCode(segment)) === 0)
+    .flatMap((segment) => {
+      const segmentCode = shellCode(segment);
+      if (createCommandCount(segmentCode) === 0) return [segment];
+      // A quoted `$(...)` can run other commands beside the create.
+      return segmentCode.split(COMMAND_SEPARATOR).filter((part) => createCommandCount(part) === 0);
+    })
     .join("\n");
   const creators = new Set(
     CREATE_COMMANDS.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),

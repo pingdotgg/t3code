@@ -1143,6 +1143,25 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "nothing when a quoted variable falls back to a create but views one that exists",
+      input:
+        'PR_URL="$(gh pr view 124 --json url -q .url || gh pr create --fill)" && echo "$PR_URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a create whose token comes from a quoted lookup",
+      input: 'GH_TOKEN="$(gh auth token)" gh pr create --fill',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create after a quoted shift over two lines",
+      input: 'echo "$((1 << 2\n))"\ngh pr create --fill',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
       name: "a create after an API read captured in a quoted variable",
       input: 'BASE="$(gh api repos/o/r -q .default_branch)" && gh pr create --base "$BASE"',
       output: "https://github.com/owner/repository/pull/124",
