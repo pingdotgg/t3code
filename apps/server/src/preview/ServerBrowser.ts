@@ -1182,6 +1182,8 @@ const make = Effect.gen(function* () {
     // A page that closes first takes its `pagehide` report with it.
     page.once("close", () => unloaded.resolve());
     void (async () => {
+      // Chromium holds back the commands below until a silent next site answers, so drop that load.
+      await cdp.send("Page.stopLoading");
       await cdp.send("Runtime.addBinding", { name: binding });
       const { exceptionDetails } = await cdp.send("Runtime.evaluate", {
         expression: `addEventListener("pagehide", () => ${binding}(""))`,
