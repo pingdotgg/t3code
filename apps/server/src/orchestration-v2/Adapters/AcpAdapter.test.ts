@@ -3304,12 +3304,15 @@ describe("AcpAdapter", () => {
       const terminal = (id: string) => ({ content: [{ type: "terminal", terminalId: id }] });
       const fail = (id: string, output: Record<string, unknown> = {}) =>
         u.tcu(id, { status: "failed", rawOutput: { exitCode: 1, ...output } });
-      const ownResult = (id: string, rawOutput: Record<string, unknown>, extra = {}) => [
+      const ownResult = (id: string, rawOutput?: Record<string, unknown>, extra = {}) => [
         run(id, terminal(id)),
         u.termChunk(id, "building\n"),
         u.tcu(id, { status: "failed", rawOutput, ...extra }),
         u.term(id, { exitStatus: { exitCode: 1 } }),
       ];
+      const denied = {
+        content: [{ type: "content", content: { type: "text", text: "make: denied" } }],
+      };
       const acp = yield* openAcpHarness({
         runtime: {
           onPrompt: (_p, _o, ctrl) =>
@@ -3335,16 +3338,25 @@ describe("AcpAdapter", () => {
               u.term("c", { exitStatus: { exitCode: 1 } }),
               ...ownResult("no code", { stderr: "make: denied" }),
               ...ownResult("typed", { type: "Text", text: "make: denied", exitCode: 1 }),
-              ...ownResult(
-                "content",
-                { exitCode: 1 },
-                { content: [{ type: "content", content: { type: "text", text: "make: denied" } }] },
-              ),
+              ...ownResult("content", { exitCode: 1 }, denied),
+              ...ownResult("content only", undefined, denied),
+              ...ownResult("code, then content", { exitCode: 1 }),
+              u.tcu("code, then content", { status: "failed", ...denied }),
             ).pipe(Effect.as(END_TURN)),
         },
       });
       yield* acp.thread.turn("run");
-      const ids = ["result", "code", "chunks", "mixed", "no code", "typed", "content"];
+      const ids = [
+        "result",
+        "code",
+        "chunks",
+        "mixed",
+        "no code",
+        "typed",
+        "content",
+        "content only",
+        "code, then content",
+      ];
       const shown = ids.map((id) => {
         const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
         return row?.type === "command_execution" ? [row.output, row.exitCode] : row?.type;
@@ -3356,6 +3368,8 @@ describe("AcpAdapter", () => {
         ["make: denied\nsee log", 1],
         ["make: denied", undefined],
         ["make: denied", 1],
+        ["make: denied", 1],
+        ["make: denied", undefined],
         ["make: denied", 1],
       ]);
     }).pipe(Effect.provide(layerTest)),

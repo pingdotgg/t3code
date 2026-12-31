@@ -6592,6 +6592,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const endedToolExitCode = (toolCall: AcpToolCallState): number | undefined =>
           acpProjectedCommandExitCode(toolStatus(toolCall.status), toolCall.data.rawOutput);
 
+        /** Results written from a terminal; any other result is the call's own. */
+        const terminalResults = new WeakSet<object>();
+
+        const commandFailed = (toolCall: AcpToolCallState): boolean =>
+          toolCall.status === "failed" || (endedToolExitCode(toolCall) ?? 0) !== 0;
+
         const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => {
           const exitCode = endedToolExitCode(toolCall);
           return {
@@ -7086,7 +7092,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           rawPayload?: unknown,
         ) {
           const previous = context.tools.get(incoming.toolCallId);
-          const next = mergeToolCallState(previous, incoming);
+          let next = mergeToolCallState(previous, incoming);
+          // A failed update's own content text replaces the terminal output shown so far.
+          if (
+            incoming.data.rawOutput === undefined &&
+            terminalResults.has(next.data.rawOutput as object) &&
+            commandFailed(next) &&
+            textFromUnknown(incoming.data.content)
+          ) {
+            const exitCode = endedToolExitCode(next);
+            const rawOutput = exitCode === undefined ? undefined : { exitCode };
+            next = { ...next, data: { ...next.data, rawOutput } };
+          }
           const merged =
             context.liveCommandRows.get(incoming.toolCallId) === "streaming"
               ? boundStreamedOutput(next, MAX_AGENT_TERMINAL_OUTPUT_CHARS)
@@ -8107,9 +8124,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           agentTerminalsById.set(terminalKey, { ...terminal, output: "", outputBytes: 0 });
         };
 
-        /** Results written from a terminal; any other result is the call's own. */
-        const terminalResults = new WeakSet<object>();
-
         const projectAgentTerminalUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           context: ActiveAcpTurn | null,
@@ -8152,8 +8166,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const withTerminalOutput = (tool: AcpToolCallState): AcpToolCallState => {
             const { rawOutput, content } = tool.data;
             const own = textFromUnknown(rawOutput) || textFromUnknown(content);
-            const failed = tool.status === "failed" || (endedToolExitCode(tool) ?? 0) !== 0;
-            if (failed && own && !terminalResults.has(rawOutput as object)) return tool;
+            if (commandFailed(tool) && own && !terminalResults.has(rawOutput as object))
+              return tool;
             const text = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
             const written = setToolOutputText(tool, text);
             terminalResults.add(written.data.rawOutput as object);
