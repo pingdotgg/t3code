@@ -37,6 +37,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
@@ -479,6 +480,7 @@ const makeLaptop = (
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
+      sql: Context.get(core, SqlClient.SqlClient),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
     };
   });
@@ -1059,6 +1061,44 @@ it.live.each([
       expect(firstTurn?.text).toContain(
         'the agent in T3 thread "thread:laptop-reviewer" on linked environment "environment-laptop" sent this message, not the user. You are running on "Box"',
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a user move checks for unfinished work without reading finished runs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:prepare"),
+        threadId,
+        messageId: MessageId.make("message:prepare"),
+        text: "Prepare the workspace.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+      });
+      // Decoding this finished run would report the whole thread as missing.
+      yield* a.sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('run:finished', ${threadId}, 0, 'codex', 'completed', '2026-01-01T00:00:00Z', '{}')`;
+
+      const refused = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("The thread is running a turn");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
