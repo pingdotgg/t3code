@@ -338,6 +338,25 @@ describe("McpApp document link", () => {
     }
   });
 
+  it("connects an app whose frame is in a popped-out window", async () => {
+    const popout = window.open("", "", "width=800,height=600");
+    if (!popout) throw new Error("Expected a pop-out window");
+    popout.document.body.innerHTML = '<iframe sandbox="allow-scripts"></iframe>';
+    const frame = popout.document.querySelector("iframe")!;
+    const deliver = vi.fn();
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, vi.fn());
+    try {
+      frame.srcdoc = injectMcpAppDocumentBootstrap(
+        `<script>parent.postMessage("from the app", "*");</script>`,
+        DOCUMENT_PROOF,
+      );
+      await vi.waitFor(() => expect(deliver).toHaveBeenCalledWith("from the app"));
+    } finally {
+      link.dispose();
+      popout.close();
+    }
+  });
+
   it("stops a loaded frame with no bootstrap", () => {
     using _timers = fakeTimers();
     const frame = document.createElement("iframe");
