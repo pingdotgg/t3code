@@ -209,6 +209,8 @@ const CHOOSE_SELECT_OPTION_SCRIPT = rawAsset("preview/chooseSelectOption.raw.js"
 const UNATTACHED_FILL_VIEWPORT = { width: 1280, height: 800 } as const;
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const DESKTOP_SETUP_TIMEOUT_MS = 15_000;
+/** A click returns before Playwright reports the picker it opened, and pages may open one a moment later. */
+const FILE_CHOOSER_GRACE_MS = 1_000;
 // Status reads run in the renderer; a busy page must not hold a status past the broker's grace.
 const STATUS_READ_MS = 250;
 const VIEWER_NAVIGATION_OPTIONS = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
@@ -466,7 +468,7 @@ interface ServerTab {
   earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
-  agentOperating: boolean;
+  agentOperations: number;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -787,7 +789,7 @@ const make = Effect.gen(function* () {
 
   const updateFileChooserInterception = (tab: ServerTab) => {
     // Only agents and streamed controllers can answer intercepted uploads; native desktop views use the OS picker.
-    const intercept = !tab.desktop || tab.agentOperating || tab.control.controller !== null;
+    const intercept = !tab.desktop || tab.agentOperations > 0 || tab.control.controller !== null;
     if (intercept === tab.fileChooserIntercepted) return;
     tab.fileChooserIntercepted = intercept;
     if (intercept) tab.page.on("filechooser", tab.onFileChooser);
@@ -1400,7 +1402,7 @@ const make = Effect.gen(function* () {
       earlierRequests: [],
       actionTimeline: [],
       control,
-      agentOperating: false,
+      agentOperations: 0,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
         pendingFileChooserOffer = pendingFileChooserOffer
@@ -3410,13 +3412,17 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         const generation = tab.control.generation;
-        tab.agentOperating = !READ_OPERATIONS.has(request.operation);
+        const mayOpenPicker = !READ_OPERATIONS.has(request.operation);
+        if (mayOpenPicker) tab.agentOperations += 1;
         updateFileChooserInterception(tab);
         try {
           return await executeTabOperation(tab, request, deadlineMs, signal);
         } finally {
-          tab.agentOperating = false;
-          updateFileChooserInterception(tab);
+          if (mayOpenPicker)
+            void sleepUntil(Date.now() + FILE_CHOOSER_GRACE_MS).then(() => {
+              tab.agentOperations -= 1;
+              updateFileChooserInterception(tab);
+            });
           if (generation !== tab.control.generation) ServerBrowserPage.invalidateRefs(tab.page);
         }
       },
