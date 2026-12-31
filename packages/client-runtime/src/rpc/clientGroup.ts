@@ -18,6 +18,7 @@ import {
   WsRpcGroup,
 } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
@@ -79,20 +80,17 @@ const ShellStreamItem = withCompactShellStreamItemWire(
 );
 
 const { visibleTurnItems } = OrchestrationV2ThreadProjection.fields;
-const decodeVisibleTurnItems = SchemaParser.decodeUnknownEffect(
-  Schema.toCodecJson(visibleTurnItems),
-);
+const visibleTurnItemsCodec = Schema.toCodecJson(visibleTurnItems);
+const decodeVisibleTurnItems = SchemaParser.decodeUnknownEffect(visibleTurnItemsCodec);
+const decodeVisibleTurnItemsExit = SchemaParser.decodeUnknownExit(visibleTurnItemsCodec);
 const readVisibleTurnItem = makeJsonRowReader(OrchestrationV2ProjectedTurnItemJson);
 
 // Trying the reader first is wasted once most rows need the codec, as when a newer server adds a
 // field to each. The codec then takes the rest of the list at once.
 const MAX_EXCESS_CODEC_ROWS = 8;
 
-// Untraced: runs inside the RPC client's decode of each snapshot.
-const decodeVisibleRows = Effect.fnUntraced(function* (
-  wire: ReadonlyArray<unknown>,
-  options: SchemaAST.ParseOptions,
-) {
+/** The decoded rows, or undefined when one is invalid. */
+function readVisibleRows(wire: ReadonlyArray<unknown>, options: SchemaAST.ParseOptions) {
   const rows: Array<OrchestrationV2ProjectedTurnItem> = [];
   let excessCodecRows = 0;
   for (const [index, encoded] of wire.entries()) {
@@ -103,14 +101,14 @@ const decodeVisibleRows = Effect.fnUntraced(function* (
       continue;
     }
     const takesRest = ++excessCodecRows > MAX_EXCESS_CODEC_ROWS;
-    // Can return fewer rows: the list codec drops item types it does not know.
-    rows.push(
-      ...(yield* decodeVisibleTurnItems(takesRest ? wire.slice(index) : [encoded], options)),
-    );
+    const decoded = decodeVisibleTurnItemsExit(takesRest ? wire.slice(index) : [encoded], options);
+    if (Exit.isFailure(decoded)) return undefined;
+    // Can hold fewer rows: the list codec drops item types it does not know.
+    rows.push(...decoded.value);
     if (takesRest) break;
   }
   return rows;
-});
+}
 
 /**
  * An opening thread waits for all its visible rows, and the codec visits every field of each.
@@ -121,11 +119,13 @@ const VisibleTurnItemsReadByRow = Schema.declareConstructor<
   typeof visibleTurnItems.Encoded
 >()(
   [],
-  () => (wire, _ast, options) =>
-    Array.isArray(wire)
-      ? // Decoding the whole list reports what is wrong as the contract does.
-        Effect.catch(decodeVisibleRows(wire, options), () => decodeVisibleTurnItems(wire, options))
-      : decodeVisibleTurnItems(wire, options),
+  () => (wire, _ast, options) => {
+    // Runs synchronously: an effect that is not already done moves the parse of the whole chunk
+    // to a slower path, which costs a newly loaded client more than the codec does.
+    const rows = Array.isArray(wire) ? readVisibleRows(wire, options) : undefined;
+    // Decoding the whole list reports what is wrong as the contract does.
+    return rows === undefined ? decodeVisibleTurnItems(wire, options) : Effect.succeed(rows);
+  },
   // The wire value is already JSON, so the parser above receives it undecoded.
   { toCodecJson: () => undefined },
 );
