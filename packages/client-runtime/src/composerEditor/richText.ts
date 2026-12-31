@@ -81,7 +81,7 @@ function literalUnderscoreRuns(text: string): Set<number> {
   return literal;
 }
 
-// A backtick in an HTML tag's quoted attribute is text, as in CommonMark, and opens no code span.
+// Markdown delimiters inside HTML attributes are literal, as in CommonMark.
 const HTML_OPEN_TAG =
   /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/y;
 
@@ -110,7 +110,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     if (char === "<") {
       HTML_OPEN_TAG.lastIndex = index;
       const tag = HTML_OPEN_TAG.exec(text)?.[0];
-      if (tag?.includes("`")) {
+      if (tag) {
         push(index, index + tag.length);
         index += tag.length;
         continue;

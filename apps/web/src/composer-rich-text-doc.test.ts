@@ -894,3 +894,12 @@ describe("surroundSelectionWithMark", () => {
     );
   });
 });
+
+it("shows the literal regular expression in an HTML input attribute", () => {
+  const source = '<input pattern=".*foo.*">';
+  const doc = ProseMirrorNode.fromJSON(
+    schema,
+    buildDocJson(source, () => null),
+  );
+  expect(doc.textContent).toBe(source);
+});
