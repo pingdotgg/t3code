@@ -333,7 +333,7 @@ export class ConnectReachability extends Context.Service<
     /** Runs a check now. The server also runs one when the tunnel's readiness changes. */
     readonly check: Effect.Effect<EnvironmentConnectReachability>;
     readonly tunnelChanges: Stream.Stream<typeof RuntimeConnectTunnel.Type | null>;
-    /** The last result, if it was checked against the tunnel the caller sees running now. */
+    /** The last result, if it still describes the tunnel the caller sees now. */
     readonly latest: (
       tunnel: CheckedTunnel,
     ) => Effect.Effect<Option.Option<EnvironmentConnectReachability>>;
@@ -353,6 +353,8 @@ const make = Effect.gen(function* () {
       readonly hostname: string | null;
       readonly result: EnvironmentConnectReachability;
       readonly notConnectedSince: number | null;
+      /** Whether the tunnel connected, or was set up again, since this check. */
+      readonly tunnelChanged: Effect.Effect<boolean>;
     }>(),
   );
   const checkCounter = yield* Ref.make(0);
@@ -643,6 +645,9 @@ const make = Effect.gen(function* () {
     const connectedOrConfiguredAt = facts.connector
       ? yield* facts.connector.connectedOrConfiguredAt
       : 0;
+    const tunnelChanged = facts.connector
+      ? Effect.map(facts.connector.connectedOrConfiguredAt, (at) => at !== connectedOrConfiguredAt)
+      : Effect.succeed(true);
     const { previous, result } = yield* SubscriptionRef.modify(latestRef, (current) => {
       const nowMillis = DateTime.toEpochMillis(now);
       const last = Option.getOrNull(current);
@@ -660,7 +665,14 @@ const make = Effect.gen(function* () {
         { previous: superseded ? null : current, result },
         superseded
           ? current
-          : Option.some({ order, tunnel, result, hostname, notConnectedSince: since }),
+          : Option.some({
+              order,
+              tunnel,
+              result,
+              hostname,
+              notConnectedSince: since,
+              tunnelChanged,
+            }),
       ];
     });
     if (result.status === "reachable") {
@@ -752,12 +764,14 @@ const make = Effect.gen(function* () {
       }),
     ),
     latest: Effect.fn("ConnectReachability.latest")(function* (tunnel) {
-      return Option.flatMap(yield* SubscriptionRef.get(latestRef), (latest) =>
-        latest.tunnel.configured === tunnel.configured &&
-        latest.tunnel.connectorPid === tunnel.connectorPid
-          ? Option.some(latest.result)
-          : Option.none(),
-      );
+      const latest = Option.getOrNull(yield* SubscriptionRef.get(latestRef));
+      if (latest === null || latest.tunnel.configured !== tunnel.configured) return Option.none();
+      if (latest.tunnel.connectorPid === tunnel.connectorPid) return Option.some(latest.result);
+      // The runtime keeps restarting a connector that cannot connect. A new process alone does
+      // not fix what the check found.
+      return latest.result.status === "unreachable" && !(yield* latest.tunnelChanged)
+        ? Option.some(latest.result)
+        : Option.none();
     }),
   });
 });
