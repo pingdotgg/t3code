@@ -6,6 +6,11 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   session: null as Pick<AuthSessionState, "authenticated" | "scopes"> | null,
   phase: "connected" as "connected" | "offline",
+  expiresAt: 1,
+  relativeUrl: "/api/assets/image.png",
+  assetStatus: "success" as "success" | "initial" | "failure",
+  prepared: true,
+  hookState: undefined as unknown,
   assetAtom: {},
   mint: vi.fn(),
   assetQuery: vi.fn(),
@@ -13,13 +18,25 @@ const state = vi.hoisted(() => ({
   preparedConnectionAtom: null as unknown,
 }));
 
-vi.mock("react", () => ({ useCallback: <A>(callback: A) => callback }));
+vi.mock("react", () => ({
+  useCallback: <A>(callback: A) => callback,
+  useState: <A>(initial: A) => [
+    state.hookState === undefined ? initial : (state.hookState as A),
+    (next: A) => {
+      state.hookState = next;
+    },
+  ],
+}));
 vi.mock("@effect/atom-react", () => ({
   useAtomMount: () => undefined,
   useAtomSubscribe: () => undefined,
   useAtomValue: (atom: unknown) =>
     atom === state.assetAtom
-      ? AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 })
+      ? state.assetStatus === "success"
+        ? AsyncResult.success({ relativeUrl: state.relativeUrl, expiresAt: state.expiresAt })
+        : state.assetStatus === "failure"
+          ? AsyncResult.fail(new Error("Asset unavailable"))
+          : AsyncResult.initial(false)
       : AsyncResult.initial(false),
 }));
 vi.mock("./session", () => ({
@@ -27,7 +44,10 @@ vi.mock("./session", () => ({
     sessionStateAtom: () => ({}),
     preparedConnectionValueAtom: () => state.preparedConnectionAtom,
   },
-  usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://host.test" } }),
+  usePreparedConnection: () =>
+    state.prepared
+      ? { _tag: "Some", value: { httpBaseUrl: "https://host.test" } }
+      : { _tag: "None" },
 }));
 vi.mock("./presentation", () => ({
   useEnvironmentConnection: () => ({
@@ -57,7 +77,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import { useAssetUrlState } from "./assets";
+import { useAssetUrl, useAssetUrlState } from "./assets";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -66,6 +86,11 @@ const resource = { _tag: "media-file", threadId, path: "/repo/image.png" } as co
 beforeEach(() => {
   state.session = null;
   state.phase = "connected";
+  state.expiresAt = 1;
+  state.relativeUrl = "/api/assets/image.png";
+  state.assetStatus = "success";
+  state.prepared = true;
+  state.hookState = undefined;
   state.assetQuery.mockReset().mockReturnValue(state.assetAtom);
   state.mint
     .mockReset()
@@ -96,4 +121,55 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
   });
+});
+
+it("keeps a sent image URL during a connection drop", () => {
+  using now = vi.spyOn(Date, "now").mockReturnValue(4_102_444_799_000);
+  state.expiresAt = 4_102_444_800_000;
+  const image = { _tag: "attachment", attachmentId: "upload" } as const;
+  const before = useAssetUrl(environmentId, image);
+  expect(before).toBe("https://host.test/api/assets/image.png");
+  state.phase = "offline";
+  const offline = useAssetUrl(environmentId, image);
+  state.phase = "connected";
+  expect(useAssetUrl(environmentId, image)).toBe(before);
+  expect(offline).toBe(before);
+
+  state.phase = "offline";
+  state.prepared = false;
+  state.assetStatus = "failure";
+  expect(useAssetUrl(environmentId, image)).toBe(before);
+  expect(useAssetUrlState(environmentId, image)).toEqual({
+    _tag: "Failure",
+    reason: "disconnected",
+  });
+  // A displayed image can still come from the cache after its signed URL expires.
+  now.mockReturnValue(4_102_444_801_000);
+  expect(useAssetUrl(environmentId, image)).toBe(before);
+
+  state.phase = "connected";
+  state.prepared = true;
+  state.assetStatus = "success";
+  state.relativeUrl = "/api/assets/renewed.png";
+  state.expiresAt = 4_102_444_900_000;
+  expect(useAssetUrl(environmentId, image)).toBe("https://host.test/api/assets/renewed.png");
+  state.assetStatus = "failure";
+  expect(useAssetUrl(environmentId, image)).toBeNull();
+
+  state.assetStatus = "success";
+  expect(useAssetUrl(environmentId, image)).toBe("https://host.test/api/assets/renewed.png");
+  state.phase = "offline";
+  state.prepared = false;
+  state.assetStatus = "initial";
+  expect(useAssetUrl(EnvironmentId.make("other-environment"), image)).toBeNull();
+
+  state.phase = "connected";
+  state.prepared = true;
+  state.assetStatus = "success";
+  expect(useAssetUrl(environmentId, image)).toBe("https://host.test/api/assets/renewed.png");
+  state.phase = "offline";
+  state.prepared = false;
+  state.assetStatus = "initial";
+  expect(useAssetUrl(environmentId, { ...image, attachmentId: "uncached" })).toBeNull();
+  expect(useAssetUrl(environmentId, null)).toBeNull();
 });

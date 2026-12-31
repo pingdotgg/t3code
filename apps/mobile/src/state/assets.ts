@@ -124,11 +124,12 @@ function useDerivedAssetUrlState(
   });
 }
 
+/** A URL for an image shown in place; on-demand readers should use `useAssetUrlState`. */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): string | null {
-  const state = useAssetUrlState(environmentId, resource);
+  const state = useImageAssetUrlState(environmentId, resource);
   return state._tag === "Success" ? state.url : null;
 }
 
