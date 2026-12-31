@@ -1088,15 +1088,31 @@ const make = Effect.gen(function* () {
     const removed: string[] = [];
     const kept: Array<{ path: string; reason: string }> = [];
     let remaining = taskFolder.repositories;
-    const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
-      input.inspect?.(checkout, phase) ??
-      Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
     // A project's own layout command rebuilds every checkout on the thread's branch.
-    const resumeBranch =
+    const usesLayout =
       input.resumeBranch !== undefined &&
-      (yield* worktreeLayout(taskFolder.projectRoot))?.create === undefined
-        ? input.resumeBranch
-        : undefined;
+      (yield* worktreeLayout(taskFolder.projectRoot))?.create !== undefined;
+    const resumeBranch = usesLayout ? undefined : input.resumeBranch;
+    const inspect = Effect.fnUntraced(function* (
+      checkout: TaskFolderCheckout,
+      phase: "teardown" | "remove",
+    ) {
+      const inspection = yield* (
+        input.inspect?.(checkout, phase) ??
+        Effect.succeed({ keep: null, force: input.force, allowUntracked: false })
+      );
+      if (inspection.keep !== null || !usesLayout || !input.resumeBranch) return inspection;
+      const holder = yield* gitDriver
+        .readBranchWorktree(checkout.repositoryPath, input.resumeBranch)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (holder === null) return { ...inspection, keep: "could not check the thread's branch" };
+      if (
+        holder !== "" &&
+        (yield* comparable(holder)) !== (yield* comparable(checkout.worktreePath))
+      )
+        return { ...inspection, keep: "thread's branch is checked out in another worktree" };
+      return inspection;
+    });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
