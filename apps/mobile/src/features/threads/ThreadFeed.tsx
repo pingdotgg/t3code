@@ -1354,8 +1354,13 @@ function ThreadMediaVisibility(props: {
 }) {
   const { rowId, setRetainedRowId } = props;
   const [visible, setVisible] = useState(false);
+  // Media waits for the first report; a work shimmer runs until one says the row is off screen.
+  const [offScreen, setOffScreen] = useState(false);
   useViewabilityAmount<ThreadFeedEntry>(
-    useCallback((token) => setVisible(token.sizeVisible > 0), []),
+    useCallback((token) => {
+      setVisible(token.sizeVisible > 0);
+      setOffScreen(token.sizeVisible <= 0);
+    }, []),
   );
   const retain = useCallback(
     (retained: boolean) =>
@@ -1365,7 +1370,7 @@ function ThreadMediaVisibility(props: {
   return (
     <ThreadMediaRetainContext value={retain}>
       <ThreadMediaVisibleContext value={visible}>
-        <WorkShimmerRowVisibleContext value={visible}>
+        <WorkShimmerRowVisibleContext value={!offScreen}>
           {props.children}
         </WorkShimmerRowVisibleContext>
       </ThreadMediaVisibleContext>
