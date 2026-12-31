@@ -9699,13 +9699,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       if (overloaded) return;
                       // Codex's refusal shows that the earlier ones ended, whatever its recovery does.
                       for (const other of others()) {
-                        if (other.order > sent.order) continue;
-                        other.inFlight = false;
-                        // They also loaded nothing, unless the thread is archived: Codex refuses
-                        // that one loaded or not.
-                        if (other.lost === undefined && !isCodexArchivedError(cause)) {
-                          threadLoads.get(threadId)?.delete(other);
-                        }
+                        // They keep their settings: Codex can refuse a thread that they loaded.
+                        if (other.order < sent.order) other.inFlight = false;
                       }
                     }),
                   ),

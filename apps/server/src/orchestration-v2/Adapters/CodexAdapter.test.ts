@@ -1495,35 +1495,6 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("a later resume's refusal shows that the unanswered one did not load the thread", () =>
-    Effect.gen(function* () {
-      let resumes = 0;
-      const { harness, thread } = yield* openCodexHarness({
-        scenario: "overlapping-resume-refused",
-        client: {
-          onRequest: (method, _params, _ctrl, fallback) => {
-            if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
-            if (method === "thread/archive") return Effect.succeed({});
-            if (method !== "thread/resume") return fallback();
-            return (resumes += 1) === 1
-              ? Effect.never
-              : Effect.fail(codexRpcError(method, -32603, "rollout path missing"));
-          },
-        },
-      });
-      const providerThread = thread.currentProviderThread();
-      yield* harness.session.unloadThread!({ providerThread, archive: true });
-      const first = yield* thread
-        .resume()
-        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
-      yield* TestClock.adjust("60 seconds");
-      yield* Effect.flip(thread.resume());
-      yield* TestClock.adjust("61 seconds");
-      assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
-      assert.isUndefined(harness.session.listenerLoadId?.(providerThread));
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
-
   it.effect("a late archived refusal keeps the settings of a resume lost since", () =>
     Effect.gen(function* () {
       const refused = yield* Deferred.make<void>();
@@ -1631,6 +1602,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     { earlier: "a tool request", later: "answered", reloads: 1 },
     { earlier: "a resume", later: "answered after an unload", reloads: 0 },
     { earlier: "a resume", later: "answered after a close and the deadline", reloads: 1 },
+    { earlier: "a resume", later: "refused", reloads: 1 },
     { earlier: "a tool request", later: "refused as archived twice", reloads: 1 },
     { earlier: "a tool request", later: "refused as archived for good", reloads: 1 },
   ] as const)(
@@ -1639,11 +1611,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       Effect.gen(function* () {
         const sent = yield* Deferred.make<void>();
         const refusedUntil =
-          later === "refused as archived twice"
-            ? 3
-            : later === "refused as archived for good"
-              ? 2
-              : 0;
+          later === "refused as archived twice" ? 3 : later.startsWith("refused") ? 2 : 0;
         let compaction = false;
         let unloaded = false;
         let resumes = 0;
@@ -1668,7 +1636,11 @@ describe("CodexAdapter session lifecycle & initialize", () => {
                 return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
               }
               return resumes <= refusedUntil
-                ? Effect.fail(codexRpcError(method, -32600, "session x is archived"))
+                ? Effect.fail(
+                    later === "refused"
+                      ? codexRpcError(method, -32603, "failed to read thread")
+                      : codexRpcError(method, -32600, "session x is archived"),
+                  )
                 : fallback();
             },
           },
@@ -9435,16 +9407,21 @@ describe("CodexAdapter native goals", () => {
   );
 
   // regression: #21865 goal turns Codex continues after a server restart ran with no UI
-  it.effect("pauses an orphan goal turn Codex starts on a resumed thread", () =>
+  it.effect.each([
+    { answered: "at once", late: false },
+    { answered: "after its deadline", late: true },
+  ])("pauses an orphan goal turn Codex starts on a thread resumed $answered", ({ late }) =>
     Effect.gen(function* () {
+      const answer = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
       const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: "goal-turn-after-resume",
+        scenario: `goal-turn-after-resume-${late}`,
         client: {
           onRequest: (method, params, ctrl, fallback) => {
             const p = params as { readonly threadId?: string };
+            if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
             if (method === "thread/resume") {
-              return ctrl
+              const answered = ctrl
                 .schedule(
                   Effect.gen(function* () {
                     yield* ctrl.emitGoalUpdated({
@@ -9459,6 +9436,7 @@ describe("CodexAdapter native goals", () => {
                   }),
                 )
                 .pipe(Effect.as({ thread: { id: p.threadId!, updatedAt: 1_782_622_450 } }));
+              return late ? Deferred.await(answer).pipe(Effect.andThen(answered)) : answered;
             }
             if (method === "thread/goal/set") {
               return Effect.succeed({ goal: codexGoal(p.threadId!, "paused", 10) });
@@ -9481,8 +9459,18 @@ describe("CodexAdapter native goals", () => {
           },
         },
       });
-      yield* thread.resume();
-      yield* Deferred.await(interrupted);
+      if (late) {
+        const lost = yield* thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("121 seconds");
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(lost)));
+        yield* Deferred.succeed(answer, undefined);
+      } else {
+        yield* thread.resume();
+      }
+      yield* Effect.raceFirst(Deferred.await(interrupted), harness.awaitStreamExit());
+      assert.isTrue(yield* Deferred.isDone(interrupted));
       assert.deepEqual(
         controller
           .requests()
