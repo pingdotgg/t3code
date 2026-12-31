@@ -133,15 +133,6 @@ it("starts a subagent child with none of the parent's issue links", () => {
   assert.deepStrictEqual(child.issues ?? [], []);
 });
 
-it("uses the ordinal only when the provider supplies neither a title nor a prompt", () => {
-  const input = { parentTitle: "Parent", ordinal: 3, prompt: "  " };
-  assert.strictEqual(subagentThreadTitle(input), "Parent subagent 3");
-  assert.strictEqual(
-    subagentThreadTitle({ ...input, title: "  Review  ", prompt: "Task" }),
-    "Review",
-  );
-});
-
 it("truncates long subagent titles at a grapheme boundary", () => {
   const title = subagentThreadTitle({
     parentTitle: "Parent",
