@@ -1,6 +1,16 @@
-import { describe, expect, it } from "vite-plus/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
-import { ANTIGRAVITY_EDIT_DIFF_OMITTED, antigravityEditPatch } from "./AntigravityEditLocation.ts";
+import {
+  ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  antigravityEditPatch,
+  normalizeAntigravityHostPath,
+  readAntigravityPreEditFile,
+} from "./AntigravityEditLocation.ts";
 
 const path = "/workspace/app.ts";
 const file = Array.from({ length: 20 }, (_, i) =>
@@ -144,4 +154,34 @@ describe("antigravityEditPatch", () => {
       /^@@ -1,300 \+1,300 @@/m,
     );
   });
+
+  it.effect(
+    "strips slash-prefixed Windows drive paths only on win32 when reading pre-edit files",
+    () =>
+      Effect.gen(function* () {
+        expect(normalizeAntigravityHostPath("/D:/project/app.ts", "win32")).toBe(
+          "D:/project/app.ts",
+        );
+        expect(normalizeAntigravityHostPath("/c:\\project\\app.ts", "win32")).toBe(
+          "c:\\project\\app.ts",
+        );
+        expect(normalizeAntigravityHostPath("/workspace/app.ts", "win32")).toBe(
+          "/workspace/app.ts",
+        );
+        expect(normalizeAntigravityHostPath("/D:/project/app.ts", "linux")).toBe(
+          "/D:/project/app.ts",
+        );
+
+        const fs = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-preedit-" });
+        const target = pathService.join(dir, "sample.ts");
+        yield* fs.writeFileString(target, "line1\nline2\n");
+        const probePath =
+          HostProcess.Platform.defaultValue() === "win32"
+            ? `/${target.replaceAll("\\", "/")}`
+            : target;
+        expect(readAntigravityPreEditFile(probePath)).toBe("line1\nline2\n");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

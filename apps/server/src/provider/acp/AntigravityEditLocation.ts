@@ -2,6 +2,8 @@
 import * as NodeFS from "node:fs";
 
 import { PositiveInt } from "@t3tools/contracts/baseSchemas";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { stripSlashPrefixedWindowsDrive } from "@t3tools/shared/path";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch, type StructuredPatchHunk } from "diff";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -61,12 +63,21 @@ const pascalKeys = (value: unknown): unknown => {
   return result;
 };
 
+/** Antigravity emits Windows drive paths with a leading slash (`/D:/...`); strip it only on Windows. */
+export function normalizeAntigravityHostPath(
+  path: string,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): string {
+  return platform === "win32" ? stripSlashPrefixedWindowsDrive(path) : path;
+}
+
 /** Reads a small file for snippet matching; edits to large or unreadable files stay unlocated. */
 export function readAntigravityPreEditFile(path: string): string | undefined {
+  const filePath = normalizeAntigravityHostPath(path);
   try {
-    const stat = NodeFS.statSync(path);
+    const stat = NodeFS.statSync(filePath);
     return stat.isFile() && stat.size <= PRE_EDIT_FILE_LIMIT
-      ? NodeFS.readFileSync(path, "utf8")
+      ? NodeFS.readFileSync(filePath, "utf8")
       : undefined;
   } catch {
     return undefined;

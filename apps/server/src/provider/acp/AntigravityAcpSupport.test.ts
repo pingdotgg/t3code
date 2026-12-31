@@ -1,3 +1,4 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "@effect/vitest";
@@ -7,12 +8,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { readAntigravityClientTextFile } from "./AntigravityClientFiles.ts";
 import {
   applyAntigravityAcpModelSelection,
   antigravityAuthMethodId,
@@ -731,5 +734,92 @@ describe("readAntigravityProfileMcpNames", () => {
       expect(delays.slice(-2)).toEqual([250, 250]);
       expect(yield* collectDelays).toEqual(delays);
     }),
+  );
+});
+
+describe("readAntigravityClientTextFile", () => {
+  it.effect(
+    "reads slash-prefixed Windows drive paths on win32 and preserves literal POSIX paths",
+    () =>
+      Effect.gen(function* () {
+        const makeMemoryFs = (
+          files: Readonly<Record<string, string>>,
+          roots: ReadonlyArray<string>,
+        ) =>
+          FileSystem.makeNoop({
+            realPath: (target) =>
+              target in files || roots.includes(target)
+                ? Effect.succeed(target)
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "FileSystem",
+                      method: "realPath",
+                      pathOrDescriptor: target,
+                    }),
+                  ),
+            exists: (target) => Effect.succeed(target in files || roots.includes(target)),
+            readLink: (target) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "FileSystem",
+                  method: "readLink",
+                  pathOrDescriptor: target,
+                }),
+              ),
+            stat: (target) =>
+              target in files
+                ? Effect.succeed({
+                    type: "File",
+                    size: BigInt(files[target]!.length),
+                  } as unknown as FileSystem.File.Info)
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "FileSystem",
+                      method: "stat",
+                      pathOrDescriptor: target,
+                    }),
+                  ),
+            readFile: (target) =>
+              target in files
+                ? Effect.succeed(new TextEncoder().encode(files[target]!))
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "FileSystem",
+                      method: "readFile",
+                      pathOrDescriptor: target,
+                    }),
+                  ),
+          });
+
+        const winPath = yield* Path.Path.pipe(Effect.provide(NodePath.layerWin32));
+        const winFs = makeMemoryFs({ "D:\\workspace\\src\\app.ts": "hello windows\n" }, [
+          "D:\\workspace",
+        ]);
+        const winResult = yield* readAntigravityClientTextFile({
+          fileSystem: winFs,
+          path: winPath,
+          cwd: "D:\\workspace",
+          allowedRoots: ["D:\\workspace"],
+          request: { sessionId: "session-1", path: "/D:/workspace/src/app.ts" },
+        });
+        expect(winResult).toEqual({ content: "hello windows\n" });
+
+        const posixPath = yield* Path.Path.pipe(Effect.provide(NodePath.layerPosix));
+        const posixFs = makeMemoryFs({ "/D:/workspace/src/app.ts": "hello posix\n" }, [
+          "/D:/workspace",
+        ]);
+        const posixResult = yield* readAntigravityClientTextFile({
+          fileSystem: posixFs,
+          path: posixPath,
+          cwd: "/D:/workspace",
+          allowedRoots: ["/D:/workspace"],
+          request: { sessionId: "session-1", path: "/D:/workspace/src/app.ts" },
+        });
+        expect(posixResult).toEqual({ content: "hello posix\n" });
+      }),
   );
 });
