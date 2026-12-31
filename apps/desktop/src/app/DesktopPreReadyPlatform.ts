@@ -57,15 +57,20 @@ function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron
 }
 
 // Linux GPU processes are forked by a zygote that Chromium never replaces. Once it dies every launch
-// fails, and Chromium retries thousands of times a second. Only an unsandboxed GPU process is
-// launched without it, so the GPU sandbox is given up for the rest of the session.
-function launchGpuWithoutZygoteAfterFailure(
-  _event: Electron.Event,
-  details: Electron.Details,
-): void {
-  if (details.type !== "GPU" || details.reason !== "launch-failed") return;
-  Electron.app.off("child-process-gone", launchGpuWithoutZygoteAfterFailure);
-  Electron.app.commandLine.appendSwitch("disable-gpu-sandbox");
+// fails, and Chromium retries thousands of times a second. Only an unsandboxed GPU process launches
+// without it, so a single failure, which a live zygote can recover from, must not give up the sandbox.
+function launchGpuWithoutZygoteAfterRepeatedFailure(): void {
+  let lastLaunchFailed = false;
+  const onChildProcessGone = (_event: Electron.Event, details: Electron.Details) => {
+    if (details.type !== "GPU") return;
+    const launchFailed = details.reason === "launch-failed";
+    if (launchFailed && lastLaunchFailed) {
+      Electron.app.off("child-process-gone", onChildProcessGone);
+      Electron.app.commandLine.appendSwitch("disable-gpu-sandbox");
+    }
+    lastLaunchFailed = launchFailed;
+  };
+  Electron.app.on("child-process-gone", onChildProcessGone);
 }
 
 // Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
@@ -183,7 +188,7 @@ export const make = Effect.gen(function* () {
       linux !== null && isX11UrlLaunch(ElectronProtocol.getDesktopScheme(linux.isDevelopment));
 
     if (linux !== null) {
-      Electron.app.on("child-process-gone", launchGpuWithoutZygoteAfterFailure);
+      launchGpuWithoutZygoteAfterRepeatedFailure();
       restoreAccessibilityBridgeAfterReady();
       if (x11UrlLaunch) completeX11StartupOnFirstShow();
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({

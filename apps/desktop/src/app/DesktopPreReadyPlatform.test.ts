@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
 
 const {
+  appOnMock,
   appendSwitchMock,
   getSwitchValueMock,
   hasSwitchMock,
@@ -18,6 +19,7 @@ const {
   symlinkSyncMock,
   readlinkSyncMock,
 } = vi.hoisted(() => ({
+  appOnMock: vi.fn(),
   appendSwitchMock: vi.fn(),
   getSwitchValueMock: vi.fn(),
   hasSwitchMock: vi.fn(),
@@ -34,7 +36,9 @@ const {
 
 vi.mock("electron", () => ({
   app: {
-    on: vi.fn(),
+    on: appOnMock,
+    off: vi.fn(),
+    getGPUInfo: () => Promise.resolve({}),
     once: vi.fn(),
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
@@ -70,6 +74,7 @@ import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 describe("DesktopPreReadyPlatform", () => {
   beforeEach(() => {
+    appOnMock.mockReset();
     appendSwitchMock.mockReset();
     getSwitchValueMock.mockReset();
     hasSwitchMock.mockReset();
@@ -241,5 +246,33 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(entryPath, "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop");
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+  });
+
+  it.effect("gives up the GPU sandbox only after two GPU launch failures in a row", () => {
+    getSwitchValueMock.mockReturnValue("");
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          DesktopPreReadyPlatform.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "/xdg" })),
+          ),
+        );
+        const gpuGone = (reason: string) => {
+          for (const [name, listener] of appOnMock.mock.calls) {
+            if (name === "child-process-gone") listener({}, { type: "GPU", reason });
+          }
+        };
+        const sandboxDisabled = () =>
+          appendSwitchMock.mock.calls.some(([name]) => name === "disable-gpu-sandbox");
+
+        gpuGone("launch-failed");
+        gpuGone("killed");
+        gpuGone("launch-failed");
+        assert.isFalse(sandboxDisabled());
+        gpuGone("launch-failed");
+        assert.isTrue(sandboxDisabled());
+      }),
+    );
   });
 });
