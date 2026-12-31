@@ -125,6 +125,7 @@ import {
   timelineRowSpanIndices,
   liveAnswerPreview,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
   type TimelineLatestRun,
   timelineEntryRunId,
 } from "./MessagesTimeline.logic";
@@ -329,6 +330,7 @@ interface MessagesTimelineProps {
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
   subagentRequests?: TimelineRowSharedState["subagentRequests"];
+  workflowAgents?: MessagesTimelineRowsInput["workflowAgents"];
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,
@@ -473,6 +475,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenToolDiff,
   onOpenThread,
   subagentRequests,
+  workflowAgents,
   renderHtmlRender,
   turnItemSource,
   parentThreadLink = null,
@@ -788,6 +791,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runningRunId,
     expandedRunIds,
     subagentRequests,
+    workflowAgents,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
@@ -917,6 +921,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
+  // A find jump is the reader's navigation only once it leaves the end: a match in the end
+  // band keeps following. The DOM is read because LegendList's scroll state lags a frame.
+  const releaseFollowAfterFindJump = () => {
+    const node = viewportRef.current?.scrollNode;
+    const leftEnd =
+      node !== undefined &&
+      resolveTimelineIsAtEnd({
+        contentLength: node.scrollHeight,
+        scroll: node.scrollTop,
+        scrollLength: node.clientHeight,
+      }) === false;
+    if (!leftEnd) return;
+    navigateTimeline();
+    reportLeftEnd();
+  };
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
     readonly identity: string;
     readonly target: TimelineRowTarget;
@@ -1806,6 +1825,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
     listRef,
     contentInsetEndAdjustment,
+    onJump: releaseFollowAfterFindJump,
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.
