@@ -9,6 +9,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
+  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -40,7 +41,6 @@ import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
 
-const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 
 interface AttachmentUploadStore {
@@ -363,7 +363,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
 const uploads = createAttachmentUploadRegistry<UploadJob>({
   key: jobKey,
   environmentId: (job) => job.environmentId,
-  concurrencyPerEnvironment: MAX_UPLOADS_PER_ENVIRONMENT,
+  concurrencyPerEnvironment: ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   upload: (job) =>
     uploadJob(job).pipe(
       Effect.catchDefect((defect) =>

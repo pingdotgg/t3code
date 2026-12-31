@@ -1,6 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
@@ -457,10 +457,14 @@ export const OpenCodeDriver: ProviderDriver<
     // An external server may not have the host's cwd; without a location it uses its own default.
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
       connection.external ? undefined : host.paths.cwd;
+    const unknownSignIn: ServerProvider["auth"] = { status: "unknown", canLogout: false };
+    // One failed read must not hide the account: a ready provider is not checked again by itself.
+    let lastSignIn = unknownSignIn;
     // Annotated: its onChanged refreshes the snapshot, whose check reads this sign-in.
-    const onChanged: Effect.Effect<void> = Effect.suspend(() => snapshot.refresh).pipe(
-      Effect.ignore,
-    );
+    const onChanged: Effect.Effect<void> = Effect.suspend(() => {
+      lastSignIn = unknownSignIn;
+      return snapshot.refresh;
+    }).pipe(Effect.ignore);
     const credentialStore =
       effectiveConfig.serverUrl.trim() || (yield* openCodeDatabasePath(processEnv)) || instanceId;
     const { controller: auth, readSignIn } = yield* OpenCode2Auth.make({
@@ -700,7 +704,12 @@ export const OpenCodeDriver: ProviderDriver<
           processEnv,
           host.compatibility,
           readSignIn.pipe(
-            Effect.orElseSucceed(() => ({ status: "unknown" as const, canLogout: false })),
+            Effect.tap((signIn) =>
+              Effect.sync(() => {
+                lastSignIn = signIn;
+              }),
+            ),
+            Effect.orElseSucceed(() => lastSignIn),
             // Method discovery can take longer than a cold provider check.
             Effect.tap(() => (auth.refreshMethods ?? Effect.void).pipe(Effect.forkIn(driverScope))),
           ),

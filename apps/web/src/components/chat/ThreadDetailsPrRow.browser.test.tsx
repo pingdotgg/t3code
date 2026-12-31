@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   title: "Test PR",
   issuesSupported: false,
   isDraft: false,
+  unresolvedThreadsBlockMerge: false,
   headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
@@ -58,6 +59,7 @@ const queryData = () => ({
   title: state.title,
   state: "open",
   isDraft: state.isDraft,
+  unresolvedThreadsBlockMerge: state.unresolvedThreadsBlockMerge,
   headSha: state.headSha,
   mergeability: "mergeable",
   headBranch: "feature",
@@ -218,6 +220,29 @@ it("merges with the last selected merge method", async () => {
   );
 });
 
+it("names the unresolved threads that block a merge instead of asking to confirm it", async () => {
+  await using screen = await setup();
+  state.unresolvedThreadsBlockMerge = true;
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="Test PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Merge" }))
+    .toHaveAccessibleDescription("Resolve all threads before merging");
+  await clickButton(screen.container, "Merge");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
 async function setup() {
   state.perform.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   state.checkoutError = null;
@@ -233,6 +258,7 @@ async function setup() {
   state.title = "Test PR";
   state.headSha = "shown-head";
   state.isDraft = false;
+  state.unresolvedThreadsBlockMerge = false;
   state.status = "success";
   state.extraStatus = null;
   state.mergeMethods = ["merge"];
@@ -289,18 +315,19 @@ it.each([
   state.projects = [scratchProject, repositoryProject, repositoryClone];
   state.projectMergeMethods = { scratch: "squash", repository: "rebase", clone: "merge" };
   useUiStateStore.getState().setPullRequestMergeMethod("squash");
-  state.pullRequests = [
+  const links = (repo: string) => [
     {
       host: "github.com",
-      repository,
+      repository: repo,
       number: 1,
-      url: `https://github.com/${repository}/pull/1`,
+      url: `https://github.com/${repo}/pull/1`,
       source: "manual",
       linkedAt: "2026-10-30T00:00:00.000Z",
       snapshot: null,
       stack: null,
     },
   ];
+  state.pullRequests = links(repository);
   await act(async () => {
     await screen.rerender(
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
@@ -310,6 +337,11 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+  state.pullRequests = links("owner/other");
+  await screen.rerender(
+    <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
+  );
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {

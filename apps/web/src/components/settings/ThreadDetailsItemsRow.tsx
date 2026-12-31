@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -47,9 +47,7 @@ export function ThreadDetailsItemsRow() {
               />
             }
           >
-            <T>
-              <Var>{enabled}</Var> of <Var>{THREAD_DETAILS_ITEMS.length}</Var> on
-            </T>
+            {gt`${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`}
             <ChevronDownIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">

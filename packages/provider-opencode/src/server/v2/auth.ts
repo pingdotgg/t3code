@@ -292,7 +292,8 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
               if (
                 redirect &&
                 isLoopbackHost(redirect.hostname) &&
-                (context.callbackMode !== "server" || connection.external)
+                (context.callbackMode !== "server" ||
+                  !isLoopbackHost(URL.parse(connection.url)?.hostname ?? ""))
               ) {
                 return yield* new ProviderSetupError({
                   instanceId,
