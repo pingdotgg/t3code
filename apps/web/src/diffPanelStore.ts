@@ -13,6 +13,7 @@ import { persist } from "zustand/middleware";
 
 import { withNewFilesFolded } from "./lib/diffCollapse";
 import { createTabMergedStorage } from "./lib/storage";
+import { randomUUID } from "./lib/utils";
 
 export interface ToolCallDiffTarget {
   readonly threadId: ThreadId;
@@ -32,7 +33,8 @@ export type DiffPanelSelection =
       turnId: RunId;
       /** From the thread's folder, so a tracked repository's file carries that repository's folder. */
       filePath: string | null;
-      revealRequestId: number;
+      /** Unique per reveal, across browser tabs too; selections saved by older versions hold a number. */
+      revealRequestId: number | string;
       /** A turn diff section key to narrow to; absent shows every repository. */
       repository?: string;
     };
@@ -172,7 +174,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
                 kind: "turn",
                 turnId,
                 filePath: requestedPath,
-                revealRequestId: previous?.kind === "turn" ? previous.revealRequestId + 1 : 1,
+                revealRequestId: randomUUID(),
                 // A requested file may sit outside the repository the view was narrowed to.
                 ...(requestedPath === null &&
                 previous?.kind === "turn" &&
@@ -278,6 +280,9 @@ interface DiffPanelSessionStoreState {
   collapsedFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
   // Every file present at a fold change; a file outside it starts folded as the default says.
   knownFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
+  /** The last file reveal each scope finished, so a remounted panel does not repeat it. */
+  revealedFileRequestByScopeKey: Record<string, string>;
+  rememberRevealedFile: (scopeKey: string, requestKey: string) => void;
   updateCollapsedFileKeys: (
     scopeKey: string,
     fileKeys: ReadonlyArray<string>,
@@ -294,6 +299,19 @@ interface DiffPanelSessionStoreState {
 export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((set) => ({
   collapsedFileKeysByScopeKey: {},
   knownFileKeysByScopeKey: {},
+  revealedFileRequestByScopeKey: {},
+  rememberRevealedFile: (scopeKey, requestKey) =>
+    set((state) => {
+      if (state.revealedFileRequestByScopeKey[scopeKey] === requestKey) return state;
+      const { [scopeKey]: _previous, ...others } = state.revealedFileRequestByScopeKey;
+      const entries = { ...others, [scopeKey]: requestKey };
+      const keys = Object.keys(entries);
+      const oldestScopeKey = keys.at(0);
+      if (keys.length > 128 && oldestScopeKey !== undefined) {
+        delete entries[oldestScopeKey];
+      }
+      return { revealedFileRequestByScopeKey: entries };
+    }),
   updateCollapsedFileKeys: (scopeKey, fileKeys, defaults, update) =>
     set((state) => {
       const current = withNewFilesFolded(

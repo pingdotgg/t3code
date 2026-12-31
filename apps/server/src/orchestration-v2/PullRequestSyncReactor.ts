@@ -57,12 +57,13 @@ const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
 // A link whose host read failed waits a sweep, then twice as long after each further failure.
 const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 
+// The folder of a command run by its path, like `/opt/homebrew/bin/gh`.
+const COMMAND_FOLDER = "(?:[^\\s=;&|(){}`'\"<>]*\\/)?";
 // Where a shell starts a command, past `NAME=value` and wrappers like `timeout 60` or `env -u NAME`.
-// A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
-// A value may start with one `$(...)`. The lookahead leaves a single way to match it; without it,
-// repeated assignments backtrack exponentially.
-const COMMAND_START =
-  "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=(?:\\$\\([^()\\n]*\\)|(?!\\$\\([^()\\n]*\\)))\\S*|env(?:[ \\t]+(?:-u[ \\t]*|--unset(?:=|[ \\t]+))[^\\s\\\\=;&|(){}`'\"<>]+)*|time|nohup|timeout\\s+\\S+)\\s+)*";
+// Elsewhere, as in `echo "gh pr create"`, it is text. The lookahead leaves one way to match a value
+// that starts with `$(...)`, or repeated assignments backtrack exponentially. Leading space stops at
+// a newline, which starts a command itself, or blank lines are rescanned.
+const COMMAND_START = `(?:^|[;&|({\`\\n]|\\b(?:do|then|else)\\s)[^\\S\\n]*(?:(?:\\w+=(?:\\$\\([^()\\n]*\\)|(?!\\$\\([^()\\n]*\\)))\\S*|${COMMAND_FOLDER}(?:env(?:[ \\t]+(?:-u[ \\t]*|--unset(?:=|[ \\t]+))[^\\s\\\\=;&|(){}\`'"<>]+)*|time|nohup|timeout\\s+\\S+))\\s+)*${COMMAND_FOLDER}`;
 const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
   ({ kind, changeRequestCreateCommand: command }) =>
     command === undefined
@@ -98,7 +99,7 @@ const LISTS_CHANGE_REQUESTS =
 // the unfiltered response where it opens the script. Later on, a capture or group around it could
 // pass it to a filter that prints the profile's website.
 const ACCOUNT_LOOKUP =
-  /\bgh[ \t]+api[ \t]+\/?user(?:[ \t]+(?:-q|--jq)(?:[ \t]+|=)(["']?)\.login\1(?:[ \t]+2>(?:&1|\/dev\/null))?[ \t]*(?=$|[\n;&|)])|(?<=^\s*gh[ \t]+api[ \t]+\/?user)(?:[ \t]+2>(?:&1|\/dev\/null))?[ \t]*(?=\n|;|&&|\|\|))/gu;
+  /\bgh[ \t]+api[ \t]+\/?user(?:[ \t]+(?:-q|--jq)(?:[ \t]+|=)(["']?)\.login\1(?:[ \t]+2>(?:&1|\/dev\/null))?[ \t]*(?=$|[\n;&|)])|(?<=^\s*(?:[^\s=;&|(){}`'"<>]*\/)?gh[ \t]+api[ \t]+\/?user)(?:[ \t]+2>(?:&1|\/dev\/null))?[ \t]*(?=\n|;|&&|\|\|))/gu;
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
 
 /** The script a shell input runs, unwrapped from Codex's `sh -lc`. */

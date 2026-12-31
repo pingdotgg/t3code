@@ -26,6 +26,7 @@ describe("diffPanelStore", () => {
     useDiffPanelSessionStore.setState({
       collapsedFileKeysByScopeKey: {},
       knownFileKeysByScopeKey: {},
+      revealedFileRequestByScopeKey: {},
     });
   });
 
@@ -75,6 +76,18 @@ describe("diffPanelStore", () => {
       kind: "branch",
       baseRef: "origin/dev",
     });
+  });
+
+  it("asks for a new reveal when the same file is opened again after a Git scope", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    const openFile = () => {
+      store.selectTurn(ref, latestTurnId, "src/app.ts");
+      return useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
+    };
+    const first = openFile();
+    store.selectGitScope(ref, "branch");
+    expect(openFile()).not.toEqual(first);
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {
