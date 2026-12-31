@@ -1292,7 +1292,6 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.configureHost(ORIGIN_HOST, { gate: "mutations", failMutation: null }),
         PullRequests.mutate(ORIGIN_HOST, "requestReviewers", request, { fork: "requesting" }),
         PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
-        // The read after the commit lands before the reply, and the host left the reviewer out.
         PullRequests.publishRefresh(ORIGIN_HOST, 1, 1, readers),
         PullRequests.expectAtom(readers, { reviewers: [maria] }),
         PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),

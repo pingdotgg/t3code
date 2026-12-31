@@ -23,7 +23,6 @@ export function pullRequestReviewKey(reference: PullRequestRef): string {
   ]);
 }
 
-/** Unsaved edits of posted comments: a resolution, also one the host refuses, remounts the editor. */
 export const pullRequestCommentEdits = new Map<string, string>();
 
 export const pullRequestCommentEditKey = (

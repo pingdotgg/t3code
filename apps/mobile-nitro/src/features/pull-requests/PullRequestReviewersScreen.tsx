@@ -145,8 +145,7 @@ export function PullRequestReviewersScreen() {
         );
       };
       if (add.length + remove.length === 0) return;
-      // Sent in order, one after another. Removing first lets a host that keeps one reviewer take
-      // the new one.
+      // Removing first lets a host that keeps one reviewer take the new one.
       void Promise.all([
         ...changeBatches(remove).map((batch) => sendBatch(batch, false)),
         ...changeBatches(add).map((batch) => sendBatch(batch, true)),

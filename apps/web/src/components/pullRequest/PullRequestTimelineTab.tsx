@@ -308,7 +308,6 @@ function ConversationCard({
       toastManager.add({ type: "error", title: m(msg("Could not save the comment")) });
       return;
     }
-    // Resolving the thread meanwhile remounts the card, whose new editor can hold newer text.
     if (pullRequestCommentEdits.get(editKey) === body) pullRequestCommentEdits.delete(editKey);
     setEditing(false);
     reactions.onRefresh();

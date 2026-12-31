@@ -297,7 +297,6 @@ it("resolves a conversation once on a double-click or a held Enter, and keeps a 
     expect(state.update).toHaveBeenCalledTimes(2);
   }
 
-  // Resolved while a save is on its way: that save must not drop what is typed after it.
   setup();
   const saving = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
   state.update.mockReturnValueOnce(saving.promise);

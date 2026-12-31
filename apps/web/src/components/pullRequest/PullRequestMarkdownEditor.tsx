@@ -47,7 +47,6 @@ export function PullRequestMarkdownEditor({
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
   readonly onDraftChange?: (next: string) => void;
-  /** Keeps typed text in `pullRequestCommentEdits` until it is cancelled, or the caller saved it. */
   readonly editKey?: string;
 }) {
   const gt = useGT();

@@ -204,9 +204,7 @@ type EditedField = "state" | "isDraft" | "autoMergeEnabled" | "title" | "body";
 interface EditableReader {
   readonly environmentId: EnvironmentId;
   readonly concerns: (reference: PullRequestRef) => boolean;
-  /** The server's refresh events re-read it. */
   readonly refreshedByServer?: boolean;
-  /** An accepted edit names somebody the loaded value lacks, whom only a read can place. */
   readonly rereads?: (value: never, edit: PullRequestPendingEdit) => boolean;
   readonly edit: (
     value: never,
@@ -376,7 +374,6 @@ function withReviewerCandidateEdit(
   const changes = (candidate: PullRequestReviewerCandidate) =>
     candidate.isRequested !== requested &&
     people.some((person) => sameCandidate(person, candidate));
-  // Somebody the host's search found is not on the loaded page, where requested people come first.
   const added = requested
     ? people.filter(
         (person) => !value.candidates.some((candidate) => sameCandidate(person, candidate)),
@@ -475,9 +472,7 @@ function settleEdit(
     const lacking = Option.isSome(shown) && reader.rereads?.(shown.value, edit) === true;
     if (unchanged && !lacking) continue;
     const { waiting } = registry.get(writable);
-    // A read still waiting may predate the write, unless the caller or the server's announcement
-    // started it after the commit. One that already answered without the edit may mean the host
-    // changed or dropped it, so ask again: the server still holds that answer.
+    // A read still waiting may predate the write, unless the caller started it after the commit.
     const announced = committed && reader.refreshedByServer === true;
     if (lacking || (announced ? !waiting : !readsAfterWrite && waiting)) registry.refresh(writable);
     if (Option.isNone(shown)) continue;
@@ -567,7 +562,6 @@ function threadEdit(input: PullRequestThreadResolutionInput): PullRequestPending
   };
 }
 
-/** Reviewers as the picker knows them; one typed by id has no login to show before a read. */
 type ReviewerRequestInput = Omit<PullRequestReviewerRequestInput, "reviewers"> & {
   readonly reviewers: ReadonlyArray<
     PullRequestReviewerRequestInput["reviewers"][number] | PullRequestReviewerCandidate
@@ -1704,7 +1698,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         edit: (value, edits) =>
           edits.reduce(
             (current, edit) =>
-              // Someone who reviewed stays listed once their request is taken back.
               withReviewerEdit(withThreadEdit(current, edit), edit, (actor) =>
                 current.comments.some(
                   ({ kind, author }) =>
@@ -2369,7 +2362,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               registry.refresh(activity(target));
               return;
             }
-            // The server announces a write before it replies to it.
             const committed = registry.get(refRefreshTrigger(target)) !== revision;
             settleEdit(registry, target.environmentId, edit, false, committed);
           }),
@@ -2416,7 +2408,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         execute: (input) => routedRequest(WS_METHODS.pullRequestsSetThreadResolution, input),
         scheduler: commandScheduler,
         concurrency: serialPerEnvironment,
-        // Callers re-read the activity once the host accepts, which replaces any older read.
         onSuccess: ({ environmentId, input }, registry) =>
           Effect.sync(() => settleEdit(registry, environmentId, threadEdit(input), true)),
       }),
