@@ -14,6 +14,7 @@ import {
   formatQueryError,
   pullRequests,
 } from "../../state/forge.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   getCachedPullRequestDiffPages,
@@ -66,10 +67,11 @@ export function usePullRequestDiff(params: PullRequestParams) {
     return page ? retainPullRequestDiffPage(loaded, cursor, page) : loaded;
   }, [cursor, key, page, state.key, state.pages]);
   if (state.key !== key || state.pages !== pages) setState({ key, cursor, pages });
+  const ignoreWhitespace = useAtomValue(preferencesAtom, (p) => p.diffIgnoreWhitespace);
   const parsed = useMemo(() => {
-    const diff = getCachedPullRequestDiffPages(pages, key, m, locale);
-    return withWithheldFiles(diff, NO_LOADS, false, key, m, locale);
-  }, [key, pages, m, locale]);
+    const diff = getCachedPullRequestDiffPages(pages, key, m, locale, ignoreWhitespace);
+    return withWithheldFiles(diff, NO_LOADS, false, key, m, locale, ignoreWhitespace);
+  }, [key, pages, m, locale, ignoreWhitespace]);
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
   const pending = result.waiting || result._tag === "Initial";
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;

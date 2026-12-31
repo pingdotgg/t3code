@@ -187,13 +187,14 @@ export function PullRequestDiffScreen() {
     if (needsNextPage) loadMore();
   }, [loadMore, needsNextPage]);
   const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
+  const startsFolded = useAtomValue(preferencesAtom, (p) => p.diffFilesCollapsed);
   const collapsedIds = data.files
     .filter((file) =>
       isFileDiffCollapsed(
         file.id,
         null,
         folds,
-        file.id !== heldOpenId && viewedIds.includes(file.id),
+        file.id !== heldOpenId && (startsFolded || viewedIds.includes(file.id)),
       ),
     )
     .map((file) => file.id);
@@ -372,8 +373,11 @@ export function PullRequestDiffScreen() {
                   const file = data.files.find((entry) => entry.id === fileId);
                   if (file === undefined || !viewed.canToggle) return;
                   if (focusIndex >= 0) setFocusShown(true);
-                  // Marking a file viewed closes it, as on the host.
-                  setFolds((current) => withFileDiffFold(current, fileId, undefined));
+                  // Marking a file viewed closes it, as on the host, and unmarking opens it again.
+                  const opens = startsFolded && viewedIds.includes(fileId);
+                  setFolds((current) =>
+                    withFileDiffFold(current, fileId, opens ? false : undefined),
+                  );
                   if (fileId === target?.id) setMarkedTargetId(fileId);
                   void viewed.toggle(file.path);
                 },
