@@ -96,8 +96,8 @@ const sshProbePrerequisites = new Map([
     "Connected over SSH, but Node is not on this host's PATH for non-interactive SSH commands.",
   ],
   [
-    "Node 22.12 or newer is required on the device host.",
-    "Connected over SSH, but this host's Node is older than 22.12. Install Node 22.12 or newer.",
+    "Node 24 or newer is required on the device host.",
+    "Connected over SSH, but this host's Node is older than 24. Install Node 24 or newer.",
   ],
   [
     "npm is missing from the non-interactive SSH PATH.",
@@ -133,6 +133,7 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
 const isToolchainInstallError = Schema.is(DeviceToolchainInstallError);
 
 const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined => {
+  if (error.platformReason) return error.platformReason;
   if (error.step === "probe") return sshProbeFailureMessage(error);
   if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
     return error.cause.message;
@@ -523,6 +524,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const setHostStatus = (
     hostId: DeviceHostId,
     status: DeviceServiceState["hostStatuses"][string],
+    summary?: DeviceHostSummary,
   ) =>
     Effect.suspend(() =>
       !hosts.has(hostId)
@@ -537,6 +539,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 : undefined);
             return {
               ...state,
+              ...(summary
+                ? { hosts: state.hosts.map((host) => (host.id === hostId ? summary : host)) }
+                : {}),
               ...(hostId === LOCAL_DEVICE_HOST_ID
                 ? { hostStatus: status.status, hostStatusDetail: detail }
                 : {}),
@@ -557,6 +562,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }),
     );
 
+  const reportHostFailure = (
+    host: DeviceHost.DeviceHost["Service"],
+    error: Effect.Error<ReturnType<typeof host.ensureAgentReady>>,
+  ) => {
+    const detail =
+      (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message;
+    const status = { status: "failed", detail } as const;
+    return error._tag === "DeviceHostError" && error.platformReason
+      ? Effect.flatMap(host.summary, (summary) => setHostStatus(host.id, status, summary))
+      : setHostStatus(host.id, status);
+  };
+
   const readiness: DeviceService["Service"]["readiness"] = Effect.fn("DeviceService.readiness")(
     function* (hostId) {
       const host = yield* resolveHost(hostId);
@@ -573,13 +590,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           setHostStatus(host.id, { status, detail }).pipe(Effect.asVoid),
         )
         .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
-            }),
-          ),
+          Effect.tapError((error) => reportHostFailure(host, error)),
           Effect.mapError(
             (error) =>
               new DeviceHostUnavailableError({
@@ -633,13 +644,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
         )
         .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
-            }),
-          ),
+          Effect.tapError((error) => reportHostFailure(host, error)),
           Effect.mapError(
             (error) =>
               new DeviceHostUnavailableError({
@@ -1053,7 +1058,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           "-e",
           `const { spawnSync } = require("node:child_process");
   const result = spawnSync(process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg", ["-hide_banner", "-encoders"], {
-    stdio: "inherit", timeout: 10000, killSignal: "SIGKILL",
+    stdio: "inherit", timeout: 10000, killSignal: "SIGKILL", windowsHide: true,
   });
   process.exitCode = result.error ? 1 : (result.status ?? 1);`,
         ]);
@@ -1223,6 +1228,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           );
           const closing =
             input.deviceId === undefined ? inScope : sessionsOpenedBy(inScope, input.deviceId);
+          if (input.shutdown && closing.length === 0)
+            return yield* new DeviceOperationError({
+              operation:
+                "session lookup (no matching session in this thread, so no shutdown was attempted)",
+              reason: "command_failed",
+              cause: { hostId: input.hostId, deviceId: input.deviceId },
+            });
           const ending = input.shutdown
             ? state.sessions.filter((session) =>
                 closing.some(

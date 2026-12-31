@@ -235,6 +235,7 @@ interface RightPanelStoreState {
     relativePath: string,
     line?: number,
     tabMode?: FileTabMode,
+    dialogRequestId?: number,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
@@ -1051,8 +1052,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
   return { byThreadKey, threadPanelVisibilityByThreadKey };
 }
 
-// One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
+// One counter for file tabs and the file dialog: viewers remember handled requests across remounts.
 let lastFileRevealRequestId = 0;
+
+export function nextFileRevealRequestId(): number {
+  return ++lastFileRevealRequestId;
+}
 
 function subagentsKeyIds(key: string | undefined): string[] {
   if (!key) return [];
@@ -1369,7 +1374,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", dialogRequestId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1388,7 +1393,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surface = fileSurface(
               relativePath,
               normalizeRevealLine(line),
-              ++lastFileRevealRequestId,
+              dialogRequestId ?? nextFileRevealRequestId(),
               preview ? "preview" : "kept",
             );
             const previewIndex = preview
@@ -1791,7 +1796,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         })),
       removeThread: (ref) => {
         const threadKey = scopedThreadKey(ref);
-        rightPanelStorage.forget(threadKey);
+        rightPanelStorage.claim(threadKey);
         set((state) => {
           if (
             !(threadKey in state.byThreadKey) &&

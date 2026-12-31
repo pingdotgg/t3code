@@ -2,6 +2,7 @@ import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildReviewThreads,
   decodeCommentsJson,
   decodePipelineJson,
   decodePullRequestJson,
@@ -178,6 +179,40 @@ describe("decodeCommentsJson", () => {
     );
 
     expect(decoded.comments[0]).toMatchObject({ kind: "review-comment", path: "src/app.ts" });
+  });
+});
+
+describe("buildReviewThreads", () => {
+  it("keeps one thread when a middle reply or the root is deleted", () => {
+    const comment = (id: number, parent: number | null, extra: Record<string, unknown> = {}) => ({
+      id,
+      content: { raw: `comment ${id}` },
+      created_on: `2026-05-15T02:0${id}:00+00:00`,
+      ...(parent === null ? {} : { parent: { id: parent } }),
+      inline: { path: "src/app.ts", to: 3 },
+      ...extra,
+    });
+    const threadsOf = (values: ReadonlyArray<unknown>) =>
+      buildReviewThreads(expectSuccess(decodeCommentsJson(page(values))).entries).map((thread) => ({
+        line: thread.line,
+        isResolved: thread.isResolved,
+        comments: thread.comments.map((entry) => entry.id),
+      }));
+
+    expect(
+      threadsOf([
+        comment(1, null, { resolution: {} }),
+        comment(2, 1, { deleted: true, content: { raw: "" } }),
+        comment(3, 2),
+      ]),
+    ).toEqual([{ line: 3, isResolved: true, comments: ["1", "3"] }]);
+    expect(
+      threadsOf([
+        comment(1, null, { deleted: true, content: { raw: "" } }),
+        comment(2, 1),
+        comment(3, 1),
+      ]),
+    ).toEqual([{ line: 3, isResolved: false, comments: ["2", "3"] }]);
   });
 });
 

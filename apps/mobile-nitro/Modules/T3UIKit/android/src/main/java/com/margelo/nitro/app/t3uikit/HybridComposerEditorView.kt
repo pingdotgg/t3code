@@ -132,8 +132,8 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      val inset = (value * editor.resources.displayMetrics.density).toInt()
-      editor.setPadding(0, inset, 0, inset)
+      // Nitro applies the actual padding from the layout. Center only the compact row.
+      editor.gravity = (if (value > 0) Gravity.TOP else Gravity.CENTER_VERTICAL) or Gravity.START
     }
 
   override var editable: Boolean = true

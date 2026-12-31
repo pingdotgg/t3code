@@ -14,10 +14,10 @@ export function contextMenuSourceOf(
 }
 
 /**
- * Opens an element's context menu from the keyboard. Chromium on macOS turns neither
- * Shift+F10 nor the ContextMenu key into a `contextmenu` event, so the key is handled
- * here and the element's own handler receives a menu event that reads as keyboard-opened.
- * Preventing the key keeps other platforms from opening the menu a second time.
+ * Opens an element's context menu from the keyboard, which Chromium on macOS never does itself.
+ * The element's own handler receives a menu event that reads as keyboard-opened. Preventing the
+ * key stops a second menu elsewhere, except for the ContextMenu key on Windows: its event comes
+ * on release, and the open menu cancels it.
  */
 export function openContextMenuFromKeyboard(
   event: Pick<KeyboardEvent, "key" | "shiftKey" | "preventDefault"> & {

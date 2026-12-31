@@ -19,6 +19,7 @@ import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-m
 import {
   makeQueuedRunEditStore,
   resolveQueuedEditExit,
+  withoutRemovedScreenshots,
   type QueuedRunsAtom,
 } from "@t3tools/client-runtime/queued-run-edit";
 
@@ -167,9 +168,8 @@ export function beginQueuedRunEdit(
 ): void {
   if (isQueuedRunEditSaving(threadKey)) return;
   const previous = getQueuedRunEdit(threadKey);
-  if (previous !== null && previous.runId !== edit.runId) {
-    clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
-  }
+  // Only Save or Cancel ends an edit; opening another would drop what was typed.
+  if (previous !== null && previous.runId !== edit.runId) return;
   // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
   abortComposerDraftOperations(threadKey);
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
@@ -282,8 +282,10 @@ export function resolveQueuedEditPayload(input: {
       "id" in attachment && attachment.id ? [attachment.id] : [],
     ),
   );
-  const records = (rebound?.records ?? []).filter(
-    (record) => !("attachmentId" in record) || liveIds.has(record.attachmentId),
+  const records = withoutRemovedScreenshots(
+    (rebound?.records ?? []).filter(
+      (record) => !("attachmentId" in record) || liveIds.has(record.attachmentId),
+    ),
   );
   // An omitted context keeps the message's old records, so clearing the last one is sent explicitly.
   const clearsRecords = records.length === 0 && (input.edit.context?.records.length ?? 0) > 0;

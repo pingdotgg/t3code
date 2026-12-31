@@ -71,6 +71,7 @@ export function openComposerSecretSheet(input: Omit<SheetTarget, "session">): vo
     sheet,
     mNow(msg("Add a secret")),
     "",
+    true,
     () => {},
     () => {
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
