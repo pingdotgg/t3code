@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+  withLiteralBareMarkers,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -91,4 +95,26 @@ describe("resolveUserMessagePresentation", () => {
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
   });
+});
+
+describe("withLiteralBareMarkers", () => {
+  it.each([
+    ["1.", "1\\."],
+    ["2) ", "2\\) "],
+    ["-", "\\-"],
+    ["*", "\\*"],
+    ["+", "\\+"],
+    ["##", "\\##"],
+    [">>", "\\>>"],
+    ["1.\r\n\n2.", "1\\.\r\n\n2\\."],
+  ])("keeps the typed marker of %j visible", (text, literal) => {
+    expect(withLiteralBareMarkers(text)).toBe(literal);
+  });
+
+  it.each(["1. a\n2. b", "1. a\n2.", "- a", "# Title", "> quote", "---", "* * *", "1.5", "    -"])(
+    "leaves %j as Markdown",
+    (text) => {
+      expect(withLiteralBareMarkers(text)).toBe(text);
+    },
+  );
 });
