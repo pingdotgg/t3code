@@ -24,6 +24,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2DelegatedFrom,
@@ -8720,6 +8721,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ('subagent:turn-start-commands:running', ${threadId}, NULL, 'node', 'codex',
            'provider_native', 'running', ${nowIso}, '{}')
       `;
+        // One child messaged again: its first call completed, its second still runs in the run that made it.
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+          child_thread_id, payload_json
+        ) VALUES
+          ('subagent:turn-start-commands:call-1', ${threadId}, NULL, 'node', 'opencode',
+           'provider_native', 'completed', ${nowIso}, 'thread:turn-start-commands:busy-child', '{}'),
+          ('subagent:turn-start-commands:call-2', ${threadId}, NULL, 'node', 'opencode',
+           'provider_native', 'running', ${nowIso}, 'thread:turn-start-commands:busy-child', '{}')
+      `;
         yield* sql`
         INSERT INTO orchestration_v2_projection_context_transfers (
           context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at,
@@ -15189,6 +15201,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const sql = yield* SqlClient.SqlClient;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("thread:active-shell-delegated-from");
+        const issue = {
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "acme/widgets",
+          key: "42",
+          projectId: ProjectId.make("project:active-shell-delegated-from"),
+          url: "https://github.com/acme/widgets/issues/42",
+          source: "agent" as const,
+          linkedAt: DateTime.formatIso(now),
+          displayKey: "#42",
+          title: "Linked issue",
+        };
         const delegatedFrom = {
           environmentId: EnvironmentId.make("env:origin"),
           threadId: ThreadId.make("thread:origin"),
@@ -15198,7 +15222,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           threadCreatedEvent(
             "event:active-shell-delegated-from:created",
             makeThread(threadId, now, {
-              projectId: ProjectId.make("project:active-shell-delegated-from"),
+              projectId: issue.projectId,
+              issues: [issue],
               title: "Delegated child",
               lineage: {
                 parentThreadId: null,
@@ -15244,6 +15269,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           statement.includes("FROM orchestration_v2_projection_threads t"),
         );
         assert.isDefined(awarenessQuery);
+        const rows = yield* sql.unsafe<{ thread_id: string; payload_json: string }>(awarenessQuery);
+        const row = rows.find((candidate) => candidate.thread_id === threadId)!;
+        assert.notProperty(JSON.parse(row.payload_json), "issues");
+        assert.deepEqual((yield* store.getThreadShell(threadId))?.issues, [issue]);
         const awarenessPlan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${awarenessQuery}`,
         ))
