@@ -6,7 +6,7 @@ import {
   withoutConversationSurfaces,
 } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { isThreadPoppedOut, threadPopoutWindow } from "../threadPopoutStore";
+import { isThreadPoppedOut } from "../threadPopoutStore";
 import { closeRightPanel } from "./closeRightPanel";
 import { focusTerminalOnNavigation } from "./terminalFocus";
 
@@ -45,13 +45,10 @@ export function revealThreadTerminal(
   const surface = selectThreadRightPanelState(panels.byThreadKey, threadRef).surfaces.find(
     (surface) => surface.kind === "terminal" && surface.terminalIds.includes(terminalId),
   );
-  const doc =
-    threadPopoutWindow(threadRef)?.document ??
-    (typeof document !== "undefined" ? document : undefined);
   if (surface) {
     panels.activateTerminal(threadRef, surface.id, terminalId);
     panels.activateSurface(threadRef, surface.id);
-    focusTerminalOnNavigation(threadRef, terminalId, doc);
+    focusTerminalOnNavigation(threadRef, terminalId);
     return;
   }
   uncoverTerminalDrawer(threadRef, options);
@@ -59,5 +56,5 @@ export function revealThreadTerminal(
     open: true,
     active: true,
   });
-  focusTerminalOnNavigation(threadRef, terminalId, doc);
+  focusTerminalOnNavigation(threadRef, terminalId);
 }

@@ -1,4 +1,4 @@
-import { isElementOfAnyWindow, isHTMLElementOfAnyWindow } from "./ownerWindow";
+import { isHTMLElementOfAnyWindow } from "./ownerWindow";
 
 export const FILE_PREVIEW_DIALOG_ID = "file-preview-dialog";
 export const COMPOSER_FILE_PREVIEW_DIALOG_ID = "composer-file-preview-dialog";
@@ -38,9 +38,7 @@ export function isBrowserSurfaceFocused(doc: Document = document): boolean {
 
 export function isPanelFindAvailable(doc: Document = document): boolean {
   if (isBrowserSurfaceFocused(doc)) return true;
-  const activeElement = doc.activeElement;
-  if (!isElementOfAnyWindow(activeElement) || !activeElement.isConnected) return false;
-  const panel = activeElement.closest("[data-preview-panel-mode]");
+  const panel = doc.activeElement?.closest("[data-preview-panel-mode]");
   if (!panel) return false;
   return Array.from(panel.querySelectorAll("[data-panel-find-responder]")).some(
     (responder) => responder.getClientRects().length > 0,

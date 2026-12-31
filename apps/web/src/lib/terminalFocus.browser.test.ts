@@ -1,23 +1,17 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { useRightPanelStore } from "../rightPanelStore";
-import { hasCommandForKeyDown, registerCommands } from "../shortcuts/dispatcher";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { isMacPlatform } from "./utils";
-import { isBrowserSurfaceFocused, isPanelFindAvailable, isPreviewFocused } from "./previewFocus";
 
 import {
   consumePendingTerminalFocus,
   focusTerminal,
   focusTerminalOnNavigation,
   focusTerminalViewport,
-  getTerminalFocusOwner,
-  isTerminalFocused,
   registerTerminalFocusTarget,
   restoreFocusOnThreadEnter,
-  subscribeToTerminalFocusChanges,
 } from "./terminalFocus";
 
 // The drawer's collapsed shape: a 0fr grid row that clips the viewport, which
@@ -96,7 +90,7 @@ function mountThread(threadId: string, environmentId = "env") {
       focus: () => {
         if (id === "drawer" && !drawerState.visible) return false;
         input.focus();
-        return document.activeElement === input;
+        return input.ownerDocument.activeElement === input;
       },
     });
     return {
@@ -213,276 +207,31 @@ describe("thread focus restoration", () => {
       expect(document.activeElement).not.toBe(drawer.input);
     },
   );
-});
 
-function openPopoutWindow(): Window & typeof globalThis {
-  const popout = window.open("about:blank", "", "popup,width=480,height=320");
-  if (popout === null) throw new Error("expected pop-out window to open");
-  return popout as Window & typeof globalThis;
-}
+  it("keeps a pop-out's terminal request and focus memory apart from the main window's", () => {
+    using stack = new DisposableStack();
+    const popout = window.open("about:blank", "", "popup,width=480,height=320")!;
+    stack.defer(() => popout.close());
+    using poppedOut = mountThread("in-pop-out");
+    popout.document.body.append(poppedOut.root);
+    const leavePopout = poppedOut.enter();
+    using first = mountThread("first-in-main");
+    const leaveFirst = first.enter();
 
-describe("popped-out thread window focus", () => {
-  it("detects terminal focus owner, notifies listeners, and routes shortcuts in a pop-out window", () => {
-    const popout = openPopoutWindow();
-    using _popout = { [Symbol.dispose]: () => popout.close() };
-    const listener = vi.fn();
-    using _unsubscribe = { [Symbol.dispose]: subscribeToTerminalFocusChanges(listener, popout) };
-    const terminalSplit = vi.fn();
-    const diffToggle = vi.fn();
-    using _commands = {
-      [Symbol.dispose]: registerCommands(
-        {
-          "terminal.split": () => void terminalSplit(),
-          "diff.toggle": () => void diffToggle(),
-        },
-        { view: popout },
-      ),
-    };
+    focusTerminal(poppedOut.ref, "late");
+    leaveFirst();
+    using second = mountThread("second-in-main");
+    const leaveSecond = second.enter();
+    using late = poppedOut.mountTerminal("late");
+    expect(popout.document.activeElement).toBe(late.input);
 
-    const drawer = popout.document.createElement("div");
-    drawer.dataset.terminalOwner = "drawer";
-    const drawerInput = popout.document.createElement("textarea");
-    drawer.append(drawerInput);
-    const panel = popout.document.createElement("div");
-    panel.dataset.terminalOwner = "right-panel";
-    const panelInput = popout.document.createElement("textarea");
-    panel.append(panelInput);
-    popout.document.body.append(drawer, panel);
-
-    drawerInput.focus();
-    expect(popout.document.activeElement).toBe(drawerInput);
-    expect(getTerminalFocusOwner(popout.document)).toBe("drawer");
-    expect(isTerminalFocused(popout.document)).toBe(true);
-    expect(listener).toHaveBeenCalled();
-
-    const mac = isMacPlatform(navigator.platform);
-    const splitEvent = new popout.KeyboardEvent("keydown", {
-      key: "d",
-      metaKey: mac,
-      ctrlKey: !mac,
-      view: popout,
-      cancelable: true,
-      bubbles: true,
-    });
-    drawerInput.dispatchEvent(splitEvent);
-    expect(hasCommandForKeyDown(splitEvent)).toBe(true);
-    expect(terminalSplit).toHaveBeenCalledOnce();
-    expect(diffToggle).not.toHaveBeenCalled();
-
-    panelInput.focus();
-    expect(getTerminalFocusOwner(popout.document)).toBe("right-panel");
-  });
-
-  it("detects preview focus, browser surface focus, and panel find in a pop-out window", () => {
-    const popout = openPopoutWindow();
-    using _popout = { [Symbol.dispose]: () => popout.close() };
-
-    const panel = popout.document.createElement("div");
-    panel.setAttribute("data-preview-panel-mode", "inline");
-    const tab = popout.document.createElement("button");
-    tab.textContent = "Files";
-    const filesResponder = popout.document.createElement("div");
-    filesResponder.setAttribute("data-panel-find-responder", "");
-    filesResponder.textContent = "files";
-    panel.append(tab, filesResponder);
-    popout.document.body.append(panel);
-
-    tab.focus();
-    expect(popout.document.activeElement).toBe(tab);
-    expect(isPreviewFocused(popout.document)).toBe(true);
-    expect(isBrowserSurfaceFocused(popout.document)).toBe(false);
-    expect(isPanelFindAvailable(popout.document)).toBe(true);
-
-    const browser = popout.document.createElement("div");
-    browser.setAttribute("data-preview-view", "");
-    browser.tabIndex = 0;
-    panel.append(browser);
-    browser.focus();
-    expect(isPreviewFocused(popout.document)).toBe(true);
-    expect(isBrowserSurfaceFocused(popout.document)).toBe(true);
-    expect(isPanelFindAvailable(popout.document)).toBe(true);
-
-    const terminal = popout.document.createElement("div");
-    terminal.dataset.terminalOwner = "right-panel";
-    const terminalInput = popout.document.createElement("textarea");
-    terminal.append(terminalInput);
-    panel.append(terminal);
-    terminalInput.focus();
-    expect(isPreviewFocused(popout.document)).toBe(false);
-  });
-
-  it.each(["keydown", "pointerdown"] as const)(
-    "cancels pending terminal focus on pop-out composer %s before mount",
-    (interaction) => {
-      const popout = openPopoutWindow();
-      using _popout = { [Symbol.dispose]: () => popout.close() };
-      const ref = scopeThreadRef(
-        EnvironmentId.make("env"),
-        ThreadId.make(`popout-cancel-${interaction}`),
-      );
-      const root = popout.document.createElement("div");
-      const composer = popout.document.createElement("textarea");
-      composer.dataset.workspaceArea = "composer";
-      root.append(composer);
-      popout.document.body.append(root);
-      useTerminalUiStateStore
-        .getState()
-        .ensureTerminal(ref, "drawer", { open: true, active: true });
-      using _leave = {
-        [Symbol.dispose]: restoreFocusOnThreadEnter(ref, {
-          root,
-          focusComposer: () => composer.focus(),
-        }),
-      };
-
-      expect(popout.document.activeElement).toBe(composer);
-      focusTerminal(ref, "drawer");
-      if (interaction === "keydown") {
-        composer.dispatchEvent(new popout.KeyboardEvent("keydown", { key: "a", bubbles: true }));
-      } else {
-        composer.dispatchEvent(new popout.PointerEvent("pointerdown", { bubbles: true }));
-      }
-
-      const terminalInput = popout.document.createElement("textarea");
-      root.append(terminalInput);
-      const unregister = registerTerminalFocusTarget({
-        threadRef: ref,
-        terminalId: "drawer",
-        element: terminalInput,
-        focus: () => {
-          terminalInput.focus();
-          return popout.document.activeElement === terminalInput;
-        },
-      });
-      using _unregister = { [Symbol.dispose]: unregister };
-
-      expect(popout.document.activeElement).toBe(composer);
-    },
-  );
-
-  it("tracks entered threads per document so pop-out and main windows do not clobber each other", () => {
-    const popout = openPopoutWindow();
-    using _popout = { [Symbol.dispose]: () => popout.close() };
-
-    using mainThread = mountThread("main-window-thread");
-    const leaveMain = mainThread.enter();
-
-    const popoutRef = scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("popout-thread"));
-    const popoutRoot = popout.document.createElement("div");
-    const popoutComposer = popout.document.createElement("textarea");
-    popoutComposer.dataset.workspaceArea = "composer";
-    const popoutTerminal = popout.document.createElement("textarea");
-    popoutRoot.append(popoutComposer, popoutTerminal);
-    popout.document.body.append(popoutRoot);
-    useTerminalUiStateStore
-      .getState()
-      .ensureTerminal(popoutRef, "drawer", { open: true, active: true });
-    const unregisterPopoutTerminal = registerTerminalFocusTarget({
-      threadRef: popoutRef,
-      terminalId: "drawer",
-      element: popoutTerminal,
-      focus: () => {
-        popoutTerminal.focus();
-        return popout.document.activeElement === popoutTerminal;
-      },
-    });
-    const leavePopout = restoreFocusOnThreadEnter(popoutRef, {
-      root: popoutRoot,
-      focusComposer: () => popoutComposer.focus(),
-    });
-
-    // Main switches to another thread while the pop-out stays open on popoutRef.
-    leaveMain();
-    using otherMain = mountThread("other-main-thread");
-    using _leaveOtherMain = { [Symbol.dispose]: otherMain.enter() };
-
-    // A pending terminal focus in the pop-out survives main-window navigation.
-    focusTerminal(popoutRef, "late-drawer");
-    using thirdMain = mountThread("third-main-thread");
-    using _leaveThirdMain = { [Symbol.dispose]: thirdMain.enter() };
-    const lateTerminal = popout.document.createElement("textarea");
-    popoutRoot.append(lateTerminal);
-    using _unregisterLate = {
-      [Symbol.dispose]: registerTerminalFocusTarget({
-        threadRef: popoutRef,
-        terminalId: "late-drawer",
-        element: lateTerminal,
-        focus: () => {
-          lateTerminal.focus();
-          return popout.document.activeElement === lateTerminal;
-        },
-      }),
-    };
-    expect(popout.document.activeElement).toBe(lateTerminal);
-
-    // Clicking the sidebar terminal indicator for the already-popped-out thread must not leave
-    // a stale navigation mark that skips composer restoration when the pop-out closes back here.
-    focusTerminalOnNavigation(popoutRef, "drawer", popout.document);
-    expect(popout.document.activeElement).toBe(popoutTerminal);
-    popoutComposer.focus();
+    // A reveal in the pop-out navigates nowhere, so the thread's return restores its composer.
+    focusTerminalOnNavigation(poppedOut.ref, "late");
+    poppedOut.composer.focus();
     leavePopout();
-    unregisterPopoutTerminal();
-
-    // Bring popoutRef back into the main window: its remembered composer focus must restore.
-    const broughtBackRoot = document.createElement("div");
-    const broughtBackComposer = document.createElement("textarea");
-    broughtBackComposer.dataset.workspaceArea = "composer";
-    broughtBackRoot.append(broughtBackComposer);
-    document.body.append(broughtBackRoot);
-    using _broughtBackRoot = { [Symbol.dispose]: () => broughtBackRoot.remove() };
-    (document.activeElement as HTMLElement | null)?.blur();
-    using _leaveBroughtBack = {
-      [Symbol.dispose]: restoreFocusOnThreadEnter(popoutRef, {
-        root: broughtBackRoot,
-        focusComposer: () => broughtBackComposer.focus(),
-      }),
-    };
-
-    expect(document.activeElement).toBe(broughtBackComposer);
-  });
-
-  it("restores the target after another window consumes a lost navigation request", () => {
-    const popout = openPopoutWindow();
-    using _popout = { [Symbol.dispose]: () => popout.close() };
-
-    using currentMain = mountThread("focus-race-current-main");
-    using _leaveCurrentMain = { [Symbol.dispose]: currentMain.enter() };
-
-    const targetRef = scopeThreadRef(
-      EnvironmentId.make("env"),
-      ThreadId.make("focus-race-target-main"),
-    );
-    useTerminalUiStateStore
-      .getState()
-      .ensureTerminal(targetRef, "drawer", { open: true, active: true });
-    focusTerminalOnNavigation(targetRef, "drawer", document);
-
-    const popoutRef = scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("focus-race-popout"));
-    const popoutRoot = popout.document.createElement("div");
-    const popoutComposer = popout.document.createElement("textarea");
-    popoutComposer.dataset.workspaceArea = "composer";
-    popoutRoot.append(popoutComposer);
-    popout.document.body.append(popoutRoot);
-    using _leavePopout = {
-      [Symbol.dispose]: restoreFocusOnThreadEnter(popoutRef, {
-        root: popoutRoot,
-        focusComposer: () => popoutComposer.focus(),
-      }),
-    };
-
-    const targetRoot = document.createElement("div");
-    const targetComposer = document.createElement("textarea");
-    targetComposer.dataset.workspaceArea = "composer";
-    targetRoot.append(targetComposer);
-    document.body.append(targetRoot);
-    using _targetRoot = { [Symbol.dispose]: () => targetRoot.remove() };
-    using _leaveTarget = {
-      [Symbol.dispose]: restoreFocusOnThreadEnter(targetRef, {
-        root: targetRoot,
-        focusComposer: () => targetComposer.focus(),
-      }),
-    };
-
-    expect(document.activeElement).toBe(targetComposer);
+    leaveSecond();
+    document.body.append(poppedOut.root);
+    stack.defer(poppedOut.enter());
+    expect(document.activeElement).toBe(poppedOut.composer);
   });
 });
