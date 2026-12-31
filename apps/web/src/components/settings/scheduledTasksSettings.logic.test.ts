@@ -162,6 +162,36 @@ it("merges days changed elsewhere into an open form unless its days were edited"
   expect(days({ ...opened, weekdays: new Set([1, 3]) })).toEqual(new Set([1, 3]));
 });
 
+it("follows fields only another client changed once an edit beside them is undone", () => {
+  const task: ScheduledTask = {
+    ...legacyTask,
+    threadMode: "new_thread",
+    workspaceStrategy: { type: "worktree", baseRef: "main" },
+  };
+  const opened = taskToDraft(task);
+  const released: ScheduledTask = {
+    ...task,
+    workspaceStrategy: { type: "worktree", baseRef: "release" },
+  };
+
+  const rooted = { base: opened, draft: { ...opened, workspaceMode: "root" as const } };
+  const beside = rebaseTaskDraft(rooted, released);
+  const undone = { ...beside, draft: { ...beside.draft, workspaceMode: "worktree" as const } };
+  expect(rebaseTaskDraft(undone, released).draft.baseRef).toBe("release");
+
+  // Switching projects clears the branch, which is not the user's edit.
+  const continued: ScheduledTask = { ...task, threadMode: "continue" };
+  const away = rebaseTaskDraft(
+    { base: opened, draft: changeDraftProject(opened, "project:other", task) },
+    continued,
+  );
+  const back = { ...away, draft: changeDraftProject(away.draft, task.projectId, continued) };
+  expect(
+    rebaseTaskDraft(rebaseTaskDraft(back, continued), { ...released, threadMode: "continue" })
+      .draft,
+  ).toMatchObject({ threadMode: "continue", baseRef: "release" });
+});
+
 describe("one-time scheduled tasks", () => {
   afterEach(() => vi.unstubAllEnvs());
 

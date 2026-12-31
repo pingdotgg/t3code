@@ -22,10 +22,17 @@ const sameValue = (left: unknown, right: unknown) =>
 const isUsers = <T>({ base, draft, kept }: RebasedDraft<T>, key: keyof T) =>
   kept?.has(key) === true || !sameValue(base[key], draft[key]);
 
-/** Marks the user's fields in a group the server changed too. */
-function keepEdited<T>(session: RebasedDraft<T>, keys: FieldGroup<T>, remote: T): RebasedDraft<T> {
-  if (keys.every((key) => sameValue(session.base[key], remote[key]))) return session;
-  const edited = keys.filter((key) => isUsers(session, key));
+/** Keeps the fields both sides changed, or with `whole` all the user changed. */
+function keepEdited<T>(
+  session: RebasedDraft<T>,
+  keys: FieldGroup<T>,
+  remote: T,
+  whole = false,
+): RebasedDraft<T> {
+  const edited = keys.filter(
+    (key) => isUsers(session, key) && (whole || !sameValue(session.base[key], remote[key])),
+  );
+  if (edited.length === 0) return session;
   return { ...session, kept: new Set<PropertyKey>([...(session.kept ?? []), ...edited]) };
 }
 
@@ -117,9 +124,8 @@ export function rebaseScheduledTaskSchedule<
   const unused: ReadonlyArray<PropertyKey> = draft[mode] === "once" ? [] : ["runAt", "savedRunAt"];
   const used = keys.filter((key) => !unused.includes(key));
   if (!used.some((key) => isUsers(session, key))) return takeRemote(session, keys, remote);
-  // While the server keeps its type, a look at another type claims only what both sides changed.
-  const contested = base[mode] === remote[mode] ? used.map((key) => [key]) : [used];
-  return contested.reduce((kept, group) => keepEdited(kept, group, remote), session);
+  // A type changed on the server would replace every field, also those it did not change itself.
+  return keepEdited(session, used, remote, base[mode] !== remote[mode]);
 }
 
 type MobileScheduleDraft = WebhookDedupeDraft & {
