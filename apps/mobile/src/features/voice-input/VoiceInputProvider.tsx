@@ -6,8 +6,10 @@ import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useCallback, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
-import { Effect } from "effect";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { makeMutable } from "react-native-reanimated";
 
 import {

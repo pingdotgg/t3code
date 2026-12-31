@@ -2,7 +2,7 @@ import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";
@@ -369,7 +369,7 @@ export function PullRequestReviewersRow(props: RowProps) {
               <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
                 {review.author?.login ?? gt`Unknown reviewer`}
               </Text>
-              {review.outdated ? (
+              {review.reviewState === "APPROVED" && review.outdated ? (
                 <Text className="shrink-0 text-sm text-foreground-muted">{gt`Outdated`}</Text>
               ) : null}
             </View>
@@ -377,7 +377,9 @@ export function PullRequestReviewersRow(props: RowProps) {
           {props.pr.reviewers
             .filter(
               (reviewer) =>
-                !summary.reviews.some((review) => review.author?.login === reviewer.login),
+                !summary.reviews.some(
+                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+                ),
             )
             .map((reviewer) => (
               <View

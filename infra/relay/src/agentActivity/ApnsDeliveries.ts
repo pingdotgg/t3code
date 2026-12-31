@@ -48,6 +48,8 @@ import { withSpanAttributes } from "../observability.ts";
 
 import {
   alertForAttentionTransition,
+  alertForActivityRows,
+  alertForFirstResult,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
   rowPhasesChanged,
@@ -209,6 +211,7 @@ function notificationForState(input: {
 function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
 }): ChosenLiveActivityDelivery | "suppressed" | null {
@@ -246,6 +249,7 @@ function chooseLiveActivityDelivery(input: {
   }
   const nextAggregate = input.aggregate;
   const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+  const { state } = input;
   return shouldUpdateLiveActivity({
     previousAggregate,
     nextAggregate,
@@ -269,7 +273,16 @@ function chooseLiveActivityDelivery(input: {
               preferences,
               nowMs: input.nowMs,
               includeUnobserved: true,
-            })),
+            }) ??
+            (previousAggregate === null && state
+              ? alertForFirstResult({
+                  nextAggregate,
+                  preferences,
+                  nowMs: input.nowMs,
+                  isPublished: (row) =>
+                    row.environmentId === state.environmentId && row.threadId === state.threadId,
+                })
+              : null)),
       }
     : "suppressed";
 }
@@ -660,15 +673,26 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claim = yield* attempts.claimSourceJob({
-      userId: input.target.user_id,
-      environmentId: null,
-      threadId: null,
-      deviceId: input.target.device_id,
-      kind: input.kind,
-      sourceJobId: input.sourceJobId,
-      token: input.token,
-    });
+    // Repeating an update without an alert silently redraws the same card, so it is not worth
+    // claiming: these are most jobs, and a row for each outgrew what the prune could delete.
+    const needsClaim = input.kind === "live_activity_end" || alert !== null;
+    const claim = needsClaim
+      ? yield* attempts.claimSourceJob({
+          userId: input.target.user_id,
+          environmentId: null,
+          threadId: null,
+          deviceId: input.target.device_id,
+          kind: input.kind,
+          sourceJobId: input.sourceJobId,
+          token: input.token,
+        })
+      : "claimed";
+    const completeJob = (
+      outcome: Omit<Parameters<typeof attempts.completeSourceJob>[0], "sourceJobId">,
+    ) =>
+      needsClaim
+        ? attempts.completeSourceJob({ sourceJobId: input.sourceJobId, ...outcome })
+        : Effect.void;
     if (claim === "completed") {
       return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
@@ -681,14 +705,12 @@ const make = Effect.gen(function* () {
       token: input.token,
     });
     if (!currentTarget) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs delivery job skipped.",
-      });
+      yield* completeJob({ apnsReason: "Stale APNs delivery job skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
     if (alert) {
+      const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
@@ -705,7 +727,21 @@ const make = Effect.gen(function* () {
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
-            }));
+            }) ??
+            (previousAggregate === null
+              ? alertForFirstResult({
+                  nextAggregate: aggregate,
+                  preferences,
+                  nowMs: now.epochMilliseconds,
+                  // The job names no thread, so its alert text identifies the published row.
+                  isPublished: (row) => {
+                    const rowAlert = alertForActivityRows([row]);
+                    return (
+                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
+                    );
+                  },
+                })
+              : null));
     }
     if (
       aggregate !== null &&
@@ -714,10 +750,7 @@ const make = Effect.gen(function* () {
         aggregate,
       }))
     ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
+      yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A contentless end must not retire a card that newer work now owns. An
@@ -728,10 +761,7 @@ const make = Effect.gen(function* () {
       parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
       (yield* userHasContentToShow(input.target.user_id))
     ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs end job skipped.",
-      });
+      yield* completeJob({ apnsReason: "Stale APNs end job skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
@@ -768,10 +798,7 @@ const make = Effect.gen(function* () {
         invalidatedAt: iso,
       });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
+    yield* completeJob(deliveryAttemptOutcome(result));
     return {
       deviceId: input.target.device_id,
       kind: input.kind,

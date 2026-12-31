@@ -1,3 +1,4 @@
+import "../../browserPolyfills";
 import { previewUnlock } from "./previewUnlock";
 import type { Database } from "sql.js";
 
@@ -338,13 +339,23 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
         )[0]
         ?.values.map((row) => String(row[0])) ?? [];
     if (tables.length > 100) throw new PreviewError({ code: "database-too-many-tables" });
+    const countRows = (name: string) => {
+      const table = quote(name);
+      try {
+        return database!.exec(`SELECT count(*) FROM ${table}`);
+      } catch (cause) {
+        // Only the app that wrote the file has its custom collations, so skip the indexes that need one.
+        if (cause instanceof Error && /no such collation sequence/i.test(cause.message)) {
+          return database!.exec(`SELECT count(*) FROM ${table} NOT INDEXED`);
+        }
+        throw cause;
+      }
+    };
     reply({
       type: "sqlite",
       tables: tables.map((name) => ({
         name,
-        count: Number(
-          database!.exec(`SELECT count(*) FROM ${quote(name)}`)[0]?.values[0]?.[0] ?? 0,
-        ),
+        count: Number(countRows(name)[0]?.values[0]?.[0] ?? 0),
       })),
     });
   } else {

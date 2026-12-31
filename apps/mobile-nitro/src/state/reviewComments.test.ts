@@ -1,11 +1,10 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 const storage = vi.hoisted(() => {
@@ -16,8 +15,8 @@ const storage = vi.hoisted(() => {
   return {
     registry: { current: undefined as unknown },
     nextUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`,
-    readCacheFile: async () => (pendingRead ? pendingRead : stored),
-    writeCacheFile: async (_path: string, contents: string) => {
+    readDocumentFile: async () => (pendingRead ? pendingRead : stored),
+    writeDocumentFile: async (_path: string, contents: string) => {
       stored = contents;
       writeWaiters.shift()?.resolve(contents);
     },
@@ -38,8 +37,8 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({ clearWhenEnvironmentRe
 vi.mock("../platform/native.ts", () => ({
   randomUUID: storage.nextUuid,
   t3Platform: () => ({
-    readCacheFile: storage.readCacheFile,
-    writeCacheFile: storage.writeCacheFile,
+    readDocumentFile: storage.readDocumentFile,
+    writeDocumentFile: storage.writeDocumentFile,
   }),
 }));
 vi.mock("./registry.ts", () => ({

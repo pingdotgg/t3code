@@ -1,18 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
+import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  EnvironmentId,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
-  type PreviewEvent,
-  type ServerConfig,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
   type TerminalSummary,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -26,7 +25,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -35,6 +36,7 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
@@ -112,6 +114,16 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     readonly rpcSession?: RpcSession.RpcSession;
   } = {},
 ) {
+  const environmentEntries = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+  >(
+    new Map([
+      [
+        QUERY_ENVIRONMENT.environmentId,
+        { target: QUERY_ENVIRONMENT, profile: Option.none(), enabled: true },
+      ],
+    ]),
+  );
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
   const supervisorSession = yield* SubscriptionRef.make(
     // A test session names no capability unless it brings its own config, as an older server does.
@@ -146,6 +158,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
       ),
     );
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+    entries: environmentEntries,
     run,
     followStream,
     stateChanges: () => SubscriptionRef.changes(supervisorState),
@@ -1795,13 +1808,17 @@ describe("finite environment subscription lifecycle", () => {
         const releaseFinal = yield* Deferred.make<void>();
         const sawEarly = yield* Deferred.make<void>();
         const sawFinal = yield* Deferred.make<void>();
-        const closed = yield* Deferred.make<void>();
-        const stream = Stream.concat(
+        const scopeExit = yield* Deferred.make<Exit.Exit<unknown, unknown>>();
+        const values = Stream.concat(
           Stream.succeed({ complete: false, count: 1 }),
           Stream.fromEffect(
             Deferred.await(releaseFinal).pipe(Effect.as({ complete: true, count: 123 })),
           ),
-        ).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)));
+        );
+        // RpcClient opens its span in this scope, so the scope's exit is the span's status.
+        const stream = Stream.unwrap(
+          Effect.addFinalizer((exit) => Deferred.succeed(scopeExit, exit)).pipe(Effect.as(values)),
+        );
         const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
           followStream: (_environmentId: EnvironmentId, source: typeof stream) =>
             Stream.concat(source, Stream.never),
@@ -1844,7 +1861,7 @@ describe("finite environment subscription lifecycle", () => {
         expect(early.waiting).toBe(true);
         yield* Deferred.succeed(releaseFinal, undefined);
         yield* Deferred.await(sawFinal);
-        yield* Deferred.await(closed);
+        expect(Exit.isSuccess(yield* Deferred.await(scopeExit))).toBe(true);
         const final = registry.get(atom);
         expect(AsyncResult.isSuccess(final) && final.value.count).toBe(123);
         expect(final.waiting).toBe(false);
@@ -2175,7 +2192,10 @@ describe("environment query lifecycle", () => {
         stage: null,
         attempt: 0,
       }),
-      expectedFailure: null,
+      expected: new EnvironmentRpcUnavailableError({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        message: "Environment Query environment is not connected.",
+      }),
     },
     {
       condition: "while the environment is offline",
@@ -2185,9 +2205,9 @@ describe("environment query lifecycle", () => {
         stage: null,
         lastFailure: OFFLINE_QUERY_FAILURE,
       }),
-      expectedFailure: OFFLINE_QUERY_FAILURE,
+      expected: OFFLINE_QUERY_FAILURE,
     },
-  ] as const)("settles as unavailable $condition", ({ state, expectedFailure }) =>
+  ] as const)("settles as unavailable $condition", ({ state, expected }) =>
     Effect.gen(function* () {
       const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"));
       const registry = yield* mountEnvironmentQuery(harness.atom);
@@ -2204,8 +2224,11 @@ describe("environment query lifecycle", () => {
       const result = registry.get(harness.atom);
       expect(AsyncResult.isFailure(result)).toBe(true);
       expect(result.waiting).toBe(false);
-      if (AsyncResult.isFailure(result) && expectedFailure !== null) {
-        expect(Cause.squash(result.cause)).toBe(expectedFailure);
+      if (AsyncResult.isFailure(result)) {
+        expect(Cause.squash(result.cause)).toMatchObject({
+          _tag: expected._tag,
+          message: expected.message,
+        });
       }
     }),
   );
@@ -2377,6 +2400,43 @@ describe("environment query lifecycle", () => {
       yield* Effect.addFinalizer(() => Effect.sync(coldRemount));
       expect(yield* read).toBe(4);
       expect(executions).toBe(4);
+    }),
+  );
+
+  it.effect("stops interval polling while only an idle reader above it keeps the query built", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      let executions = 0;
+      const trigger = Atom.make(0).pipe(Atom.keepAlive);
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.sync(() => (executions += 1)),
+        { refreshTrigger: trigger, refreshIntervalMs: 1_000 },
+      );
+      // Pull request readers wrap their query like this to keep local patches across a remount.
+      const reader = Atom.make((get) => get(harness.atom)).pipe(Atom.setIdleTTL(5 * 60_000));
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const read = readEnvironmentQuery(registry, reader);
+
+      const first = registry.mount(reader);
+      const second = registry.mount(reader);
+      expect(yield* read).toBe(1);
+
+      first();
+      vi.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(2);
+
+      second();
+      vi.advanceTimersByTime(4_000);
+      registry.set(trigger, 1);
+      expect(executions).toBe(2);
+
+      const remount = registry.mount(reader);
+      yield* Effect.addFinalizer(() => Effect.sync(remount));
+      expect(yield* read).toBe(3);
+      vi.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(4);
     }),
   );
 

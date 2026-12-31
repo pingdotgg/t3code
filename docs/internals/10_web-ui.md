@@ -2,27 +2,17 @@
 
 ## Primitives
 
-Controls come from [`components/ui`](../../apps/web/src/components/ui), and those exports own
-their look. Pick a `variant` or `size`; do not restyle one with `className`. If none fits and the
-look is a generic concept, add a variant to the component; a look that belongs to one feature stays
-in that feature's own component, not in `components/ui`. Layout classes (width, flex, margin,
-position) belong on the parent. `shadcn/no-restyle` fails lint on violations.
-
-Don't style a raw `<button>`, `<input>`, `<select>`, or `<textarea>` to look like a control a
-primitive provides. Raw elements are right when the element isn't that control: semantic rows, tabs,
-resize handles, swatches, editor surfaces, anything whose behavior or geometry differs by design.
+Use [shared controls](../../apps/web/src/components/ui) through their `variant` and `size` props
+(e.g. `<Button variant="destructive">` for a delete action).
+Put layout classes on the parent. Never restyle a primitive or imitate it with a raw control.
+Add reusable variants to the primitive and keep feature-specific treatments in the feature.
+Raw elements suit distinct behavior or geometry such as tabs, resize handles and editor surfaces.
 
 ## Styles
 
-Style with Tailwind classes in the component that renders the element.
-
-- Global CSS, in [`index.css`](../../apps/web/src/index.css) or any other stylesheet, is only for
-  what classes on the owning component can't express: generated Markdown or imperative DOM, custom
-  elements and shadow roots, animations, runtime theme variables, and browser or Electron
-  integration.
-- No `style={{ ... }}` or inline `<style>` for static values a class covers. Values computed at
-  runtime are fine.
-- Theme-only rules use `@variant dark` and `@variant light`, not `.dark` selectors.
+Use Tailwind on the owning component. Reserve inline styles for runtime values and global CSS
+for what classes cannot reach, such as generated Markdown, shadow roots, animation definitions,
+theme variables and browser or Electron integration. Use `@variant dark` and `@variant light`.
 
 ## Text direction
 
@@ -52,18 +42,13 @@ reserved for an icon beside it uses `pl`/`pr`, not `ps`/`pe`.
 
 ## Composition
 
-The composer banners are the reference.
-
-- [`ComposerBanner.tsx`](../../apps/web/src/components/chat/ComposerBanner.tsx) exports one object
-  of small slots. Slots own their classes, take `className`, and spread the rest of their props,
-  merging classes with `cn`. Variants and density are props on `Root`. A slot that needs a control
-  renders `Button`.
-- [`ComposerBannerStack.tsx`](../../apps/web/src/components/chat/ComposerBannerStack.tsx) composes
-  the slots and owns only stack behavior: priority, expand and collapse, dismiss transitions.
-
-Build new UI the same way. Compose or extend a component instead of copying its markup and classes.
-When a call site repeats a treatment another one already uses, make it a variant or a slot on the
-shared component. A new composer banner or notice uses the `ComposerBanner` slots.
+Compose existing controls. Turn repeated markup and styling into shared variants or slots.
+For composer notices use [ComposerBanner](../../apps/web/src/components/chat/ComposerBanner.tsx).
+Its slots own styles, merge `className` with `cn` and spread remaining props. `Root` takes variant
+and density. Slots that need a control render `Button`.
+[ComposerBannerStack](../../apps/web/src/components/chat/ComposerBannerStack.tsx) owns priority,
+expansion and dismissal transitions. Put buttons like Retry in the stack item's `actions`.
+Pass `onDismiss` and `dismissLabel` for a labeled `ComposerBanner.Dismiss` button.
 
 ## Handlers in large components
 
@@ -83,36 +68,21 @@ those inputs.
 
 ## Thread pop-out windows
 
-A pop-out is an empty `about:blank` window that the main page draws into with a React portal
-([`ThreadPopoutHost.tsx`](../../apps/web/src/components/ThreadPopoutHost.tsx)). It is not a second
-client: the chat stays in the main page's React tree, so it shares that page's connections, atoms,
-drafts and pending sends, and there is nothing to keep in sync between windows. The main window
-shows a placeholder for a popped-out thread, so a thread has one editor, one terminal view and one
-panel.
+[ThreadPopoutHost](../../apps/web/src/components/ThreadPopoutHost.tsx) portals a thread into an
+empty desktop window. Keep one React tree so connections, drafts and pending sends stay shared.
+Leave a placeholder in the main window. Each thread gets one editor, terminal view and panel.
+Keep main-window background throttling off while a pop-out is open. Otherwise Chromium can
+freeze every pop-out when the main page is covered. Browsers offer no equivalent control.
 
-A pop-out shows one thread's whole workspace: header, thread details, terminal and right panel.
-`ChatView` has three cases. The main window's chat follows the route and takes app-wide actions. A
-pop-out's chat is pinned to its thread and draws the same workspace. A side chat leaves its panels
-to its parent. A pop-out's panel leaves out the tabs that hold another conversation; they stay
-stored for the thread's return. Code that opens such a tab checks `isThreadPoppedOut()` first and
-opens the conversation's own page instead, or the click shows nothing.
-
-A link to a side chat that has its own window depends on where the click was, so
-`resolveThreadOpenRoute` takes that origin and never guesses it from focus. From a pop-out the
-side chat is the destination, and the pop-out's router raises its window. From the main window the
-link still opens the parent with the side chat's tab. A clicked quote is not a route question:
-only the thread's own window can show it, so `openAssistantCitation` gives the quote to that
-window from either origin and leaves the clicking window where it is.
-
-The app has one router, and its location is what the main window shows. A pop-out gets a router
-whose `navigate` asks for a place to be shown: in the window of the thread it names, or else in
-the main window, which comes to the front. Nothing a pop-out does on its own thread changes the
-route, so its quote links are kept in `threadPopoutStore`, not in the URL.
-
-It is desktop only. All of the app's code runs in the main page, and Chromium stops the frames,
-timers and resize observers of a page that is covered, minimized or in a background tab, which
-freezes every pop-out that page draws. The desktop main process turns background throttling off
-for the main window while a pop-out is open. A browser has no such switch.
+- Pin a pop-out to its thread. Side chats leave panels to their parent. Pop-outs hide but retain
+  tabs for other conversations. Check `isThreadPoppedOut()` before opening such a tab and open
+  the conversation's own page when hidden.
+- Call [`resolveThreadOpenRoute(threadRef, thread, fromPopout)`](../../apps/web/src/lib/sideChatPane.ts)
+  with the click origin. Focus can change. The helper checks which windows are open. Side chats
+  open as tabs unless the parent is popped out or a pop-out links to a side chat with its own window.
+- The URL belongs to the main window. A pop-out's router raises the destination window, falling
+  back to the main one. Keep local quotes in `threadPopoutStore`. From either origin,
+  `openAssistantCitation` sends a quote to its thread's window without navigating the source.
 
 The code runs in one window and the nodes live in another, so:
 
@@ -120,9 +90,13 @@ The code runs in one window and the nodes live in another, so:
   methods, so nodes that React or a library makes stay instances of the main window's `Element`, and
   `instanceof` checks keep working. Markup parsed from `innerHTML` and events do not: a key pressed
   in a pop-out is a `KeyboardEvent` of that window. Key routing uses `isElementOfAnyWindow()`.
+  A shadow root can lose its class too: Chromium may collect its JavaScript object and recreate it
+  as the pop-out's `ShadowRoot`. Check roots with `isShadowRootOfAnyWindow()`.
 - The globals `window` and `document` are the main window's. Code a pop-out can show reads sizes,
   selection, focus and listeners from `useOwnerWindow()` or from an element's `ownerDocument`.
   A shortcut scope a pop-out registers passes its window as `view`.
+- A `ResizeObserver` made by the main window reports a pop-out's resize only when the main window
+  next draws, which an idle one never does. `observeResize()` uses the element's own window.
 - Two chats are mounted at once, each for a different checkout. A listener on the global `window`
   in code both can show makes a key in the main window act on the pop-out's thread. Listen on the
   owner window. A pop-out is not a background thread (`BackgroundThreadContext`): it is in the
@@ -145,21 +119,13 @@ The code runs in one window and the nodes live in another, so:
 
 ## React Compiler
 
-The compiler memoizes a component or hook only when it can prove the code follows React's rules.
-Anything it can't prove, such as reading a ref during render or calling `setState` from an effect,
-makes it skip the whole function without a build error. Lint reports each skip as a
-`react(...)` warning with the note "React Compiler skipped optimizing this component or hook".
+Every component and hook in `apps/web/src` must compile. Reading refs during render or setting
+state in an effect can silently disable optimization for the whole function.
+[The coverage test](../../apps/web/src/reactCompilerCoverage.test.ts) catches skips lint misses.
 
-Every file under `apps/web/src` must compile. Lint makes those rules errors there, and
-`t3code/no-manual-memo` rejects `useMemo` and `useCallback`, which the compiler makes redundant;
-no upstream rule bans them outright. It also rejects `"use memo"`. The compiler withholds a cache
-scope when a value reaches plain function calls on both sides of a hook call. A `"use memo"`
-helper forces one, but hides the ordering problem. Fix the order instead: plain uses of a value go
-before the hook, or the helper is inlined. A `use*` helper that calls no hook is compiled as a
-plain function and caches nothing, so a derived-value helper reads its source hook itself instead
-of taking the value as an argument. `t3code/no-hookless-use-function` rejects a `use*` function
-that calls no hook. Lint misses some bailouts, notably `try` with `finally` and
-`throw` inside `try`, so [`reactCompilerCoverage.test.ts`](../../apps/web/src/reactCompilerCoverage.test.ts)
-compiles every file and fails on any skip. Async handlers rarely need `try`: an
-atom command settles into a result, so cleanup can follow the `await`. `useStableCallback` still
-marks handlers that leave a large component, as described above.
+- Do not use manual `useMemo`, `useCallback` or `"use memo"`. If plain calls use a value on both sides
+  of a hook, the compiler can withhold its cache. Move plain uses before the hook or inline the helper.
+- A `use*` function without a hook caches nothing. Let a derived-value hook read its source hook.
+- `try` with `finally` and `throw` inside `try` can cause bailouts. Atom commands resolve to results,
+  so cleanup can usually follow the `await`.
+- Keep [large-component handlers](#handlers-in-large-components) stable where they leave the component.
