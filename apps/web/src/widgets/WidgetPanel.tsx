@@ -7,7 +7,7 @@ import type { RightPanelSurface } from "~/rightPanelStore";
 import { Button } from "../components/ui/button";
 import { WidgetChatBar } from "./WidgetChatBar";
 import { setWidgetSlot } from "./widgetLiveStore";
-import { useThreadWidgetPins } from "./widgetPinsStore";
+import { useThreadWidgetPins, useThreadWidgetsLoaded } from "./widgetPinsStore";
 
 /** The widget's tab in the right panel. `WidgetLayer` draws the running app over the slot here. */
 export function WidgetPanel(props: {
@@ -18,12 +18,14 @@ export function WidgetPanel(props: {
   const { threadRef, surface } = props;
   const m = useMessages();
   const pin = useThreadWidgetPins(threadRef).find((entry) => entry.id === surface.pinId);
+  const loaded = useThreadWidgetsLoaded(threadRef);
   const key = widgetKey(threadRef, surface.pinId);
   const attachSlot = (element: HTMLDivElement) => {
     setWidgetSlot(key, element);
     return () => setWidgetSlot(key, undefined);
   };
 
+  if (!loaded) return null;
   if (pin === undefined) {
     return (
       <div className="flex size-full flex-col items-center justify-center gap-2 text-muted-foreground text-sm">

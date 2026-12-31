@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSche
 import { type ThreadWidgetChange, ThreadWidgetId } from "@t3tools/contracts/threadWidget";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import {
   injectMcpAppDocumentBootstrap,
@@ -193,11 +194,13 @@ t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view
   });
 
   it.each([
-    ["the main window", 60_000],
-    ["a thread pop-out", 120_000],
+    ["the main window", "a press elsewhere in T3", 60_000, "asks"],
+    ["a thread pop-out", "a press elsewhere in T3", 120_000, "asks"],
+    ["the main window", "a press in another app's frame", 180_000, "asks"],
+    ["the main window", "a press in it beside another app's frame", 240_000, "sends"],
   ])(
-    "asks before a pinned app in %s that took the focus sends after a press elsewhere in T3",
-    async (place, later) => {
+    "a pinned app in %s with the focus, after %s (%i ms later): %s",
+    async (place, press, later, outcome) => {
       setup(
         injectMcpAppDocumentBootstrap(
           injectMcpAppHostApi(`<script>
@@ -227,6 +230,9 @@ t3.setBadge(1);
             <PortalContainerContext value={view.document.body}>
               <ConfirmDialogHost />
               <button type="button">Elsewhere</button>
+              {press.includes("another app's frame") ? (
+                <iframe title="Other app" sandbox="" />
+              ) : null}
               <McpAppFrame
                 {...threadRef}
                 conversationThreadId={threadRef.threadId}
@@ -258,6 +264,9 @@ t3.setBadge(1);
         ),
       );
       await vi.waitFor(() => expect(change).toHaveBeenCalledOnce());
+      const frame = view.document.querySelector<HTMLIFrameElement>('iframe[title="Demo app"]')!;
+      if (outcome === "sends") await userEvent.hover(frame);
+      else if (view === window) await userEvent.hover(view.document.querySelector("button")!);
       // Long after any other press, the previous case's included.
       const now = vi.spyOn(performance, "now").mockReturnValue(performance.now() + later);
       using _now = { [Symbol.dispose]: () => now.mockRestore() };
@@ -268,16 +277,20 @@ t3.setBadge(1);
       using _activation = {
         [Symbol.dispose]: () => void Reflect.deleteProperty(view.navigator, "userActivation"),
       };
-      view.document
-        .querySelector("button")!
-        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      view.document.querySelector("iframe")!.contentWindow!.postMessage("go", "*");
-      await vi.waitFor(() =>
-        expect(view.document.querySelector('[role="alertdialog"]')?.textContent).toContain(
-          "Send this message from Demo?",
-        ),
-      );
-      expect(send).not.toHaveBeenCalled();
+      if (press === "a press elsewhere in T3") {
+        view.document
+          .querySelector("button")!
+          .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      }
+      frame.contentWindow!.postMessage("go", "*");
+      const question = () => view.document.querySelector('[role="alertdialog"]')?.textContent;
+      if (outcome === "sends") {
+        await vi.waitFor(() => expect(send).toHaveBeenCalled());
+        expect(question()).toBeUndefined();
+      } else {
+        await vi.waitFor(() => expect(question()).toContain("Send this message from Demo?"));
+        expect(send).not.toHaveBeenCalled();
+      }
     },
   );
 

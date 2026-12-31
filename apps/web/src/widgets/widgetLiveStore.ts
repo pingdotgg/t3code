@@ -19,7 +19,12 @@ import { setWidgetPreference, threadWidgets, type WidgetPin } from "./widgetPins
 
 interface WidgetViewState {
   /** The widget whose mini page is showing, and the icon it hangs from. */
-  readonly peek: { readonly key: string; readonly anchor: HTMLElement } | null;
+  readonly peek: {
+    readonly key: string;
+    readonly anchor: HTMLElement;
+    /** Opened from the keyboard, so it takes the focus. */
+    readonly focus: boolean;
+  } | null;
   /** Where the right panel wants each open widget drawn. */
   readonly slots: Readonly<Record<string, HTMLElement>>;
 }
@@ -31,6 +36,13 @@ export const setWidgetSlot = (key: string, element: HTMLElement | undefined) =>
   useWidgetViewStore.setState(({ slots: { [key]: _previous, ...slots } }) => ({
     slots: element === undefined ? slots : { ...slots, [key]: element },
   }));
+
+export const showWidgetError = (error: unknown, title: string) =>
+  toastManager.add({
+    type: "error",
+    title,
+    description: error instanceof Error ? error.message : undefined,
+  });
 
 const NOTHING_LIVE: WidgetLive = {};
 export const useWidgetLive = (key: string): WidgetLive =>
@@ -52,14 +64,14 @@ const PEEK_OPEN_MS = 180;
 const PEEK_CLOSE_MS = 180;
 let peekTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function peekAt(key: string, anchor: HTMLElement) {
+export function peekAt(key: string, anchor: HTMLElement, focus = false) {
   clearTimeout(peekTimer);
   const { peek } = useWidgetViewStore.getState();
   const show = () => {
     dismissPopups();
-    useWidgetViewStore.setState({ peek: { key, anchor } });
+    useWidgetViewStore.setState({ peek: { key, anchor, focus } });
   };
-  if (peek !== null) show();
+  if (peek !== null || focus) show();
   else peekTimer = setTimeout(show, PEEK_OPEN_MS);
 }
 export const keepPeek = () => clearTimeout(peekTimer);

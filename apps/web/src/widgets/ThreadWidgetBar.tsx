@@ -5,6 +5,7 @@ import {
   widgetKey,
   widgetNameForServer,
 } from "@t3tools/client-runtime/thread-widgets/pins";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadWidget } from "@t3tools/contracts/threadWidget";
@@ -18,8 +19,7 @@ import { getClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { mcpAppEnvironment } from "~/state/mcpApps";
-import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { useEnvironmentScope } from "~/state/session";
 import { Button } from "../components/ui/button";
 import { WidgetIcon, WidgetProgress } from "./WidgetIcon";
 import {
@@ -28,6 +28,7 @@ import {
   openWidget,
   peekAt,
   runWidgetCommand,
+  showWidgetError,
   useWidgetLive,
   useWidgetViewStore,
 } from "./widgetLiveStore";
@@ -35,6 +36,7 @@ import {
   setWidgetPreference,
   threadWidgets,
   useThreadWidgetPins,
+  useWidgetsSupported,
   type WidgetPin,
 } from "./widgetPinsStore";
 
@@ -54,7 +56,8 @@ export function ThreadWidgetBar(props: { readonly threadRef: ScopedThreadRef }) 
     <div
       role="toolbar"
       aria-label={m(WIDGET_COPY.toolbar)}
-      className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]"
+      // The padding keeps the badges, which hang over the icons, inside the scrolling area.
+      className="-m-2 flex max-w-1/2 shrink-0 items-center gap-1.5 overflow-x-auto p-2 [-webkit-app-region:no-drag] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {pins.map((pin) => (
         <WidgetButton
@@ -78,19 +81,19 @@ function WidgetButton(props: {
   const m = useMessages();
   const key = widgetKey(threadRef, pin.id);
   const { status, commands } = useWidgetLive(key);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const peeking = useWidgetViewStore((state) => state.peek?.key === key);
   const unread = unreadNotifications(pin);
   const count = unread.length;
   const title = pin.name;
-  const news =
-    count > 0
-      ? gt`${plural(
-          { count },
-          { one: "1 new notification", other: part`${{ count }} new notifications` },
-        )}`
-      : pin.badge;
+  const newsLabel = gt`${plural(
+    { count },
+    { one: "1 new notification", other: part`${{ count }} new notifications` },
+  )}`;
+  const news = count > 0 ? newsLabel : pin.badge;
 
-  const showMenu = async (event: MouseEvent) => {
+  const showMenu = async (event: MouseEvent<HTMLElement>) => {
+    const icon = event.currentTarget;
     event.preventDefault();
     event.stopPropagation();
     closePeek();
@@ -98,7 +101,9 @@ function WidgetButton(props: {
     const popups = inAppNotificationsEnabled || notificationMode !== "off";
     const clicked = await readLocalApi()?.contextMenu.show(
       [
-        { id: "side", label: gt`Open beside chat` },
+        // Pointing at the icon shows the mini page only for a mouse.
+        ...(count > 0 ? [{ id: "news", label: newsLabel }] : []),
+        { id: "side", label: gt`Open beside chat`, separatorBefore: count > 0 },
         { id: "cover", label: gt`Open over chat` },
         ...(commands ?? []).map((command, index) => ({
           id: `command:${command.id}`,
@@ -113,7 +118,9 @@ function WidgetButton(props: {
           separatorBefore: true,
         },
         { id: "sleep", label: m(WIDGET_COPY.background), checked: pin.sleeps !== true },
-        { id: "unpin", label: m(WIDGET_COPY.unpin), separatorBefore: true },
+        ...(canOperate
+          ? [{ id: "unpin", label: m(WIDGET_COPY.unpin), separatorBefore: true }]
+          : []),
       ],
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
@@ -122,7 +129,11 @@ function WidgetButton(props: {
     if (clicked === "side" || clicked === "cover") openWidget(threadRef, pin, clicked);
     else if (clicked === "mute") setWidgetPreference(pin.id, { muted: !pin.muted });
     else if (clicked === "sleep") setWidgetPreference(pin.id, { sleeps: !pin.sleeps });
-    else if (clicked === "unpin") void threadWidgets.change(threadRef, pin.id, { type: "remove" });
+    else if (clicked === "unpin")
+      void threadWidgets
+        .edit(threadRef, pin.id, { type: "remove" }, m)
+        .catch((error: unknown) => showWidgetError(error, gt`Change not saved`));
+    else if (clicked === "news") peekAt(key, icon, true);
     else if (command) runWidgetCommand(threadRef, pin, command);
   };
 
@@ -148,7 +159,7 @@ function WidgetButton(props: {
         panels.close(threadRef);
       }}
       className={cn(
-        "relative flex size-7 cursor-pointer items-center justify-center rounded-md border outline-none transition-[background-color,border-color,color,scale,opacity] motion-safe:starting:scale-50 motion-safe:starting:opacity-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-safe:active:scale-92",
+        "relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border outline-none transition-[background-color,border-color,color,scale,opacity] motion-safe:starting:scale-50 motion-safe:starting:opacity-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-safe:active:scale-92",
         active
           ? "border-info/50 bg-info/15 text-info-foreground"
           : peeking
@@ -200,32 +211,37 @@ export function WidgetPinButton(props: {
   readonly app: McpAppReference;
 }) {
   const { threadRef, app } = props;
+  const gt = useGT();
   const m = useMessages();
   const pinned = useThreadWidgetPins(threadRef).find((pin) => pin.source?.itemId === props.itemId);
-  const pin = useOrchestrationCommand(mcpAppEnvironment.pinWidget);
+  const supported = useWidgetsSupported(threadRef.environmentId);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  if (!supported || !canOperate) return null;
   return (
     <div className="flex justify-end pt-1">
       <Button
         size="xs"
         variant="ghost-muted"
         onClick={() => {
-          if (pinned) {
-            void threadWidgets.change(threadRef, pinned.id, { type: "remove" });
-            return;
-          }
-          void pin({
-            environmentId: threadRef.environmentId,
-            input: {
-              threadId: threadRef.threadId,
-              name: widgetNameForServer(app.server),
-              app: { ...app } as unknown as ThreadWidget["app"],
-              source: {
-                threadId: props.sourceThreadId,
-                itemId: props.itemId,
-                revision: props.revision,
-              },
-            },
-          });
+          const saved = pinned
+            ? threadWidgets.edit(threadRef, pinned.id, { type: "remove" }, m)
+            : threadWidgets.pinApp(
+                {
+                  environmentId: threadRef.environmentId,
+                  input: {
+                    threadId: threadRef.threadId,
+                    name: widgetNameForServer(app.server),
+                    app: { ...app } as unknown as ThreadWidget["app"],
+                    source: {
+                      threadId: props.sourceThreadId,
+                      itemId: props.itemId,
+                      revision: props.revision,
+                    },
+                  },
+                },
+                m,
+              );
+          void saved.catch((error: unknown) => showWidgetError(error, gt`Change not saved`));
         }}
       >
         {pinned ? <PinOffIcon /> : <PinIcon />}

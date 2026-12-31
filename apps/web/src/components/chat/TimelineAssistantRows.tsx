@@ -508,7 +508,7 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
         awaitingUser={awaitingUser}
         onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
       />
-      {ctx.threadRef && ctx.onSendAppMessage ? (
+      {ctx.threadRef && ctx.canPinApps ? (
         <WidgetPinButton
           threadRef={ctx.threadRef}
           sourceThreadId={row.sourceThreadId}

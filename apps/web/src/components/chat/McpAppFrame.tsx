@@ -308,11 +308,14 @@ export function McpAppFrame(props: {
           : { toolInfo: { tool: current.toolDefinition } }),
       };
     };
-    // Return inline so approvals stay visible above the app.
-    const ask = async (message: string) => {
+    const requireOpen = () => {
       if (readLive().widgetView === "hidden") {
         throw new McpAppHostRefusal({ message: m(WIDGET_COPY.closedRefusal) });
       }
+    };
+    // Return inline so approvals stay visible above the app.
+    const ask = async (message: string) => {
+      requireOpen();
       flushSync(() => setDisplayMode("inline"));
       const approved = await requestConfirmDialog(message, undefined, view);
       if (approved === undefined) {
@@ -336,17 +339,31 @@ export function McpAppFrame(props: {
       view.document.activeElement === frameRef.current &&
       view.navigator.userActivation?.isActive === true;
     const pageInputIsRecent = () => performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS;
+    const pointerIsOver = () => frame.matches(":hover");
+    // A click in another app's frame activates the page too and is never seen here. It cannot have
+    // been in this app while the pointer was elsewhere, or came here with that click still active.
+    let pointerCameActiveAt = Number.NEGATIVE_INFINITY;
+    const onPointerEnter = () => {
+      if (view.navigator.userActivation?.isActive) pointerCameActiveAt = performance.now();
+    };
+    frame.addEventListener("pointerenter", onPointerEnter);
+    const clickWasInThisApp = () =>
+      !pageInputIsRecent() &&
+      ((pointerIsOver() && performance.now() - pointerCameActiveAt >= PAGE_ACTIVATION_MS) ||
+        Array.from(view.document.querySelectorAll("iframe")).every(
+          (other) => other === frame || !other.checkVisibility({ visibilityProperty: true }),
+        ));
     const sendMessage = async (text: string) => {
       const { onSendMessage: send, widget } = readLive().props;
       if (send === undefined)
         throw new McpAppHostRefusal({ message: "Messages are not available here." });
       if (widget !== undefined) {
+        requireOpen();
         if (!clicked()) {
           throw new McpAppHostRefusal({ message: "Messages send only from a click in the app." });
         }
-        // The user chose to keep this app, so a click in it is enough. After input elsewhere in T3
-        // there is no telling whether the click was in the app, so the user is asked.
-        if (!pageInputIsRecent()) {
+        // The user chose to keep this app, so a click in it is enough.
+        if (clickWasInThisApp()) {
           await send(text);
           return;
         }
@@ -431,15 +448,17 @@ export function McpAppFrame(props: {
         view: () => readLive().widgetView,
         watched: () => isWindowWatched(view) && !readLive().hiddenThread,
         thread: () => readLive().thread,
-        clicked,
+        // The pointer tells a click made here right after typing in T3 from one made in T3.
+        clicked: () => clicked() && (pointerIsOver() || !pageInputIsRecent()),
         send: sendMessage,
-        confirm: ask,
+        confirm: (question) => ask(m(msg`${{ server: app.server }} asks: ${{ question }}`)),
         copy: async (copied) => (await writeTextToClipboard(copied)) !== false,
         newId: randomUUID,
         emit,
         widget: props.widget,
       }),
       updateModelContext: async (context) => {
+        requireOpen();
         const { environmentId, input } = scope();
         const result = await readLive().updateModelContext({
           environmentId,
@@ -518,6 +537,7 @@ export function McpAppFrame(props: {
     return () => {
       hostRef.current = null;
       frameRef.current = null;
+      frame.removeEventListener("pointerenter", onPointerEnter);
       void host.teardown();
       host.dispose();
       documentLink.dispose();

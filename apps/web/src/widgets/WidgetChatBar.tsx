@@ -35,26 +35,18 @@ import {
 import { markdownPlainText } from "../components/chat/timelineMinimapItems";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Spinner } from "../components/ui/spinner";
-import { toastManager } from "../components/ui/toast";
 import {
   useDestinationThreadShells,
   useQuietThreadShell,
   useThreadVisibleTurnItems,
 } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { setWidgetLive, useWidgetLive } from "./widgetLiveStore";
+import { setWidgetLive, showWidgetError, useWidgetLive } from "./widgetLiveStore";
 import { threadWidgets, type WidgetPin } from "./widgetPinsStore";
 import { textDirection } from "../textDirection";
 
 const SEARCH_THRESHOLD = 8;
 const MAX_ROWS = 40;
-
-const showError = (error: unknown, title: string) =>
-  toastManager.add({
-    type: "error",
-    title,
-    description: error instanceof Error ? error.message : undefined,
-  });
 
 /** T3's own message box under every widget. What is typed here goes to the widget's thread. */
 export function WidgetChatBar(props: {
@@ -72,7 +64,7 @@ export function WidgetChatBar(props: {
     event?.preventDefault();
     void threadWidgets
       .sendDraft(threadRef, pin, m)
-      .catch((error: unknown) => showError(error, gt`Message not sent`));
+      .catch((error: unknown) => showWidgetError(error, gt`Message not sent`));
   };
 
   return (
@@ -85,7 +77,14 @@ export function WidgetChatBar(props: {
         >
           {context === undefined ? null : (
             <div className="flex px-2.5 pt-2.5">
-              <span className="flex max-w-full items-center gap-1 rounded-md bg-accent py-0.5 pr-1 pl-2 text-accent-foreground text-xs motion-safe:transition-[opacity,scale] motion-safe:duration-150 motion-safe:starting:scale-95 motion-safe:starting:opacity-0">
+              {/* The app wrote this text, and it goes out with the user's message. */}
+              <SharedTooltipTrigger
+                className="whitespace-pre-wrap"
+                label={context.text}
+                render={
+                  <span className="flex max-w-full items-center gap-1 rounded-md bg-accent py-0.5 pr-1 pl-2 text-accent-foreground text-xs motion-safe:transition-[opacity,scale] motion-safe:duration-150 motion-safe:starting:scale-95 motion-safe:starting:opacity-0" />
+                }
+              >
                 <span dir="auto" className="truncate">
                   {context.label}
                 </span>
@@ -97,11 +96,12 @@ export function WidgetChatBar(props: {
                 >
                   <XIcon />
                 </Button>
-              </span>
+              </SharedTooltipTrigger>
             </div>
           )}
           <textarea
             ref={messageRef}
+            dir="auto"
             rows={1}
             value={draft}
             aria-label={gt`Message for ${{ widget: pin.name }}`}
@@ -229,14 +229,14 @@ function WidgetThreadMenu(props: {
             setOpen(false);
             void threadWidgets
               .link(threadRef, pin, threadId, m)
-              .catch((error: unknown) => showError(error, gt`Thread not changed`));
+              .catch((error: unknown) => showWidgetError(error, gt`Thread not changed`));
           }}
           creating={creating}
           onNew={() => {
             setCreating(true);
             void threadWidgets
               .linkNew(threadRef, pin, m)
-              .catch((error: unknown) => showError(error, gt`No thread created`))
+              .catch((error: unknown) => showWidgetError(error, gt`No thread created`))
               .finally(() => setCreating(false));
           }}
         />

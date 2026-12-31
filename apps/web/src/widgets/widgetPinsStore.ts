@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   toWidgetPins,
@@ -14,6 +16,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { waitForThreadShell } from "../state/entities";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { useEnvironmentQueryData } from "../state/query";
+import { serverEnvironment } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "../state/threads";
 
@@ -53,8 +56,24 @@ export const threadWidgets = createThreadWidgets({
   newId: randomUUID,
 });
 
+/** An older server has no widgets, nor the request that lists them. */
+export const useWidgetsSupported = (environmentId: EnvironmentId | null) =>
+  useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.threadWidgets === true,
+  );
+
+function useThreadWidgets(ref: ScopedThreadRef | null) {
+  const supported = useWidgetsSupported(ref?.environmentId ?? null);
+  return useEnvironmentQueryData(
+    ref === null || !supported ? null : threadWidgets.widgetsAtom(ref),
+  );
+}
+
+export const useThreadWidgetsLoaded = (ref: ScopedThreadRef) => useThreadWidgets(ref) !== null;
+
 export function useThreadWidgetPins(ref: ScopedThreadRef | null): ReadonlyArray<WidgetPin> {
-  const data = useEnvironmentQueryData(ref === null ? null : threadWidgets.widgetsAtom(ref));
+  const data = useThreadWidgets(ref);
   const byId = usePreferences((state) => state.byId);
   return toWidgetPins(data?.widgets ?? []).map((pin) => ({ ...pin, ...byId[pin.id] }));
 }

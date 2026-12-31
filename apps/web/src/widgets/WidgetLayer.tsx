@@ -8,6 +8,7 @@ import {
   widgetKey,
   widgetThreadRef,
 } from "@t3tools/client-runtime/thread-widgets/pins";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { T3View } from "@t3tools/shared/mcpAppHostApi";
@@ -26,6 +27,7 @@ import { observeResize } from "../lib/observeResize";
 import { isWindowWatched, useOwnerWindow } from "../lib/ownerWindow";
 import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
+import { useEnvironmentScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { presentWidgetNotification } from "./presentWidgetNotification";
 import { TONE_DOT, WidgetIcon } from "./WidgetIcon";
@@ -36,6 +38,7 @@ import {
   openWidget,
   openWidgetNotification,
   setWidgetLive,
+  showWidgetError,
   useWidgetLive,
   useWidgetViewStore,
 } from "./widgetLiveStore";
@@ -123,6 +126,7 @@ function WidgetSurface(props: {
     if (box === null || slot === undefined) return;
     const shell = slot.closest('[data-preview-panel-mode="inline"]');
     const sheet = slot.closest('[data-slot="sheet-viewport"]');
+    box.style.maxHeight = "";
     box.style.zIndex = sheet ? String((Number(getComputedStyle(sheet).zIndex) || 0) + 1) : "";
     const place = () => {
       const rect = slot.getBoundingClientRect();
@@ -167,9 +171,17 @@ function WidgetSurface(props: {
     const rect = anchor.getBoundingClientRect();
     box.style.top = `${rect.bottom + 8}px`;
     box.style.left = `${Math.max(8, Math.min(rect.left - 12, view.innerWidth - PEEK_WIDTH - 8))}px`;
+    box.style.maxHeight = `${view.innerHeight - rect.bottom - 16}px`;
+    if (useWidgetViewStore.getState().peek?.focus) {
+      // It cannot take the focus while its fade still has it hidden.
+      for (const animation of box.getAnimations()) animation.finish();
+      box.focus();
+    }
     // A question the app asked takes these presses.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isConfirmDialogActive(view)) closePeek();
+      if (event.key !== "Escape" || isConfirmDialogActive(view)) return;
+      if (box.contains(view.document.activeElement)) anchor.focus();
+      closePeek();
     };
     const onPointerDown = (event: PointerEvent) => {
       if (isConfirmDialogActive(view)) return;
@@ -191,6 +203,8 @@ function WidgetSurface(props: {
       view.removeEventListener("keydown", onKeyDown, true);
       view.removeEventListener("pointerdown", onPointerDown, true);
       view.removeEventListener("resize", closePeek);
+      // Someone else may have unpinned it.
+      if (useWidgetViewStore.getState().peek?.anchor === anchor) closePeek();
       threadWidgets.markRead(threadRef, pin.id);
     };
   }, [anchor, inPanel, view, threadRef, pin.id]);
@@ -251,6 +265,7 @@ function WidgetSurface(props: {
     <div
       ref={boxRef}
       role={inPanel ? undefined : "dialog"}
+      tabIndex={inPanel ? undefined : -1}
       aria-label={inPanel ? undefined : pin.name}
       inert={shown === "hidden"}
       data-widget-view={shown}
@@ -261,7 +276,7 @@ function WidgetSurface(props: {
       }}
       style={inPanel ? undefined : { width: PEEK_WIDTH }}
       className={cn(
-        "fixed z-30 flex flex-col overflow-hidden [-webkit-app-region:no-drag]",
+        "fixed z-30 flex flex-col overflow-hidden outline-none [-webkit-app-region:no-drag]",
         !inPanel &&
           "z-45 origin-top-left rounded-xl border border-border bg-popover text-popover-foreground shadow-xl",
         !inPanel &&
@@ -275,7 +290,7 @@ function WidgetSurface(props: {
         // A new page starts without the last one's status, commands and selection.
         key={pin.app.attachmentId}
         ref={attachRunning}
-        className={cn("min-h-0 shrink-0", inPanel && "flex-1")}
+        className={cn("min-h-0", inPanel && "flex-1")}
         style={inPanel ? undefined : { height: peekHeight ?? 0 }}
       >
         <McpAppFrame
@@ -322,6 +337,7 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
   const gt = useGT();
   const m = useMessages();
   const { status } = useWidgetLive(widgetKey(threadRef, pin.id));
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const unread = unreadNotifications(pin).slice(0, 3);
   return (
     <>
@@ -403,26 +419,27 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
                   ) : null}
                 </span>
               </button>
-              <span className="absolute top-1.5 right-1.5">
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label={gt`Mark ${{ title: entry.title }} as done`}
-                      onClick={() =>
-                        void threadWidgets.change(threadRef, pin.id, {
-                          type: "dismiss",
-                          id: entry.id,
-                        })
-                      }
-                    />
-                  }
-                  label={gt`Mark as done`}
-                >
-                  <CheckIcon />
-                </SharedTooltipTrigger>
-              </span>
+              {canOperate ? (
+                <span className="absolute top-1.5 right-1.5">
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={gt`Mark ${{ title: entry.title }} as done`}
+                        onClick={() =>
+                          void threadWidgets
+                            .edit(threadRef, pin.id, { type: "dismiss", id: entry.id }, m)
+                            .catch((error: unknown) => showWidgetError(error, gt`Change not saved`))
+                        }
+                      />
+                    }
+                    label={gt`Mark as done`}
+                  >
+                    <CheckIcon />
+                  </SharedTooltipTrigger>
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>
