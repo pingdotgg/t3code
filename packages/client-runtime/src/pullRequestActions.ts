@@ -1,4 +1,9 @@
-import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestAction,
+  PullRequestCommentInput,
+  PullRequestDetail,
+  PullRequestRef,
+} from "@t3tools/contracts/pullRequest";
 
 export type PullRequestActionSubject = Pick<
   PullRequestDetail,
@@ -81,4 +86,17 @@ export function canPerformPullRequestAction(
     case "close":
       return true;
   }
+}
+
+/** A comment names the detail it is written from, so it reaches the pull request on screen. */
+export function pullRequestCommentInput(
+  reference: PullRequestRef,
+  detail: Pick<PullRequestDetail, "subjectId"> | null | undefined,
+  body: string,
+): PullRequestCommentInput {
+  return {
+    ...reference,
+    body,
+    ...(detail?.subjectId === undefined ? {} : { subjectId: detail.subjectId }),
+  };
 }

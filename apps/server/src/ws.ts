@@ -366,7 +366,6 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
-import { OpenedChangeRequestWrite } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -4608,12 +4607,7 @@ const layerWsRpc = (
           [WS_METHODS.pullRequestsUpdate]: (input) =>
             withPullRequestViewer(input, pullRequests.update(input)),
           [WS_METHODS.pullRequestsComment]: (input) =>
-            withPullRequestViewer(
-              input,
-              pullRequests
-                .comment(input)
-                .pipe(Effect.provideService(OpenedChangeRequestWrite, true)),
-            ),
+            withPullRequestViewer(input, pullRequests.comment(input)),
           [WS_METHODS.pullRequestsUpdateComment]: (input) =>
             withPullRequestViewer(input, pullRequests.updateComment(input)),
           [WS_METHODS.pullRequestsSubmitReview]: (input) =>

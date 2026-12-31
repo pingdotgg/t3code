@@ -2548,6 +2548,7 @@ const make = Effect.gen(function* () {
               ? {}
               : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
             ...(changeRequest.headSha ? { headSha: changeRequest.headSha } : {}),
+            ...(changeRequest.subjectId ? { subjectId: changeRequest.subjectId } : {}),
             baseBranch: changeRequest.baseBranch,
             createdAt: changeRequest.createdAt,
             updatedAt: changeRequest.updatedAt,
@@ -3016,6 +3017,7 @@ const make = Effect.gen(function* () {
             host: project.host,
             number: input.number,
             body: input.body,
+            subjectId: input.subjectId,
           })
           .pipe(Effect.mapError(toPullRequestError("comment")));
         if (project.api.readersMayComment === true) return send;

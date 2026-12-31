@@ -1,3 +1,4 @@
+import { pullRequestCommentInput } from "@t3tools/client-runtime/pull-request-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomRefresh } from "@effect/atom-react";
@@ -145,7 +146,10 @@ export function PullRequestReviewSheet({
                 ),
               },
             })
-          : await comment({ ...target, input: { ...target.input, body } });
+          : await comment({
+              ...target,
+              input: pullRequestCommentInput(target.input, result.data, body),
+            });
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
       store.update((current) =>
         reviewing

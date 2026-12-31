@@ -731,6 +731,8 @@ export const PullRequestDetail = Schema.Struct({
   headBranch: GitRefName,
   headRepositoryNameWithOwner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   headSha: Schema.optional(TrimmedNonEmptyString),
+  /** The host's own id for this change request, which a comment written from this detail names. */
+  subjectId: Schema.optional(TrimmedNonEmptyString),
   baseBranch: GitRefName,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -936,6 +938,11 @@ const CommentBody = Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxL
 export const PullRequestCommentInput = Schema.Struct({
   ...PullRequestRef.fields,
   body: CommentBody,
+  /**
+   * The `subjectId` of the detail the comment is written from. A hint only: the server follows it
+   * when it is what it last read at this address itself, and resolves the address otherwise.
+   */
+  subjectId: Schema.optional(TrimmedNonEmptyString),
 });
 export type PullRequestCommentInput = typeof PullRequestCommentInput.Type;
 

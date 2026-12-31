@@ -18,7 +18,6 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
-import { OpenedChangeRequestWrite } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
@@ -3177,24 +3176,28 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("only a comment from the opened pull request follows the ID its detail named", () =>
+  it.effect("skips the lookup only for a comment naming the pull request this server read", () =>
     Effect.gen(function* () {
       const input = { ...pullRequestInput, number: 6952 };
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       route(...detailRoutes(coreResponse({ id: "PR_A", number: 6952 })));
-      yield* cli.getPullRequestDetail(input);
+      expect((yield* cli.getPullRequestDetail(input)).subjectId).toBe("PR_A");
 
       // The repository name has changed hands: the address names another pull request now.
       route([NODE_ID_QUERY, nodeIdAnswer("PR_B")]);
-      yield* cli
-        .commentOnPullRequest({ ...input, body: "From the open page." })
-        .pipe(Effect.provideService(OpenedChangeRequestWrite, true));
+      yield* cli.commentOnPullRequest({ ...input, body: "From A's page.", subjectId: "PR_A" });
       expect(variablesOf(NODE_ID_QUERY)).toEqual([]);
 
+      // Another server read B for the page on screen; this one, the writer, only ever read A.
+      yield* cli.commentOnPullRequest({ ...input, body: "From B's page.", subjectId: "PR_B" });
+      // An ID this server never read is not followed, whatever the client says it is.
+      yield* cli.commentOnPullRequest({ ...input, body: "Made up.", subjectId: "PR_ELSEWHERE" });
       yield* cli.commentOnPullRequest({ ...input, body: "By address." });
 
       expect(variablesOf("addComment(")).toEqual([
-        { subjectId: "PR_A", body: "From the open page." },
+        { subjectId: "PR_A", body: "From A's page." },
+        { subjectId: "PR_B", body: "From B's page." },
+        { subjectId: "PR_B", body: "Made up." },
         { subjectId: "PR_B", body: "By address." },
       ]);
       expect(mockedExecute.mock.calls.every(([call]) => call.kind === "graphql")).toBe(true);

@@ -183,7 +183,6 @@ import {
   type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderListCursor,
-  OpenedChangeRequestWrite,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class GitHubPullRequestReadError extends Schema.TaggedError<GitHubPullRequestReadError>()(
@@ -1002,6 +1001,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly body: string;
+      /** A detail's `subjectId`, followed only when it is what this server last read there. */
+      readonly subjectId?: string | undefined;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
     readonly submitReview: (input: {
@@ -1549,8 +1550,8 @@ export const make = Effect.gen(function* () {
 
   // Immutable PR node IDs can be cached across viewed-file toggles.
   const nodeIds = new Map<string, string>();
-  // What the last detail read named at each address. Only a write from that opened pull request
-  // follows it: any other write resolves the address, which may name another pull request by now.
+  // What the last detail read here named at each address. Only a comment written from that very
+  // detail follows it: any other write resolves the address, which may name another pull request.
   const openedNodeIds = new Map<string, string>();
   const nodeIdKey = (input: {
     readonly repository: string;
@@ -4114,17 +4115,16 @@ export const make = Effect.gen(function* () {
     }),
 
     commentOnPullRequest: Effect.fn("GitHubPullRequestApi.commentOnPullRequest")(function (input) {
-      return OpenedChangeRequestWrite.pipe(
-        Effect.flatMap((opened) => {
-          const named = opened ? openedNodeIds.get(nodeIdKey(input)) : undefined;
-          return named === undefined
-            ? pullRequestNodeId({ ...input, operation: "commentOnPullRequest" })
-            : Effect.succeed(named);
-        }),
+      const { subjectId: displayed, ...target } = input;
+      return (
+        displayed !== undefined && openedNodeIds.get(nodeIdKey(target)) === displayed
+          ? Effect.succeed(displayed)
+          : pullRequestNodeId({ ...target, operation: "commentOnPullRequest" })
+      ).pipe(
         Effect.flatMap((subjectId) =>
           client
             .AddComment({ subjectId, body: input.body })
-            .pipe(graphql({ ...input, operation: "commentOnPullRequest" })),
+            .pipe(graphql({ ...target, operation: "commentOnPullRequest" })),
         ),
         Effect.asVoid,
       );

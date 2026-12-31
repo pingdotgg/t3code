@@ -1,3 +1,4 @@
+import { pullRequestCommentInput } from "@t3tools/client-runtime/pull-request-actions";
 import { useAtomValue } from "@effect/atom-react";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -120,7 +121,7 @@ export function PullRequestReviewScreen() {
         : runAtomCommand(
             appAtomRegistry,
             pullRequests.comment,
-            { ...target, input: { ...target.input, body: submitted.comment } },
+            { ...target, input: pullRequestCommentInput(target.input, pr, submitted.comment) },
             { reportFailure: false },
           )
     ).then((result) => {

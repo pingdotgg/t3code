@@ -1,5 +1,8 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
+import {
+  canPerformPullRequestAction,
+  pullRequestCommentInput,
+} from "@t3tools/client-runtime/pull-request-actions";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView, PullRequestRef } from "@t3tools/contracts/pullRequest";
@@ -100,10 +103,7 @@ export function PullRequestCommentForm({
     }
     const result = await postComment({
       environmentId,
-      input: {
-        ...reference,
-        body: trimmed,
-      },
+      input: pullRequestCommentInput(reference, detail, trimmed),
     });
     if (result._tag === "Failure") {
       setSubmitting(null);

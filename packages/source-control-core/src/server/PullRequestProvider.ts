@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -46,16 +45,6 @@ import {
   type SourceControlProviderKind,
   SourceControlProviderKind as SourceControlProviderKindSchema,
 } from "@t3tools/contracts/sourceControl";
-
-/**
- * Set for a write sent from a change request the user has open. A provider may then address the
- * change request its last detail read named instead of resolving the address again; any other
- * write is to whatever the address names now.
- */
-export const OpenedChangeRequestWrite = Context.Reference<boolean>(
-  "@t3tools/source-control-core/server/PullRequestProvider/OpenedChangeRequestWrite",
-  { defaultValue: () => false },
-);
 
 export class PullRequestProviderError extends Schema.TaggedError<PullRequestProviderError>()(
   "PullRequestProviderError",
@@ -292,6 +281,8 @@ export interface ProviderChangeRequestStat {
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
+  /** The host's own id for this change request; `comment` may be handed it back. */
+  readonly subjectId?: string;
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;
@@ -707,8 +698,16 @@ export interface PullRequestProviderApi {
     },
   ) => Effect.Effect<void, PullRequestProviderError>;
 
+  /**
+   * `subjectId` is a detail's, as the client holding that detail gave it. It is not verified: use it
+   * only when it is what this provider last read at the address, and resolve the address otherwise.
+   */
   readonly comment: (
-    input: ProviderRepositoryRef & { readonly number: number; readonly body: string },
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly body: string;
+      readonly subjectId?: string | undefined;
+    },
   ) => Effect.Effect<void, PullRequestProviderError>;
 
   readonly updateComment?: (

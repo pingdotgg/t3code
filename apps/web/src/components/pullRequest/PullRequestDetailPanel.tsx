@@ -185,6 +185,7 @@ import {
 import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
+  pullRequestCommentInput,
 } from "@t3tools/client-runtime/pull-request-actions";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
@@ -1096,7 +1097,7 @@ export function PullRequestDetailPanel({
     setPendingAction(action);
     const commentResult = await postComment({
       environmentId,
-      input: { ...reference, body },
+      input: pullRequestCommentInput(reference, detail, body),
     });
     if (commentResult._tag === "Failure") {
       setPendingAction(null);
