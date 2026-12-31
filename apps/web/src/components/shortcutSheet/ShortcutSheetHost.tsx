@@ -51,7 +51,9 @@ export function ShortcutSheetHost() {
       onRelease: () => {
         releaseKeys?.();
         releaseKeys = null;
-        keepShortcutSheet();
+        // On first use the sheet may still be loading. Opening after that would take focus mid-typing.
+        if (document.querySelector("[data-shortcut-sheet]")) keepShortcutSheet();
+        else closeShortcutSheet();
       },
       onCancel: () => {
         releaseKeys?.();
