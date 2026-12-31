@@ -155,6 +155,7 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly dpopProof: string;
+  readonly websocketTicketUse?: "rpc";
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
@@ -171,6 +172,9 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
         ...(input.accountSession === undefined ? {} : { account_session: input.accountSession }),
         ...(input.accountToken === undefined ? {} : { account_token: input.accountToken }),
         ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
+        ...(input.websocketTicketUse === undefined
+          ? {}
+          : { websocket_ticket_use: input.websocketTicketUse }),
         ...clientMetadataTokenExchangeFields(input.clientMetadata),
       },
     }),
@@ -398,6 +402,32 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
  * proof too. A WebSocket cannot set headers, so it rides in the `dpop` query
  * parameter and names the socket URL as the HTTP request the server sees.
  */
+export const buildRemoteDpopWebSocketConnectionUrl = Effect.fn(
+  "clientRuntime.authorization.buildRemoteDpopWebSocketConnectionUrl",
+)(function* <E>(input: {
+  readonly wsBaseUrl: string;
+  readonly ticket: AuthWebSocketTicketResult["ticket"];
+  readonly createProof: (input: {
+    readonly method: "GET";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  const ticket = Redacted.value(input.ticket);
+  const upgradeProof = yield* input.createProof({
+    method: "GET",
+    url: upgradeRequestUrl(url),
+    accessToken: ticket,
+  });
+  url.searchParams.set("wsTicket", ticket);
+  url.searchParams.set("dpop", upgradeProof);
+  yield* appendClientAnalyticsParams(url, input.clientMetadata, input.connectionMethod);
+  return url.toString();
+});
+
 export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteDpopWebSocketConnectionUrl",
 )(function* <E>(input: {
@@ -432,14 +462,11 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
     ),
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
-  const url = rpcSocketUrl(input.wsBaseUrl);
-  const upgradeProof = yield* input.createProof({
-    method: "GET",
-    url: upgradeRequestUrl(url),
-    accessToken: Redacted.value(issued.ticket),
+  return yield* buildRemoteDpopWebSocketConnectionUrl({
+    wsBaseUrl: input.wsBaseUrl,
+    ticket: issued.ticket,
+    createProof: input.createProof,
+    ...(input.clientMetadata === undefined ? {} : { clientMetadata: input.clientMetadata }),
+    ...(input.connectionMethod === undefined ? {} : { connectionMethod: input.connectionMethod }),
   });
-  url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
-  url.searchParams.set("dpop", upgradeProof);
-  yield* appendClientAnalyticsParams(url, input.clientMetadata, input.connectionMethod);
-  return url.toString();
 });

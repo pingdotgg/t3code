@@ -336,6 +336,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         httpBaseUrl: relay,
         aliasOrigins: [lan],
         dpopEnabled: true,
+        // Simulates an older host that omits websocket_ticket from /oauth/token so the separate
+        // slow ticket request after a fresh token mint is still exercised.
+        tokenExchangeWebSocketTicket: false,
       });
       return Story.make({
         name: "ignored-header-upgrade-new-token-slow-ticket",

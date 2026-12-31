@@ -551,6 +551,8 @@ export class EnvironmentAuth extends Context.Service<
         >;
         /** Kept in a T3 Connect session, so it can renew during an outage. Others ignore it. */
         readonly connectApproval?: SessionStore.ConnectApproval;
+        /** Also mints a proof-bound RPC ticket for the new DPoP session. */
+        readonly includeRpcWebSocketTicket?: boolean;
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -563,6 +565,9 @@ export class EnvironmentAuth extends Context.Service<
       accessToken: string,
       proofKeyThumbprint: string,
       consumeProof: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError>,
+      input?: {
+        readonly includeRpcWebSocketTicket?: boolean;
+      },
     ) => Effect.Effect<
       AuthAccessTokenResult,
       ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -1168,26 +1173,57 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const toAccessTokenResult = (session: SessionStore.IssuedSession) =>
-    DateTime.now.pipe(
-      Effect.map(
-        (now) =>
-          ({
-            access_token: session.token,
-            issued_token_type: AuthAccessTokenType,
-            token_type: session.proofKeyThumbprint ? "DPoP" : "Bearer",
-            expires_in: Math.max(
-              0,
-              Math.floor((session.expiresAt.epochMilliseconds - now.epochMilliseconds) / 1000),
-            ),
-            scope: encodeOAuthScope(session.scopes),
-          }) satisfies AuthAccessTokenResult,
+  // Only the RPC socket's ticket is bound to the client's proof key. The media
+  // routes reuse one ticket across <img>, EventSource and several sockets, and
+  // each of those would need its own single-use proof.
+  const issueWebSocketTicket: EnvironmentAuth["Service"]["issueWebSocketTicket"] = (
+    session,
+    input,
+  ) =>
+    sessions
+      .issueWebSocketToken(session.sessionId, {
+        ...(input?.use ? { audience: input.use } : {}),
+        ...(input?.use === "rpc" && session.proofKeyThumbprint
+          ? { proofKeyThumbprint: session.proofKeyThumbprint }
+          : {}),
+      })
+      .pipe(
+        Effect.mapError((cause) => new ServerAuthWebSocketTokenIssueError({ cause })),
+        Effect.map(
+          (issued) =>
+            ({
+              ticket: Redacted.make(issued.token),
+              expiresAt: DateTime.toUtc(issued.expiresAt),
+            }) satisfies AuthWebSocketTicketResult,
+        ),
+        Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
+      );
+
+  const toAccessTokenResult = Effect.fnUntraced(function* (
+    session: SessionStore.IssuedSession,
+    options?: { readonly includeRpcWebSocketTicket?: boolean },
+  ) {
+    const now = yield* DateTime.now;
+    const websocketTicket =
+      options?.includeRpcWebSocketTicket === true && session.proofKeyThumbprint !== undefined
+        ? yield* issueWebSocketTicket(session, { use: "rpc" })
+        : undefined;
+    return {
+      access_token: session.token,
+      issued_token_type: AuthAccessTokenType,
+      token_type: session.proofKeyThumbprint ? "DPoP" : "Bearer",
+      expires_in: Math.max(
+        0,
+        Math.floor((session.expiresAt.epochMilliseconds - now.epochMilliseconds) / 1000),
       ),
-    );
+      scope: encodeOAuthScope(session.scopes),
+      ...(websocketTicket === undefined ? {} : { websocket_ticket: websocketTicket }),
+    } satisfies AuthAccessTokenResult;
+  });
 
   const renewAccessToken: EnvironmentAuth["Service"]["renewAccessToken"] = Effect.fn(
     "EnvironmentAuth.renewAccessToken",
-  )(function* (accessToken, proofKeyThumbprint, consumeProof) {
+  )(function* (accessToken, proofKeyThumbprint, consumeProof, input) {
     const session = yield* sessions
       .renew(accessToken, {
         proofKeyThumbprint,
@@ -1202,7 +1238,7 @@ export const make = Effect.gen(function* () {
             : toSessionVerificationError(cause),
         ),
       );
-    return yield* toAccessTokenResult(session);
+    return yield* toAccessTokenResult(session, input);
   });
 
   const exchangeBootstrapCredentialForAccessToken: EnvironmentAuth["Service"]["exchangeBootstrapCredentialForAccessToken"] =
@@ -1281,7 +1317,7 @@ export const make = Effect.gen(function* () {
                 : issueUnlessOthersRevokedSince(revocationsAtStart, issue);
             }),
           ),
-          Effect.flatMap(toAccessTokenResult),
+          Effect.flatMap((session) => toAccessTokenResult(session, input)),
           (exchange) =>
             input?.proofKeyThumbprint ? connectTrustLock.withPermits(1)(exchange) : exchange,
         );
@@ -1650,32 +1686,6 @@ export const make = Effect.gen(function* () {
       }),
       Effect.withSpan("EnvironmentAuth.issueStartupPairingUrl"),
     );
-
-  // Only the RPC socket's ticket is bound to the client's proof key. The media
-  // routes reuse one ticket across <img>, EventSource and several sockets, and
-  // each of those would need its own single-use proof.
-  const issueWebSocketTicket: EnvironmentAuth["Service"]["issueWebSocketTicket"] = (
-    session,
-    input,
-  ) =>
-    sessions
-      .issueWebSocketToken(session.sessionId, {
-        ...(input?.use ? { audience: input.use } : {}),
-        ...(input?.use === "rpc" && session.proofKeyThumbprint
-          ? { proofKeyThumbprint: session.proofKeyThumbprint }
-          : {}),
-      })
-      .pipe(
-        Effect.mapError((cause) => new ServerAuthWebSocketTokenIssueError({ cause })),
-        Effect.map(
-          (issued) =>
-            ({
-              ticket: Redacted.make(issued.token),
-              expiresAt: DateTime.toUtc(issued.expiresAt),
-            }) satisfies AuthWebSocketTicketResult,
-        ),
-        Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
-      );
 
   const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = (
     request,

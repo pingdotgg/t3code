@@ -1,12 +1,17 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { AuthAccessTokenType, connectDeviceVerificationCode } from "@t3tools/contracts/auth";
+import {
+  AuthAccessTokenType,
+  connectDeviceVerificationCode,
+  type AuthWebSocketTicketResult,
+} from "@t3tools/contracts/auth";
 import { type ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
+  buildRemoteDpopWebSocketConnectionUrl,
   directWebSocketUrl,
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
@@ -38,6 +43,7 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as TokenStore from "./tokenStore.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -164,18 +170,54 @@ const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const RELAY_PATIENCE_MS = 15_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
+// Monotonic age cap bounds in-memory retention when the client clock lags behind the server's
+// 5-minute ticket TTL; `expiresAt <= now` also filters already-expired or post-suspend tickets.
+const BUNDLED_WEBSOCKET_TICKET_MAX_AGE_NANOS = 60_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
 const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
 
 /** A token with the descriptor its mint read. A cached token has none. */
 type RelayAnswer = "approved" | ManagedRelay.ManagedRelayClientError;
 
+type TakeBundledWebSocketTicket = () => Effect.Effect<
+  Option.Option<AuthWebSocketTicketResult["ticket"]>
+>;
+
 interface IssuedDpopToken {
   readonly token: TokenStore.RemoteDpopAccessToken;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
   /** Set when the host renewed this saved token, because the relay was out. */
   readonly renewedFrom?: TokenStore.RemoteDpopAccessToken;
+  /** Single-use in-memory RPC ticket returned with a fresh `/oauth/token` exchange. */
+  readonly takeWebSocketTicket?: TakeBundledWebSocketTicket;
 }
+
+interface DirectDpopTokenResult {
+  readonly credential: DpopConnectionCredential;
+  readonly takeWebSocketTicket?: TakeBundledWebSocketTicket;
+}
+
+const bundleWebSocketTicket = (
+  ticket: AuthWebSocketTicketResult | undefined,
+  receivedAtNanos: bigint,
+): TakeBundledWebSocketTicket | undefined => {
+  if (ticket === undefined) return undefined;
+  let available: AuthWebSocketTicketResult | undefined = ticket;
+  return Effect.fnUntraced(function* () {
+    const next = available;
+    available = undefined;
+    if (next === undefined) return Option.none();
+    const elapsedNanos = (yield* Clock.monotonicTimeNanos) - receivedAtNanos;
+    if (elapsedNanos < 0n || elapsedNanos >= BUNDLED_WEBSOCKET_TICKET_MAX_AGE_NANOS) {
+      return Option.none();
+    }
+    const now = yield* Clock.currentTimeMillis;
+    if (DateTime.toEpochMillis(next.expiresAt) <= now) {
+      return Option.none();
+    }
+    return Option.some(next.ticket);
+  });
+};
 
 const pendingTokenKey = (environmentId: EnvironmentId, directHttpBaseUrl: string | undefined) =>
   JSON.stringify([environmentId, directHttpBaseUrl ?? null]);
@@ -360,20 +402,35 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       );
 
   const createDpopSocketUrl = Effect.fn("clientRuntime.connection.remote.createDpopSocketUrl")(
-    function* (
-      token: TokenStore.RemoteDpopAccessToken,
-      timeoutMs?: number,
-      directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
-    ) {
-      const endpoint = directEndpoint ?? token.endpoint;
+    function* (input: {
+      readonly httpBaseUrl: string;
+      readonly wsBaseUrl: string;
+      readonly accessToken: string;
+      readonly connectionMethod: "relay" | "direct";
+      readonly timeoutMs?: number;
+      readonly takeWebSocketTicket?: TakeBundledWebSocketTicket;
+    }) {
+      const bundledTicket =
+        input.takeWebSocketTicket === undefined
+          ? Option.none()
+          : yield* input.takeWebSocketTicket();
+      if (Option.isSome(bundledTicket)) {
+        return yield* buildRemoteDpopWebSocketConnectionUrl({
+          wsBaseUrl: input.wsBaseUrl,
+          ticket: bundledTicket.value,
+          createProof: createSocketProof,
+          clientMetadata: presentation.metadata,
+          connectionMethod: input.connectionMethod,
+        });
+      }
       return yield* resolveRemoteDpopWebSocketConnectionUrl({
-        wsBaseUrl: endpoint.wsBaseUrl,
-        httpBaseUrl: endpoint.httpBaseUrl,
-        accessToken: token.accessToken,
+        wsBaseUrl: input.wsBaseUrl,
+        httpBaseUrl: input.httpBaseUrl,
+        accessToken: input.accessToken,
         createProof: createSocketProof,
         clientMetadata: presentation.metadata,
-        connectionMethod: directEndpoint === undefined ? "relay" : "direct",
-        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        connectionMethod: input.connectionMethod,
+        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       });
     },
     Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -506,6 +563,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       thumbprint: string,
       identity: ClientCapabilities.CloudSessionIdentity,
       directHttpBaseUrl: string | undefined,
+      includeRpcWebSocketTicket: boolean,
       onRelayAnswer: (answer: RelayAnswer) => Effect.Effect<void>,
     ) {
       const bootstrap = yield* obtainBootstrap(environmentId, identity, onRelayAnswer);
@@ -548,6 +606,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         dpopProof: bootstrapProof,
         clientMetadata: presentation.metadata,
         ...(Option.isSome(signIn) ? { accountSession: signIn.value.id } : {}),
+        ...(includeRpcWebSocketTicket ? { websocketTicketUse: "rpc" as const } : {}),
       }).pipe(
         Effect.mapError((error) =>
           error._tag === "EnvironmentConnectApprovalPendingError"
@@ -558,6 +617,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         Effect.withSpan("environment.authorization.accessToken.exchange"),
       );
       const issuedAt = yield* Clock.currentTimeMillis;
+      const takeWebSocketTicket = bundleWebSocketTicket(
+        access.websocket_ticket,
+        yield* Clock.monotonicTimeNanos,
+      );
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
         accountId: identity.accountId,
@@ -567,7 +630,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         expiresAtEpochMs: issuedAt + access.expires_in * 1_000,
         dpopThumbprint: thumbprint,
       });
-      return { token, descriptor } satisfies IssuedDpopToken;
+      return {
+        token,
+        descriptor,
+        ...(takeWebSocketTicket === undefined ? {} : { takeWebSocketTicket }),
+      } satisfies IssuedDpopToken;
     },
   );
 
@@ -581,6 +648,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       approved: TokenStore.RemoteDpopAccessToken,
       identity: ClientCapabilities.CloudSessionIdentity,
       directHttpBaseUrl: string | undefined,
+      includeRpcWebSocketTicket: boolean,
     ) {
       const { httpBaseUrl } = approved.endpoint;
       const signIn = yield* cloudSession.signIn ?? Effect.succeedNone;
@@ -608,7 +676,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         accountToken: accountToken.value,
         dpopProof,
         clientMetadata: presentation.metadata,
+        ...(includeRpcWebSocketTicket ? { websocketTicketUse: "rpc" as const } : {}),
       });
+      const takeWebSocketTicket = bundleWebSocketTicket(
+        access.websocket_ticket,
+        yield* Clock.monotonicTimeNanos,
+      );
       const token = new TokenStore.RemoteDpopAccessToken({
         ...approved,
         label: descriptor.label,
@@ -621,6 +694,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         renewedFrom: approved,
         // A direct route checks its own address.
         ...(directHttpBaseUrl === undefined ? { descriptor } : {}),
+        ...(takeWebSocketTicket === undefined ? {} : { takeWebSocketTicket }),
       });
     },
     Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -635,6 +709,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     identity: ClientCapabilities.CloudSessionIdentity,
     directHttpBaseUrl: string | undefined,
     approved: Option.Option<TokenStore.RemoteDpopAccessToken>,
+    includeRpcWebSocketTicket: boolean,
   ): Effect.fn.Return<IssuedDpopToken, ConnectionAttemptError, Scope.Scope> {
     const relayAnswer = yield* Ref.make<RelayAnswer | undefined>(undefined);
     const fromRelay = exchangeDpopToken(
@@ -642,6 +717,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       thumbprint,
       identity,
       directHttpBaseUrl,
+      includeRpcWebSocketTicket,
       (answer) => Ref.set(relayAnswer, answer),
     );
     if (Option.isNone(approved)) return yield* fromRelay;
@@ -653,7 +729,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         (token) => token.accessToken === approved.value.accessToken,
       );
       if (!isApproved) return Option.none<IssuedDpopToken>();
-      return yield* renewAtHost(approved.value, identity, directHttpBaseUrl);
+      return yield* renewAtHost(
+        approved.value,
+        identity,
+        directHttpBaseUrl,
+        includeRpcWebSocketTicket,
+      );
     }).pipe(Effect.orElseSucceed(Option.none<IssuedDpopToken>));
     const relay = yield* Effect.forkScoped(fromRelay);
 
@@ -689,7 +770,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   }, Effect.scoped);
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
-    input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
+    input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0] & {
+      readonly includeRpcWebSocketTicket?: boolean;
+    },
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
@@ -763,6 +846,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           identity,
           input.directHttpBaseUrl,
           yield* readSavedToken,
+          input.includeRpcWebSocketTicket === true,
         ).pipe(
           Effect.flatMap((issued) =>
             tokenLock.withPermits(1)(
@@ -852,7 +936,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const directDpopToken = Effect.fn("clientRuntime.connection.remote.directDpopToken")(function* (
     connection: DirectDpopConnection,
     rejectedAccessToken?: string,
-  ) {
+    tokenOptions?: { readonly includeRpcWebSocketTicket?: boolean },
+  ): Effect.fn.Return<DirectDpopTokenResult, ConnectionAttemptError> {
     return yield* directTokenLocks.withLock(
       connection.connectionId,
       Effect.gen(function* () {
@@ -866,7 +951,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           current.accessToken !== rejectedAccessToken &&
           current.expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS > now
         ) {
-          return current;
+          return { credential: current };
         }
         const proof = yield* signer
           .createProof({
@@ -883,17 +968,27 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           credential: current.accessToken,
           credentialType: AuthAccessTokenType,
           dpopProof: proof,
+          ...(tokenOptions?.includeRpcWebSocketTicket
+            ? { websocketTicketUse: "rpc" as const }
+            : {}),
         }).pipe(
           Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")),
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.withSpan("environment.authorization.directRenewal"),
+        );
+        const takeWebSocketTicket = bundleWebSocketTicket(
+          access.websocket_ticket,
+          yield* Clock.monotonicTimeNanos,
         );
         const renewed = new DpopConnectionCredential({
           accessToken: access.access_token,
           expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
         });
         yield* credentials.put(connection.connectionId, renewed);
-        return renewed;
+        return {
+          credential: renewed,
+          ...(takeWebSocketTicket === undefined ? {} : { takeWebSocketTicket }),
+        };
       }),
     );
   });
@@ -943,7 +1038,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
-      const minted = yield* directDpopToken(connection);
+      const minted = yield* directDpopToken(connection, undefined, {
+        includeRpcWebSocketTicket: true,
+      });
       const authorized = (
         credential: DpopConnectionCredential,
         socket: Pick<AuthorizedRemoteEnvironment, "socketUrl" | "socketHeaders">,
@@ -955,18 +1052,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         descriptor,
         httpAuthorization: directHttpAuthorization(connection, credential),
       });
-      const openSocket = (credential: DpopConnectionCredential) =>
-        resolveRemoteDpopWebSocketConnectionUrl({
-          wsBaseUrl: input.wsBaseUrl,
+      const openSocket = (selected: DirectDpopTokenResult) =>
+        createDpopSocketUrl({
           httpBaseUrl: input.httpBaseUrl,
-          accessToken: credential.accessToken,
-          createProof: createSocketProof,
-          clientMetadata: presentation.metadata,
+          wsBaseUrl: input.wsBaseUrl,
+          accessToken: selected.credential.accessToken,
           connectionMethod: "direct",
-        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
+          ...(selected.takeWebSocketTicket === undefined
+            ? {}
+            : { takeWebSocketTicket: selected.takeWebSocketTicket }),
+        }).pipe(Effect.result);
       const withTicket = Effect.gen(function* () {
-        let credential = minted;
-        let socket = yield* openSocket(credential);
+        let selected = minted;
+        let socket = yield* openSocket(selected);
         // A token the host refuses before its expiry, such as after a clock jump, renews once.
         if (
           Result.isFailure(socket) &&
@@ -975,8 +1073,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           socket.failure.credentialFailureReason !== "session_revoked" &&
           socket.failure.dpopFailureReason === undefined
         ) {
-          credential = yield* directDpopToken(connection, credential.accessToken);
-          socket = yield* openSocket(credential);
+          selected = yield* directDpopToken(connection, selected.credential.accessToken, {
+            includeRpcWebSocketTicket: true,
+          });
+          socket = yield* openSocket(selected);
         }
         if (Result.isFailure(socket)) {
           const failure = socket.failure;
@@ -984,12 +1084,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
             ? failure
             : mapRemoteDpopEnvironmentError(failure, "direct");
         }
-        return authorized(credential, { socketUrl: socket.success });
+        return authorized(selected.credential, { socketUrl: socket.success });
       });
-      const headerSocket = yield* dpopHeaderSocket(input.wsBaseUrl, minted.accessToken);
+      const headerSocket = yield* dpopHeaderSocket(input.wsBaseUrl, minted.credential.accessToken);
       if (Option.isNone(headerSocket)) return yield* withTicket;
       return {
-        withHeaders: Effect.map(headerSocket.value, (socket) => authorized(minted, socket)),
+        withHeaders: Effect.map(headerSocket.value, (socket) =>
+          authorized(minted.credential, socket),
+        ),
         withTicket,
       };
     },
@@ -1030,6 +1132,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const request = {
       expectedEnvironmentId: input.expectedEnvironmentId,
       ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
+      includeRpcWebSocketTicket: true,
     };
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
@@ -1043,7 +1146,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       timeoutMs?: number,
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
       staleRelayDescriptor = false;
-      const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
+      const target = endpoint ?? issued.token.endpoint;
+      const socket = createDpopSocketUrl({
+        httpBaseUrl: target.httpBaseUrl,
+        wsBaseUrl: target.wsBaseUrl,
+        accessToken: issued.token.accessToken,
+        connectionMethod,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        ...(issued.takeWebSocketTicket === undefined
+          ? {}
+          : { takeWebSocketTicket: issued.takeWebSocketTicket }),
+      }).pipe(Effect.result);
       const known = issued.descriptor ?? directDescriptor;
       if (known !== undefined) {
         return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
@@ -1147,7 +1260,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     authorizeDirectDpop,
     authorizeDirectDpopHttp: Effect.fn("environment.authorization.directHttp")(
       function* (connection, rejectedAccessToken) {
-        const credential = yield* directDpopToken(connection, rejectedAccessToken);
+        const { credential } = yield* directDpopToken(connection, rejectedAccessToken);
         return directHttpAuthorization(connection, credential);
       },
     ),
@@ -1176,7 +1289,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const renewed = yield* (
           direct === undefined
             ? getDpopToken(input).pipe(Effect.map(({ token }) => token.expiresAtEpochMs))
-            : directDpopToken(direct).pipe(Effect.map((credential) => credential.expiresAtEpochMs))
+            : directDpopToken(direct).pipe(
+                Effect.map(({ credential }) => credential.expiresAtEpochMs),
+              )
         ).pipe(
           Effect.withSpan("environment.authorization.renewSocket"),
           withRelayClientTracing,

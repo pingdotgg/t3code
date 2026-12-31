@@ -446,6 +446,7 @@ export const layer = HttpApiBuilder.group(
                 ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
               },
             });
+            const includeRpcWebSocketTicket = args.payload.websocket_ticket_use === "rpc";
             if (args.payload.subject_token_type === AuthAccessTokenType) {
               if (requestedScopes !== undefined) {
                 return yield* failEnvironmentInvalidRequest("invalid_scope");
@@ -461,13 +462,18 @@ export const layer = HttpApiBuilder.group(
                   proofKeyThumbprint: proof.thumbprint,
                   consumeProof: proof.consume,
                   requestMetadata,
+                  ...(includeRpcWebSocketTicket ? { includeRpcWebSocketTicket: true } : {}),
                 });
               }
               return yield* serverAuth.renewAccessToken(
                 args.payload.subject_token,
                 proof.thumbprint,
                 proof.consume,
+                includeRpcWebSocketTicket ? { includeRpcWebSocketTicket: true } : undefined,
               );
+            }
+            if (includeRpcWebSocketTicket && !proof) {
+              return yield* failEnvironmentInvalidRequest("session_key_required");
             }
             return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
               args.payload.subject_token,
@@ -477,6 +483,7 @@ export const layer = HttpApiBuilder.group(
                 ? {
                     proofKeyThumbprint: proof.thumbprint,
                     consumeProof: proof.consume,
+                    ...(includeRpcWebSocketTicket ? { includeRpcWebSocketTicket: true } : {}),
                     ...(args.payload.account_session === undefined
                       ? {}
                       : {

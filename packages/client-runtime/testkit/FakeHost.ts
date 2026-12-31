@@ -311,6 +311,8 @@ export interface FakeHostOptions {
   >;
   readonly defaultScopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly dpopEnabled?: boolean;
+  /** Whether `/oauth/token` returns a bundled RPC ticket when requested (default true; false simulates older hosts). */
+  readonly tokenExchangeWebSocketTicket?: boolean;
 }
 
 export interface FakeSessionOverride {
@@ -381,6 +383,8 @@ export interface FakeHost {
       | { readonly networkError: true; readonly once?: boolean }
       | { readonly gate: Deferred.Deferred<void>; readonly requests: Queue.Queue<number> },
   ) => void;
+  /** Toggle whether `/oauth/token` bundles an RPC ticket when requested. */
+  setTokenExchangeWebSocketTicket: (enabled: boolean) => void;
   /** Set accepted bearer tokens (replaces current set; pass null to accept any). */
   setAcceptedBearerTokens: (tokens: ReadonlyArray<string> | null) => void;
   /** Configure granted scopes for issued access tokens & `/api/auth/session`. */
@@ -597,6 +601,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   let wsTicketFault: Parameters<FakeHost["setWebSocketTicketFault"]>[0] = null;
 
   let tokenExchangeBehavior: Parameters<FakeHost["setTokenExchangeBehavior"]>[0] = null;
+  let tokenExchangeWebSocketTicket = options.tokenExchangeWebSocketTicket ?? true;
 
   const parseBearerOrDpopToken = (headers: Headers): string | null => {
     const auth = headers.get("authorization");
@@ -668,17 +673,27 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         const form = new URLSearchParams(body ?? "");
         const subjectToken = form.get("subject_token") ?? "";
         const dpopHeader = headers.get("dpop");
+        const websocketTicketUse = form.get("websocket_ticket_use");
         const pairingConfig = options.pairingTokens?.[subjectToken];
         const scopes = pairingConfig?.scopes ?? grantedScopes;
         const tokenType: "DPoP" | "Bearer" = dpopHeader !== null ? "DPoP" : "Bearer";
         const issuedToken = `access-${++tokenCounter}-${options.environmentId}`;
         issuedAccessTokens.set(issuedToken, { scopes, tokenType });
+        const now = yield* Clock.currentTimeMillis;
         return Response.json({
           access_token: issuedToken,
           issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
           token_type: tokenType,
           expires_in: 3_600,
           scope: scopes.join(" "),
+          ...(tokenExchangeWebSocketTicket && tokenType === "DPoP" && websocketTicketUse === "rpc"
+            ? {
+                websocket_ticket: {
+                  ticket: `ws-ticket-${++ticketCounter}`,
+                  expiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 300_000)),
+                },
+              }
+            : {}),
         });
       }
 
@@ -1057,6 +1072,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     },
     setTokenExchangeBehavior: (behavior) => {
       tokenExchangeBehavior = behavior;
+    },
+    setTokenExchangeWebSocketTicket: (enabled) => {
+      tokenExchangeWebSocketTicket = enabled;
     },
     setAcceptedBearerTokens: (tokens) => {
       acceptedBearerTokens = tokens === null ? null : new Set(tokens);
