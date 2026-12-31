@@ -1833,8 +1833,10 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
 
         yield* acceptDuringTurn(threadId, box.environmentId);
         yield* Effect.promise(() => uploadStarted.promise);
+        const probesBefore = yield* Ref.get(b.probes);
         const second = ThreadId.make("thread:laptop-other");
         yield* acceptDuringTurn(second, healthy.environmentId);
+        expect(yield* Ref.get(b.probes)).toBe(probesBefore);
         yield* idle(a.orchestrator, second);
         yield* until(a.orchestrator, second, (p) => p.thread.handoff?.state === "departed").pipe(
           Effect.timeoutOption("10 seconds"),
