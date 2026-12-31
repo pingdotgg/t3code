@@ -209,6 +209,14 @@ it("leaves the removed thread and its pages without losing independent forks", (
   };
   registry.set(tasks, [remote, { ...remote, status: "pending" }]);
   expect(archive()).toEqual([]);
+  const pendingBackgroundTasks = [
+    { kind: "subagent", taskId: "new-task", childThreadId: missing },
+  ] as const;
+  registry.set(
+    threads,
+    rows.map((row) => (row.id === side ? { ...row, pendingBackgroundTasks } : row)),
+  );
+  expect(archive()).toEqual([child, inherited]);
   registry.set(tasks, [{ ...task, origin: "provider_native" }]);
   expect(archive()).toEqual([]);
   registry.set(tasks, [task]);

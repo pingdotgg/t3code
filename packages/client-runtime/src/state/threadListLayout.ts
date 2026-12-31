@@ -221,6 +221,7 @@ type ThreadLineages = ReadonlyArray<
 >;
 type RemovalTarget = Pick<EnvironmentThreadShell, "lineage"> & {
   readonly archivedAt?: string | EnvironmentThreadShell["source"]["archivedAt"];
+  readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly runningSubagentCount?: number | undefined;
   readonly subagents?: ThreadTasks | undefined;
   readonly environmentThreads?: () => ThreadLineages;
@@ -251,6 +252,7 @@ export function threadRemovalLookup(
     return {
       lineage: target.lineage,
       archivedAt: target.archivedAt ?? null,
+      pendingBackgroundTasks: shell?.pendingBackgroundTasks,
       runningSubagentCount: shell?.runningSubagentCount,
       subagents: cached?.subagents,
       environmentThreads: () => registry.get(shells.environmentThreadsAtom(environmentId)),
@@ -275,6 +277,11 @@ function archivesWithParent(id: ThreadId, chat: RemovalTarget) {
     if (agent.lineage.relationshipToParent !== "subagent") continue;
     if (!isProviderNativeSubagentThread(agent)) return false;
     children.add(agent.id);
+  }
+  // A new local child can replace a remote task without changing the count.
+  for (const task of chat.pendingBackgroundTasks ?? []) {
+    if (task.kind === "subagent" && task.childThreadId != null && !children.has(task.childThreadId))
+      return false;
   }
   return children.size + unlinked === chat.runningSubagentCount;
 }
