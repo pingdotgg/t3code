@@ -7,10 +7,13 @@ import {
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import type { ClientSettings, UnifiedSettings } from "@t3tools/contracts/settings";
 import { mSource } from "gt-react";
 
-import { resolveEffectiveDefaultModelSelection } from "../../modelSelection";
+import {
+  defaultModelSelectionsAreMixed,
+  resolveEffectiveDefaultModelSelection,
+} from "../../modelSelection";
 import {
   resolveDefaultProviderModelSelection,
   resolveProjectDefaultProviderModelSelection,
@@ -34,6 +37,10 @@ export interface DefaultModelSettingsPresentation {
   readonly providerNote: string | null;
   /** Why any selected environment cannot run the saved model, not only the shown one. */
   readonly note: string | null;
+  /** The row reads Mixed: the saved values differ, or nothing is saved and the automatic models do. */
+  readonly mixed: boolean;
+  /** The environments would start different models, so one effort cannot be edited for all. */
+  readonly effectiveMixed: boolean;
 }
 
 export function resolveDefaultModelSettingsPresentation(
@@ -43,10 +50,18 @@ export function resolveDefaultModelSettingsPresentation(
     readonly settings: UnifiedSettings;
     readonly projectId: ProjectId | null;
     readonly targets: ReadonlyArray<ModelSettingTarget>;
+    readonly clientSettings: ClientSettings;
   },
   resolve: MessageResolver = mSource,
 ): DefaultModelSettingsPresentation {
   const saved = input.settings.defaultModelSelection;
+  const effectiveMixed = defaultModelSelectionsAreMixed(
+    input.clientSettings,
+    input.targets.map((target) => ({ ...target, providers: target.providers ?? [] })),
+  );
+  const described = describeModelSetting(input.targets, "defaultModelSelection", resolve);
+  // One model saved everywhere is shown as that model, even where an environment cannot run it.
+  const mixed = effectiveMixed && described.selection === null;
   if (saved === null) {
     const automatic = resolveProjectDefaultProviderModelSelection(
       input.providers,
@@ -59,10 +74,12 @@ export function resolveDefaultModelSettingsPresentation(
         : null,
       providerNote: null,
       note: null,
+      mixed,
+      effectiveMixed,
     };
   }
 
-  const { note } = describeModelSetting(input.targets, "defaultModelSelection", resolve);
+  const { note } = described;
   const savedEntry = input.entries.find((entry) => entry.instanceId === saved.instanceId);
   const resolved = resolveDefaultProviderModelSelection(input.providers, saved);
   // Settings can turn a provider off before the server snapshot catches up, so check both.
@@ -75,11 +92,16 @@ export function resolveDefaultModelSettingsPresentation(
       savedEntry && { ...savedEntry, isAvailable: false },
       resolve,
     );
-    return { selection: saved, providerNote, note: note ?? providerNote };
+    return { selection: saved, providerNote, note: note ?? providerNote, mixed, effectiveMixed };
   }
   return {
-    selection: resolveEffectiveDefaultModelSelection(input.settings, input.providers, resolved),
+    // Where the environments would start different models, the row shows the one saved on all.
+    selection: effectiveMixed
+      ? saved
+      : resolveEffectiveDefaultModelSelection(input.settings, input.providers, resolved),
     providerNote: null,
     note,
+    mixed,
+    effectiveMixed,
   };
 }

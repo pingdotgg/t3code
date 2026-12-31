@@ -8,6 +8,7 @@ import {
 } from "../errors/translatable.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   type ServerConfig,
@@ -69,6 +70,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
+import { savedModelName } from "../settingsModels.ts";
 import { sameData } from "./sameData.ts";
 import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
@@ -1318,6 +1320,25 @@ export function createServerEnvironmentAtoms<R, E>(
       ),
     ).pipe(Atom.withLabel(`environment-data:server:providers-list:${environmentIds}`)),
   );
+  // Null, or `{ environmentIds, instanceId, model }` as JSON. A row that reads the name is told
+  // only when the name changes, not on each provider update of those environments.
+  const savedModelNameAtom = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const lookup = JSON.parse(key) as {
+        readonly environmentIds: ReadonlyArray<EnvironmentId>;
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+      } | null;
+      return lookup === null
+        ? undefined
+        : savedModelName(
+            lookup.environmentIds.map((environmentId) => ({
+              providers: get(providersValueAtom(environmentId)),
+            })),
+            lookup,
+          );
+    }),
+  );
   // A server picks an instance's installer when it is watched. Only Codex on a ChatGPT connection,
   // which runs a download of T3 Code's own, reports its folders.
   const providerInstallerAtom = Atom.family((key: string) => {
@@ -1615,6 +1636,7 @@ export function createServerEnvironmentAtoms<R, E>(
     usageModelFilterAtom,
     providersValueAtom,
     providersListAtom,
+    savedModelNameAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

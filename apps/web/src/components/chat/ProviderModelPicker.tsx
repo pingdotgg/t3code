@@ -262,13 +262,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       driverKind: activeEntry?.driverKind,
       model: props.model,
       options: selectedInstanceOptions,
-    }) ??
-      retainedModelWhileProviderLocked(activeEntry, props.model) ??
-      (activeEntry?.driverKind === "opencode" || activeEntry?.driverKind === "antigravity"
-        ? undefined
-        : selectedInstanceOptions[0]),
+    }) ?? retainedModelWhileProviderLocked(activeEntry, props.model),
     props.model,
     props.unlistedModelName,
+    // Only a selection nothing names gives way to the provider's first model.
+    activeEntry?.driverKind === "opencode" || activeEntry?.driverKind === "antigravity"
+      ? undefined
+      : selectedInstanceOptions[0],
   );
   const triggerTitle = selectedModel
     ? getTriggerDisplayModelName(selectedModel, activeEntry?.driverKind)

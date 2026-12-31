@@ -8,10 +8,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
-import {
-  defaultModelSelectionsAreMixed,
-  getCustomModelOptionsByInstance,
-} from "../../modelSelection";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
@@ -85,6 +82,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       settings,
       projectId: target?.projectId ?? null,
       targets: modelTargets,
+      clientSettings,
     },
     m,
   );
@@ -96,14 +94,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     selection?.model,
   );
   const activeEntry = entries.find((entry) => entry.instanceId === selection?.instanceId);
-  const mixedModel = defaultModelSelectionsAreMixed(
-    clientSettings,
-    targets.map((candidate) => ({
-      projectId: candidate.projectId,
-      settings: candidate.settings,
-      providers: providersByEnvironment.get(candidate.environmentId) ?? EMPTY_SERVER_PROVIDERS,
-    })),
-  );
+  const mixedModel = presentation.mixed;
   const automaticModel =
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
@@ -178,7 +169,10 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           ? automaticModel
             ? gt`Automatic defaults differ. Select one environment or choose a shared model to edit effort.`
             : gt`Defaults differ. Select one environment or choose a shared model to edit effort.`
-          : (presentation.note ?? effortDisabledReason)
+          : (presentation.note ??
+            (presentation.effectiveMixed
+              ? gt`Defaults differ. Select one environment or choose a shared model to edit effort.`
+              : effortDisabledReason))
       }
       resetAction={
         settings.defaultModelSelection !== null ? (
@@ -220,7 +214,10 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 setModel(pickModelSelection(mixedModel ? null : selection, instanceId, model))
               }
             />
-            {!mixedModel && !presentation.providerNote && !effortDisabledReason && activeEntry ? (
+            {!presentation.effectiveMixed &&
+            !presentation.providerNote &&
+            !effortDisabledReason &&
+            activeEntry ? (
               <TraitsPicker
                 provider={activeEntry.driverKind}
                 models={activeEntry.models}

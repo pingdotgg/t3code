@@ -17,13 +17,17 @@ export function retainedModelWhileProviderLocked(
   return entry.models.find((candidate) => candidate.slug === model) ?? { slug: model, name: model };
 }
 
-/** Gives a selection this environment does not list the name another environment has for it. */
+/**
+ * What the trigger shows for `model`: what this environment resolved for it, else the name another
+ * environment has for it, and only then `substitute`, a model this environment can run instead.
+ */
 export function nameUnlistedModel(
-  shown: ModelEsque | undefined,
+  resolved: ModelEsque | undefined,
   model: string,
   name: string | undefined,
+  substitute?: ModelEsque,
 ): ModelEsque | undefined {
-  if (name === undefined || !model) return shown;
-  if (shown === undefined) return { slug: model, name };
-  return shown.slug === model ? { ...shown, name } : shown;
+  if (name === undefined || !model) return resolved ?? substitute;
+  if (resolved === undefined) return { slug: model, name };
+  return resolved.slug === model ? { ...resolved, name } : resolved;
 }

@@ -199,24 +199,21 @@ function ModelRow(props: {
     selection && !mixed
       ? savedModelName([{ providers: config?.providers ?? null }], selection)
       : undefined;
-  // The other environments are watched only while the first one cannot name the model.
-  const others = useAtomValue(
-    serverEnvironment.providersListAtom(
+  // The other environments are read only while the first one cannot name the model.
+  const otherName = useAtomValue(
+    serverEnvironment.savedModelNameAtom(
       JSON.stringify(
         selection === null || mixed || shownName !== undefined
-          ? []
-          : targets.slice(1).map(({ environment }) => environment.environmentId),
+          ? null
+          : {
+              environmentIds: targets.slice(1).map(({ environment }) => environment.environmentId),
+              instanceId: selection.instanceId,
+              model: selection.model,
+            },
       ),
     ),
   );
-  const name =
-    selection &&
-    (shownName ??
-      savedModelName(
-        others.map((providers) => ({ providers })),
-        selection,
-      ) ??
-      selection.model);
+  const name = selection && (shownName ?? otherName ?? selection.model);
   const pick = (next: ModelSelection) => {
     const current = latest.current;
     const { targets: open } = current.availability([setting]);

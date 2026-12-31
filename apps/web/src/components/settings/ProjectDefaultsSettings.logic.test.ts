@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
+  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_UNIFIED_SETTINGS,
   type UnifiedSettings,
@@ -73,6 +74,7 @@ function present(
     settings,
     projectId: null,
     targets,
+    clientSettings: DEFAULT_CLIENT_SETTINGS,
   });
 }
 
@@ -114,17 +116,67 @@ describe("resolveDefaultModelSettingsPresentation", () => {
     });
     const laptop = on("Laptop", [codex!, claude!]);
 
-    expect(present(claudeAndCodex, {}, [laptop, on("Studio", [codex!])]).note).toBe(
-      "Studio: This provider is not available on this environment.",
-    );
+    const studio = on("Studio", [codex!]);
+    const studioNote = "Studio: This provider is not available on this environment.";
+
+    // Studio would start Codex, so the effective models differ; the saved one is still shared.
+    for (const shown of [claudeAndCodex, [codex!]]) {
+      expect(present(shown, {}, [laptop, studio])).toMatchObject({
+        selection: savedClaude,
+        note: studioNote,
+        mixed: false,
+        effectiveMixed: true,
+      });
+    }
+    expect(unlistedModelName([codex!], [studio, laptop], savedClaude)).toBe("claude-opus-4-8");
     expect(
       present([codex!], {}, [
-        on("Studio", [codex!]),
+        studio,
         on("Mini", [codex!, { ...claude!, availability: "unavailable" }]),
       ]).note,
-    ).toBe(
-      "Studio: This provider is not available on this environment. · Mini: Claude is unavailable.",
-    );
+    ).toBe(`${studioNote} · Mini: Claude is unavailable.`);
+  });
+
+  it("shows the saved model where an enabled provider here does not list it", () => {
+    const [codex, claude] = claudeAndCodex;
+    const saved = createModelSelection(claudeId, "gateway/team-v2", high);
+    const lists = { ...claude!, models: [{ ...claude!.models[0]!, slug: saved.model }] };
+    const on = (label: string, providers: ReadonlyArray<ServerProvider>) => ({
+      environmentId: EnvironmentId.make(label),
+      label,
+      projectId: null,
+      settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: saved },
+      providers,
+    });
+
+    expect(
+      present(claudeAndCodex, { defaultModelSelection: saved }, [
+        on("Laptop", claudeAndCodex),
+        on("Studio", [codex!, lists]),
+      ]),
+    ).toMatchObject({ selection: saved, mixed: false, effectiveMixed: true });
+  });
+
+  it("reads Mixed when the saved models differ or the automatic ones do", () => {
+    const [codex, claude] = claudeAndCodex;
+    const on = (label: string, saved: typeof savedClaude | null, providers = claudeAndCodex) => ({
+      environmentId: EnvironmentId.make(label),
+      label,
+      projectId: null,
+      settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: saved },
+      providers,
+    });
+    const other = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", []);
+
+    expect(
+      present(claudeAndCodex, {}, [on("Laptop", savedClaude), on("Studio", other)]).mixed,
+    ).toBe(true);
+    expect(
+      present(claudeAndCodex, { defaultModelSelection: null }, [
+        on("Laptop", null, [codex!]),
+        on("Studio", null, [claude!]),
+      ]).mixed,
+    ).toBe(true);
   });
 });
 
@@ -162,5 +214,21 @@ describe("unlistedModelName", () => {
 
   it("leaves a model the shown environment lists to that environment", () => {
     expect(unlistedModelName([listed], [{ providers: elsewhere }], selection)).toBeUndefined();
+  });
+
+  it("keeps the saved model ahead of the first model of an enabled provider", () => {
+    const shown = [claude(["claude-opus-4-8"])];
+    const [entry] = providerInstanceEntriesFor(shown, DEFAULT_UNIFIED_SETTINGS, null);
+    const first = { slug: "claude-opus-4-8", name: "Claude Opus" };
+    const name = unlistedModelName(
+      shown,
+      [{ providers: shown }, { providers: elsewhere }],
+      selection,
+    );
+
+    expect(retainedModelWhileProviderLocked(entry!, slug)).toBeUndefined();
+    expect(nameUnlistedModel(undefined, slug, name, first)).toEqual({ slug, name: "Team V2" });
+    // With no name known anywhere, the provider's first model stands in as before.
+    expect(nameUnlistedModel(undefined, slug, undefined, first)).toBe(first);
   });
 });
