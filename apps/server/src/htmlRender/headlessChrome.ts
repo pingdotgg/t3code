@@ -192,61 +192,25 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
 // Wait for fonts and two paint frames to capture late layout.
 const SETTLE_EXPRESSION =
   "document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))";
-// A label hidden at preview width may appear in full screen. Follow local
-// references instead of testing visibility or counting every definition.
+// A label hidden at preview width may appear in full screen, so visibility is not checked.
 const PREVIEW_EXPRESSION = String.raw`${SETTLE_EXPRESSION}.then(() => {
-  const stretch = ':is(svg, symbol, pattern, marker)[viewBox][preserveAspectRatio~="none"]';
+  const stretch = ':is(svg, symbol)[viewBox][preserveAspectRatio~="none"]';
   if (!document.querySelector(stretch)) return false;
-  const localPrefix = location.href.split("#", 1)[0] + "#";
-  const resources = "pattern, mask, marker";
-  const hasResources = document.querySelector(resources);
-  const roots = new Set(document.querySelectorAll("svg:not(svg svg)"));
-  // The same target can be used both inside and outside a stretching SVG.
+  // The same <use> target can be drawn both inside and outside a stretching SVG.
   const stretched = new Set();
-  for (const nodes of [roots, stretched]) {
+  for (const nodes of [new Set(document.querySelectorAll("svg:not(svg svg)")), stretched]) {
     for (const node of nodes) {
       if (nodes === stretched && node instanceof SVGTextElement) return true;
-      if (node.matches("defs, clipPath")) continue;
+      if (node.matches("defs, clipPath, pattern, mask, marker")) continue;
       const children = node.matches(stretch) ? stretched : nodes;
-      const use = node instanceof SVGUseElement;
-      const references = [];
-      if (hasResources && node instanceof SVGGraphicsElement) {
-        const style = getComputedStyle(node);
-        const paints = [[style.maskImage, "mask"]];
-        if (use || node instanceof SVGGeometryElement || node instanceof SVGTextContentElement) {
-          paints.push([style.fill, "pattern"], [style.stroke, "pattern"]);
-        }
-        if (use || node.matches("path, line, polyline, polygon")) {
-          paints.push([style.markerStart, "marker"], [style.markerMid, "marker"], [style.markerEnd, "marker"]);
-        }
-        for (const [paint, type] of paints) {
-          for (const [, href] of paint.matchAll(/url\("([^"]+)"\)/g)) {
-            references.push([href, type]);
-          }
-        }
+      if (node instanceof SVGUseElement) {
+        const href = node.href.baseVal;
+        const target = href.startsWith("#") && document.getElementById(href.slice(1));
+        if (target) children.add(target);
+        continue;
       }
-      if (use || (node instanceof SVGPatternElement && !node.firstElementChild)) {
-        references.push([node.href.baseVal, use ? "use" : "pattern"]);
-      }
-      for (const [href, type] of references) {
-        if (!href.includes("#")) continue;
-        // Bare fragments stay local even with a different <base>.
-        const url = URL.parse(href, href.startsWith("#") ? localPrefix : document.baseURI);
-        if (!url?.href.startsWith(localPrefix)) continue;
-        let id = url.hash.slice(1);
-        try {
-          id = decodeURIComponent(id);
-        } catch {
-          // Chromium also accepts a literal % in an id.
-        }
-        const target = document.getElementById(id);
-        if (target && (type === "use" ? !target.matches(resources) : target.localName === type)) {
-          children.add(target);
-        }
-      }
-      if (use) continue;
       for (const child of node.children) {
-        if (!child.matches("symbol, " + resources)) children.add(child);
+        if (!child.matches("symbol")) children.add(child);
       }
     }
   }
