@@ -34,7 +34,10 @@ export const setWidgetLive = <Field extends keyof WidgetLive>(
   });
 
 const running = new Map<string, { readonly emit: WidgetEmit; readonly onScreen: boolean }>();
-const waiting = new Map<string, Array<(emit: WidgetEmit) => void>>();
+const waiting = new Map<
+  string,
+  ReadonlyArray<{ readonly onScreenOnly: boolean; readonly deliver: (emit: WidgetEmit) => void }>
+>();
 
 /**
  * Called once the app's page answers; it then gets what was meant for it while it loaded. A phone
@@ -43,11 +46,22 @@ const waiting = new Map<string, Array<(emit: WidgetEmit) => void>>();
 export function attachWidgetApp(key: string, emit: WidgetEmit, onScreen = false) {
   const app = { emit, onScreen };
   running.set(key, app);
-  for (const deliver of waiting.get(key) ?? []) deliver(emit);
+  const queued = waiting.get(key) ?? [];
   waiting.delete(key);
+  // A page behind the thread leaves what the user opened the app for to the one on screen.
+  const kept = onScreen ? [] : queued.filter(({ onScreenOnly }) => onScreenOnly);
+  if (kept.length > 0) waiting.set(key, kept);
+  for (const entry of queued) if (!kept.includes(entry)) entry.deliver(emit);
   return () => {
     if (running.get(key) === app) running.delete(key);
   };
+}
+
+/** The user left the app's own screen, so what they opened it for must not run on a later visit. */
+export function dropOnScreenEvents(key: string) {
+  const kept = (waiting.get(key) ?? []).filter(({ onScreenOnly }) => !onScreenOnly);
+  if (kept.length > 0) waiting.set(key, kept);
+  else waiting.delete(key);
 }
 
 /** Whether the app got it right away. Otherwise it waits for the next page that loads. */
@@ -63,6 +77,9 @@ export function emitToWidget<Name extends keyof WidgetWireEvents>(
     app.emit(name, value);
     return true;
   }
-  waiting.set(key, [...(waiting.get(key) ?? []), (later) => later(name, value)]);
+  waiting.set(key, [
+    ...(waiting.get(key) ?? []),
+    { onScreenOnly, deliver: (later) => later(name, value) },
+  ]);
   return false;
 }

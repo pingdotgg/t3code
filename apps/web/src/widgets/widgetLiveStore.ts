@@ -15,7 +15,12 @@ import { toastManager } from "../components/ui/toast";
 import { isConfirmDialogActive } from "../confirmDialog";
 import { useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { setWidgetPreference, threadWidgets, type WidgetPin } from "./widgetPinsStore";
+import {
+  readWidgetLayout,
+  setWidgetPreference,
+  threadWidgets,
+  type WidgetPin,
+} from "./widgetPinsStore";
 
 interface WidgetViewState {
   /** The widget whose mini page is showing, and the icon it hangs from. */
@@ -79,6 +84,15 @@ export function closePeek() {
   clearTimeout(peekTimer);
   if (useWidgetViewStore.getState().peek !== null) useWidgetViewStore.setState({ peek: null });
 }
+export function closePeekOnEscape() {
+  const { peek } = useWidgetViewStore.getState();
+  if (peek === null) return;
+  const { activeElement, defaultView } = peek.anchor.ownerDocument;
+  // A question the app asked takes the key.
+  if (isConfirmDialogActive(defaultView ?? undefined)) return;
+  if (activeElement?.closest('[data-widget-view="peek"]')) peek.anchor.focus();
+  closePeek();
+}
 export function leavePeek() {
   clearTimeout(peekTimer);
   peekTimer = setTimeout(() => {
@@ -88,7 +102,12 @@ export function leavePeek() {
   }, PEEK_CLOSE_MS);
 }
 
-export function openWidget(ref: ScopedThreadRef, pin: WidgetPin, layout = pin.layout ?? "side") {
+export function openWidget(
+  ref: ScopedThreadRef,
+  pin: WidgetPin,
+  // A notification may hold a pin from before the user last chose one.
+  layout = readWidgetLayout(pin.id) ?? "side",
+) {
   closePeek();
   dismissPopups();
   threadWidgets.markRead(ref, pin.id);

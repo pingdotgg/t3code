@@ -13351,6 +13351,7 @@
   "2518c2427aeb1211": ["Agent ", ["name"]],
   "89d23166ab02ad9a": "Rien de nouveau. Ouvrez le mini pour en voir plus.",
   "d3a4d22effca34c5": "Continuer après la fermeture",
+  "1315a9c03d381b54": ["Jusqu’à ", ["count"], " minis à la fois"],
   "1f17231c10b5f1e0": [["title"], " n’est plus épinglé à ce fil"],
   "45a3f793a357fbe9": "Ouvrez le mini pour faire cela.",
   "02acaf45b2ede070": ["Marquer ", ["title"], " comme terminé"],

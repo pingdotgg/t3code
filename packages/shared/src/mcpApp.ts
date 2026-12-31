@@ -252,6 +252,8 @@ export function injectMcpAppCookieBootstrap(html: string): string {
 }
 
 export const MCP_APP_DOCUMENT_MESSAGE = "t3-mcp-app-document";
+/** The user acted in the app's document. The browser, not the app, vouches for it with `userActivation`. */
+export const MCP_APP_INPUT_MESSAGE = "t3-mcp-app-input";
 export const MCP_APP_DOCUMENT_TIMEOUT_MS = 5_000;
 
 /**
@@ -291,6 +293,20 @@ port.onmessage=function(event){
     window.dispatchEvent(relayed);
   }
 };
+if(host!==window){
+  var input=function(escape){
+    host.postMessage({t3:${JSON.stringify(MCP_APP_INPUT_MESSAGE)},escape:escape},{targetOrigin:"*",includeUserActivation:true});
+  };
+  ["pointerdown","pointerup","click","keydown"].forEach(function(type){
+    window.addEventListener(type,function(event){
+      if(!event.isTrusted||event.repeat)return;
+      input(false);
+      if(event.key!=="Escape"||event.isComposing||document.fullscreenElement||document.querySelector(":modal"))return;
+      // The app may use the key itself.
+      setTimeout(function(){if(live&&!event.defaultPrevented)input(true);});
+    },true);
+  });
+}
 host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
 })();</script>`;
   // Preserve captured CSP ahead of executable code, including this bootstrap.

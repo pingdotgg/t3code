@@ -22,7 +22,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { ChoiceRow } from "../settings/controls.tsx";
-import { threadWidgets, useThreadWidgetPins } from "./threadWidgets.ts";
+import { threadWidgets, useThreadWidgetPin } from "./threadWidgets.ts";
 
 // Only this screen reads it, so it reseeds from live rows each time the screen opens.
 const threadChoicesAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom);
@@ -34,7 +34,7 @@ export function WidgetThreadScreen() {
   const { environmentId, threadId, widgetId } = useRoute()
     .params as DetailRoutes["ThreadWidgetThread"];
   const threadRef = scopeThreadRef(environmentId, threadId);
-  const pin = useThreadWidgetPins(threadRef).find(({ id }) => id === widgetId);
+  const pin = useThreadWidgetPin(threadRef, widgetId);
   const [query, setQuery] = useState("");
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -43,7 +43,11 @@ export function WidgetThreadScreen() {
         title={{ text: m(msg("Send messages to")) }}
         search={{ placeholder: m(msg("Search threads")), onChange: setQuery, debounceMs: 150 }}
       />
-      {pin ? <WidgetThreadChoices threadRef={threadRef} pin={pin} query={query} /> : null}
+      {pin ? (
+        <WidgetThreadChoices threadRef={threadRef} pin={pin} query={query} />
+      ) : pin === null ? (
+        <ListMessage icon="pin.slash" title={m(msg("This app cannot be shown."))} />
+      ) : null}
     </View>
   );
 }

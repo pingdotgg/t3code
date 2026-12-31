@@ -197,7 +197,7 @@ t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view
     ["the main window", "a press elsewhere in T3", 60_000, "asks"],
     ["a thread pop-out", "a press elsewhere in T3", 120_000, "asks"],
     ["the main window", "a press in another app's frame", 180_000, "asks"],
-    ["the main window", "a press in it beside another app's frame", 240_000, "sends"],
+    ["the main window", "a click in it beside another app's frame", 240_000, "sends"],
   ])(
     "a pinned app in %s with the focus, after %s (%i ms later): %s",
     async (place, press, later, outcome) => {
@@ -265,8 +265,8 @@ t3.setBadge(1);
       );
       await vi.waitFor(() => expect(change).toHaveBeenCalledOnce());
       const frame = view.document.querySelector<HTMLIFrameElement>('iframe[title="Demo app"]')!;
-      if (outcome === "sends") await userEvent.hover(frame);
-      else if (view === window) await userEvent.hover(view.document.querySelector("button")!);
+      // Where the pointer rests says nothing about where the user typed.
+      if (view === window) await userEvent.hover(frame);
       // Long after any other press, the previous case's included.
       const now = vi.spyOn(performance, "now").mockReturnValue(performance.now() + later);
       using _now = { [Symbol.dispose]: () => now.mockRestore() };
@@ -282,6 +282,7 @@ t3.setBadge(1);
           .querySelector("button")!
           .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
       }
+      if (outcome === "sends") await userEvent.click(frame);
       frame.contentWindow!.postMessage("go", "*");
       const question = () => view.document.querySelector('[role="alertdialog"]')?.textContent;
       if (outcome === "sends") {
@@ -513,7 +514,7 @@ describe("McpApp document link", () => {
     const close = vi.spyOn(channel.port1, "close");
     const stop = vi.fn();
     const deliver = vi.fn();
-    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop, vi.fn());
     try {
       window.dispatchEvent(
         new MessageEvent("message", {
@@ -536,7 +537,7 @@ describe("McpApp document link", () => {
     using _timers = fakeTimers();
     const frame = document.createElement("iframe");
     const stop = vi.fn();
-    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, vi.fn(), stop);
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, vi.fn(), stop, vi.fn());
     try {
       frame.dispatchEvent(new Event("load"));
       vi.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);

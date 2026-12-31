@@ -13546,6 +13546,7 @@
   "2518c2427aeb1211": [["name"], "-Agent"],
   "89d23166ab02ad9a": "Nichts Neues. Öffne das Mini, um mehr zu sehen.",
   "d3a4d22effca34c5": "Geschlossen weiterlaufen lassen",
+  "1315a9c03d381b54": ["Höchstens ", ["count"], " Minis gleichzeitig"],
   "1f17231c10b5f1e0": [["title"], " ist nicht mehr an diesen Thread angeheftet"],
   "45a3f793a357fbe9": "Öffne dafür das Mini.",
   "02acaf45b2ede070": [["title"], " als erledigt markieren"],

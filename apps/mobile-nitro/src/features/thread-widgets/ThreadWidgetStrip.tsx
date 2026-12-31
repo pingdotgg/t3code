@@ -69,7 +69,13 @@ export function ThreadWidgetStrip(props: { readonly threadRef: ScopedThreadRef }
           }}
         >
           {pins.map((pin) => (
-            <WidgetButton key={pin.id} threadRef={threadRef} pin={pin} />
+            <WidgetButton
+              key={pin.id}
+              threadRef={threadRef}
+              pin={pin}
+              runs={awake.includes(pin)}
+              full={awake.length === MAX_BACKGROUND && !awake.includes(pin)}
+            />
           ))}
         </ScrollViewContent>
       </ScrollView>
@@ -80,8 +86,15 @@ export function ThreadWidgetStrip(props: { readonly threadRef: ScopedThreadRef }
   );
 }
 
-function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin: WidgetPin }) {
-  const { threadRef, pin } = props;
+function WidgetButton(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly pin: WidgetPin;
+  /** It keeps running when closed. */
+  readonly runs: boolean;
+  /** As many others as may do that already. */
+  readonly full: boolean;
+}) {
+  const { threadRef, pin, runs, full } = props;
   const m = useMessages();
   const { status, commands = [] } = useWidgetLive(widgetKey(threadRef, pin.id));
   const preference = useWidgetPreferences()[pin.id];
@@ -114,7 +127,10 @@ function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin
         {
           id: "background",
           title: m(WIDGET_COPY.background),
-          on: preference?.background === true,
+          on: runs,
+          ...(full
+            ? { disabled: true, subtitle: m(WIDGET_COPY.backgroundLimit(MAX_BACKGROUND)) }
+            : {}),
         },
         ...(canUnpin
           ? [
@@ -134,7 +150,7 @@ function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin
         else if (command) runCommand(threadRef, pin.id, command);
         else if (id === "mute") setWidgetPreference(pin.id, { muted: !preference?.muted });
         else if (id === "background") {
-          setWidgetPreference(pin.id, { background: !preference?.background });
+          setWidgetPreference(pin.id, { background: !runs });
         } else if (id === "unpin") {
           threadWidgets
             .edit(threadRef, pin.id, { type: "remove" }, mNow)

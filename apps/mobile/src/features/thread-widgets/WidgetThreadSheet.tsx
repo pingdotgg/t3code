@@ -24,7 +24,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useDestinationThreadShells, useQuietThreadShell } from "../../state/entities";
 import { useThreadSearch } from "../../state/queries";
-import { threadWidgets, useThreadWidgetPins } from "./threadWidgets";
+import { threadWidgets, useThreadWidgetPin } from "./threadWidgets";
 
 /** Picks the thread a widget's messages go to, or starts one for it. */
 export function WidgetThreadSheet({
@@ -38,13 +38,17 @@ export function WidgetThreadSheet({
   const gt = useGT();
   const navigation = useNavigation();
   const threadRef = scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId));
-  const pin = useThreadWidgetPins(threadRef).find(({ id }) => id === widgetId);
+  const pin = useThreadWidgetPin(threadRef, widgetId);
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader title={gt`Send messages to`} onClose={() => navigation.goBack()} />
       <ScreenContent avoidsKeyboard>
         {pin ? (
           <WidgetThreadChoices key={widgetKey(threadRef, pin.id)} threadRef={threadRef} pin={pin} />
+        ) : pin === null ? (
+          <Text className="m-6 text-sm text-foreground-muted">
+            <T>This app cannot be shown.</T>
+          </Text>
         ) : null}
       </ScreenContent>
     </View>

@@ -13252,6 +13252,7 @@
   "2518c2427aeb1211": ["Agente de ", ["name"]],
   "89d23166ab02ad9a": "Nada de novo. Abra o mini para ver mais.",
   "d3a4d22effca34c5": "Continuar em execução ao fechar",
+  "1315a9c03d381b54": ["Até ", ["count"], " minis ao mesmo tempo"],
   "1f17231c10b5f1e0": [["title"], " não está mais fixado nesta thread"],
   "45a3f793a357fbe9": "Abra o mini para fazer isso.",
   "02acaf45b2ede070": ["Marcar ", ["title"], " como concluído"],

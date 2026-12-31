@@ -33,6 +33,7 @@ import { presentWidgetNotification } from "./presentWidgetNotification";
 import { TONE_DOT, WidgetIcon } from "./WidgetIcon";
 import {
   closePeek,
+  closePeekOnEscape,
   keepPeek,
   leavePeek,
   openWidget,
@@ -109,8 +110,9 @@ function WidgetSurface(props: {
   );
   const shown: T3View = slot ? (maximized ? "cover" : "panel") : anchor ? "peek" : "hidden";
   const inPanel = slot !== undefined;
-  // Settings and Usage cover the thread, open mini included.
-  const inView = !use(HiddenThreadContext) && inPanel;
+  // Settings and Usage cover the thread, open mini included. It is still open, so it keeps running.
+  const covered = use(HiddenThreadContext);
+  const inView = !covered && inPanel;
   // Only the mini page fades out; a closing panel already covers the app's exit.
   const [previous, setPrevious] = useState({ shown, from: shown });
   if (previous.shown !== shown) setPrevious({ shown, from: previous.shown });
@@ -177,13 +179,11 @@ function WidgetSurface(props: {
       for (const animation of box.getAnimations()) animation.finish();
       box.focus();
     }
-    // A question the app asked takes these presses.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isConfirmDialogActive(view)) return;
-      if (box.contains(view.document.activeElement)) anchor.focus();
-      closePeek();
+      if (event.key === "Escape") closePeekOnEscape();
     };
     const onPointerDown = (event: PointerEvent) => {
+      // A question the app asked takes the press.
       if (isConfirmDialogActive(view)) return;
       const target = event.target as Node;
       if (!box.contains(target) && !anchor.contains(target)) closePeek();
@@ -252,11 +252,17 @@ function WidgetSurface(props: {
     useRightPanelStore.getState().renameWidget(threadRef, pin.id, pin.name);
   }, [threadRef, pin.id, pin.name]);
   const detach = useRef<(() => void) | undefined>(undefined);
-  const attachRunning = () => () => {
-    detach.current?.();
-    setWidgetLive(key, "status", undefined);
-    setWidgetLive(key, "commands", undefined);
-    setWidgetLive(key, "context", undefined);
+  // A page can still answer just after it is gone.
+  const running = useRef(false);
+  const attachRunning = () => {
+    running.current = true;
+    return () => {
+      running.current = false;
+      detach.current?.();
+      setWidgetLive(key, "status", undefined);
+      setWidgetLive(key, "commands", undefined);
+      setWidgetLive(key, "context", undefined);
+    };
   };
 
   if (!mounted) return null;
@@ -301,7 +307,7 @@ function WidgetSurface(props: {
           revision={pin.source?.revision ?? ""}
           app={pin.app}
           widget={{
-            view: shown,
+            view: covered ? "hidden" : shown,
             threadRef,
             pinId: pin.id,
             draft,
@@ -320,10 +326,12 @@ function WidgetSurface(props: {
               return result._tag === "Success" ? result.value.version : undefined;
             },
             onReady: (emit) => {
+              if (!running.current) return;
               detach.current?.();
               detach.current = attachWidgetApp(key, emit);
             },
           }}
+          onEscape={shown === "peek" ? closePeekOnEscape : undefined}
           widgetData={{ data: pin.data, version: pin.version }}
           onSendMessage={(text) => threadWidgets.send(threadRef, pin, text, m)}
         />

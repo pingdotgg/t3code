@@ -90,4 +90,6 @@ export function readWidgetPin(ref: ScopedThreadRef, id: string): WidgetPin | und
   return pin && { ...pin, ...usePreferences.getState().byId[id] };
 }
 
+export const readWidgetLayout = (id: string) => usePreferences.getState().byId[id]?.layout;
+
 export const isWidgetMuted = (id: string) => usePreferences.getState().byId[id]?.muted === true;

@@ -241,16 +241,15 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const removePage = (app: unknown) => {
+  const deletePage = (app: unknown) => {
     const attachmentId = Predicate.isObject(app) ? app.attachmentId : undefined;
     const file =
       typeof attachmentId === "string"
         ? resolveAttachmentRelativePath({ attachmentsDir, relativePath: `${attachmentId}.html` })
         : null;
-    return file === null
-      ? Effect.void
-      : fileSystem.remove(file, { force: true }).pipe(Effect.ignore);
+    return file === null ? Effect.void : fileSystem.remove(file, { force: true });
   };
+  const removePage = (app: unknown) => deletePage(app).pipe(Effect.ignore);
 
   // Uninterruptible so a cancelled request cannot remove the page of a widget it has just saved.
   const publish = Effect.fn("ThreadWidgetService.publish")(function* (page: ThreadWidgetPage) {
@@ -371,10 +370,10 @@ const make = Effect.gen(function* () {
             RETURNING widget_json AS "widget", source_path AS "path"
           `,
           );
-          // Before the rows are gone for good: a retry finds the pages only through them.
+          // A page that cannot be deleted keeps the rows, as a retry finds it only through them.
           yield* Effect.forEach(
             deleted,
-            ({ widget }) => (widget.source === undefined ? removePage(widget.app) : Effect.void),
+            ({ widget }) => (widget.source === undefined ? deletePage(widget.app) : Effect.void),
             { discard: true },
           );
           return deleted;

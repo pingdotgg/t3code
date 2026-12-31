@@ -1,4 +1,8 @@
-import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t3tools/shared/mcpApp";
+import {
+  MCP_APP_DOCUMENT_MESSAGE,
+  MCP_APP_DOCUMENT_TIMEOUT_MS,
+  MCP_APP_INPUT_MESSAGE,
+} from "@t3tools/shared/mcpApp";
 
 const MAX_UNCONFIRMED_MESSAGES = 256;
 
@@ -7,6 +11,8 @@ export function attachMcpAppDocumentLink(
   proof: string,
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
+  /** `activated` only when the browser confirms that the user just acted in this very frame. */
+  onInput: (input: { readonly activated: boolean; readonly escape: boolean }) => void,
 ) {
   // The app posts to the window it is drawn in, which is a thread pop-out's own.
   const view = frame.ownerDocument.defaultView ?? window;
@@ -61,6 +67,15 @@ export function attachMcpAppDocumentLink(
         unconfirmed.delete(probe);
         deliver(data);
       };
+      return;
+    }
+    if (event.data?.t3 === MCP_APP_INPUT_MESSAGE) {
+      // Chromium only, and not in the DOM types yet.
+      const { userActivation } = event as { readonly userActivation?: UserActivation | null };
+      onInput({
+        activated: userActivation?.isActive === true,
+        escape: event.data.escape === true,
+      });
       return;
     }
     if (unconfirmed.size >= MAX_UNCONFIRMED_MESSAGES) return;

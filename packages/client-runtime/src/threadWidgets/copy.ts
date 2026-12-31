@@ -12,6 +12,7 @@ export const WIDGET_COPY = {
   agentThread: (name: string) => msg`${{ name }} agent`,
   openToSee: msg("Nothing new. Open the mini to see more."),
   background: msg("Keep running when closed"),
+  backgroundLimit: (count: number) => msg`Up to ${{ count }} minis at a time`,
   /** Agents are told to look for this line, so it stays English. */
   sentFrom: (title: string, id?: string) =>
     `(Sent from the ${title}${id === undefined ? "" : ` [${id}]`} mini)`,

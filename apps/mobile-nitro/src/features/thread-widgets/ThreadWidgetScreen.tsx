@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
+import { dropOnScreenEvents } from "@t3tools/client-runtime/thread-widgets/live";
 import {
   unreadNotifications,
   widgetKey,
@@ -106,7 +107,10 @@ function OpenWidget(props: {
   // Stops the copy that runs behind the thread while this page runs the app.
   useEffect(() => {
     setWidgetLive(key, "open", true);
-    return () => setWidgetLive(key, "open", undefined);
+    return () => {
+      setWidgetLive(key, "open", undefined);
+      dropOnScreenEvents(key);
+    };
   }, [key]);
   const unread = focused && active && unreadNotifications(pin).length > 0;
   useEffect(() => {

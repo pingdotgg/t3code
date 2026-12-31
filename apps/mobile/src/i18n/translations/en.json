@@ -8107,6 +8107,7 @@
   "2518c2427aeb1211": [["name"], " agent"],
   "89d23166ab02ad9a": "Nothing new. Open the mini to see more.",
   "d3a4d22effca34c5": "Keep running when closed",
+  "1315a9c03d381b54": ["Up to ", ["count"], " minis at a time"],
   "1f17231c10b5f1e0": [["title"], " is no longer pinned to this thread"],
   "45a3f793a357fbe9": "Open the mini to do this.",
   "cd95fa8d448cef0a": "Could not send the message.",

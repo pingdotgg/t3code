@@ -37,7 +37,10 @@ export function WidgetApp(props: {
   const draft = useStableCallback(props.onDraft);
   const emitter = useRef<WidgetEmit | undefined>(undefined);
   const detach = useRef<(() => void) | undefined>(undefined);
+  // A page can still answer just after it is gone.
+  const running = useRef(false);
   const attach = useStableCallback((emit: WidgetEmit, onScreen: boolean) => {
+    if (!running.current) return;
     emitter.current = emit;
     detach.current?.();
     detach.current = attachWidgetApp(key, emit, onScreen);
@@ -48,15 +51,16 @@ export function WidgetApp(props: {
     if (emitter.current) attach(emitter.current, props.onScreen);
   }, [attach, props.onScreen]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page that goes away takes its status, commands and selection along
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    running.current = true;
+    return () => {
+      running.current = false;
       detach.current?.();
       setWidgetLive(key, "status", undefined);
       setWidgetLive(key, "commands", undefined);
       setWidgetLive(key, "context", undefined);
-    },
-    [key],
-  );
+    };
+  }, [key]);
   return (
     <View className="flex-1">
       <ThreadMcpApp
