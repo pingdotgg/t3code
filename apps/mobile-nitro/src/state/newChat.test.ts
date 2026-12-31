@@ -181,7 +181,10 @@ it("reopens only the unsent draft and leaves its content on its environment when
     runtimeMode: "approval-required",
   });
   expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]);
-  expect(restoreDraftAttachments).toHaveBeenCalledTimes(1);
+  expect(restoreDraftAttachments.mock.calls.map(([key]) => key)).toEqual([
+    "env:attached",
+    "env:unsent",
+  ]);
   appAtomRegistry.set(queued, null);
   expect(appAtomRegistry.get(pendingTasksAtom("env:unsent"))).toMatchObject([{ draft: fresh }]);
   expect(drafts.readComposerDraft("env:sent")).toEqual({ text: "Sent", records: [] });
