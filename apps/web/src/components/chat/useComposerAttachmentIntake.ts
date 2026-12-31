@@ -551,13 +551,12 @@ export function useComposerAttachmentIntake(input: {
         const lookalikes = uploads.filter((file) => !stored.includes(file));
         if (lookalikes.length > 0) {
           const hold = holdQuestion();
-          try {
+          const keepEach = async () => {
             for (const file of lookalikes) {
               if (!(await keepIfDistinct(file, hold, insertChips))) failure = attachmentLimitError;
             }
-          } finally {
-            hold?.release();
-          }
+          };
+          await keepEach().finally(() => hold?.release());
         }
         if (failure !== undefined) {
           setThreadError(threadId, failure);
