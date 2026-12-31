@@ -138,6 +138,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1831,6 +1832,7 @@ type ShellRead = Effect.Effect<
   OrchestrationV2ThreadShell | null | undefined,
   Orchestrator.OrchestratorV2Error
 >;
+const isReadFailure = <E>(cause: Cause.Cause<E>) => !Cause.hasInterrupts(cause);
 const shellReads = new WeakMap<
   Extract<ShellApplicationEvent, { event: unknown }>["event"],
   ShellRead
@@ -1952,24 +1954,32 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                       ),
                     ),
                 ),
-                Effect.catchCause(() => Effect.succeed(null)),
+                Effect.catchCauseIf(isReadFailure, () => Effect.succeed(null)),
               )
             : Effect.succeed(null),
         );
         for (const key of missing) {
           if (shellReads.has(key)) continue;
+          const strictRead = threadManagement.getThreadShell(key.threadId);
           const read = yield* Effect.cached(
             readBatch.pipe(
               Effect.flatMap((batch) =>
                 batch === null
-                  ? threadManagement.getThreadShell(key.threadId).pipe(
+                  ? strictRead.pipe(
                       // One unreadable thread must not end the updates of the others.
-                      Effect.catchCause(() =>
+                      Effect.catchCauseIf(isReadFailure, () =>
                         threadManagement
                           .readShellSnapshot({ threadIds: [key.threadId], skipDamaged: true })
                           .pipe(
                             Effect.flatten,
-                            Effect.map((read) => read.threads[0] ?? read.archivedThreads[0]),
+                            Effect.flatMap((read) => {
+                              const shell = read.threads[0] ?? read.archivedThreads[0];
+                              if (shell) return Effect.succeed(shell);
+                              // Deleted or unreadable: only a strict read tells.
+                              return strictRead.pipe(
+                                Effect.catchCauseIf(isReadFailure, () => Effect.undefined),
+                              );
+                            }),
                           ),
                       ),
                     )
