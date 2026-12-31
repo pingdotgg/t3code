@@ -179,6 +179,12 @@ const sendPointerPress = async (
             y: -1,
             button: "none",
           })
+          // Open DevTools hold the page's debugger. The page sees this focus, but typing comes back.
+          .catch(() =>
+            host.executeJavaScript(`if (document.activeElement === document.body)
+              for (const page of document.querySelectorAll("webview"))
+                try { if (page.getWebContentsId() === ${personPage}) page.focus(); } catch {}`),
+          )
           .catch(() => {});
       }
     }
