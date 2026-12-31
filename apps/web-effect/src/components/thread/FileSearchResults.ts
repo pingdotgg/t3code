@@ -175,7 +175,11 @@ export function FileSearchResults<Msg>(
           .class("min-w-0 px-2.5 py-1.5")
           .children(
             h.div.class("flex min-w-0 items-baseline gap-2").children(
-              FileToolResultPath(h, paths[index] ?? group.fileName, "min-w-0 truncate"),
+              FileToolResultPath(
+                h,
+                paths[index] ?? group.fileName,
+                "min-w-0 truncate whitespace-pre",
+              ),
               lines.length > 1 &&
                 h.span.class("shrink-0 text-muted-foreground/60 tabular-nums").children(
                   m(
