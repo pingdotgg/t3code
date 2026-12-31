@@ -215,6 +215,20 @@ function matchesPress(
   return unshifted !== undefined && matches(unshifted);
 }
 
+/** apps/web's COPY_SHORTCUT: the system copy chord, which is not a configurable command. */
+export const COPY_SHORTCUT: KeybindingShortcut = {
+  key: "c",
+  modKey: true,
+  metaKey: false,
+  ctrlKey: false,
+  shiftKey: false,
+  altKey: false,
+};
+
+/** Whether `press` is the system copy chord, Mod+C. */
+export const isCopyPress = (press: KeyPressLike, platform = currentPlatform()) =>
+  matchesPress(press, COPY_SHORTCUT, platform, false);
+
 /**
  * The rich-text composer's mark chords: Mod+B, Mod+I, Mod+E and Mod+Shift+S, plus Mod+Shift+B and
  * Mod+Shift+I, which Tiptap's uppercase Mod-B and Mod-I bindings also claim (apps/web's
