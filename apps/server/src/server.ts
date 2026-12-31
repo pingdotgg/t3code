@@ -1110,7 +1110,9 @@ const layerMakeRoutes = Layer.mergeAll(
   // t3_thread_launch owes its caller when the launch ends.
   Layer.provide(
     Layer.merge(
-      RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      RemoteDelegation.layer.pipe(
+        Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+      ),
       LaunchNotices.layer,
     ),
   ),

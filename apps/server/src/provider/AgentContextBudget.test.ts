@@ -292,7 +292,9 @@ const layerVcsStatusAndTasks = Layer.mergeAll(
   TaskFolders.layer,
 ).pipe(Layer.provideMerge(layerGitWorkflow));
 
-const layerRuntime = RuntimeLayer.layerProduction.pipe(Layer.provideMerge(layerVcsStatusAndTasks));
+const layerRuntime = Layer.merge(RuntimeLayer.layerProduction, RuntimeLayer.layerEventSink).pipe(
+  Layer.provideMerge(layerVcsStatusAndTasks),
+);
 
 const layerPeerCore = Layer.mergeAll(PeerLinks.layer, HandoffGit.layer).pipe(
   Layer.provideMerge(layerRuntime),

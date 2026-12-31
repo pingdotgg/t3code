@@ -1,8 +1,10 @@
 import {
   CommandId,
+  EventId,
   MessageId,
   NodeId,
   RuntimeRequestId,
+  TurnItemId,
   type EnvironmentId,
   type ProjectId,
   type RunId,
@@ -54,6 +56,7 @@ import {
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -181,9 +184,13 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 
 const asSentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
-const stopUnavailable = (error: PeerToolUnavailable, remote: OrchestrationV2RemoteTaskChild) => {
+const stopUnavailable = (
+  error: PeerToolUnavailable,
+  remote: OrchestrationV2RemoteTaskChild,
+  summary = asSentence(error.message),
+) => {
   const group = error.tool === "t3_thread_read" ? "Thread management" : "Thread messages";
-  return `${asSentence(error.message)} Check that ${group} is enabled in Settings → Tools in ${remote.label}. Open thread ${remote.threadId} there to stop it.`;
+  return `${summary} Check that ${group} is enabled in Settings → Tools in ${remote.label}. Open thread ${remote.threadId} there to stop it.`;
 };
 
 const make = Effect.gen(function* () {
@@ -192,6 +199,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -1164,11 +1172,57 @@ const make = Effect.gen(function* () {
           // An explicit refusal is not an offline peer. Do not keep retrying a stop it rejected.
           Effect.catchIf(
             (error) => isModeRefusal(error) || isToolUnavailable(error),
-            (error) =>
-              Effect.logWarning("A linked environment refused to stop a delegated task", {
+            Effect.fnUntraced(function* (error) {
+              const { message } = error;
+              const unavailable = isToolUnavailable(error);
+              yield* Effect.logWarning("A linked environment refused to stop a delegated task", {
                 taskId,
-                reason: isToolUnavailable(error) ? stopUnavailable(error, remote) : error.message,
-              }),
+                reason: unavailable ? stopUnavailable(error, remote) : message,
+              });
+              // An explicit cancel already warns in its result. A later parent Stop is separate.
+              if (!unavailable || (task.status === "cancelled" && remote.stopCount === undefined))
+                return;
+              const now = yield* DateTime.now;
+              const noticeKey = `remote-stop-unavailable:${canonicalJsonDigest([parentThreadId, taskId, count])}`;
+              yield* eventSink
+                .write({
+                  events: [
+                    {
+                      id: EventId.make(`event:${noticeKey}`),
+                      type: "turn-item.updated",
+                      threadId: parentThreadId,
+                      ...(task.runId === null ? {} : { runId: task.runId }),
+                      nodeId: task.parentNodeId,
+                      providerInstanceId: thread.providerInstanceId,
+                      occurredAt: now,
+                      payload: {
+                        id: TurnItemId.make(`turn-item:${noticeKey}`),
+                        threadId: parentThreadId,
+                        runId: task.runId,
+                        nodeId: task.parentNodeId,
+                        providerThreadId: null,
+                        providerTurnId: null,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        ordinal: 0,
+                        status: "completed",
+                        title: "Remote stop refused",
+                        startedAt: now,
+                        completedAt: now,
+                        updatedAt: now,
+                        type: "system_notice",
+                        level: "warning",
+                        message: stopUnavailable(
+                          error,
+                          remote,
+                          `The delegated task may still be running in ${remote.label}.`,
+                        ),
+                      },
+                    },
+                  ],
+                })
+                .pipe(Effect.ignore({ log: true }));
+            }),
           ),
         );
         yield* complete(

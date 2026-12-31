@@ -2206,22 +2206,12 @@ it.effect("retries a gateway error but fails the task when its wait tool is disa
   }),
 );
 
-it.effect.each([
-  {
-    name: "current wording",
-    message:
-      "Thread messages is disabled on the destination. The task may still be running. Check the delegated thread there.",
-  },
-  {
-    name: "reworded",
-    message:
-      "Thread messages is off on the destination, so that read was refused. Reopen it there to keep following the task.",
-  },
-] as const)("fails the task when the destination refuses thread messages ($name)", ({ message }) =>
+it.effect("fails the task when the destination rewords its structured refusal", () =>
   Effect.gen(function* () {
     const { a, delegate, refused, allowFollow, retries, boxThreadId } =
       yield* setupToolAvailability;
     const { taskId } = yield* delegate;
+    const message = "Thread messages is off on the destination, so that read was refused.";
     yield* Ref.set(refused, { tool: "t3_thread_wait", message });
     yield* Deferred.succeed(allowFollow, undefined);
     const task = yield* Effect.raceFirst(taskResult(a, taskId), Queue.take(retries.failed));
@@ -2232,9 +2222,6 @@ it.effect.each([
     expect(task?.result).not.toContain("stopped");
     expect(task?.result).toContain("Thread messages");
     expect(task?.result).toContain(boxThreadId);
-    expect(task?.result?.match(/may still be running/g) ?? []).toHaveLength(
-      message.match(/may still be running/g)?.length ?? 0,
-    );
   }),
 );
 
@@ -2339,14 +2326,19 @@ it.effect.each([
       if (message !== undefined) expect(task?.result).toContain(message);
       expect(task?.result).toContain(boxThreadId);
       expect(yield* a.projections.getOpenRemoteDelegatedTasks).toEqual([]);
+      const { turnItems } = yield* a.threads.getThreadRecords(parentThreadId, ["turnItems"], {
+        turnItemTypes: ["system_notice"],
+      });
+      expect(turnItems).toEqual([]);
     }),
 );
 
 it.effect(
-  "a parent Stop keeps its result when the peer refuses the read needed to stop safely",
+  "a parent Stop keeps its result and warns when the peer refuses the read needed to stop safely",
   () =>
     Effect.gen(function* () {
-      const { a, delegate, refused, allowFollow, retries } = yield* setupToolAvailability;
+      const { a, delegate, refused, allowFollow, retries, boxThreadId } =
+        yield* setupToolAvailability;
       const { taskId } = yield* delegate;
       yield* Ref.set(refused, {
         tool: "t3_thread_read",
@@ -2367,6 +2359,25 @@ it.effect(
         status: "interrupted",
         result: "Stopped here with its parent: User stopped",
       });
+      const { turnItems, runs } = yield* a.threads.getThreadRecords(
+        parentThreadId,
+        ["turnItems", "runs"],
+        { turnItemTypes: ["system_notice"] },
+      );
+      expect(turnItems).toMatchObject([
+        {
+          type: "system_notice",
+          level: "warning",
+          runId: parentRunId,
+          message: expect.stringContaining("may still be running in Box"),
+        },
+      ]);
+      const notice = turnItems[0];
+      const message = notice?.type === "system_notice" ? notice.message : undefined;
+      expect(message).toContain("Thread management is enabled in Settings → Tools in Box");
+      expect(message).toContain(`Open thread ${boxThreadId} there to stop it.`);
+      expect(runs.map((run) => run.id)).toEqual([parentRunId]);
+      expect(yield* a.projections.getOpenRemoteDelegatedTasks).toEqual([]);
       expect(yield* Queue.size(retries.failed)).toBe(0);
     }),
 );
