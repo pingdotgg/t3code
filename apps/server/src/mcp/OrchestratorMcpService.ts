@@ -2217,7 +2217,7 @@ const make = Effect.gen(function* () {
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],
     cwd: string,
-    options?: { readonly fresh?: boolean; readonly modelsOnly?: boolean },
+    options?: { readonly fresh?: boolean; readonly modelLookup?: "list" | "recheck" },
   ) =>
     projects
       .workspaceScanDirectory(cwd)
@@ -2265,7 +2265,7 @@ const make = Effect.gen(function* () {
         (error) =>
           cwd === undefined
             ? Effect.fail(error)
-            : scanWorkspace(instanceId, cwd, { modelsOnly: true }).pipe(
+            : scanWorkspace(instanceId, cwd, { modelLookup: "recheck" }).pipe(
                 Effect.flatMap((providers) =>
                   resolveTarget({ ...input, providers: withWorkspaceModels(providers, cwd) }),
                 ),
@@ -3647,7 +3647,7 @@ const make = Effect.gen(function* () {
         } else {
           yield* Effect.forEach(
             toScan,
-            (provider) => scanWorkspace(provider.instanceId, cwd, { modelsOnly: true }),
+            (provider) => scanWorkspace(provider.instanceId, cwd, { modelLookup: "list" }),
             {
               concurrency: "unbounded",
               discard: true,
