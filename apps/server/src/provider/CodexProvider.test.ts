@@ -462,3 +462,11 @@ it("offers only the modes whose sandbox Codex's managed requirements allow", () 
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
 });
+
+it("hides modes whose approvals reviewer Codex's managed requirements forbid", () => {
+  const requirements = {
+    allowedApprovalsReviewers: ["auto_review"],
+    allowedSandboxModes: ["read-only", "danger-full-access"],
+  } as const;
+  assert.deepStrictEqual(codexSupportedRuntimeModes({ requirements }), ["full-access"]);
+});
