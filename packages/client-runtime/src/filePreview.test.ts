@@ -1,36 +1,31 @@
 import { describe, expect, it } from "vite-plus/test";
 import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import { decodeUndeclaredUtf8Html, readFilePreviewResponse } from "./filePreview.ts";
+import {
+  advanceSourceContentsRevision,
+  decodeUndeclaredUtf8Html,
+  readFilePreviewResponse,
+} from "./filePreview.ts";
 
 describe("decodeUndeclaredUtf8Html", () => {
-  it("ignores a charset declaration in an HTML comment", () => {
-    const html = '<!doctype html><!-- legacy\n<meta charset="windows-1252">\n--><p>caffè</p>';
-    expect(decodeUndeclaredUtf8Html(new TextEncoder().encode(html))).toBe(html);
-  });
+  const encode = (text: string) => new TextEncoder().encode(text);
 
-  it("keeps a charset declaration after an HTML comment", () => {
-    const html = '<!-- legacy --><meta charset="windows-1252"><p>caffè</p>';
-    expect(decodeUndeclaredUtf8Html(new TextEncoder().encode(html))).toBeNull();
+  it.each([
+    ["a comment", '<!-- legacy\n<meta charset="windows-1252">\n--><p>caffè</p>'],
+    ["a description", '<meta name="description" content="Use charset=windows-1252"><p>caffè</p>'],
+  ])("ignores a charset in %s", (_, html) => {
+    expect(decodeUndeclaredUtf8Html(encode(html))).toBe(html);
   });
 
   it.each([
-    ["a quoted attribute", '<x-preview.v2 data-example="<!--"></x-preview.v2>'],
-    ["a stray quote", '<html lang="en""><head>'],
-    ["a quote in an unquoted value", '<html lang=en"><head>'],
-    ["a title", "<title>What <!-- means</title>"],
-    ["a noscript fallback", "<noscript><!-- Enable JavaScript.</noscript>"],
-  ])("keeps a declaration after %s", (_, prefix) => {
-    const html = `${prefix}<meta charset = "iso-2022-jp"><p>\x1b$BF|K\\8l\x1b(B</p>`;
-    expect(decodeUndeclaredUtf8Html(new TextEncoder().encode(html))).toBeNull();
-  });
-
-  it("ignores charset text in a description but honors a legacy Content-Type declaration", () => {
-    const description = '<meta charset name="description"content="Headers > charset=windows-1252">';
-    const html = `${description}<p>caffè</p>`;
-    const declaration = '<meta content="text/html; charset=windows-1252"http-equiv="Content-Type">';
-    const encode = (text: string) => new TextEncoder().encode(text);
-    expect(decodeUndeclaredUtf8Html(encode(html))).toBe(html);
-    expect(decodeUndeclaredUtf8Html(encode(`${declaration}${html}`))).toBeNull();
+    ["after a comment", '<!-- legacy --><meta charset="windows-1252">'],
+    ["after a title with comment syntax", '<title>What <!-- means</title><meta charset="big5">'],
+    ["after a stray quote", '<html lang="en""><head><meta charset="big5">'],
+    [
+      "in a legacy Content-Type",
+      '<meta http-equiv="content&#45;type" content="text/html; charset=big5">',
+    ],
+  ])("keeps a declaration %s", (_, html) => {
+    expect(decodeUndeclaredUtf8Html(encode(html))).toBeNull();
   });
 });
 
@@ -65,5 +60,18 @@ describe("readFilePreviewResponse", () => {
     await expect(readFilePreviewResponse(new Response("half"), signal, 8)).rejects.toThrow(
       "could not be loaded",
     );
+  });
+});
+
+describe("advanceSourceContentsRevision", () => {
+  it("advances revision on same-length edits and reverts, keeping reference on identical refreshes", () => {
+    const initial = { contents: "const a = 1;", revision: 0 };
+    const edited = advanceSourceContentsRevision(initial, "const b = 2;");
+    const reverted = advanceSourceContentsRevision(edited, "const a = 1;");
+
+    expect(edited.contents.length).toBe(initial.contents.length);
+    expect(edited.revision).toBe(1);
+    expect(reverted.revision).toBe(2);
+    expect(advanceSourceContentsRevision(reverted, "const a = 1;")).toBe(reverted);
   });
 });

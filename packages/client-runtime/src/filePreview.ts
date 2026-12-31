@@ -66,14 +66,16 @@ function htmlTagAttributes(body: string) {
 
 function metaTagDeclaresEncoding(body: string): boolean {
   const attributes = htmlTagAttributes(body);
+  // The http-equiv value stays unread: browsers decode entities in it, so it may not say Content-Type.
   return (
     attributes.has("charset") ||
-    (attributes.get("http-equiv")?.toLowerCase() === "content-type" &&
-      /\bcharset\s*=/i.test(attributes.get("content") ?? ""))
+    (attributes.has("http-equiv") && /\bcharset\s*=/i.test(attributes.get("content") ?? ""))
   );
 }
 
 function declaresHtmlEncoding(html: string): boolean {
+  // Most undeclared pages never mention an encoding, so they skip the walk over every tag.
+  if (!/\b(?:charset|encoding)\s*=/i.test(html)) return false;
   for (const [, , name, body = ""] of html.matchAll(HTML_MARKUP)) {
     const kind = name?.toLowerCase();
     if (kind === "meta" && metaTagDeclaresEncoding(body)) return true;
@@ -195,4 +197,12 @@ export async function readFilePreviewResponse(
     offset += chunk.length;
   }
   return decodeFilePreviewText(bytes);
+}
+
+/** Tracks a monotonic revision for source text so same-length edits still invalidate caches. */
+export function advanceSourceContentsRevision(
+  current: { readonly contents: string; readonly revision: number },
+  contents: string,
+) {
+  return current.contents === contents ? current : { contents, revision: current.revision + 1 };
 }
