@@ -871,3 +871,29 @@ index 39d2805..e7c759c 100644
  				bufferBefore,
  				bufferAfter: Math.max(0, (lineCount - startingLine - renderedLines) * lineHeight)
  			};
+diff --git a/dist/utils/getFiletypeFromFileName.js b/dist/utils/getFiletypeFromFileName.js
+index c9b75f3..4519516 100644
+--- a/dist/utils/getFiletypeFromFileName.js
++++ b/dist/utils/getFiletypeFromFileName.js
+@@ -369,6 +369,8 @@
+ function matchFiletypeFromName(fileName) {
+ 	if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(fileName)) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(fileName) ?? "text";
+ 	if (Object.hasOwn(EXTENSION_TO_FILE_FORMAT, fileName)) return EXTENSION_TO_FILE_FORMAT[fileName] ?? null;
++	// An .env variant is dotenv whatever its suffix, so .env.local and .env.example match too.
++	if (/(?:^|[/\\])\.env\.[^/\\]*$/i.test(fileName)) return "dotenv";
+ 	const compoundMatch = fileName.match(/\.([^/\\]+\.[^/\\]+)$/);
+ 	if (compoundMatch != null) {
+ 		if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(compoundMatch[1])) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(compoundMatch[1]) ?? "text";
+diff --git a/dist/worker/workerHandlers-YqMSd-dU.js b/dist/worker/workerHandlers-YqMSd-dU.js
+index b42d634..f40e442 100644
+--- a/dist/worker/workerHandlers-YqMSd-dU.js
++++ b/dist/worker/workerHandlers-YqMSd-dU.js
+@@ -458,6 +458,8 @@
+ function matchFiletypeFromName(fileName) {
+ 	if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(fileName)) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(fileName) ?? "text";
+ 	if (Object.hasOwn(EXTENSION_TO_FILE_FORMAT, fileName)) return EXTENSION_TO_FILE_FORMAT[fileName] ?? null;
++	// An .env variant is dotenv whatever its suffix, so .env.local and .env.example match too.
++	if (/(?:^|[/\\])\.env\.[^/\\]*$/i.test(fileName)) return "dotenv";
+ 	const compoundMatch = fileName.match(/\.([^/\\]+\.[^/\\]+)$/);
+ 	if (compoundMatch != null) {
+ 		if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(compoundMatch[1])) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(compoundMatch[1]) ?? "text";

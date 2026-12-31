@@ -67,6 +67,13 @@ describe("embeddedScripts", () => {
 
   it.each([
     ["the file `cat` writes", `cat > src/app.ts <<'EOF'\nconst a = 1;\nEOF`, "typescript"],
+    ["an .env variant", `cat > .env.local <<'EOF'\nA=1\nEOF`, "dotenv"],
+    ["a nested .env variant", `cat > apps/web.app/.env.d.ts <<'EOF'\nA=1\nEOF`, "dotenv"],
+    [
+      "a suffix that only follows .env",
+      `cat > app.env.ts <<'EOF'\nconst a = 1;\nEOF`,
+      "typescript",
+    ],
     ["its delimiter", `kubectl apply -f - <<'YAML'\nkind: Pod\nYAML`, "yaml"],
   ])("takes a heredoc's language from %s", (_source, command, language) => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
