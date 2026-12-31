@@ -37,7 +37,7 @@ Where AgentVela has its own implementation, AgentVela wins.
 
 ## Migrations
 
-AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`163` after `162_DeletedThreadIndex`), add the migration test, and get each migration-bearing fix approved before porting it.
+AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`165` after `164_ContextHandoffWindowIndex`), add the migration test, and get each migration-bearing fix approved before porting it.
 
 ## Current state
 
@@ -54,13 +54,14 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 3a    | The first sixth of the other server and provider fixes, through `2f81838734` (`#60841`)                     | Ported, 147 commits |
 | 3b    | The next sixth, through `8d34f6c7cf` (`#61688`)                                                             | Ported, 153 commits |
 | 3c    | The next sixth, through `05b5721bc2` (`#62775`)                                                             | Ported, 120 commits |
-| 3d–3f | The rest of the server and provider fixes, in upstream order                                                | Open                |
+| 3d    | The next sixth, through `eaed19f0cf` (`#60748`)                                                             | Ported, 142 commits |
+| 3e–3f | The rest of the server and provider fixes, in upstream order                                                | Open                |
 | 4–5   | Other fixes and performance: web and desktop, then mobile                                                   | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
 
-Batch 1b leaves two audited commits out. `ec7ffd5e09` (`#60645`) does not apply: speech model downloads here use a new partial file each time and delete it on failure. `26e708c5cd` (`#60810`) moves to batch 3, right after `9ec833e707` (`#60822`), which adds the option it extends.
+Batch 1b leaves two audited commits out. `ec7ffd5e09` (`#60645`) does not apply: speech model downloads here use a new partial file each time and delete it on failure. `26e708c5cd` (`#60810`) is in batch 3d instead, after `9ec833e707` (`#60822`), which adds the option it extends.
 
 Batch 2 takes `effect` and `@effect/platform-node-shared` to 4.2.2 and the other `@effect/*` packages to 4.2.0, as upstream does. Three things to know when porting on top of it:
 
@@ -99,6 +100,19 @@ Things to know about 3c:
 - Git config values keep inner whitespace as written (`#62260`); upstream turns each character into a space, which Git 2.56 does not.
 - These do not apply because the feature they fix is not here: `17ec18462c` (machine load warnings), `3126b72d0e` (moving threads between computers), `9a1e2891ac` (T3 Connect), `692dc41d36`, `ad501c7f86`, `adc4877315`, `b0d4a7d3e2` and `b379b69443` (MCP servers and gateway), `2de08ea3d5` and `bf2aad8acf` (history reads this server never does).
 - `3f171066c9` (`#62470`) and the web half of `8c3abb859b` (`#62569`) wait for batch 4, where the code they change arrives.
+
+Things to know about 3d:
+
+- Migrations `163` and `164` are upstream's `176` and `179`. Together they rebuild two indexes and add one, in 0.1 seconds on the 3 GB copy.
+- Turns that Claude starts on its own can ask you and use AgentVela's tools (`028d0babcb`, `#63072`). The tools wait on the same continuation queue as the orchestrator, so `runtimeLayer.ts` has to provide `ProviderContinuationRequests.layer` to both. The type checker does not catch a missing layer there; a test in `runtimeLayer.test.ts` does. Upstream's `runningSubagentCount` does not exist here, so a turn waiting on subagents is read from `pendingBackgroundTasks`.
+- The composer lists Cursor plugin skills (`#63657`). The server asks Cursor's API which plugins the account has enabled, with the account's own key. An account on a custom endpoint is not asked about.
+- OpenCode's own scheduler tools are refused in threads (`#48916`), but only on OpenCode servers that AgentVela starts. An external server keeps its own rules.
+- Release packages carry one build of the Cursor SDK instead of several (`#63296`).
+- The pull request activity filter moved from the mobile app to `packages/client-runtime` (`#36318`), so web and mobile share it.
+- From `afea67dd49` (`#63192`), only the filter that drops unreachable addresses is in. Its other half guards the T3 Connect listener that 3c left out.
+- `f108796404` (`#61136`) came forward from batch 4, because `#63540` builds on it.
+- These do not apply because the feature they fix is not here: `8dc4afb683` and `3f4d0cd427` (T3 Connect), `62c9ccb57d` and `136ea92ecd` (telemetry and feedback), `fadb184762` and `0aabe83fbb` (moving threads between computers), `c41ae4d633` and `d437477b83` (machine load), `39bff0816b` (automatic provider installs), `17719dd5d7` (MCP servers), and `22e0cb8046` (a bounded history read this server never does).
+- `b5f6e1c8d4` (`#63323`) and `7838e259d0` (`#62709`) wait for batch 4. `d6b131ec64` is left out because it changes attachment text extraction that upstream itself replaced later in the window.
 
 The port turned up gaps that later batches close:
 
