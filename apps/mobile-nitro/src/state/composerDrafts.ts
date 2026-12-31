@@ -15,6 +15,7 @@ import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
+  createDraftSaveReporter,
   mergeSavedDraftAttachments,
   readSavedDrafts,
   UnreadableSavedDraft,
@@ -23,19 +24,26 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { msg } from "gt-i18n";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
+import { m } from "../i18n/messages.ts";
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import {
+  discardAttachmentFiles,
+  keepAttachmentFiles,
+  SavedDraftAttachment,
+} from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
- * chips name, kept as a file beside the environment caches so a draft survives leaving the thread
- * and relaunching. Attachments stay in `composerAttachments.ts`, except a new chat's, which are
+ * chips name, kept as a documents file so a draft survives leaving the thread, relaunching and the
+ * OS purging the cache. Attachments stay in `composerAttachments.ts`, except a new chat's, which are
  * saved with its picks so the unsent thread reopens whole after a relaunch.
  */
 const DRAFTS_FILE = "composer-drafts.json";
@@ -55,14 +63,21 @@ const NewChat = Schema.Struct({
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,
-// whose copies live in the same cache directory as this file.
+// whose copies leave the cache directory once the draft is saved.
 const NewChatPicks = Schema.Struct({
   modelSelection: Schema.optionalKey(ModelSelection),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   attachments: Schema.Array(SavedDraftAttachment),
 });
 
+// An existing thread's unsent files. A new chat's are saved with its picks.
+const DraftFiles = Schema.Struct({
+  environmentId: EnvironmentId,
+  attachments: Schema.Array(SavedDraftAttachment),
+});
+
 export interface ComposerDraft {
+  readonly files?: typeof DraftFiles.Type;
   readonly newChat?: typeof NewChat.Type;
   readonly newChatFromCache?: true;
   readonly newChatPicks?: typeof NewChatPicks.Type;
@@ -79,6 +94,11 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
+const draftFiles = (draft: Pick<ComposerDraft, "files" | "newChatPicks">) => [
+  ...(draft.files?.attachments ?? []),
+  ...(draft.newChatPicks?.attachments ?? []),
+];
+
 /** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
 export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
   return draft === undefined || draft.text.trim() === "";
@@ -87,6 +107,7 @@ export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean 
 const SavedDraft = Schema.Struct({
   text: Schema.String,
   context: Schema.optional(OrchestrationMessageContext),
+  files: Schema.optionalKey(DraftFiles),
   newChat: Schema.optionalKey(NewChat),
   newChatPicks: Schema.optionalKey(NewChatPicks),
 });
@@ -116,17 +137,17 @@ export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 /** Unsent text by thread; null where the draft holds more than text. */
 export const composerDraftTextsAtom = Atom.map(composerDraftsAtom, (drafts) =>
   Object.fromEntries(
-    Object.entries(drafts).flatMap(([key, { newChat, newChatPicks, records, text }]) =>
+    Object.entries(drafts).flatMap(([key, draft]) =>
       key.includes(QUEUED_EDIT_MARKER)
         ? []
         : [
             [
               key,
-              records.length > 0 ||
-              newChatPicks?.attachments.length ||
-              newChat?.pullRequestReference !== undefined
+              draft.records.length > 0 ||
+              draftFiles(draft).length > 0 ||
+              draft.newChat?.pullRequestReference !== undefined
                 ? null
-                : text,
+                : draft.text,
             ],
           ],
     ),
@@ -147,6 +168,15 @@ let loading: Promise<void> | undefined;
 /** Resolves with whether the drafts reached the file. */
 let writes: Promise<boolean> = Promise.resolve(true);
 let timer: ReturnType<typeof setTimeout> | undefined;
+let retryNeeded = false;
+const reportDraftSave = createDraftSaveReporter(() => {
+  void import("../ui/uikit.ts").then(({ showAlert }) =>
+    showAlert(
+      m(msg("Draft not saved")),
+      m(msg("Storage may be full. Copy your text before you close T3 Code.")),
+    ),
+  );
+});
 
 function mergeNewChatPicks(
   existing: ComposerDraft["newChatPicks"],
@@ -160,9 +190,17 @@ function mergeNewChatPicks(
   };
 }
 
+function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "files" | "newChatPicks">>) {
+  void keepAttachmentFiles(drafts.flatMap(draftFiles));
+}
+
+function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
+  const files = decodeUnreadableFiles(draft);
+  return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
+}
+
 function load() {
-  loading ??= t3Platform()
-    .readCacheFile(DRAFTS_FILE)
+  loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
     .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
@@ -174,9 +212,20 @@ function load() {
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
+          const files =
+            existing?.files && draft.files
+              ? {
+                  ...existing.files,
+                  attachments: mergeSavedDraftAttachments(
+                    existing.files.attachments,
+                    draft.files.attachments,
+                  ),
+                }
+              : (existing?.files ?? draft.files);
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
+            ...(files ? { files } : {}),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
           };
@@ -200,9 +249,15 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        // The thread's own unsent files stay with it.
+        if (isEmptyComposerDraft(drafts[threadKey])) {
+          drafts[threadKey] = { ...drafts[threadKey], ...draft, text };
+        }
       }
       appAtomRegistry.set(state, { drafts, ready: true });
+      // Earlier builds left these files in the cache.
+      keepDraftFiles(Object.values(drafts));
+      void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));
     });
   return loading;
 }
@@ -219,13 +274,14 @@ function save() {
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
-          isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length
+          isEmptyComposerDraft(draft) && draftFiles(draft).length === 0
             ? []
             : [
                 [
                   key,
                   {
                     text: draft.text,
+                    ...(draft.files ? { files: draft.files } : {}),
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
                     // One draft over the limit would stop the save of all of them.
@@ -242,7 +298,7 @@ function save() {
               ],
         ),
       );
-      await t3Platform().writeCacheFile(
+      await t3Platform().writeDocumentFile(
         DRAFTS_FILE,
         encodeDocument({
           version: 1,
@@ -250,10 +306,17 @@ function save() {
           ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
         }),
       );
+      retryNeeded = false;
+      reportDraftSave(true);
+      keepDraftFiles(Object.values(drafts));
       return true;
     })
-    // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => false);
+    // A failed write leaves the draft in memory; the next edit or flush writes again.
+    .catch(() => {
+      retryNeeded = true;
+      reportDraftSave(false);
+      return false;
+    });
 }
 
 function scheduleSave() {
@@ -266,7 +329,7 @@ function scheduleSave() {
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
 export function flushComposerDrafts(): Promise<boolean> {
-  if (timer !== undefined) {
+  if (timer !== undefined || retryNeeded) {
     clearTimeout(timer);
     timer = undefined;
     save();
@@ -304,7 +367,27 @@ export function setNewChatTarget(
   picks: typeof NewChatPicks.Type,
 ): void {
   const key = `${target.environmentId}:${target.threadId}`;
-  update(key, (draft) => ({ ...draft, newChat: target, newChatPicks: picks }));
+  update(key, ({ files: _files, ...draft }) => ({
+    ...draft,
+    newChat: target,
+    newChatPicks: picks,
+  }));
+}
+
+/**
+ * Saves an existing thread's unsent files with its draft, as apps/mobile does, so they are still
+ * attached after a relaunch. A queued message's edit ends with the app and saves none.
+ */
+export function setComposerDraftFiles(
+  key: string,
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<typeof SavedDraftAttachment.Type>,
+): void {
+  if (key.includes(QUEUED_EDIT_MARKER)) return;
+  if (attachments.length === 0 && readComposerDraft(key).files === undefined) return;
+  update(key, ({ files: _files, ...draft }) =>
+    attachments.length === 0 ? draft : { ...draft, files: { environmentId, attachments } },
+  );
 }
 
 export function forgetNewChatTarget(key: string): void {
@@ -384,13 +467,12 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   for (const [key, draft] of Object.entries(drafts)) {
     if (!key.startsWith(`${environmentId}:`)) continue;
     // A failed outbox read can leave cached files outside the live attachment map.
-    if (draft.newChatPicks) discardAttachmentFiles(draft.newChatPicks.attachments);
+    discardAttachmentFiles(draftFiles(draft));
     delete drafts[key];
   }
   unreadableDrafts = unreadableDrafts.filter(({ key, draft }) => {
     if (!key.startsWith(`${environmentId}:`)) return true;
-    const files = decodeUnreadableFiles(draft);
-    if (Option.isSome(files)) discardAttachmentFiles(files.value.newChatPicks.attachments);
+    discardAttachmentFiles(unreadableFiles(draft));
     return false;
   });
   appAtomRegistry.set(state, { ...current, drafts });

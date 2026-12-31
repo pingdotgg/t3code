@@ -1816,9 +1816,10 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* sh(box, ["branch", "fix/login", "main"]);
         const before = yield* sh(box, ["rev-parse", "fix/login"]);
 
-        // The worktree path is taken, so adding the worktree fails after the branch moved.
+        // Both folders this move may use are taken, so it fails after the branch moved.
         const taken = path.join(root, "taken");
         yield* fileSystem.makeDirectory(taken);
+        yield* fileSystem.makeDirectory(`${taken}-h3`);
         yield* fileSystem.writeFileString(path.join(taken, "keep.txt"), "mine\n");
         const failed = yield* handoff
           .apply({
@@ -2038,20 +2039,27 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         });
         assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
 
-        // A second apply aimed at the same path fails without touching the checkout there.
-        const occupied = yield* handoff
-          .apply({
-            repoRoot: box,
-            worktreePath: worktree,
-            handoffId: "h6",
-            bundlePath: packed.bundlePath,
-            branch: packed.branch,
-            tip: packed.tip,
-            snapshot: packed.snapshot,
-          })
-          .pipe(Effect.flip);
+        // Another move aimed at the same path lands beside the checkout there, in a folder of its
+        // own. When that is taken too, the apply fails without touching either.
+        const again = handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "h6",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        const beside = yield* again;
+        assert.equal(applied.worktreePath, worktree);
+        assert.equal(beside.worktreePath, `${worktree}-h6`);
+        assert.isNull(beside.branch);
+        const occupied = yield* again.pipe(Effect.flip);
         assert.equal(occupied._tag, "HandoffGitStepError");
         assert.include(occupied.message, "already sits");
+        assert.equal(yield* sh(beside.worktreePath, ["rev-parse", "HEAD"]), packed.tip);
+        yield* beside.undo;
+        assert.isFalse(yield* fileSystem.exists(beside.worktreePath));
         assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
 
         // A caller whose own next step fails leaves neither the checkout nor the branch.
@@ -2260,5 +2268,90 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.isFalse(yield* fileSystem.exists(path.join(worktree, "only.ts")));
       }),
     ),
+  );
+
+  it.effect(
+    "gives each submodule its own checkout time instead of one budget the earlier ones use up",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const handoff = yield* HandoffGit.HandoffGit;
+          const { root, laptop, box, outDir } = yield* repos;
+          // Dumb-HTTP git server whose responses for each submodule can be held back once gated.
+          let gated = false;
+          const requested = { a: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() };
+          const released = { a: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() };
+          yield* Effect.addFinalizer(() =>
+            Effect.all([
+              Deferred.succeed(released.a, undefined),
+              Deferred.succeed(released.b, undefined),
+            ]),
+          );
+          const server = yield* HttpServer.serve(
+            Effect.gen(function* () {
+              const request = yield* HttpServerRequest.HttpServerRequest;
+              const rel = decodeURIComponent(request.url.split("?")[0] ?? "/").replace(/^\/+/, "");
+              const which = rel.startsWith("sub-a.git/")
+                ? "a"
+                : rel.startsWith("sub-b.git/")
+                  ? "b"
+                  : null;
+              if (gated && which !== null) {
+                yield* Deferred.succeed(requested[which], undefined);
+                yield* Deferred.await(released[which]);
+              }
+              const bytes = yield* fileSystem.readFile(path.join(root, rel)).pipe(Effect.option);
+              return bytes._tag === "None"
+                ? HttpServerResponse.empty({ status: 404 })
+                : HttpServerResponse.uint8Array(bytes.value, { status: 200 });
+            }),
+          ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.fresh, Layer.build);
+          const address = Context.get(server, HttpServer.HttpServer).address;
+          if (address._tag === "UnixPathAddress")
+            return yield* Effect.die("expected a TCP address");
+          const baseUrl = `http://127.0.0.1:${address.port}`;
+          const subA = yield* makeHttpSubmodule(root, baseUrl, "sub-a", { "a.ts": "export {};\n" });
+          const subB = yield* makeHttpSubmodule(root, baseUrl, "sub-b", { "b.ts": "export {};\n" });
+          yield* sh(laptop, ["checkout", "--quiet", "-b", "two-subs"]);
+          yield* sh(laptop, ["submodule", "add", "--quiet", subA.url, "a"]);
+          yield* sh(laptop, ["submodule", "add", "--quiet", subB.url, "b"]);
+          yield* sh(laptop, ["commit", "--quiet", "-m", "Add two submodules"]);
+          const packed = yield* handoff.pack({ cwd: laptop, handoffId: "two-subs", outDir });
+
+          gated = true;
+          const worktree = path.join(root, "wt-two-subs");
+          const applying = yield* Effect.forkScoped(
+            handoff
+              .apply({
+                repoRoot: box,
+                worktreePath: worktree,
+                handoffId: "two-subs",
+                bundlePath: packed.bundlePath,
+                branch: packed.branch,
+                tip: packed.tip,
+                snapshot: packed.snapshot,
+              })
+              .pipe(Effect.result),
+          );
+          // A large first submodule takes 100 s, a small second one 30 s: each fits in two
+          // minutes on its own, so neither should be reported as having taken too long.
+          yield* Deferred.await(requested.a);
+          yield* TestClock.adjust("100 seconds");
+          yield* Deferred.succeed(released.a, undefined);
+          yield* Deferred.await(requested.b);
+          yield* TestClock.adjust("30 seconds");
+          yield* Deferred.succeed(released.b, undefined);
+          const moved = yield* Fiber.join(applying);
+          assert.equal(
+            moved._tag,
+            "Success",
+            moved._tag === "Failure" ? moved.failure.message : "",
+          );
+          assert.isTrue(yield* fileSystem.exists(path.join(worktree, "a", "a.ts")));
+          assert.isTrue(yield* fileSystem.exists(path.join(worktree, "b", "b.ts")));
+        }),
+      ),
   );
 });

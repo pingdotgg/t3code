@@ -7,7 +7,11 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import type { Nodes, Root } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
-import { markdownFileChips, type MarkdownLinkBase } from "~/components/chat/markdownFileChips";
+import {
+  markdownFileChips,
+  markdownImageFileLinkMeta,
+  type MarkdownLinkBase,
+} from "~/components/chat/markdownFileChips";
 import { renderedMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
@@ -49,17 +53,28 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
     if (text) blocks.push(text);
     text = "";
   };
-  const visit = (node: Nodes, inPre: boolean, inLink = false) => {
-    if (node.type === "text") {
-      if (inPre) text += node.value;
-      else {
-        const value = node.value.replace(/[ \t\n\r\f]+/g, " ");
-        text += text.endsWith(" ") && value.startsWith(" ") ? value.slice(1) : value;
-      }
-      return;
+  const append = (raw: string, inPre: boolean) => {
+    if (inPre) text += raw;
+    else {
+      const value = raw.replace(/[ \t\n\r\f]+/g, " ");
+      text += text.endsWith(" ") && value.startsWith(" ") ? value.slice(1) : value;
     }
+  };
+  const visit = (node: Nodes, inPre: boolean, inLink = false, parentTag = "") => {
+    if (node.type === "text") return append(node.value, inPre);
     if (node.type !== "element" && node.type !== "root") return;
     const tag = node.type === "element" ? node.tagName : "";
+    if (node.type === "element" && node.properties.dataMarkdownMath !== undefined) {
+      const standalone = node.properties.dataMarkdownMath === "display" && parentTag !== "p";
+      if (standalone) flush();
+      const value = String(node.properties.dataThreadFindMath ?? "");
+      for (const [index, part] of value.split("\u001e").entries()) {
+        if (index > 0) flush();
+        if (part) append(part, inPre);
+      }
+      if (standalone) flush();
+      return;
+    }
     if (tag === "svg") return;
     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
     const className = node.type === "element" ? node.properties.className : undefined;
@@ -69,11 +84,6 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
     }
     const meta = node.type === "element" ? chips.get(node) : undefined;
     if (meta && node.type === "element") {
-      if (tag === "img" && inLink) {
-        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
-        text += String(node.properties.alt ?? "") || meta.basename;
-        return;
-      }
       if (tag === "code" || tag === "img") {
         text += chipLabel(meta);
         return;
@@ -83,13 +93,22 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
       if (isMarkdownFileLinkLabel(hastPlainTextDeep(node), normalizeMarkdownLinkHrefKey(href))) {
         text += chipLabel(meta);
       } else {
-        for (const child of node.children) visit(child, inPre, true);
+        for (const child of node.children) visit(child, inPre, true, tag);
       }
       return;
     }
+    if (tag === "img" && inLink && node.type === "element") {
+      const imageMeta = markdownImageFileLinkMeta(node, base);
+      if (imageMeta) {
+        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+        text += String(node.properties.alt ?? "") || imageMeta.basename;
+        return;
+      }
+    }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
-    for (const child of node.children) visit(child, inPre || tag === "pre", inLink || tag === "a");
+    for (const child of node.children)
+      visit(child, inPre || tag === "pre", inLink || tag === "a", tag);
     if (block) flush();
   };
   visit(tree, false);
@@ -97,9 +116,9 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
   return blocks.join("\0");
 }
 
-// A piece's shown text for find, collected once. Parsing a file again makes new trees, so entries
-// for old text are dropped with them.
-const findTextByTree = new WeakMap<Root, string>();
+// A piece's shown text for find, collected once per link base. Parsing a file again makes new
+// trees, so entries for old text are dropped with them.
+const findTextByTree = new WeakMap<Root, { readonly key: string; readonly text: string }>();
 
 const savedPositions = createPositionMemory<{
   readonly index: number;
@@ -243,6 +262,23 @@ export function ChunkedMarkdown(props: {
     configAtom,
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
+  // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
+  const linkBase: MarkdownLinkBase = {
+    cwd: props.cwd,
+    dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+    homeDirectory,
+    windowsDrivePaths,
+  };
+  const linkBaseKey = JSON.stringify([
+    linkBase.cwd ?? null,
+    linkBase.dir ?? null,
+    linkBase.homeDirectory ?? null,
+    linkBase.windowsDrivePaths ?? null,
+  ]);
+  const [findContent, setFindContent] = useState(() => ({ pieces, linkBaseKey }));
+  if (findContent.pieces !== pieces || findContent.linkBaseKey !== linkBaseKey) {
+    setFindContent({ pieces, linkBaseKey });
+  }
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -259,22 +295,15 @@ export function ChunkedMarkdown(props: {
   );
   if (awaitingSaved) return spinner;
 
-  // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
-  const linkBase: MarkdownLinkBase = {
-    cwd: props.cwd,
-    dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
-    homeDirectory,
-    windowsDrivePaths,
-  };
   const findText = (row: number) => {
     const piece = pieces[row];
     if (!piece) return "";
     if (piece.plainText !== undefined) return piece.plainText;
-    let shown = findTextByTree.get(piece.tree);
-    if (shown === undefined) {
-      shown = renderedMarkdownText(piece.tree, linkBase);
-      findTextByTree.set(piece.tree, shown);
-    }
+    const tree = piece.findTree;
+    const cached = findTextByTree.get(tree);
+    if (cached?.key === linkBaseKey) return cached.text;
+    const shown = renderedMarkdownText(tree, linkBase);
+    findTextByTree.set(tree, { key: linkBaseKey, text: shown });
     return shown;
   };
 
@@ -395,7 +424,7 @@ export function ChunkedMarkdown(props: {
   return (
     <RenderedMarkdownFind
       fileKey={positionKey}
-      content={pieces}
+      content={findContent}
       rowCount={pieces.length}
       rowText={findText}
       loading={props.loading === true}

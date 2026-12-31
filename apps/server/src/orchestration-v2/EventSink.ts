@@ -52,6 +52,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { makeStreamingTextLinker } from "./streamingText.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -186,7 +187,7 @@ export interface EventSinkV2Shape {
     readonly keepStoredContextUsage?: boolean;
     /** Leaves out each provider-turn.updated whose stored turn has already ended. */
     readonly keepEndedProviderTurns?: boolean;
-    /** Also refuse unless each of these turns is still stored as cancelled or interrupted. */
+    /** Let pending completions settle, then refuse unless each turn is still cancelled or interrupted. */
     readonly whileProviderTurnsStopped?: ReadonlyArray<ProviderTurnId>;
   }) => Effect.Effect<
     {
@@ -450,17 +451,23 @@ const layerBase: Layer.Layer<
         .getThread(threadId)
         .pipe(Effect.map((thread) => thread.lineage.relationshipToParent === "subagent")),
     );
+    const linkStreamingText = makeStreamingTextLinker();
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
       outcomes: ReadonlyArray<RunOutcome>,
     ) =>
-      runOutcomes
-        .record(outcomes)
-        .pipe(
-          Effect.andThen(eventStore.publishCommitted(events)),
-          Effect.andThen(publishLiveEvents(events)),
-        );
+      runOutcomes.record(outcomes).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            // Links hold on to text, so a thread nobody is subscribed to gets none.
+            for (const { event } of events)
+              if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
+          }),
+        ),
+        Effect.andThen(eventStore.publishCommitted(events)),
+        Effect.andThen(publishLiveEvents(events)),
+      );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
@@ -1056,7 +1063,7 @@ const layerBase: Layer.Layer<
           "orchestration_v2.thread_id": input.threadId,
         });
 
-        return yield* commitThenPublish(
+        const write = commitThenPublish(
           [input.threadId, ...projectedThreadIds(input.events)],
           Effect.gen(function* () {
             const rows = yield* sql<{
@@ -1109,10 +1116,15 @@ const layerBase: Layer.Layer<
                   AND status NOT IN ('cancelled', 'interrupted')
                 LIMIT 1
               `;
-              if (reported.length > 0) {
+              const reports =
+                reported.length > 0
+                  ? []
+                  : coordinator.pendingTurnReports(input.whileProviderTurnsStopped);
+              if (reported.length > 0 || reports.length > 0) {
                 return {
                   committed: false as const,
                   storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                  reports,
                 };
               }
             }
@@ -1165,6 +1177,14 @@ const layerBase: Layer.Layer<
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
         );
+        // A completion needs this same writer. Outside the transaction wait for just one
+        // report, since a second subscriber may still be processing a copy of the same event.
+        let result = yield* write;
+        while (result.reports?.length) {
+          yield* Effect.raceAll(result.reports);
+          result = yield* write;
+        }
+        return result;
       },
     );
 
@@ -1773,9 +1793,13 @@ const layerBase: Layer.Layer<
       };
       let started = false;
       const result = yield* commitThenPublishNow(
-        Effect.sync(() => {
-          started = true;
-        }).pipe(
+        // BEGIN goes out with the first statement, so run one before the body can start.
+        sql`SELECT 1`.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              started = true;
+            }),
+          ),
           Effect.andThen(
             effect.pipe(
               Effect.provideService(CurrentProviderBatch, batch),

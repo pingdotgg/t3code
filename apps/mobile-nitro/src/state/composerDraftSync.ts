@@ -77,13 +77,13 @@ export function installComposerDraftSync(
     load: async () => {
       await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
       return t3Platform()
-        .readCacheFile(SYNC_FILE)
+        .readDocumentFile(SYNC_FILE)
         .catch(() => null);
     },
     save: (saved) => {
       writes = writes
         .then(async () => {
-          if (await flushComposerDrafts()) await t3Platform().writeCacheFile(SYNC_FILE, saved);
+          if (await flushComposerDrafts()) await t3Platform().writeDocumentFile(SYNC_FILE, saved);
         })
         .catch(() => undefined);
     },

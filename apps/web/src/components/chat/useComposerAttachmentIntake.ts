@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import {
   type ComposerContextReference,
+  firstLaterAttachmentPosition,
   stripInlineContextReferences,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
@@ -45,10 +46,6 @@ import {
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import {
-  collectComposerContextReferences,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
@@ -88,6 +85,8 @@ export interface LocalFilePathFallbackEntry {
  * their inline chips, folds large pastes into text attachments, and confirms removing a referenced image.
  */
 export function useComposerAttachmentIntake(input: {
+  /** Another command has the Paste as Text keys, so the large-paste toast must not suggest them. */
+  readonly isPasteAsTextShortcutTaken: () => boolean;
   readonly activeThreadId: ChatComposerProps["activeThreadId"];
   readonly activePendingProgress: PendingUserInputProgress | null;
   readonly activePendingIsResponding: boolean;
@@ -152,6 +151,7 @@ export function useComposerAttachmentIntake(input: {
 }) {
   const m = useMessages();
   const {
+    isPasteAsTextShortcutTaken,
     activeThreadId,
     activePendingProgress,
     activePendingIsResponding,
@@ -369,31 +369,17 @@ export function useComposerAttachmentIntake(input: {
       const storedIds = new Set(addedIds);
       return batch.filter((file) => storedIds.has(file.id));
     };
-    // Inserting a chip through the prompt resets the editor's document, so no captured position
-    // survives a later attachment. Its chip in the prompt marks the place instead.
-    const beforeFirstChip = (ids: ReadonlySet<string>) => {
-      if (ids.size === 0) return undefined;
-      const contextIds = new Set(
-        [...ids].flatMap((id) => [
-          toKindScopedComposerContextId("file", id),
-          toKindScopedComposerContextId("image", id),
-        ]),
-      );
-      const chip = collectComposerContextReferences(promptRef.current).find(({ contextId }) =>
-        contextIds.has(contextId),
-      );
-      return chip && { start: chip.start, end: chip.start, keepsCaret: true };
-    };
     const insertFileReferences = (
       storedFiles: ComposerFileAttachment[],
       later: ReadonlySet<string>,
       selection?: { start: number; end: number },
     ) => {
       if (storedFiles.length > 0) {
+        const before = firstLaterAttachmentPosition(promptRef.current, later);
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),
-            beforeFirstChip(later) ?? selection,
+            before === undefined ? selection : { start: before, end: before, keepsCaret: true },
             undefined,
             options?.focus,
           ) || insertedAny;
@@ -436,12 +422,15 @@ export function useComposerAttachmentIntake(input: {
       insertFileReferences(storedFiles, addition.later, options?.selection);
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
+        const size = formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale());
         toastManager.add({
           type: "info",
           title: m(msg`Large paste attached as ${{ name: attached.name }}`),
-          description: m(
-            msg`${{ size: formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale()) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
-          ),
+          description: isPasteAsTextShortcutTaken()
+            ? size
+            : m(
+                msg`${{ size }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+              ),
           data: { hideCopyButton: true },
         });
       }
