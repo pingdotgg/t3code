@@ -6,6 +6,7 @@ import {
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { renewFileChooser } from "@t3tools/client-runtime/state/previewTunnel";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import { msg } from "gt-i18n";
@@ -22,7 +23,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
-import { renewPreviewStreamUrl, usePreviewStreamAccess } from "../../state/preview.ts";
+import { readPreviewTunnelUrl, usePreviewStreamAccess } from "../../state/preview.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -83,14 +84,19 @@ async function answerFileChooser(environmentId: EnvironmentId, chooser: PreviewS
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(await renewPreviewStreamUrl(environmentId, chooser.uploadUrl), {
+  const renewed = renewFileChooser(chooser, await readPreviewTunnelUrl(environmentId, true));
+  const response = await fetch(renewed.uploadUrl, {
     method: "POST",
     body: new FormData(),
     credentials: chooser.credentials ? "include" : "omit",
   }).catch(() => null);
-  if (response !== null && !response.ok) {
-    void showAlert(m(msg("Could not send the files to the page")), await response.text());
-  }
+  if (response?.ok) return;
+  const action = await showAlert(
+    m(msg("Could not send the files to the page")),
+    (await response?.text()) ?? "",
+    [{ title: m(msg("Not now")), style: "cancel" }, { title: m(msg("Try again")) }],
+  );
+  if (action === 1) void answerFileChooser(environmentId, chooser);
 }
 
 async function offerDownload(download: PreviewStreamDownload) {

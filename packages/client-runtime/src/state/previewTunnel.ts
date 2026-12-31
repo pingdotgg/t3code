@@ -11,6 +11,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
+import type { PreviewStreamFileChooser } from "../preview/serverBrowserStream.ts";
 import { mintMediaTicket } from "./deviceHubAccess.ts";
 
 const TICKET_REFRESH_MARGIN_MS = 30_000;
@@ -18,7 +19,7 @@ const TICKET_REFRESH_MARGIN_MS = 30_000;
 /**
  * Reads an environment's loopback tunnel URL (`/api/preview/tunnel` with a media ticket) for a
  * native webview proxy. Tickets are reused until shortly before they expire, and reading the
- * prepared connection re-mints for the route in use after a route switch.
+ * prepared connection re-mints for the route in use after a route switch. `fresh` skips the reuse.
  */
 export function createPreviewTunnelUrlReader<R, E>(input: {
   readonly runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E>;
@@ -54,13 +55,14 @@ export function createPreviewTunnelUrlReader<R, E>(input: {
       .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-tunnel-access:${environmentId}`)),
   );
 
-  return (environmentId: EnvironmentId): Promise<string | null> =>
+  return (environmentId: EnvironmentId, fresh = false): Promise<string | null> =>
     Effect.runPromise(
       Effect.gen(function* () {
         const atom = accessAtom(environmentId);
         const current = input.registry.get(atom);
         const now = yield* Clock.currentTimeMillis;
         const reusable =
+          !fresh &&
           AsyncResult.isSuccess(current) &&
           current.value !== null &&
           current.value.expiresAtMillis - now > TICKET_REFRESH_MARGIN_MS;
@@ -74,4 +76,21 @@ export function createPreviewTunnelUrlReader<R, E>(input: {
         Effect.orElseSucceed(() => null),
       ),
     );
+}
+
+/**
+ * Moves a file chooser to the tunnel URL's address and ticket, which belong to one connection. The
+ * ticket the stream connected with expires while the stream stays open.
+ */
+export function renewFileChooser(
+  chooser: PreviewStreamFileChooser,
+  tunnelUrl: string | null,
+): PreviewStreamFileChooser {
+  if (tunnelUrl === null) return chooser;
+  const tunnel = new URL(tunnelUrl.replace(/^ws/, "http"));
+  const upload = new URL(chooser.uploadUrl);
+  tunnel.pathname = upload.pathname;
+  for (const [key, value] of upload.searchParams)
+    if (key !== "wsTicket") tunnel.searchParams.set(key, value);
+  return { ...chooser, uploadUrl: tunnel.toString() };
 }

@@ -4,10 +4,7 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
-import {
-  createMediaUrlRenewer,
-  resolveDeviceHubAccess,
-} from "@t3tools/client-runtime/state/deviceHubAccess";
+import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import type {
@@ -243,12 +240,6 @@ const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
     })
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`nitro-preview-stream-access:${environmentId}`)),
 );
-
-export const renewPreviewStreamUrl = createMediaUrlRenewer({
-  runtime: connectionAtomRuntime,
-  registry: appAtomRegistry,
-  preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
-});
 
 /** The stream's access for the environment, with its error text and ways to ask again. */
 export function usePreviewStreamAccess(environmentId: EnvironmentId) {

@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
-  createMediaUrlRenewer,
   type DeviceHubAccess,
   resolveDeviceHubAccess,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
@@ -55,12 +54,6 @@ export function usePreviewStreamAccess(
   );
   return AsyncResult.isSuccess(result) ? result.value : null;
 }
-
-export const renewPreviewStreamUrl = createMediaUrlRenewer({
-  runtime: connectionAtomRuntime,
-  registry: appAtomRegistry,
-  preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
-});
 
 export function refreshPreviewStreamAccess(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(previewStreamAccessAtom(environmentId));

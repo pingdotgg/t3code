@@ -41,14 +41,12 @@ import { Input } from "~/components/ui/input";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { renewFileChooser } from "@t3tools/client-runtime/state/previewTunnel";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
-import {
-  refreshPreviewStreamAccess,
-  renewPreviewStreamUrl,
-  usePreviewStreamAccess,
-} from "~/state/previewStream";
+import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
+import { readPreviewTunnelUrl } from "~/state/previewTunnel";
 import { observeResize } from "~/lib/observeResize";
 import { observePixelRatio, readPixelRatio } from "~/lib/pixelRatio";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
@@ -259,8 +257,8 @@ export function ServerBrowserSurface(props: {
     if (!chooser || fileChooserBusy) return;
     setUploadingChooser(chooser);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
-    void renewPreviewStreamUrl(environmentId, chooser.uploadUrl)
-      .then((uploadUrl) => uploadPreviewStreamFiles({ ...chooser, uploadUrl }, files))
+    void readPreviewTunnelUrl(environmentId, true)
+      .then((url) => uploadPreviewStreamFiles(renewFileChooser(chooser, url), files))
       .then(
         () => setFileChooser((current) => (current === chooser ? null : current)),
         (cause: unknown) =>
