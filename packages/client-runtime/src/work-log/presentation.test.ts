@@ -33,6 +33,11 @@ describe("contextCompactionTokenCounts", () => {
 });
 
 describe("liveThoughtLine", () => {
+  it("keeps wildcard extensions in file patterns alongside emphasis", () => {
+    expect(liveThoughtLine("Compare `src/*.ts` and `test/*.js` before *editing*.")).toBe(
+      "Compare src/*.ts and test/*.js before editing.",
+    );
+  });
   it.each([
     [
       "Use **bold**, ***both***, 这是**重点**内容 and **Read**/**Write**.",
