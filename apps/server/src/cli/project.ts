@@ -76,6 +76,23 @@ export class ProjectLiveServerDeclaredResponseError extends Schema.TaggedError<P
   }
 }
 
+export class ProjectLiveServerRefusedError extends Schema.TaggedError<ProjectLiveServerRefusedError>()(
+  "ProjectLiveServerRefusedError",
+  {
+    detail: Schema.String,
+    traceId: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export class ProjectLiveServerUndeclaredStatusError extends Schema.TaggedError<ProjectLiveServerUndeclaredStatusError>()(
   "ProjectLiveServerUndeclaredStatusError",
   {
@@ -251,6 +268,7 @@ export class ProjectPathTrailingWhitespaceError extends Schema.TaggedError<Proje
 export const ProjectCommandError = Schema.Union([
   ProjectCommandIdGenerationError,
   ProjectLiveServerDeclaredResponseError,
+  ProjectLiveServerRefusedError,
   ProjectLiveServerUndeclaredStatusError,
   ProjectTitleEmptyError,
   ProjectIdentifierEmptyError,
@@ -267,6 +285,13 @@ export type ProjectCommandError = typeof ProjectCommandError.Type;
 
 /** Names a server's error answer; unanswered requests pass through for `changeState`. */
 function projectCommandErrorFromServerAnswer<E>(cause: E) {
+  if (isEnvironmentRequestInvalidError(cause) && cause.detail !== undefined) {
+    return new ProjectLiveServerRefusedError({
+      detail: cause.detail,
+      traceId: cause.traceId,
+      cause,
+    });
+  }
   if (isEnvironmentHttpCommonError(cause)) {
     return new ProjectLiveServerDeclaredResponseError({
       operation: "callLiveServer",

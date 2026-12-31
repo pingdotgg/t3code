@@ -91,6 +91,7 @@ import {
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
 import { threadHasStarted } from "../lib/chatThreadActions";
+import { isEditableFocused } from "../lib/editableFocus";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 import {
@@ -1247,14 +1248,12 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   );
 }
 
-// Window return puts the caret in the composer unless focus or a selection is deliberate: a text field,
-// terminal, dialog, menu, popup, region with its own keys, area or sidebar row reached from the keyboard,
-// or selected text the composer would clear. The selection menu counts: Cite's shortcut moves focus there
-// from an HTML preview's frame until key-up. A plain focused button or a clicked row yields.
+// Window return puts the caret in the composer unless focus or a selection is deliberate. A focused button or a
+// clicked row yields, as does a click in the conversation's scrolling boxes or approval text, which keep focus only
+// when reached by keyboard. The selection menu counts as deliberate: Cite's shortcut moves focus there from an HTML
+// preview's frame until key-up.
 export function shouldRefocusComposerOnWindowFocus(
-  activeElement:
-    | (Pick<Element, "tagName" | "closest" | "getAttribute"> & { isContentEditable?: boolean })
-    | null,
+  activeElement: (Element & { isContentEditable?: boolean }) | null,
   selection: Pick<Selection, "isCollapsed"> | null,
 ): boolean {
   if (selection !== null && !selection.isCollapsed) return false;
@@ -1266,13 +1265,15 @@ export function shouldRefocusComposerOnWindowFocus(
     activeElement.tagName === "IFRAME" ||
     activeElement.tagName === "WEBVIEW" ||
     activeElement.isContentEditable === true ||
-    activeElement.getAttribute("role") === "textbox"
+    activeElement.getAttribute("role") === "textbox" ||
+    // The file editor's caret is in a shadow root, so only its host is the active element.
+    (activeElement.shadowRoot !== null && isEditableFocused(activeElement))
   ) {
     return false;
   }
   return (
     activeElement.closest(
-      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts], [data-assistant-selection-menu]',
+      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts]:not(.messages-timeline-scroll *, [data-approval-detail]), [aria-keyshortcuts]:focus-visible, [data-assistant-selection-menu]',
     ) === null
   );
 }

@@ -177,25 +177,21 @@ export const relayAgentActivityRows = pgTable(
 export const relayDeliveryAttempts = pgTable(
   "relay_delivery_attempts",
   {
-    id: varchar("id", { length: 36 }).primaryKey(),
+    id: varchar("id", { length: 36 }).notNull(),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
     userId: varchar("user_id", { length: 255 }),
     environmentId: varchar("environment_id", { length: 191 }),
     threadId: varchar("thread_id", { length: 512 }),
     deviceId: varchar("device_id", { length: 255 }),
     kind: varchar("kind", { length: 64 }).notNull(),
-    sourceJobId: varchar("source_job_id", { length: 64 }),
+    sourceJobId: varchar("source_job_id", { length: 64 }).primaryKey(),
     tokenSuffix: varchar("token_suffix", { length: 16 }),
     apnsStatus: integer("apns_status"),
     apnsReason: text("apns_reason"),
     apnsId: varchar("apns_id", { length: 128 }),
     transportError: text("transport_error"),
   },
-  (table) => [
-    index("idx_relay_delivery_attempts_created").on(table.createdAt),
-    index("idx_relay_delivery_attempts_user").on(table.userId),
-    uniqueIndex("idx_relay_delivery_attempts_source_job").on(table.sourceJobId),
-  ],
+  // No other index: rows live for minutes, so pruning and account deletion scan the table.
 );
 
 export const relayDpopProofs = pgTable(

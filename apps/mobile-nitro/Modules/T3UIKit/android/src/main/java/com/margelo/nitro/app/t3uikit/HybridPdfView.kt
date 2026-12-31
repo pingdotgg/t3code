@@ -226,6 +226,8 @@ private constructor(
     mainHandler.post {
       if (onLoadEndListener != null || scrollView.isAttachedToWindow) return@post
       loadGeneration++
+      // A view that is shown again loads its file again.
+      loadedUrl = ""
       tempFile?.delete()
       for (i in 0 until container.childCount) {
         ((container.getChildAt(i) as ImageView).drawable as BitmapDrawable).bitmap.recycle()
