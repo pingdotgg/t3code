@@ -37,6 +37,7 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -428,12 +429,14 @@ export function SubagentNotificationLink(props: {
     (thread) =>
       // A resumed provider subagent has one record per run; the latest one started before this notice is meant.
       (props.taskIds === undefined
-        ? thread?.projection.subagents.findLast(
-            (agent) =>
-              agent.origin === "provider_native" &&
-              agent.childThreadId === props.childThreadId &&
-              !subagentResumedSince(agent, props.createdAt),
-          )
+        ? selectLatestSubagentsByChildThread(
+            thread?.projection.subagents.filter(
+              (agent) =>
+                agent.origin === "provider_native" &&
+                agent.childThreadId === props.childThreadId &&
+                !subagentResumedSince(agent, props.createdAt),
+            ) ?? [],
+          ).get(props.childThreadId)
         : undefined) ??
       thread?.projection.subagents.find((agent) =>
         props.taskIds === undefined
