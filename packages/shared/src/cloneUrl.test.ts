@@ -172,6 +172,12 @@ describe("cloneUrlForProtocol", () => {
     expect(cloneUrlForProtocol(url, "https")).toBe(expected);
   });
 
+  it("drops a custom SSH port when switching to HTTPS", () => {
+    expect(cloneUrlForProtocol("ssh://git@git.example.com:2222/team/app.git", "https")).toBe(
+      "https://git.example.com/team/app.git",
+    );
+  });
+
   it("keeps the URL as is for its own protocol and drops HTTPS credentials on switch", () => {
     expect(cloneUrlForProtocol("https://token@github.com/a/b.git", "https")).toBe(
       "https://token@github.com/a/b.git",
