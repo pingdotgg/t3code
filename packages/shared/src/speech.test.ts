@@ -149,6 +149,13 @@ describe("chooseSetupSpeechModel", () => {
       ["en"],
       { id: "fixed", language: "de" },
     ],
+    [
+      "treats a region saved by Apple Speech as its language",
+      "english",
+      "de-DE",
+      ["en"],
+      { id: "fixed", language: "de" },
+    ],
     ["offers nothing when no model transcribes the language", "english", "auto", ["ja"], undefined],
   ] as const)("%s", (_, selectedModelId, intent, preferred, expected) => {
     const choice = chooseSetupSpeechModel(catalog, {

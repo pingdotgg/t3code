@@ -38,8 +38,10 @@ export function SpeechLanguageSelect({
     resolved === "auto"
       ? (automaticLabel ?? gt`Auto-detect`)
       : speechLanguageLabel(resolved, locale);
+  // A region saved by Apple Speech, such as pl-PL, is served by the bare language.
+  const regional = preference.split(/[-_]/, 1)[0]!.toLowerCase() === resolved;
   const unavailable =
-    preference !== "auto" && preference !== resolved
+    preference !== "auto" && preference !== resolved && !regional
       ? gt`${{ language: speechLanguageLabel(preference, locale) }} unavailable`
       : null;
   const label = unavailable
@@ -49,7 +51,7 @@ export function SpeechLanguageSelect({
       : effectiveLabel;
   return (
     <Select
-      value={preference}
+      value={regional ? resolved : preference}
       disabled={!model}
       onValueChange={(value) => {
         if (value) void updateClientSettings({ speechLanguage: value });
