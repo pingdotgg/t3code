@@ -291,6 +291,72 @@ export function makeScanCacheWriter(): (
   return (cache, extra) => encode([...cache], extra);
 }
 
+export const LOAD_CHUNK_BYTES = 1024 * 1024;
+const FILES_KEY = '"files":{';
+const [QUOTE, BACKSLASH, COMMA] = [0x22, 0x5c, 0x2c];
+const [OPEN_BRACE, CLOSE_BRACE, OPEN_BRACKET, CLOSE_BRACKET] = [0x7b, 0x7d, 0x5b, 0x5d];
+
+/**
+ * Finds where a saved document can be cut, because one past Node's string limit cannot be parsed
+ * whole. `header` collects the document with `files` emptied, `ranges` the byte ranges of its entries.
+ */
+export function makeScanCacheSplitter() {
+  const header: Uint8Array[] = [];
+  const ranges: (readonly [start: number, end: number])[] = [];
+  let offset = 0;
+  let rangeStart = 0;
+  let depth = 0;
+  let matched = 0;
+  let inFiles = false;
+  let inString = false;
+  let escaped = false;
+  return {
+    header,
+    ranges,
+    push(chunk: Uint8Array) {
+      let headerStart = 0;
+      for (let index = 0; index < chunk.length; index += 1) {
+        const byte = chunk[index]!;
+        if (depth === 1) {
+          if (byte === FILES_KEY.charCodeAt(matched)) matched += 1;
+          else matched = byte === QUOTE ? 1 : 0;
+        }
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (byte === BACKSLASH) escaped = true;
+          else if (byte === QUOTE) inString = false;
+        } else if (byte === QUOTE) {
+          inString = true;
+        } else if (byte === OPEN_BRACE || byte === OPEN_BRACKET) {
+          depth += 1;
+          if (depth === 2 && matched === FILES_KEY.length) {
+            header.push(chunk.subarray(headerStart, index + 1));
+            rangeStart = offset + index + 1;
+            inFiles = true;
+          }
+        } else if (byte === CLOSE_BRACE || byte === CLOSE_BRACKET) {
+          depth -= 1;
+          if (inFiles && depth === 1) {
+            ranges.push([rangeStart, offset + index]);
+            headerStart = index;
+            inFiles = false;
+          }
+        } else if (
+          byte === COMMA &&
+          inFiles &&
+          depth === 2 &&
+          offset + index - rangeStart >= LOAD_CHUNK_BYTES
+        ) {
+          ranges.push([rangeStart, offset + index]);
+          rangeStart = offset + index + 1;
+        }
+      }
+      if (!inFiles) header.push(chunk.subarray(headerStart));
+      offset += chunk.length;
+    },
+  };
+}
+
 type PathRange = [start: number, count: number];
 const isPathOrder = Schema.is(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])));
 
@@ -361,12 +427,13 @@ function isRecordArray(value: unknown): value is readonly unknown[] {
   return Array.isArray(value);
 }
 
+/** Adds to `cache`, so a document can be decoded in parts that reference records of earlier ones. */
 export function decodeScanCache(
   document: unknown,
   formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
   pool = new Map<string, UsageRecord>(),
+  cache: ScanCache = new Map(),
 ): ScanCache {
-  const cache: ScanCache = new Map();
   const isValidState = makeStateValidators(formats);
   if (typeof document !== "object" || document === null) return cache;
 
