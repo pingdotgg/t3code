@@ -69,7 +69,7 @@ Move on when: two or three trial nights on low-risk tasks finish without help, a
 | ---- | ----------------------------------- | ---------- | -------------- |
 | 3.8  | Evening planning and morning report | High       | 1-2 hours      |
 | 3.9  | Decision log                        | Medium     | 45-90 min      |
-| 3.10 | Telegram alerts and replies         | Medium     | 1-2 hours      |
+| 3.10 | Telegram remote control             | High       | 3-5.5 hours    |
 
 Move on when: for a week, you can decide what to merge from the report and answer questions from your phone.
 
@@ -257,25 +257,89 @@ screen. Decide how long to keep entries.
 
 **Done when:** you can answer "who allowed this, and when" after its thread is deleted.
 
-### 3.10 Telegram alerts and replies
+### 3.10 Telegram remote control
 
-**What it does:** tells you when something needs you or a run ends, and lets you answer from your phone.
-The server asks Telegram for new messages, so nothing needs a public address.
+**What it does:** lets you start tasks, check and steer overnight runs, and answer agents from your phone. The
+server asks Telegram for new messages, so nothing needs a public address.
+
+Build it in three parts. Each one is useful alone:
+
+| Part | What you get                                             | Needs    | Build and test |
+| ---- | -------------------------------------------------------- | -------- | -------------- |
+| A    | Setup, settings, alerts, answers, `/status` and stopping | 3.3, 3.7 | 1-2 hours      |
+| B    | Starting tasks from a message                            | 3.7      | 1-2 hours      |
+| C    | Steering runs and opening pull requests                  | 3.6, 3.7 | 45-90 min      |
+
+**Starting a task:** send `project: idea`. The bot replies with the project, agent and permission mode, and
+three buttons:
+
+- **Start now:** a new thread in its own worktree.
+- **Plan first:** the agent sends a short plan. You choose Build it, Change it or Cancel.
+- **Tonight:** adds it to the overnight queue. Add its checks and approve it in the evening (3.8).
+
+**Checking a run:** `/status` shows each task's state, open questions and the quota used.
+
+**Steering:** answer, stop one task or everything, retry, skip, send new instructions, continue a parked task,
+and open a pull request. It never merges.
+
+**Settings, on web and desktop:**
+
+| Setting          | Choices                               | Starts as                 |
+| ---------------- | ------------------------------------- | ------------------------- |
+| Alert level      | Only when stuck, Balanced, Everything | Balanced                  |
+| Quiet hours      | On or off, start, end, time zone      | 11 pm to 7 am, local time |
+| Projects allowed | Any of your projects                  | None                      |
+| Screenshots      | On or off for each project            | Off                       |
+| Connection       | Bot token, test message, disconnect   | Not connected             |
+
+| Event                       | Only when stuck | Balanced       | Everything |
+| --------------------------- | --------------- | -------------- | ---------- |
+| An agent needs an answer    | Alert           | Alert          | Alert      |
+| The whole run stopped early | Alert           | Alert          | Alert      |
+| A task you started finished | -               | Alert          | Alert      |
+| Morning summary             | -               | Silent message | Alert      |
+| Task finished or parked     | -               | In the summary | Alert      |
+| Quota is running low        | -               | In the summary | Alert      |
+
+Nothing is sent during quiet hours. The affected task is parked, the run moves on, and open questions come
+first when quiet hours end. `/status` still works at any time.
+
+**Limits:**
+
+- One Telegram account, in a private chat. Ignore everyone else.
+- Send words, not code: questions, plans, summaries, check results and counts of changed files. Remove known
+  secrets first.
+- The exception is a permission request. Show the exact command with known secrets removed, and offer only
+  **Allow once** or **Deny**. If the command is too long to show in full, answer it in the app.
+- It cannot turn on Full access, change settings, edit the deny list or merge.
 
 **How to build it:**
 
-- Add a server service that subscribes to `milestones/MilestoneHub.ts` and sends `thread.needs_input`,
-  `workflow.needs_input`, `workflow.run_paused` and `workflow.run_ended`.
-- Route replies through the services behind `dume thread send` and `dume workflow signal`.
-- `thread.needs_input` carries only a request ID, so look up the question before sending it.
-- Accept one Telegram user ID. Put a short one-use ID in each button (64-byte limit).
-- Keep the bot token in secret storage. Stay quiet while the user is active in Dum-E.
-- Add settings, a test message and a way to turn it off, on web and desktop.
+- Add a server service that calls the same services as the app: `orchestration-v2/ThreadLaunchService.ts`,
+  `ThreadManagementService.ts` and `RuntimeRequestService.ts`, and the workflow and pull request services.
+- Do not reuse the agents' `dume_pending_request` tool for permission requests. It refuses them on purpose.
+- Subscribe to `milestones/MilestoneHub.ts`. `thread.needs_input` carries only a request ID, so look up the
+  question before sending it.
+- Use buttons and simple commands. Do not have a model interpret each message, because it costs usage and can
+  misread you.
+- Put a short one-use ID in each button, because Telegram allows 64 bytes. Reject expired and repeated taps.
+- Keep the bot token in secret storage. Record every Telegram action in the decision log (3.9).
+- Run the bot on the machine that stays on. Reach other machines through linked environments. Only one server
+  can read a bot's messages at a time.
 
-**Watch for:** Telegram can read bot messages, so send titles and links, not code or secrets. The hub keeps
-recent events in memory only, so look for open questions again after a restart. Silence is never approval.
+**Watch for:**
 
-**Done when:** a question asked with no client open can be answered from a phone and the run continues.
+- Bot chats are not end-to-end encrypted, and filtering cannot catch every secret or quoted line of code.
+- Anyone with your unlocked phone can start agents. Disconnecting in the app must work at once.
+- Telegram holds messages while the server is off. Ask again before acting on an old one.
+- Milestones keep recent events in memory only, so look for open questions again after a restart.
+- Skip alerts while you are active in Dum-E. Silence is never approval.
+- Offer Plan first only for agents that produce plan cards (3.11).
+
+**Done when:** with no client open, you can start a planned task, answer a question and open its pull request
+from a phone, and a message from another account does nothing.
+
+**Later:** voice messages, group chats and creating projects.
 
 ### 3.11 Plan mode in the web app
 
