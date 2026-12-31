@@ -367,6 +367,7 @@ describe("Spec: Steering & Completion Races", () => {
         providers: {
           codex: {
             driver: "codex",
+            scriptOpenSession: true,
             capabilities: {
               turns: {
                 supportsActiveSteering: false,
@@ -378,15 +379,26 @@ describe("Spec: Steering & Completion Races", () => {
       });
       const t1 = Thread.ref("no-steer");
       return noSteerStory(
-        Story.runningTurn(t1, "first"),
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.openSession, { threadId: t1 }),
+
+        // Without a session yet, only the adapter's capabilities rule out steering.
+        Story.when(Thread.steer(t1, "sent during setup")),
+        Story.runs(t1, ["starting", "queued"]),
+        Story.projection(t1, ({ runs }) => assert.isUndefined(runs[1]?.steerWhenReadyRunId)),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(t1, "first"),
 
         // No steerTurn or interruptTurn call is made; the message queues directly behind the active turn.
         Story.when(Thread.steer(t1, "queued-instead")),
-        Story.runs(t1, ["running", "queued"]),
+        Story.runs(t1, ["running", "queued", "queued"]),
 
         Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "sent during setup"),
+        Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "queued-instead"),
-        Story.runs(t1, ["completed", "running"]),
+        Story.runs(t1, ["completed", "completed", "running"]),
       );
     },
   );
