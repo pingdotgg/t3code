@@ -13,7 +13,10 @@ import {
   allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
 } from "@t3tools/client-runtime/pull-request-actions";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  changeRequestSigil,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -935,7 +938,10 @@ function headerActionMessage(
     case "copy-link":
       return Msg.PressedCopy({ text: detail.url, label: m(msg("Copied")) });
     case "copy-number":
-      return Msg.PressedCopy({ text: `#${detail.number}`, label: m(msg("Copied")) });
+      return Msg.PressedCopy({
+        text: `${changeRequestSigil(detail.provider)}${detail.number}`,
+        label: m(msg("Copied")),
+      });
     case "link-thread":
       return Msg.PressedLinkToThread();
     case "copy-checkout": {
