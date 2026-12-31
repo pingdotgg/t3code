@@ -112,6 +112,7 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { readThreadShell } from "../../state/entities";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
@@ -1443,9 +1444,12 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       if (approvalFeedbackTarget !== undefined) {
         if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
+          // After leaving the thread, only its list row still follows its requests.
           const answeredElsewhere =
-            currentRouteThreadKeyRef.current === routeThreadKey &&
-            !pendingIdsBeforeDecline.includes(approvalFeedbackTarget.requestId);
+            currentRouteThreadKeyRef.current === routeThreadKey
+              ? !pendingIdsBeforeDecline.includes(approvalFeedbackTarget.requestId)
+              : readThreadShell(scopeThreadRef(environmentId, threadIdForSend))
+                  ?.hasPendingApprovals === false;
           setThreadError(
             threadIdForSend,
             answeredElsewhere
