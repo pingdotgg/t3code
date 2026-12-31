@@ -23,15 +23,6 @@ export function pullRequestReviewKey(reference: PullRequestRef): string {
   ]);
 }
 
-export const pullRequestCommentEdits = new Map<string, string>();
-
-export const pullRequestCommentEditKey = (
-  tab: "summary" | "timeline",
-  environmentId: string,
-  reference: PullRequestRef,
-  commentId: string,
-) => JSON.stringify([tab, environmentId, pullRequestReviewKey(reference), commentId]);
-
 interface PullRequestReviewStoreState {
   readonly drafts: Readonly<Record<string, ReadonlyArray<PendingReviewComment>>>;
   readonly commentBodies: Readonly<Record<string, string>>;

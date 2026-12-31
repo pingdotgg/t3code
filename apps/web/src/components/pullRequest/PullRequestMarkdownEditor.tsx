@@ -16,10 +16,10 @@ import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { pullRequestCommentEdits } from "./pullRequestReviewStore";
 
 export function PullRequestMarkdownEditor({
   value,
+  initialDraft = value,
   cwd,
   environmentId,
   completionScope,
@@ -32,9 +32,9 @@ export function PullRequestMarkdownEditor({
   onSave,
   onCancel,
   onDraftChange,
-  editKey,
 }: {
   readonly value: string;
+  readonly initialDraft?: string | undefined;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly completionScope: PullRequestCompletionScope | null;
@@ -47,13 +47,10 @@ export function PullRequestMarkdownEditor({
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
   readonly onDraftChange?: (next: string) => void;
-  readonly editKey?: string;
 }) {
   const gt = useGT();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const [draft, setDraft] = useState(
-    () => (editKey === undefined ? undefined : pullRequestCommentEdits.get(editKey)) ?? value,
-  );
+  const [draft, setDraft] = useState(initialDraft);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);
@@ -62,10 +59,6 @@ export function PullRequestMarkdownEditor({
     // Each issue or comment mounts its own editor, so a new value is a refresh: keep typed text.
     if (draft === seed) setDraft(value);
   }
-  const cancel = () => {
-    if (editKey !== undefined) pullRequestCommentEdits.delete(editKey);
-    onCancel();
-  };
   const empty = draft.trim().length === 0;
   const saveDisabled = !canWriteSourceControl || saving || (empty && !allowEmpty);
 
@@ -88,7 +81,7 @@ export function PullRequestMarkdownEditor({
         if (event.key !== "Escape" || saving) return;
         event.preventDefault();
         event.stopPropagation();
-        if (isCommentCancelShortcut(event)) cancel();
+        if (isCommentCancelShortcut(event)) onCancel();
       }}
     >
       <ToggleGroup
@@ -142,14 +135,11 @@ export function PullRequestMarkdownEditor({
           onValueChange={(next) => {
             setDraft(next);
             onDraftChange?.(next);
-            if (editKey === undefined) return;
-            if (next === value) pullRequestCommentEdits.delete(editKey);
-            else pullRequestCommentEdits.set(editKey, next);
           }}
         />
       </div>
       <div className="flex justify-end gap-2">
-        <Button size="xs" variant="ghost" disabled={saving} onClick={cancel}>
+        <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>
           <T>Cancel</T>
         </Button>
         <Button

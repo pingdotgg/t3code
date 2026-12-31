@@ -1254,6 +1254,8 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       const candidate = { ...maria, id: "maria", kind: "user" as const, isRequested: false };
       const resolve = { ...ACTION_REFERENCE, threadId: thread.id, resolved: true };
       const request = { ...ACTION_REFERENCE, reviewers: [candidate], requested: true };
+      const typed = { id: "Maria", kind: "user" as const };
+      const removeTyped = { ...ACTION_REFERENCE, reviewers: [typed], requested: false };
       const readers = ["detail", "activity"];
 
       return Story.make({ name: "pr-optimistic-thread-reviewer", hosts: [ORIGIN_HOST] })(
@@ -1308,6 +1310,21 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           activity: 3,
           reviewerCandidates: 2,
         }),
+
+        PullRequests.configureHost(ORIGIN_HOST, {
+          detail: makeDetail({ reviewers: [maria] }),
+          reviewers: [maria],
+        }),
+        PullRequests.publishRefresh(ORIGIN_HOST, 2, 2, readers),
+        ...readers.map((name) => PullRequests.awaitAtom(name, "settled")),
+        PullRequests.expectAtom(readers, { reviewers: [maria] }),
+        PullRequests.configureHost(ORIGIN_HOST, { gate: "mutations" }),
+        PullRequests.mutate(ORIGIN_HOST, "requestReviewers", removeTyped, { fork: "removing" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.expectAtom(readers, { reviewers: [] }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("removing"),
+        PullRequests.expectAtom(readers, { reviewers: [] }),
       );
     });
 

@@ -69,7 +69,6 @@ import {
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
-import { pullRequestCommentEditKey, pullRequestCommentEdits } from "./pullRequestReviewStore";
 import {
   PullRequestActorAvatar,
   PullRequestDiffStat,
@@ -100,6 +99,7 @@ interface ReactionSurface {
   readonly completionScope: PullRequestCompletionScope | null;
   readonly onRefresh: () => void;
   readonly setEditingIds: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  readonly commentDrafts: Map<string, string>;
 }
 
 function TimelineBody({
@@ -276,16 +276,11 @@ function ConversationCard({
   const m = useMessages();
   const gt = useGT();
   const canReact = reactions.canReact(event);
-  const editKey = pullRequestCommentEditKey(
-    "timeline",
-    reactions.environmentId,
-    reactions.reference,
-    event.id,
-  );
-  const [editing, setEditing] = useState(() => pullRequestCommentEdits.has(editKey));
+  const { setEditingIds, commentDrafts } = reactions;
+  const draftKey = JSON.stringify([reactions.environmentId, reactions.reference, event.id]);
+  const [editing, setEditing] = useState(() => commentDrafts.has(draftKey));
   const [saving, setSaving] = useState(false);
   const editorOpen = editing && editable !== null;
-  const { setEditingIds } = reactions;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list which row to keep mounted, and lets go when the card unmounts by itself
   useEffect(() => {
     if (!editorOpen) return;
@@ -308,7 +303,7 @@ function ConversationCard({
       toastManager.add({ type: "error", title: m(msg("Could not save the comment")) });
       return;
     }
-    if (pullRequestCommentEdits.get(editKey) === body) pullRequestCommentEdits.delete(editKey);
+    if (commentDrafts.get(draftKey) === body) commentDrafts.delete(draftKey);
     setEditing(false);
     reactions.onRefresh();
   };
@@ -390,7 +385,11 @@ function ConversationCard({
         <div className="px-2 pb-2 pt-3">
           <PullRequestMarkdownEditor
             value={editable.body}
-            editKey={editKey}
+            initialDraft={commentDrafts.get(draftKey)}
+            onDraftChange={(body) => {
+              if (body === editable.body) commentDrafts.delete(draftKey);
+              else commentDrafts.set(draftKey, body);
+            }}
             cwd={cwd}
             environmentId={reactions.environmentId}
             completionScope={reactions.completionScope}
@@ -398,7 +397,10 @@ function ConversationCard({
             label={gt`Edit comment`}
             saving={saving}
             onSave={(body) => void save(body)}
-            onCancel={() => setEditing(false)}
+            onCancel={() => {
+              commentDrafts.delete(draftKey);
+              setEditing(false);
+            }}
           />
         </div>
       ) : event.body ? (
@@ -976,6 +978,8 @@ export function PullRequestTimelineTab({
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const newestCommitTime = newestPullRequestCommitTime(detail.commits);
   const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(new Set());
+  // Resolving a thread remounts its rows; not state, so typing does not render the tab.
+  const [commentDrafts] = useState(() => new Map<string, string>());
   const reactions: ReactionSurface = {
     revealAnchor: anchor,
     canReact: (event) =>
@@ -987,6 +991,7 @@ export function PullRequestTimelineTab({
     completionScope: pullRequestCompletionScope(detail, environmentId, reference),
     onRefresh,
     setEditingIds,
+    commentDrafts,
   };
   const editable = new Map(
     events
