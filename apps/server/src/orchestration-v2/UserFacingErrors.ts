@@ -1,8 +1,14 @@
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  ORCHESTRATION_V2_THREAD_NOT_FOUND_CODE,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Predicate from "effect/Predicate";
 import * as SqlError from "effect/sql/SqlError";
+
+import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
@@ -24,9 +30,18 @@ const backgroundWorkRefusals: ReadonlySet<string> = new Set(
 );
 
 /** Read from the text because command receipts replay a rejection as text alone. */
-export function dispatchErrorCode(detail: string | undefined): string | undefined {
-  return detail !== undefined && backgroundWorkRefusals.has(detail)
-    ? ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
+export function dispatchErrorCode(
+  message: string | undefined,
+  threadId: ThreadId | undefined,
+): string | undefined {
+  if (message === undefined) return undefined;
+  const detail = message.replace(/^Command .+? was previously rejected: /, "");
+  if (backgroundWorkRefusals.has(detail)) return ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
+  return threadId !== undefined &&
+    (detail === new ProjectionStoreThreadNotFoundError({ threadId }).message ||
+      detail === `Thread ${threadId} is deleted.` ||
+      detail === `Thread ${threadId} was deleted.`)
+    ? ORCHESTRATION_V2_THREAD_NOT_FOUND_CODE
     : undefined;
 }
 
