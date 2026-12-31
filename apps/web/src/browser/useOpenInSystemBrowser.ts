@@ -43,10 +43,10 @@ export function loopbackWebPort(url: string): number | null {
 
 /**
  * Over an SSH forward the environment's own origin is a loopback port on this machine, and
- * signed asset URLs point at it. That port is the environment itself, not one of its loopback
- * servers, so the system browser can reach it directly.
+ * signed asset URLs point at it. Restrict the direct bypass to `/api/assets/` so remote apps
+ * that happen to share the tunnel port still go through port forwarding.
  */
-function isEnvironmentLoopbackEndpoint(environmentId: EnvironmentId, url: string): boolean {
+function isEnvironmentLoopbackAssetUrl(environmentId: EnvironmentId, url: string): boolean {
   const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
   if (!httpBaseUrl) return false;
   try {
@@ -61,7 +61,7 @@ function isEnvironmentLoopbackEndpoint(environmentId: EnvironmentId, url: string
     ) {
       return false;
     }
-    return urlPort(parsed) === urlPort(base);
+    return urlPort(parsed) === urlPort(base) && parsed.pathname.startsWith("/api/assets/");
   } catch {
     return false;
   }
@@ -96,7 +96,7 @@ export function useOpenInSystemBrowser(
     if (
       environmentId === null ||
       port === null ||
-      isEnvironmentLoopbackEndpoint(environmentId, url)
+      isEnvironmentLoopbackAssetUrl(environmentId, url)
     ) {
       await api.shell.openExternal(url);
       return;

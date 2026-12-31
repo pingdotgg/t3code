@@ -399,6 +399,26 @@ it.each([
   },
 );
 
+it("forwards a non-asset localhost link even when its port matches the SSH environment tunnel", async () => {
+  using _setup = setup();
+  state.preparedConnection = {
+    httpBaseUrl: "http://127.0.0.1:43123/",
+    target: { _tag: "SshConnectionTarget" },
+  };
+  await using screen = await renderMarkdown("[App](http://localhost:43123/docs)");
+  const stopNavigation = (event: Event) => event.preventDefault();
+  window.addEventListener("click", stopNavigation);
+  try {
+    await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
+  } finally {
+    window.removeEventListener("click", stopNavigation);
+  }
+  await vi.waitFor(() =>
+    expect(state.openExternal).toHaveBeenCalledWith("http://localhost:45000/docs"),
+  );
+  expect(state.openExternal).not.toHaveBeenCalledWith("http://localhost:43123/docs");
+});
+
 it.each([
   {
     label: "SSH loopback tunnel",
