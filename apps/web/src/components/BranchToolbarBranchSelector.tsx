@@ -852,7 +852,8 @@ export function BranchToolbarBranchSelector({
       handleOpenChange(false);
       onCheckoutPullRequestRequest(prReference);
     } else if (itemValue === createBranchItemValue) {
-      createRef(trimmedBranchQuery);
+      // Until the search answers, the typed name can still match an existing branch.
+      if (!branchRefState.isLoadingFirstPage) createRef(trimmedBranchQuery);
     } else {
       const refName = branchByName.get(itemValue);
       if (refName) void selectBranch(refName);
@@ -898,6 +899,7 @@ export function BranchToolbarBranchSelector({
           key={itemValue}
           index={index}
           value={itemValue}
+          disabled={branchRefState.isLoadingFirstPage}
           onClick={() => selectPickerItem(itemValue)}
         >
           <span className="truncate">
