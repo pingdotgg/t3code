@@ -2687,11 +2687,16 @@ export const makeClaudeQueryRunner = (
               }),
             catch: (cause) => queryRunnerError(cause, "callMcpTool"),
           }),
-        // Claude reports this once, at startup. An API key outranks the token, so it is what failed.
+        // Claude reports this once, at startup. A configured API key outranks the token, but the key
+        // saved by a Console login does not.
         usesOAuthToken: Effect.tryPromise({
           try: async () => {
-            const { account } = await queryRuntime.initializationResult();
-            return account.tokenSource === "CLAUDE_CODE_OAUTH_TOKEN" && !account.apiKeySource;
+            const { tokenSource, apiKeySource } = (await queryRuntime.initializationResult())
+              .account;
+            return (
+              tokenSource === "CLAUDE_CODE_OAUTH_TOKEN" &&
+              (!apiKeySource || apiKeySource === "/login managed key")
+            );
           },
           catch: (cause) => queryRunnerError(cause, "initializationResult"),
         }).pipe(Effect.orElseSucceed(() => false)),

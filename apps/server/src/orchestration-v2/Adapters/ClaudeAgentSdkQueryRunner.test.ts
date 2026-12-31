@@ -406,6 +406,10 @@ it.effect.each([
     account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "ANTHROPIC_API_KEY" },
     expected: false,
   },
+  {
+    account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "/login managed key" },
+    expected: true,
+  },
   { account: { tokenSource: "ANTHROPIC_AUTH_TOKEN" }, expected: false },
 ])("blames the OAuth token only when Claude uses it: $account", ({ account, expected }) =>
   Effect.gen(function* () {
