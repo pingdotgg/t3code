@@ -1272,6 +1272,7 @@ export function buildTiptapContent(
       !entry.line.list &&
       entry.line.inline.length === 1 &&
       entry.line.inline[0]!.text === DASH_RULE_SEPARATOR &&
+      !entry.line.inline[0]!.marks &&
       following !== undefined &&
       "rule" in following &&
       DASH_RULE_LINE.test(following.rule);
