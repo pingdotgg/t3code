@@ -192,6 +192,25 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       ...wait("500 millis"),
       Thread.expect(box, THREAD_ID, { sequence: 7 }),
       Thread.expectHost(box, { boundedRequests: 1 }),
+      ...wait("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 3 }),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(box, Thread.synced()),
+
+      // An attempt that adopts a replacement repeats its last step, which is no new check.
+      Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "2 seconds" } }),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Network.wakeup("application-active-long"),
+      Story.settle(),
+      ...wait("200 millis"),
+      ...wait("200 millis"),
+      Thread.expectHost(box, { boundedRequests: 2 }),
+      Story.Network.wakeup("network-changed"),
+      ...wait("500 millis"),
+      Story.Client.awaitPhase(box, "connecting"),
+      ...wait("2 seconds"),
+      ...wait("500 millis"),
+      Thread.expectHost(box, { boundedRequests: 2 }),
     );
   });
 
