@@ -194,6 +194,16 @@ export function buildShortcutSheet(input: ShortcutSheetInput, platform = navigat
       command === "sidebar.toggle" && context.terminalFocus
         ? active.filter(({ ctrlKey, modKey }) => !ctrlKey && !(modKey && !isMacPlatform(platform)))
         : active;
+    // Its rule only rules out the terminal, but there is nothing to close without a panel.
+    if (
+      command === "rightPanel.close" &&
+      active.length > 0 &&
+      !blockedByPage &&
+      !context.rightPanelOpen
+    ) {
+      addElsewhere("rightPanel", { command, shortcuts: active });
+      continue;
+    }
     if (usable.length > 0 && !blockedByPage) {
       here.push({ command, shortcuts: usable });
       continue;
