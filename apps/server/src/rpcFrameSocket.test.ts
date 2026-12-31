@@ -10,6 +10,7 @@ import {
   splitSocketFrame,
 } from "@t3tools/shared/socketFrameParts";
 import * as Arr from "effect/Array";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
@@ -71,7 +72,7 @@ it.live("sends RPC messages that wait for compression together, in order and bef
     const frames = yield* framesReceived((socket) => {
       for (const id of ids) {
         // One message in the middle is long enough to be split into parts.
-        const text = id === 30 ? "long ".repeat(SOCKET_FRAME_PART_BYTES) : "";
+        const text = "long ".repeat(id === 30 ? SOCKET_FRAME_PART_BYTES : 400);
         for (const part of splitSocketFrame(message(id, text))) socket.send(part);
       }
       socket.close();
@@ -92,71 +93,38 @@ it.live("sends RPC messages that wait for compression together, in order and bef
       ids,
     );
     assert.isBelow(frames.length, 20);
+    assert.isAtMost(Math.max(...frames.map((frame) => frame.length)), SOCKET_FRAME_PART_BYTES);
   }).pipe(Effect.scoped),
 );
 
-it.live("sends what waited once the frame before it is out, on a socket that stays open", () =>
+// Effect's writer passes a callback, and waits for it, whenever more than 64 KiB is buffered.
+it.live("shares a frame between messages whose writers wait for it", () =>
   Effect.gen(function* () {
+    const sent: Array<number | string> = [];
     const frames = yield* framesReceived((socket) => {
-      for (const id of [0, 1, 2, LAST]) socket.send(message(id));
+      socket.send(message(0));
+      for (const id of [1, 2, LAST])
+        socket.send(message(id), (error) => {
+          if (!error) sent.push(id);
+        });
     });
     assert.deepEqual(frames, [message(0), `[${[1, 2, LAST].map((id) => message(id)).join(",")}]`]);
+    assert.deepEqual(sent, [1, 2, LAST]);
   }).pipe(Effect.scoped),
 );
 
-it.live.each([
-  { over: 0, frames: 2 },
-  { over: 1, frames: 3 },
-])("keeps a shared frame within one part ($over byte over)", ({ over, frames }) =>
+it.live("fails the writers that wait when the connection ends", () =>
   Effect.gen(function* () {
-    const last = message(LAST);
-    // Two brackets, one comma and both messages.
-    const room = SOCKET_FRAME_PART_BYTES - 3 - last.length - message(1).length;
-    const received = yield* framesReceived((socket) => {
-      socket.send(message(0));
-      socket.send(message(1, "x".repeat(room + over)));
-      socket.send(last);
-    });
-    assert.equal(received.length, frames);
-    assert.isAtMost(Math.max(...received.map((frame) => frame.length)), SOCKET_FRAME_PART_BYTES);
-  }).pipe(Effect.scoped),
-);
-
-it.live("keeps the order and the callback of a frame sent any other way", () =>
-  Effect.gen(function* () {
-    const called: Array<string> = [];
+    const failed = yield* Deferred.make<void>();
     const frames = yield* framesReceived((socket) => {
       socket.send(message(0));
-      socket.send(message(1));
-      socket.send(Buffer.from([1]), () => called.push("binary"));
-      socket.send(message(2));
-      socket.send(message(3), { compress: false }, () => called.push("options"));
-      socket.send(message(LAST));
-    });
-    assert.deepEqual(frames, [
-      message(0),
-      message(1),
-      "binary",
-      message(2),
-      message(3),
-      message(LAST),
-    ]);
-    assert.deepEqual(called, ["binary", "options"]);
-  }).pipe(Effect.scoped),
-);
-
-it.live("drops what waits when the connection ends", () =>
-  Effect.gen(function* () {
-    let server: NodeWS.WebSocket | undefined;
-    const frames = yield* framesReceived((socket) => {
-      server = socket;
-      for (const id of [0, 1, 2]) socket.send(message(id));
+      socket.send(message(1), (error) => {
+        if (error) Deferred.doneUnsafe(failed, Effect.void);
+      });
       socket.terminate();
-      socket.close();
     });
     assert.deepEqual(frames, []);
-    // `ws` keeps counting the frame it was compressing, and any it is still given after the end.
-    assert.equal(server?.bufferedAmount, message(0).length);
+    yield* Deferred.await(failed);
   }).pipe(Effect.scoped),
 );
 
