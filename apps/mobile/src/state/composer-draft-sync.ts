@@ -107,7 +107,7 @@ const newChatsAtom = Atom.map(
 function applySyncedDraft(thread: ScopedThreadRef, text: string, newChat?: ComposerNewChat): void {
   const newTaskKey = newTaskDraftKey(thread.threadId);
   const newTask = appAtomRegistry.get(composerDraftsAtom)[newTaskKey];
-  if (newChat && text !== "") {
+  if (newChat) {
     const project = { environmentId: thread.environmentId, projectId: newChat.projectId };
     if (newTask) {
       retargetNewTaskDraft(newTaskKey, project);

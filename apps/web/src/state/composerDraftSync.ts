@@ -48,11 +48,12 @@ function newChatOf(
   const modelSelection = draft?.activeProvider
     ? draft.modelSelectionByProvider[draft.activeProvider]
     : undefined;
+  const interactionMode = draft?.interactionMode ?? session.interactionMode;
   return {
     projectId: session.projectId,
     ...(modelSelection ? { modelSelection } : {}),
     runtimeMode: draft?.runtimeMode ?? session.runtimeMode,
-    interactionMode: draft?.interactionMode ?? session.interactionMode,
+    ...(interactionMode === DEFAULT_PROVIDER_INTERACTION_MODE ? {} : { interactionMode }),
     ...(session.workspaceExplicit
       ? {
           workspace: {
@@ -147,17 +148,19 @@ function addNewChat({ environmentId, threadId }: ScopedThreadRef, newChat: Compo
 
 function applySyncedDraft(thread: ScopedThreadRef, text: string, newChat?: ComposerNewChat) {
   const store = useComposerDraftStore.getState();
-  if (newChat && text !== "") {
-    const draftId = store.getDraftIdByRef(thread);
-    if (draftId === null) {
-      addNewChat(thread, newChat);
-    } else if (store.getDraftSession(draftId)?.projectId !== newChat.projectId) {
-      const project = readProject(scopeProjectRef(thread.environmentId, newChat.projectId));
-      if (project) moveDraftToProject(draftId, project);
-    }
-  }
+  const draftId = store.getDraftIdByRef(thread);
+  if (newChat && draftId === null) addNewChat(thread, newChat);
   store.setPrompt(thread, text);
+  if (!newChat || draftId === null) return;
+  if (store.getDraftSession(draftId)?.projectId === newChat.projectId) return;
+  const projectRef = scopeProjectRef(thread.environmentId, newChat.projectId);
+  const project = readProject(projectRef);
+  // Drafts can arrive before the projects do.
+  if (!project || !moveDraftToProject(draftId, project)) {
+    store.setDraftThreadContext(draftId, { projectRef });
+  }
 }
+
 /** Keeps unsent text in step with the user's other devices; see `startComposerDraftSync`. */
 export function startWebComposerDraftSync(): void {
   const initial = readDrafts();

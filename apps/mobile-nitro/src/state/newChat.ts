@@ -350,6 +350,13 @@ export function followSyncedNewChat(
   });
 }
 
+/** Forgets a chat another device sent or discarded; if it is on screen, a fresh one replaces it. */
+export function leaveSyncedNewChat({ environmentId, threadId }: ScopedThreadRef): void {
+  const { newChat } = readComposerDraft(`${environmentId}:${threadId}`);
+  // Its id may be a thread by now, so what is typed next needs another one.
+  if (newChat) resetNewChat(newChat);
+}
+
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
   const preferences = readPreferences();

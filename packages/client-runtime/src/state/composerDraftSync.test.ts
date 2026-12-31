@@ -256,4 +256,19 @@ describe("startComposerDraftSync", () => {
     expect(device.newChat()).toEqual(chatIn("docs", "full-access"));
     expect(device.writes).toEqual([]);
   });
+
+  it("keeps a project picked here when another device edits the text meanwhile", async () => {
+    const saved = { text: "fix", revision: 3 };
+    using device = await openDevice({ [key]: "fix" }, { [key]: saved }, chatIn("app"));
+    device.receive({ snapshot: true, drafts: [{ threadId, ...saved, newChat: chatIn("app") }] });
+    device.setNewChat(chatIn("docs"));
+    device.receive({
+      snapshot: false,
+      drafts: [{ threadId, text: "fix the bug", revision: 4, newChat: chatIn("app") }],
+    });
+    expect([device.text(), device.newChat()]).toEqual(["fix the bug", chatIn("docs")]);
+    expect(device.writes).toEqual([
+      { threadId, text: "fix the bug", baseRevision: 4, newChat: chatIn("docs") },
+    ]);
+  });
 });

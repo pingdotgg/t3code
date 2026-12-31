@@ -134,7 +134,6 @@ import {
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
-  forgetNewChatTarget,
   composerDraftContext,
   flushComposerDrafts,
   freshSessionAtom,
@@ -149,7 +148,7 @@ import {
   setSentOverSuggestion,
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
-import { followSyncedNewChat } from "../../state/newChat.ts";
+import { followSyncedNewChat, leaveSyncedNewChat } from "../../state/newChat.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -657,8 +656,8 @@ export function applySyncedDraft(
   newChat?: ComposerNewChat,
 ): void {
   const key = draftKeyOf(ref);
-  if (newChat && text !== "") followSyncedNewChat(ref, newChat);
-  else forgetNewChatTarget(key);
+  if (newChat) followSyncedNewChat(ref, newChat);
+  else leaveSyncedNewChat(ref);
   // This text was not there when they pressed Send. Keep it with the transcript for review.
   globalVoiceSession.cancelPendingSend(key);
   writeDraft(key, key, text);

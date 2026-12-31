@@ -109,6 +109,7 @@ import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
   followSyncedNewChat,
+  leaveSyncedNewChat,
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
@@ -340,4 +341,9 @@ it("sends a chat planned on another device in plan mode", async () => {
   appAtomRegistry.set(newChatDraftAtom, drafts.readComposerDraft("env:unpicked").newChat!);
   await send({ threadId });
   expect(enqueueNewChat.mock.calls[0]?.[0].interactionMode).toBe("plan");
+
+  // Sent from there instead: its id is a thread now, so the open composer starts another one.
+  leaveSyncedNewChat({ environmentId, threadId });
+  expect(drafts.readComposerDraft("env:unpicked").newChat).toBeUndefined();
+  expect(appAtomRegistry.get(newChatDraftAtom)?.threadId).toBe("thread");
 });

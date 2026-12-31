@@ -1,4 +1,4 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ComposerDraft,
   ComposerDraftError,
@@ -41,18 +41,15 @@ const decodeRows = Schema.decodeUnknownEffect(
 const NewChatJson = Schema.fromJsonString(ComposerNewChat);
 const encodeNewChat = Schema.encodeEffect(NewChatJson);
 const decodeNewChat = Schema.decodeUnknownOption(NewChatJson);
-const decodePartialNewChat = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({ projectId: ProjectId, interactionMode: Schema.optionalKey(Schema.Unknown) }),
-  ),
+const decodeProject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ projectId: ComposerNewChat.fields.projectId })),
 );
 /** Settings saved by another version must not hide the text, nor let the agent do more. */
 const readNewChat = (json: string): Option.Option<ComposerNewChat> =>
   Option.orElse(decodeNewChat(json), () =>
-    Option.map(decodePartialNewChat(json), ({ projectId, interactionMode = "default" }) => ({
+    Option.map(decodeProject(json), ({ projectId }) => ({
       projectId,
       runtimeMode: "approval-required" as const,
-      ...(interactionMode === "default" ? {} : { interactionMode: "plan" as const }),
     })),
   );
 
@@ -64,8 +61,11 @@ const readDrafts = (rows: unknown) =>
       return Option.isSome(newChat) ? { ...draft, newChat: newChat.value } : draft;
     }),
   );
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // A cleared row only tells open subscriptions about the clear, and none is open yet.
+  yield* sql`DELETE FROM composer_drafts WHERE text = ''`.pipe(Effect.ignore({ log: true }));
   // Subscribers read what changed since their last read, so they need only the newest signal.
   const changes = yield* PubSub.sliding<void>(1);
   const threads = sql`orchestration_v2_projection_threads`;

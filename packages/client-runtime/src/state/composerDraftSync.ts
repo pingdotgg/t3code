@@ -109,7 +109,7 @@ export function startComposerDraftSync(input: {
   /**
    * Shows the text as the thread's draft. With `newChat` the thread does not exist yet: open an
    * unsent new chat for it, or if this device has one, move it to that project and leave the
-   * other settings as they are here.
+   * other settings as they are here. Without it, no unsent new chat is left for the thread.
    */
   readonly apply: (thread: ScopedThreadRef, text: string, newChat?: ComposerNewChat) => void;
   /** Resolves with the last `save` once this device's drafts are in `draftsAtom`. */
@@ -120,8 +120,9 @@ export function startComposerDraftSync(input: {
   const { registry } = input;
   const bases = new Map<string, SyncedDraft>();
   const remotes = new Map<string, SyncedDraft & Pick<ComposerDraft, "newChat">>();
-  /** This device's own new chat settings when last settled, so a later difference is an edit. */
-  const settledChats = new Map<string, ComposerNewChat | undefined>();
+  /** New chats whose settings were changed on this device since the server last took them. */
+  const chatEdits = new Set<string>();
+  let applying = false;
   const unanswered = new Map<string, Set<string>>();
   const writing = new Map<string, symbol>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -180,31 +181,30 @@ export function startComposerDraftSync(input: {
       unanswered: unanswered.get(key),
     });
     const localChat = newChatOf(key);
-    let chatEdited =
-      localChat !== undefined &&
-      settledChats.has(key) &&
-      !Equal.equals(settledChats.get(key), localChat);
+    const chatEdited = next.local !== "" && localChat !== undefined && chatEdits.has(key);
+    const remoteChat = next.local === "" ? undefined : remote?.newChat;
+    const newChat = remoteChat && chatEdited ? localChat : remoteChat;
     // Only the project follows other devices. Each client fills in the other settings its own way,
     // so following those too could have two devices correcting each other forever.
     const moved =
+      next.base !== base &&
       localChat !== undefined &&
-      !chatEdited &&
-      remote?.newChat !== undefined &&
-      remote.revision !== base.revision &&
-      remote.newChat.projectId !== localChat.projectId;
+      newChat !== undefined &&
+      newChat.projectId !== localChat.projectId;
     if (next.local !== local || moved) {
-      input.apply(ref, next.local, remote?.newChat);
+      applying = true;
+      try {
+        input.apply(ref, next.local, newChat);
+      } finally {
+        applying = false;
+      }
       if (read(key) !== next.local) return;
-      if (!chatEdited) settledChats.set(key, newChatOf(key));
     }
     setBase(key, next.base);
     // The server refuses a late write based on an older revision, so none of them can land now.
     if (next.base !== base) unanswered.delete(key);
-    if (next.local === "") chatEdited = false;
     if (next.local !== next.base.text || chatEdited) {
       void write(key, ref, next.local, next.base.revision);
-    } else {
-      settledChats.set(key, newChatOf(key));
     }
   };
 
@@ -234,7 +234,7 @@ export function startComposerDraftSync(input: {
     // Edits made meanwhile are edits of the saved text, not a conflict with it.
     if (applied) {
       setBase(key, draft);
-      settledChats.set(key, newChat);
+      if (Equal.equals(newChatOf(key), newChat)) chatEdits.delete(key);
       unanswered.delete(key);
     }
     const known = remotes.get(key)?.revision ?? baseRevision;
@@ -277,7 +277,7 @@ export function startComposerDraftSync(input: {
       remotes.delete(key);
       unanswered.delete(key);
       writing.delete(key);
-      settledChats.delete(key);
+      chatEdits.delete(key);
     }
     save();
   };
@@ -319,13 +319,17 @@ export function startComposerDraftSync(input: {
       bases.set(key, base);
       if (texts !== undefined) unanswered.set(key, new Set(texts));
     }
-    const syncEdits = <A>(atom: Atom.Atom<Readonly<Record<string, A>>>) => {
+    const syncEdits = <A>(
+      atom: Atom.Atom<Readonly<Record<string, A>>>,
+      onEdit?: (key: string) => void,
+    ) => {
       let previous = registry.get(atom);
       return registry.subscribe(atom, (current) => {
         const before = previous;
         previous = current;
         for (const key of new Set([...Object.keys(before), ...Object.keys(current)])) {
           if (Equal.equals(before[key], current[key])) continue;
+          if (!applying) onEdit?.(key);
           clearTimeout(timers.get(key));
           timers.set(
             key,
@@ -335,12 +339,9 @@ export function startComposerDraftSync(input: {
         }
       });
     };
-    for (const [key, newChat] of Object.entries(registry.get(input.newChatsAtom))) {
-      settledChats.set(key, newChat);
-    }
     stops.push(
       syncEdits(input.draftsAtom),
-      syncEdits(input.newChatsAtom),
+      syncEdits(input.newChatsAtom, (key) => chatEdits.add(key)),
       registry.subscribe(input.catalogValueAtom, followCatalog, { immediate: true }),
     );
   });

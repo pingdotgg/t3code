@@ -118,10 +118,8 @@ it.layer(ComposerDrafts.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)))(
         assert.deepStrictEqual(yield* snapshot, [typed.draft]);
 
         // Another version's settings this one cannot read.
-        yield* sql`UPDATE composer_drafts SET new_chat_json = '{"projectId":"project-1","runtimeMode":"later","interactionMode":"plan"}'`;
-        assert.deepStrictEqual(yield* snapshot, [
-          { ...typed.draft, newChat: { ...newChat, interactionMode: "plan" as const } },
-        ]);
+        yield* sql`UPDATE composer_drafts SET new_chat_json = '{"projectId":"project-1","runtimeMode":"later"}'`;
+        assert.deepStrictEqual(yield* snapshot, [typed.draft]);
 
         yield* addThread(chat);
         const { newChat: _newChat, ...threadDraft } = typed.draft;
