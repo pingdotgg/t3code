@@ -12,7 +12,6 @@ import {
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
 import { type M, type Msg, mSource, msg } from "gt-react";
@@ -1337,13 +1336,14 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  const waiting = {
-    label: msg("Waiting"),
-    colorClass: "text-sidebar-muted-foreground",
-    dotClass: "bg-sidebar-muted-foreground",
-    pulse: false,
-  };
-  if (status === "waiting") return waiting;
+  if (status === "waiting") {
+    return {
+      label: msg("Waiting"),
+      colorClass: "text-sidebar-muted-foreground",
+      dotClass: "bg-sidebar-muted-foreground",
+      pulse: false,
+    };
+  }
 
   if (status === "failed") {
     return {
@@ -1355,8 +1355,6 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (hasUnseenPermissionDenial(thread)) return needsYou;
-
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

@@ -120,16 +120,11 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
  * or to waiting while background work still holds completion.
  */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
-  let status = resolveThreadListStatus(thread);
+  const status = resolveThreadListStatus(thread);
   // A runtime failure without a failed run has nothing to date it, so it stays.
-  if (
-    status === "failed" &&
-    thread.latestRun?.status === "failed" &&
-    !hasUnseenRunFailure(thread)
-  ) {
-    status = "ready";
-  }
-  if (status !== "ready") return status;
+  const openedFailure =
+    status === "failed" && thread.latestRun?.status === "failed" && !hasUnseenRunFailure(thread);
+  if (status !== "ready" && !openedFailure) return status;
   // To everything but the row, a run that ended on blocked tool calls is a finished one.
   if (hasUnseenPermissionDenial(thread)) return "action";
   return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ? "waiting" : "ready";
