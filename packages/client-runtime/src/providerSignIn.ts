@@ -3,6 +3,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { type M, mSource, type Msg, msg } from "gt-i18n";
 
 import { getProviderClient } from "./providerClients.ts";
+import { providerNeedsInstall } from "./providerInstall.ts";
 import {
   isProviderCheckPending,
   isProviderSnapshotHealthy,
@@ -65,6 +66,7 @@ export const providerAccountHasContent = (
 ): boolean =>
   (!signsInOutsideApp(provider, auth) && !isDiscoveringSignInMethods(provider, auth)) ||
   (provider.enabled &&
+    !providerNeedsInstall(provider) &&
     (provider.auth.status === "unauthenticated" || !isProviderSnapshotHealthy(provider)));
 
 /** An Antigravity that runs on an API key or Agent Platform connects instead of signing in. */
@@ -100,6 +102,8 @@ export function providerAccountStatus(
   }
   if (discovering) return resolve(msg("Checking how to sign in…"));
   if (signsInOutsideApp(provider, auth)) {
+    // Only the installed program can say how it signs in.
+    if (providerNeedsInstall(provider)) return "";
     return resolve(
       provider.auth.status === "unauthenticated"
         ? msg`Sign in to ${{ provider: name }} outside T3 Code.`

@@ -132,6 +132,7 @@ export function ProviderAuthenticationSection({
     gt`Signed in to ${{ provider: name }}`,
   );
   const canStart = provider.enabled && provider.installed;
+  const checking = justInstalled && !provider.installed;
   const methods = signInChoices(auth?.methods ?? []);
   const keyMethod = methods.length === 2 ? methods.find(({ id }) => id === "apiKey") : undefined;
   const keyText =
@@ -172,7 +173,7 @@ export function ProviderAuthenticationSection({
           auth,
           {
             discovering: isDiscovering,
-            checking: justInstalled && !provider.installed,
+            checking,
             environment: signInPlace,
           },
           m,
@@ -283,7 +284,7 @@ export function ProviderAuthenticationSection({
   }
 
   // What went wrong with an action taken here stays, even once the row has nothing else to say.
-  if (!providerAccountHasContent(provider, auth) && error === null) return null;
+  if (!providerAccountHasContent(provider, auth) && error === null && !checking) return null;
 
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
