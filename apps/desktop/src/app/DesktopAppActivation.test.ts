@@ -132,7 +132,7 @@ describe("desktop app control server", () => {
           });
         try {
           await NodeFSP.rename(target.directory!, replaced);
-          await NodeFSP.mkdir(target.directory!, { mode: 0o700 });
+          await NodeFSP.mkdir(target.directory!, { mode: 0o700, recursive: true });
           await waitForSocket();
           await NodeFSP.unlink(target.address);
           await waitForSocket();
