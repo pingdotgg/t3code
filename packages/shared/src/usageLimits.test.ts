@@ -223,36 +223,6 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
-  it("isolates Antigravity 3p quota exhaustion from Gemini at the provider level", () => {
-    const antigravityModels = [
-      { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-      { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
-    ];
-    const only3pExhausted = provider({
-      instanceId: ProviderInstanceId.make("antigravity"),
-      driver: ProviderDriverKind.make("antigravity"),
-      models: antigravityModels,
-      usageLimits: {
-        checkedAt: limited.checkedAt,
-        windows: [{ ...window, id: "3p-5h", usedPercent: 100 }],
-      },
-    });
-    expect(exhaustedUsageWindow(only3pExhausted, now, null)).toBeUndefined();
-    expect(exhaustedUsageWindow(only3pExhausted, now, "gemini-4-neon")).toBeUndefined();
-    expect(exhaustedUsageWindow(only3pExhausted, now, "claude-opus-5-5")?.id).toBe("3p-5h");
-
-    const bothExhausted = provider({
-      ...only3pExhausted,
-      usageLimits: {
-        checkedAt: limited.checkedAt,
-        windows: [
-          { ...window, id: "3p-5h", usedPercent: 100, resetsAt: "2026-09-03T16:00:00.000Z" },
-          { ...window, id: "gemini-5h", usedPercent: 100, resetsAt: "2026-09-03T14:00:00.000Z" },
-        ],
-      },
-    });
-    expect(exhaustedUsageWindow(bothExhausted, now, null)?.id).toBe("gemini-5h");
-  });
 });
 
 describe("pace", () => {

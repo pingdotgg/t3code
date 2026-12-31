@@ -61,6 +61,8 @@ const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
+// Keep the credential digest with the auth that produced the reading, off the wire.
+export const usageCredentialKeys = new WeakMap<ServerProvider["auth"], string>();
 // A fallback credential can report its own limits after a workspace confirmed no budgets.
 export const workspaceUsage = new WeakMap<ServerProviderUsageLimits, ServerProviderUsageLimits>();
 
@@ -76,14 +78,6 @@ export function usageProbeTime(provider: ServerProvider, field: "usage" | "works
   return field === "workspace"
     ? (retainedWorkspaceTime.get(probe.windows) ?? probe.checkedAt)
     : probe.checkedAt;
-}
-
-export function usageWindowTime(provider: ServerProvider, window: ServerProviderUsageWindow) {
-  const updatedAt = updateTimes.get(window);
-  const probedAt = usageProbeTime(provider);
-  return updatedAt && (!probedAt || updatedAt > probedAt)
-    ? updatedAt
-    : (probedAt ?? provider.usageLimits?.checkedAt);
 }
 
 export function usageReports(provider: ServerProvider): UsageReport[] {

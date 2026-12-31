@@ -13,6 +13,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
@@ -24,10 +29,8 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -125,6 +128,147 @@ function makeExecutorLayer(input: {
 }
 
 it.effect(
+  "a weekly Codex limit ends queued and retried starts until a newer matching turn succeeds",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instanceId = ProviderInstanceId.make("codex");
+      const model = "gpt-test";
+      const slot = { capacity: 1, release: Effect.void };
+      const acquire = (id: string) =>
+        launches.acquire(instanceId, threadId, RunAttemptId.make(id), slot, model);
+      const granted = yield* acquire("granted");
+      const parked = yield* Deferred.make<void>();
+      const waiting = yield* launches
+        .acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make("queued"),
+          {
+            ...slot,
+            release: Deferred.succeed(parked, undefined),
+          },
+          model,
+        )
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(parked);
+      assert.isUndefined(waiting.pollUnsafe());
+      const updatedAt = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(updatedAt, { days: 7 }));
+      const failed = {
+        id: TurnItemId.make("weekly"),
+        providerThreadId,
+        startedAt: updatedAt,
+        status: "failed",
+        updatedAt,
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "Limit reached",
+          retryable: null,
+          resetAt,
+        },
+      } as const;
+      yield* launches.observe(instanceId, failed, { model, timedRetries: new Map() });
+      yield* TestClock.adjust(1);
+      assert.deepInclude(yield* Fiber.join(waiting), { _tag: "DelegateQuotaExceeded", resetAt });
+      assert.isFalse(yield* granted.valid);
+      assert.deepInclude(yield* Effect.flip(granted.retry), {
+        _tag: "DelegateQuotaExceeded",
+        resetAt,
+      });
+      const foreground = RunAttemptId.make("foreground");
+      const current = {
+        instanceId,
+        model,
+        startedAt: yield* DateTime.now,
+        isUsageLoginCurrent: () => true,
+      };
+      yield* launches.finish(foreground, false, current);
+      yield* launches.finish(foreground, true, { ...current, startedAt: updatedAt });
+      yield* launches.finish(foreground, true, { ...current, model: "another" });
+      yield* launches.finish(foreground, true, { ...current, isUsageLoginCurrent: () => false });
+      assert.deepInclude(yield* Effect.flip(acquire("stale-session")), { resetAt });
+      // The older foreground request cannot disprove a newer refusal, even one
+      // with a rounded-down or missing reset.
+      const rounded = DateTime.formatIso(DateTime.add(updatedAt, { days: 7, seconds: -2 }));
+      for (const reported of [rounded, null]) {
+        yield* TestClock.adjust(1);
+        const startedAt = yield* DateTime.now;
+        yield* TestClock.adjust(1);
+        yield* launches.observe(
+          instanceId,
+          {
+            ...failed,
+            updatedAt: yield* DateTime.now,
+            failure: { ...failed.failure, resetAt: reported },
+          },
+          { model, timedRetries: new Map() },
+        );
+        yield* launches.finish(foreground, true, { ...current, startedAt });
+        assert.deepInclude(yield* Effect.flip(acquire("still-limited")), { resetAt });
+      }
+      // An undated refusal also starts the brief retry backoff.
+      yield* TestClock.adjust("2 seconds");
+      yield* launches.finish(foreground, true, { ...current, startedAt: yield* DateTime.now });
+      const resumed = yield* acquire("resumed");
+      assert.isTrue(yield* resumed.valid);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
+it.effect("only the exhausted model fails fast and short account holds still expire", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("claude");
+    const slot = { capacity: 1, release: Effect.void };
+    const updatedAt = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(updatedAt, { days: 1 }));
+    const short = DateTime.formatIso(DateTime.add(updatedAt, { minutes: 1 }));
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("model-limit"),
+        providerThreadId,
+        startedAt: updatedAt,
+        status: "failed",
+        updatedAt,
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "Limit reached",
+          retryable: null,
+          resetAt,
+        },
+      },
+      {
+        timedRetries: new Map(),
+        modelCooldown: { model: "limited", resetAt, accountResetAt: short },
+      },
+    );
+    const acquire = (model: string) =>
+      launches.acquire(instance, threadId, RunAttemptId.make(model), slot, model);
+    assert.deepInclude(yield* Effect.flip(acquire("limited")), { resetAt });
+    const other = yield* acquire("other").pipe(
+      Effect.flatMap((grant) => grant.valid),
+      Effect.scoped,
+      Effect.forkScoped,
+    );
+    yield* TestClock.adjust("59 seconds");
+    assert.isUndefined(other.pollUnsafe());
+    yield* TestClock.adjust("1 second");
+    assert.isTrue(yield* Fiber.join(other));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
+it.effect(
   "a 429 delays only that provider and retries rotate parents at the configured capacity",
   () =>
     Effect.gen(function* () {
@@ -202,31 +346,26 @@ it.effect(
     ),
 );
 
-it.effect("blocks only Antigravity third-party delegates until quota resets", () =>
+it.effect("a spent Antigravity pool blocks its own models and leaves the other pool running", () =>
   Effect.gen(function* () {
-    const antigravityId = ProviderInstanceId.make("antigravity");
-    const codexId = ProviderInstanceId.make("codex");
-    const antigravityProvider: ServerProvider = {
-      instanceId: antigravityId,
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 5 }));
+    const provider: ServerProvider = {
+      instanceId,
       driver: ProviderDriverKind.make("antigravity"),
       enabled: true,
       installed: true,
       version: null,
       status: "ready",
       auth: { status: "authenticated" },
-      checkedAt: DateTime.formatIso(yield* DateTime.now),
+      checkedAt: DateTime.formatIso(now),
       models: [
-        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+        { slug: "gemini-4-neon", name: "Neon", isCustom: false, capabilities: null },
         {
           slug: "claude-opus-5-5",
           aliases: ["antigravity-default"],
-          name: "Claude Opus 5.5",
-          isCustom: false,
-          capabilities: null,
-        },
-        {
-          slug: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
+          name: "Opus",
           isCustom: false,
           capabilities: null,
         },
@@ -234,303 +373,51 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
       slashCommands: [],
       skills: [],
     };
-    const codexProvider: ServerProvider = {
-      ...antigravityProvider,
-      instanceId: codexId,
-      driver: ProviderDriverKind.make("codex"),
-      models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
-    };
-    let currentAntigravity = antigravityProvider;
-    let currentCodex = codexProvider;
-
     yield* Effect.gen(function* () {
       const launches = yield* DelegateLaunches.DelegateLaunches;
-      const now = yield* DateTime.now;
-      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
-      const slot = { capacity: 2, release: Effect.void };
-
-      const geminiOnly: ServerProvider = {
-        ...antigravityProvider,
-        models: [antigravityProvider.models[0]!],
-        usageLimits: {
-          checkedAt: DateTime.formatIso(now),
-          windows: [
-            {
-              id: "gemini-5h",
-              kind: "session",
-              label: "Gemini",
-              usedPercent: 100,
-              resetsAt: resetAt,
-            },
-            { id: "3p-5h", kind: "session", label: "Claude and GPT", usedPercent: 0 },
-          ],
-        },
-      };
-      assert.deepEqual(yield* launches.activeQuotaLimit(antigravityId, null, geminiOnly), {
-        resetsAt: resetAt,
-      });
-
-      const pending = yield* launches.acquire(
-        antigravityId,
-        threadId,
-        RunAttemptId.make("agy-alias"),
-        slot,
-        "antigravity-default",
-      );
-      assert.equal(pending.outcome.kind, "granted");
-      assert.deepEqual(yield* launches.activeQuotaLimit(antigravityId, null, geminiOnly), {
-        resetsAt: resetAt,
-      });
+      const acquire = (model: string) =>
+        launches
+          .acquire(
+            instanceId,
+            threadId,
+            RunAttemptId.make(model),
+            { capacity: 1, release: Effect.void },
+            model,
+          )
+          .pipe(Effect.scoped);
       yield* launches.observe(
-        antigravityId,
+        instanceId,
         {
-          id: TurnItemId.make("agy-3p-limit"),
+          id: TurnItemId.make("3p-limit"),
           providerThreadId,
           startedAt: now,
+          updatedAt: now,
           status: "failed",
-          retry: undefined,
           failure: {
             class: "usage_limit",
-            code: "QUOTA_EXHAUSTED",
-            message: "Antigravity 3p quota exhausted.",
-            retryable: true,
+            code: null,
+            message: "Limit reached",
+            retryable: null,
             resetAt,
           },
-          updatedAt: now,
         },
-        { timedRetries: new Map(), model: "claude-opus-5-5" },
+        { model: "claude-opus-5-5", timedRetries: new Map() },
       );
-
-      assert.isFalse(yield* pending.valid);
-      assert.equal((yield* pending.retry).kind, "quota_exhausted");
-      assert.deepEqual(
-        yield* launches.activeQuotaLimit(antigravityId, "claude-opus-5-5", {
-          ...antigravityProvider,
-          usageLimits: {
-            checkedAt: DateTime.formatIso(now),
-            windows: [
-              {
-                id: "3p-5h",
-                kind: "session",
-                label: "Session",
-                usedPercent: 100,
-                resetsAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
-              },
-            ],
-          },
-        }),
-        { resetsAt: resetAt },
-      );
-      assert.isUndefined(
-        yield* launches.activeQuotaLimit(antigravityId, null, antigravityProvider),
-      );
-      assert.isUndefined(
-        yield* launches.activeQuotaLimit(antigravityId, "gemini-4-neon", antigravityProvider),
-      );
-      assert.deepEqual(
-        yield* launches.activeQuotaLimit(antigravityId, "claude-opus-5-5", antigravityProvider),
-        { resetsAt: resetAt },
-      );
-      assert.deepEqual(
-        yield* launches.activeQuotaLimit(antigravityId, "claude-sonnet-5-5", antigravityProvider),
-        { resetsAt: resetAt },
-      );
-
-      const blocked3p = yield* launches
-        .acquire(
-          antigravityId,
-          threadId,
-          RunAttemptId.make("agy-3p"),
-          slot,
-          "claude-opus-5-5",
-          undefined,
-          {
-            waitOnQuota: true,
-          },
-        )
-        .pipe(Effect.scoped);
-      assert.equal(blocked3p.outcome.kind, "quota_exhausted");
-
-      const allowedGemini = yield* launches
-        .acquire(antigravityId, threadId, RunAttemptId.make("agy-gem"), slot, "gemini-4-neon")
-        .pipe(Effect.scoped);
-      assert.equal(allowedGemini.outcome.kind, "granted");
-
-      yield* TestClock.adjust("10 minutes");
-      assert.isUndefined(
-        yield* launches.activeQuotaLimit(antigravityId, "claude-opus-5-5", antigravityProvider),
-      );
-
-      const t1 = yield* DateTime.now;
-      const antigravityReset = DateTime.formatIso(DateTime.add(t1, { hours: 1 }));
-      currentAntigravity = {
-        ...antigravityProvider,
-        usageLimits: {
-          checkedAt: DateTime.formatIso(t1),
-          windows: ["gemini-5h", "3p-5h"].map((id) => ({
-            id,
-            label: "Session",
-            kind: "session",
-            usedPercent: 100,
-            resetsAt: antigravityReset,
-          })),
-        },
-      };
-      assert.deepEqual(yield* launches.activeQuotaLimit(antigravityId), {
-        resetsAt: antigravityReset,
+      // A refusal still slows the next launch for a moment.
+      yield* TestClock.adjust("2 seconds");
+      assert.deepInclude(yield* Effect.flip(acquire("claude-sonnet-5-5")), {
+        _tag: "DelegateQuotaExceeded",
+        resetAt,
       });
-      yield* launches.finish(RunAttemptId.make("agy-gemini-ok"), true, {
-        instanceId: antigravityId,
-        model: "gemini-4-neon",
-        startedAt: DateTime.toEpochMillis(t1) + 1,
-      });
-      assert.isUndefined(yield* launches.activeQuotaLimit(antigravityId, "gemini-4-neon"));
-      assert.deepEqual(yield* launches.activeQuotaLimit(antigravityId, "antigravity-default"), {
-        resetsAt: antigravityReset,
-      });
-
-      const weekly = {
-        id: "secondary",
-        kind: "weekly",
-        label: "Weekly",
-        usedPercent: 100,
-      } as const;
-      const exhausted = {
-        ...codexProvider,
-        usageLimits: { checkedAt: DateTime.formatIso(t1), windows: [weekly] },
-      };
-      currentCodex = exhausted;
-      yield* launches.observe(
-        codexId,
-        {
-          id: TurnItemId.make("codex-undated-limit"),
-          providerThreadId,
-          startedAt: t1,
-          status: "failed",
-          retry: undefined,
-          failure: {
-            class: "usage_limit",
-            code: "usageLimitExceeded",
-            message: "Weekly usage limit reached.",
-            retryable: true,
-            resetAt: null,
-          },
-          updatedAt: t1,
-        },
-        { timedRetries: new Map(), model: "gpt-5.4" },
-      );
-      assert.deepEqual(yield* launches.activeQuotaLimit(codexId, null, codexProvider), {
-        resetsAt: null,
-      });
-      yield* TestClock.adjust("1 second");
-      const turnStartedAt = DateTime.toEpochMillis(yield* DateTime.now);
-      yield* launches.finish(RunAttemptId.make("codex-ok"), true, {
-        instanceId: codexId,
-        model: "gpt-5.4",
-        startedAt: turnStartedAt,
-      });
-      currentCodex = {
-        ...exhausted,
-        usageLimits: { ...exhausted.usageLimits, windows: [{ ...weekly }] },
-      };
-      assert.isUndefined(yield* launches.activeQuotaLimit(codexId));
-
-      yield* TestClock.adjust("1 second");
-      currentCodex = {
-        ...exhausted,
-        usageLimits: {
-          ...exhausted.usageLimits,
-          checkedAt: DateTime.formatIso(yield* DateTime.now),
-        },
-      };
-      yield* launches.finish(RunAttemptId.make("codex-overlapping"), true, {
-        instanceId: codexId,
-        model: "gpt-5.4",
-        startedAt: turnStartedAt,
-      });
-      assert.deepEqual(yield* launches.activeQuotaLimit(codexId), { resetsAt: null });
-      yield* TestClock.adjust("5 minutes");
-      assert.isUndefined(yield* launches.activeQuotaLimit(codexId));
-
-      const queuedAt = yield* DateTime.now;
-      const shortReset = DateTime.formatIso(DateTime.add(queuedAt, { seconds: 30 }));
-      currentCodex = {
-        ...exhausted,
-        usageLimits: {
-          checkedAt: DateTime.formatIso(queuedAt),
-          windows: [{ ...weekly, resetsAt: shortReset }],
-        },
-      };
-      const waiting = yield* Deferred.make<void>();
-      const queuedAttempt = RunAttemptId.make("codex-short-snapshot-reset");
-      const queued = yield* launches
-        .acquire(
-          codexId,
-          threadId,
-          queuedAttempt,
-          {
-            ...slot,
-            setResendWaiting: (value) =>
-              value ? Deferred.succeed(waiting, undefined).pipe(Effect.asVoid) : Effect.void,
-          },
-          "gpt-5.4",
-          undefined,
-          { waitOnQuota: true },
-        )
-        .pipe(Effect.forkScoped);
-      yield* Effect.raceFirst(
-        Deferred.await(waiting),
-        Fiber.join(queued).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => assert.fail("Delegate did not wait for the quota reset")),
-          ),
-        ),
-      );
-      yield* TestClock.adjust("29 seconds");
-      assert.isUndefined(queued.pollUnsafe());
-      yield* TestClock.adjust("1 second");
-      assert.equal((yield* Fiber.join(queued)).outcome.kind, "granted");
-      yield* launches.finish(queuedAttempt, false);
-
-      const failedAt = yield* DateTime.now;
-      const longReset = DateTime.formatIso(DateTime.add(failedAt, { hours: 1 }));
-      yield* launches.observe(
-        codexId,
-        {
-          id: TurnItemId.make("codex-refilled-limit"),
-          providerThreadId,
-          startedAt: failedAt,
-          updatedAt: failedAt,
-          status: "failed",
-          retry: undefined,
-          failure: {
-            class: "usage_limit",
-            message: "Weekly usage limit reached.",
-            retryable: true,
-            code: "usageLimitExceeded",
-            resetAt: longReset,
-          },
-        },
-        { model: "gpt-5.4" },
-      );
-      assert.deepEqual(yield* launches.activeQuotaLimit(codexId), { resetsAt: longReset });
-      yield* TestClock.adjust("1 second");
-      currentCodex = {
-        ...exhausted,
-        usageLimits: {
-          checkedAt: DateTime.formatIso(yield* DateTime.now),
-          windows: [{ ...weekly, usedPercent: 0 }],
-        },
-      };
-      assert.isUndefined(yield* launches.activeQuotaLimit(codexId));
-      const refilled = yield* launches.acquire(
-        codexId,
-        threadId,
-        RunAttemptId.make("codex-refilled"),
-        slot,
-        "gpt-5.4",
-      );
-      assert.equal(refilled.outcome.kind, "granted");
+      yield* acquire("gemini-4-neon");
+      const quota = yield* launches.quotaFor(provider);
+      assert.isUndefined(quota("gemini-4-neon"));
+      for (const model of ["claude-sonnet-5-5", "antigravity-default"])
+        assert.deepEqual(quota(model), { resetAt, queues: false });
+      yield* TestClock.adjust("4 hours");
+      yield* TestClock.adjust("56 minutes");
+      const nearReset = yield* launches.quotaFor(provider);
+      assert.deepEqual(nearReset("claude-opus-5-5"), { resetAt, queues: true });
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -538,246 +425,13 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
           Layer.provide(
             Layer.merge(
               ProviderInstanceRegistry.layerEmpty,
-              Layer.effect(
-                ProviderRegistry.ProviderRegistry,
-                Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
-                  ...registry,
-                  getProviders: Effect.sync(() => [currentAntigravity, currentCodex]),
-                })),
-              ).pipe(Layer.provide(ProviderRegistryMock.layer())),
+              ProviderRegistryMock.layer([provider]),
             ),
           ),
         ),
       ),
     );
   }),
-);
-
-it.effect("reports the latest applicable reset when a queued delegate loses quota", () =>
-  Effect.gen(function* () {
-    const instanceId = ProviderInstanceId.make("claudeAgent");
-    const model = "claude-opus-5-5";
-    const now = yield* DateTime.now;
-    const resetAt = DateTime.formatIso(DateTime.add(now, { seconds: 30 }));
-    const provider: ServerProvider = {
-      instanceId,
-      driver: ProviderDriverKind.make("claudeAgent"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: DateTime.formatIso(now),
-      models: [{ slug: model, name: "Claude Opus 5.5", isCustom: false, capabilities: null }],
-      slashCommands: [],
-      skills: [],
-    };
-    const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([provider]);
-    const changes = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
-    const layerRegistry = Layer.effect(
-      ProviderRegistry.ProviderRegistry,
-      Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
-        ...registry,
-        getProviders: Ref.get(snapshots),
-        streamChanges: Stream.fromQueue(changes),
-      })),
-    ).pipe(Layer.provide(ProviderRegistryMock.layer()));
-
-    yield* Effect.gen(function* () {
-      const launches = yield* DelegateLaunches.DelegateLaunches;
-      yield* launches.observe(
-        instanceId,
-        {
-          id: TurnItemId.make("claude-session-limit"),
-          providerThreadId,
-          startedAt: now,
-          updatedAt: now,
-          status: "failed",
-          retry: undefined,
-          failure: {
-            class: "usage_limit",
-            message: "Session usage limit reached.",
-            retryable: true,
-            code: "quota_exhausted",
-            resetAt,
-          },
-        },
-        { model },
-      );
-      const waiting = yield* Deferred.make<void>();
-      const queued = yield* launches
-        .acquire(
-          instanceId,
-          threadId,
-          RunAttemptId.make("claude-queued-model-limit"),
-          {
-            capacity: 1,
-            release: Effect.void,
-            setResendWaiting: (value) =>
-              value ? Deferred.succeed(waiting, undefined).pipe(Effect.asVoid) : Effect.void,
-          },
-          model,
-          undefined,
-          { waitOnQuota: true },
-        )
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(waiting);
-      yield* TestClock.adjust("1 second");
-      assert.isUndefined(queued.pollUnsafe());
-
-      const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      const accountResetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
-      const modelResetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
-      const updated: ReadonlyArray<ServerProvider> = [
-        {
-          ...provider,
-          checkedAt,
-          usageLimits: {
-            checkedAt,
-            windows: [
-              {
-                id: "five_hour",
-                kind: "session",
-                label: "Session",
-                usedPercent: 100,
-                resetsAt: accountResetAt,
-              },
-              {
-                id: "seven_day_opus",
-                kind: "weekly",
-                label: "Opus",
-                usedPercent: 100,
-                resetsAt: modelResetAt,
-              },
-            ],
-          },
-        },
-      ];
-      yield* Ref.set(snapshots, updated);
-      yield* Queue.offer(changes, updated);
-
-      assert.deepEqual((yield* Fiber.join(queued)).outcome, {
-        kind: "quota_exhausted",
-        quota: { resetsAt: modelResetAt },
-      });
-      assert.deepEqual(yield* launches.activeQuotaLimit(instanceId, model), {
-        resetsAt: modelResetAt,
-      });
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        DelegateLaunches.layer.pipe(
-          Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerRegistry)),
-        ),
-      ),
-    );
-  }),
-);
-
-it.effect.each([0, 100])(
-  "preserves an OpenCode upstream cooldown with Go quota at %s percent",
-  (usedPercent) =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("opencode");
-      const model = "anthropic/claude-opus-5-5";
-      const now = yield* DateTime.now;
-      let provider: ServerProvider = {
-        instanceId,
-        driver: ProviderDriverKind.make("opencode"),
-        enabled: true,
-        installed: true,
-        version: null,
-        status: "ready",
-        auth: { status: "authenticated" },
-        checkedAt: DateTime.formatIso(now),
-        models: [{ slug: model, name: "Claude Opus 5.5", isCustom: false, capabilities: null }],
-        slashCommands: [],
-        skills: [],
-      };
-      const layerRegistry = Layer.effect(
-        ProviderRegistry.ProviderRegistry,
-        Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
-          ...registry,
-          getProviders: Effect.sync(() => [provider]),
-        })),
-      ).pipe(Layer.provide(ProviderRegistryMock.layer()));
-      yield* Effect.gen(function* () {
-        const launches = yield* DelegateLaunches.DelegateLaunches;
-        const granted = yield* launches.acquire(
-          instanceId,
-          threadId,
-          RunAttemptId.make("opencode-upstream-start"),
-          { capacity: 1, release: Effect.void },
-          model,
-        );
-        assert.equal(granted.outcome.kind, "granted");
-        yield* launches.observe(
-          instanceId,
-          {
-            id: TurnItemId.make("upstream-limit"),
-            providerThreadId,
-            startedAt: now,
-            updatedAt: now,
-            status: "failed",
-            retry: undefined,
-            failure: {
-              class: "usage_limit",
-              message: "Upstream usage limit reached.",
-              retryable: true,
-              code: "rate_limit",
-              resetAt: null,
-            },
-          },
-          { model },
-        );
-        yield* TestClock.adjust("1 second");
-        const checkedAt = DateTime.formatIso(yield* DateTime.now);
-        const goResetAt = DateTime.formatIso(DateTime.add(now, { days: 1 }));
-        provider = {
-          ...provider,
-          checkedAt,
-          usageLimits: {
-            checkedAt,
-            credentialFingerprint: "workspace:go-test",
-            windows: [
-              { id: "go_rolling", kind: "session", label: "Go", usedPercent, resetsAt: goResetAt },
-            ],
-          },
-        };
-        assert.isFalse(yield* granted.valid);
-        assert.deepEqual(yield* launches.activeQuotaLimit(instanceId, model), { resetsAt: null });
-        provider = {
-          ...provider,
-          usageLimits: {
-            ...provider.usageLimits!,
-            windows: [
-              ...provider.usageLimits!.windows,
-              {
-                id: "budget_opus",
-                kind: "other",
-                label: "Opus budget",
-                usedPercent: 0,
-                modelIds: [model],
-              },
-            ],
-          },
-        };
-        assert.deepEqual(yield* launches.activeQuotaLimit(instanceId, model), { resetsAt: null });
-        yield* TestClock.adjust("5 minutes");
-        assert.isUndefined(yield* launches.activeQuotaLimit(instanceId, model));
-        assert.deepEqual(
-          yield* launches.activeQuotaLimit(instanceId, "opencode-go/glm-5"),
-          usedPercent === 100 ? { resetsAt: goResetAt } : undefined,
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          DelegateLaunches.layer.pipe(
-            Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerRegistry)),
-          ),
-        ),
-      );
-    }),
 );
 
 const lockedIndexMessage =
@@ -1163,4 +817,286 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect("an endpoint without usage windows holds the refused model to its reset", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const checkedAt = DateTime.formatIso(now);
+    const provider = (id: string, auth: ServerProvider["auth"]): ServerProvider => ({
+      instanceId: ProviderInstanceId.make(id),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth,
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    const origin = "http://127.0.0.1:8317";
+    const endpoint = provider("endpoint", { status: "unknown", endpoint: origin });
+    const cooling = provider("cooling", { status: "unknown", endpoint: origin });
+    const direct = provider("direct", { status: "authenticated", email: "user@example.test" });
+    const layerReports = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+        ProviderRegistry.ProviderRegistry.of({
+          ...empty,
+          getProviders: Effect.succeed([endpoint, cooling, direct]),
+        }),
+      ),
+    ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const started: string[] = [];
+      for (const [{ instanceId }, reset] of [
+        [endpoint, { days: 3 }],
+        [cooling, { minutes: 1 }],
+        [direct, { days: 3 }],
+      ] as const) {
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make(instanceId),
+            providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "usageLimitExceeded",
+              message: "You've hit your usage limit.",
+              retryable: false,
+              resetAt: DateTime.formatIso(DateTime.add(now, reset)),
+            },
+          },
+          { timedRetries: new Map(), model: "other" },
+        );
+        const acquire = (model: string) =>
+          launches.acquire(
+            instanceId,
+            threadId,
+            RunAttemptId.make(`${instanceId}:${model}`),
+            { capacity: 4, release: Effect.void },
+            model,
+          );
+        const admission = acquire("other");
+        if (instanceId !== cooling.instanceId) {
+          assert.deepInclude(yield* Effect.flip(admission), {
+            _tag: "DelegateQuotaExceeded",
+            resetAt: DateTime.formatIso(DateTime.add(now, reset)),
+          });
+          if (instanceId === direct.instanceId) continue;
+        }
+        yield* (instanceId === endpoint.instanceId ? acquire("unlimited") : admission).pipe(
+          Effect.flatMap((grant) => grant.valid),
+          Effect.scoped,
+          Effect.flatMap((valid) => Effect.sync(() => valid && started.push(instanceId))),
+          Effect.forkScoped,
+        );
+      }
+      yield* TestClock.adjust(60_000 - 1);
+      assert.deepEqual(started, ["endpoint"]);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, ["endpoint", "cooling"]);
+
+      // A success from before a second refusal cannot clear the route's original deadline.
+      const startedAt = yield* DateTime.now;
+      yield* TestClock.adjust(1);
+      yield* launches.observe(
+        endpoint.instanceId,
+        {
+          id: TurnItemId.make("undated"),
+          providerThreadId,
+          startedAt,
+          updatedAt: yield* DateTime.now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: null,
+            message: "Limit reached",
+            retryable: false,
+            resetAt: null,
+          },
+        },
+        { timedRetries: new Map(), model: "other" },
+      );
+      yield* launches.finish(RunAttemptId.make("earlier"), true, {
+        instanceId: endpoint.instanceId,
+        model: "other",
+        startedAt,
+        isUsageLoginCurrent: () => true,
+      });
+      yield* TestClock.adjust("2 seconds");
+      const attempt = launches.acquire(
+        endpoint.instanceId,
+        threadId,
+        RunAttemptId.make("retry"),
+        { capacity: 4, release: Effect.void },
+        "other",
+      );
+      assert.deepInclude(yield* Effect.flip(attempt), {
+        resetAt: DateTime.formatIso(DateTime.add(now, { days: 3 })),
+      });
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerReports)),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("a hub refill releases a held model before the reset it reported", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("codex-hub");
+    const endpoint = "http://hub.test";
+    const driver = ProviderDriverKind.make("codex");
+    const provider: ServerProvider = {
+      instanceId,
+      driver,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated", type: "customEndpoint", endpoint },
+      checkedAt: DateTime.formatIso(yield* DateTime.now),
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    const hubChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+    const hub = (usedPercent: number, resetsAt: DateTime.Utc, model = "gpt-a") =>
+      Effect.gen(function* () {
+        const checkedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* PubSub.publish(hubChanges, [
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            label: "hub",
+            origin: endpoint,
+            checkedAt,
+            accounts: [
+              {
+                id: "pooled",
+                // A Codex-compatible hub can route this model to a Claude account.
+                driver: ProviderDriverKind.make("claudeAgent"),
+                models: [model],
+                usageLimits: {
+                  checkedAt,
+                  windows: [
+                    {
+                      id: "seven_day",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent,
+                      resetsAt: DateTime.formatIso(resetsAt),
+                    },
+                    {
+                      id: "monthly_spend",
+                      kind: "monthly",
+                      label: "Extra usage",
+                      usedPercent: 100,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]);
+        yield* TestClock.adjust(1);
+      });
+    const layer = DelegateLaunches.layer.pipe(
+      Layer.provide(
+        Layer.merge(
+          Layer.merge(
+            ProviderInstanceRegistry.layerEmpty,
+            Layer.effect(
+              ProviderRegistry.ProviderRegistry,
+              Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+                ProviderRegistry.ProviderRegistry.of({
+                  ...empty,
+                  getProviders: Effect.succeed([provider]),
+                }),
+              ),
+            ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+          ),
+          Layer.succeed(
+            UsageLimitSources.UsageLimitSources,
+            UsageLimitSources.UsageLimitSources.of({
+              current: Effect.succeed([]),
+              streamChanges: Stream.fromPubSub(hubChanges),
+              refresh: Effect.void,
+              consumeResetCredit: () => Effect.die("unused"),
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const failedAt = yield* DateTime.now;
+      const reset = DateTime.add(failedAt, { minutes: 3 });
+      yield* launches.observe(
+        instanceId,
+        {
+          id: TurnItemId.make("hub-usage-limit"),
+          providerThreadId,
+          startedAt: failedAt,
+          updatedAt: failedAt,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "You've hit your usage limit.",
+            retryable: false,
+            resetAt: DateTime.formatIso(reset),
+          },
+        },
+        { timedRetries: new Map(), model: "gpt-a" },
+      );
+      yield* TestClock.adjust(1);
+      const delegate = yield* launches
+        .acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make("hub-delegate"),
+          { capacity: 1, release: Effect.void },
+          "gpt-a",
+        )
+        .pipe(
+          Effect.flatMap((admission) => admission.valid),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+      yield* hub(0, reset, "gpt-b");
+      assert.isUndefined(delegate.pollUnsafe());
+      const other = yield* launches
+        .acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make("other-route"),
+          { capacity: 1, release: Effect.void },
+          "gpt-b",
+        )
+        .pipe(
+          Effect.flatMap((grant) => grant.valid),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+      yield* TestClock.adjust("2 seconds");
+      assert.isTrue(yield* Fiber.join(other));
+      yield* hub(100, reset);
+      assert.isUndefined(delegate.pollUnsafe());
+      yield* hub(0, reset);
+      yield* TestClock.adjust("2 seconds");
+      assert.isDefined(delegate.pollUnsafe());
+      assert.isTrue(yield* Fiber.join(delegate));
+    }).pipe(Effect.provide(layer));
+  }),
 );

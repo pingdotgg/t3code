@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
 import { promptLinkRepositoryOf } from "@t3tools/client-runtime/prompt-links";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
@@ -119,7 +120,11 @@ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstra
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
 import { configuredHostedAppUrl } from "../hostedPairing";
-import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
+import {
+  copyActiveReference,
+  copyThreadReference,
+  resolveActiveReferenceCopyTarget,
+} from "../lib/copyThreadReference";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
 import {
   queueWorkspaceFocusFromPalette,
@@ -294,7 +299,8 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
+import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { COPY_SHORTCUT, resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -479,6 +485,7 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = enteredSearch === searchState ? query : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
+  const [hasSelectedText, setHasSelectedText] = useState(false);
   const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
@@ -1122,6 +1129,7 @@ function OpenCommandPaletteDialog(props: {
     threadMessageItems,
     leadingMessageValue,
     now: searchNow,
+    holdSearchOrder,
     isSearchPending: isThreadSearchPending,
     isSearchFailed: isThreadSearchFailed,
   } = useCommandPaletteThreadItems({
@@ -3074,13 +3082,13 @@ function OpenCommandPaletteDialog(props: {
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
-  // Stable, so Enter and numbered shortcuts read the new rows after their flushSync.
-  const findActiveItem = useStableCallback((highlightedItemValue: string | null) =>
+  const findItemInView = (highlightedItemValue: string | null) =>
     findHighlightedCommandPaletteItem(
       displayedGroups,
       highlightedItemValue ?? (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
-    ),
-  );
+    );
+  // Stable, so Enter, copy and numbered shortcuts read the new rows after their flushSync.
+  const findActiveItem = useStableCallback(findItemInView);
 
   const findShortcutItem = useStableCallback((command: string | null | undefined) =>
     displayedGroups
@@ -3107,6 +3115,10 @@ function OpenCommandPaletteDialog(props: {
   const hasHighlightedBrowseItem = useStore(
     highlight,
     ({ value }) => value?.startsWith("browse:") ?? false,
+  );
+  const hasHighlightedThread = useStore(
+    highlight,
+    ({ value }) => findItemInView(value)?.threadRef !== undefined,
   );
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
@@ -3209,6 +3221,14 @@ function OpenCommandPaletteDialog(props: {
     return useMetaForMod ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   }
 
+  /** The row the user means, once the rows match the typed text. */
+  function settleHighlightedItem(highlightedItemValue: string | null) {
+    const rowsAreStale = deferredQuery !== query;
+    if (rowsAreStale) flushSync(() => setEnteredSearch(searchState));
+    // The new rows move the highlight to whatever took its position, so look up the row chosen before.
+    return findActiveItem(highlightedItemValue) ?? (rowsAreStale ? findActiveItem(null) : null);
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
     const highlightedItemValue = highlight.getState().value;
     const composing = event.nativeEvent.isComposing || event.keyCode === 229;
@@ -3219,6 +3239,9 @@ function OpenCommandPaletteDialog(props: {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       return;
     }
+
+    const isCopy = matchesKeybindingShortcut(event, COPY_SHORTCUT, navigator.platform);
+    if (isCopy && event.currentTarget.selectionStart !== event.currentTarget.selectionEnd) return;
 
     const command = resolveShortcutCommand(event, keybindings, {
       platform: navigator.platform,
@@ -3258,6 +3281,24 @@ function OpenCommandPaletteDialog(props: {
       if (activeThreadReferenceCopyTarget === null) return;
       setOpen(false);
       void copyActiveThreadReference();
+      return;
+    }
+    if (isCopy && command === null && !composing && !event.repeat) {
+      const item = settleHighlightedItem(highlightedItemValue);
+      if (item?.threadRef) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        void copyThreadReference(
+          threadChipCopyTarget(
+            item.threadRef,
+            typeof item.title === "string" ? item.title : (item.searchTitle ?? ""),
+            configuredHostedAppUrl(),
+            messages,
+          ),
+          { notifySuccess: true },
+        );
+      }
       return;
     }
     // ChatView ignores shortcuts while the palette is open, so intercept find here.
@@ -3360,10 +3401,7 @@ function OpenCommandPaletteDialog(props: {
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       const rowsAreStale = deferredQuery !== query;
-      if (rowsAreStale) flushSync(() => setEnteredSearch(searchState));
-      // The new rows move the highlight to whatever took its position, so look up the row chosen before.
-      const highlightedItem =
-        findActiveItem(highlightedItemValue) ?? (rowsAreStale ? findActiveItem(null) : null);
+      const highlightedItem = settleHighlightedItem(highlightedItemValue);
       if (highlightedItem || rowsAreStale) {
         (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
         event.preventDefault();
@@ -3653,6 +3691,7 @@ function OpenCommandPaletteDialog(props: {
       aria-label={gt`Command palette`}
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
+      showCopyThreadHint={hasHighlightedThread && !hasSelectedText}
       footerTrailing={footerTrailing}
       inputAccessory={inputAccessory}
       inputProps={{
@@ -3688,6 +3727,9 @@ function OpenCommandPaletteDialog(props: {
             ? { startAddon: workspaceFolder === null ? <FolderPlusIcon /> : <FolderIcon /> }
             : {}),
         onKeyDown: handleKeyDown,
+        onSelect: ({ currentTarget }) => {
+          setHasSelectedText(currentTarget.selectionStart !== currentTarget.selectionEnd);
+        },
       }}
       mode="none"
       items={resultRows.itemValues}
@@ -3755,6 +3797,7 @@ function OpenCommandPaletteDialog(props: {
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
           onExecuteItem={executeItem}
+          onInteract={holdSearchOrder}
           onHoverItem={(value) => {
             if (!highlightClearedRef.current) return;
             highlightClearedRef.current = false;

@@ -140,14 +140,14 @@ it("recognizes quota errors from ACP and Codex before the first provider turn", 
   for (const request of [
     {
       _tag: "AcpRequestError",
-      code: -32003,
-      errorMessage: "Private diagnostics",
-      data: { resetsAt: resetAt },
+      code: -32603,
+      errorMessage: "Internal error",
+      data: { details: "Quota exceeded. Private diagnostics.", resetAt },
     },
     {
       _tag: "CodexAppServerRequestError",
       code: -32603,
-      errorMessage: "HTTP 429 Too Many Requests. Private diagnostics.",
+      errorMessage: "You've hit your usage limit. Private diagnostics.",
       data: { resetAt },
     },
   ]) {
@@ -160,7 +160,7 @@ it("recognizes quota errors from ACP and Codex before the first provider turn", 
       class: "usage_limit",
       message: "The provider reached its usage limit.",
       code: "quota_exhausted",
-      retryable: true,
+      retryable: null,
       resetAt,
     });
   }
@@ -192,7 +192,7 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
   const details = "MCP private-name initialize failed: HTTP 401: private details";
   assert.equal(
     makeProviderFailure({
-      cause: Cause.fail(sessionOpenFailure(-32603, details.replace("401", "429"))),
+      cause: Cause.fail(sessionOpenFailure(-32603, details.replace("401", "quota exceeded"))),
     }).message,
     makeProviderFailure({ cause: Cause.fail(sessionOpenFailure(-32603, details)) }).message,
   );

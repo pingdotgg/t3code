@@ -45,29 +45,29 @@ export function claudeScopedWindowId(displayName: string): string {
   return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
 }
 
-/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+/** A saved default is an alias of the model the instance advertises as its default. */
+export function resolveModelAlias(provider: Pick<ServerProvider, "models">, model: string): string {
+  return provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+}
+
+/** `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets. */
+export function antigravityModelPool(model: string): "gemini" | "3p" | undefined {
+  const family = /^(gemini|claude|gpt)-/.exec(model)?.[1];
+  return family === undefined ? undefined : family === "gemini" ? "gemini" : "3p";
+}
+
+/**
+ * A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked.
+ * An Antigravity pool blocks its own models and those of an unknown family.
+ */
 export function windowLimitsModel(
   window: Pick<ServerProviderUsageWindow, "id">,
   model: string | null,
 ): boolean {
+  const pool = /^(gemini|3p)-/.exec(window.id)?.[1];
+  if (pool !== undefined) return model !== null && (antigravityModelPool(model) ?? pool) === pool;
   if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
-}
-
-export function antigravityWindowPool(windowId: string): "gemini" | "3p" | undefined {
-  const pool = /^(gemini|3p)-/.exec(windowId)?.[1];
-  return pool === "gemini" || pool === "3p" ? pool : undefined;
-}
-
-export function antigravityModelPool(
-  provider: Pick<ServerProvider, "models"> | undefined,
-  model: string,
-): "gemini" | "3p" | undefined {
-  // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-  // A saved default is an alias of the model the instance advertises as its default.
-  const slug = provider?.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-  const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-  return family === undefined ? undefined : family === "gemini" ? "gemini" : "3p";
 }
 
 export function exhaustedUsageWindow(
@@ -93,10 +93,11 @@ export function exhaustedUsageWindow(
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
+  // Every applicable window must reset, so the last one decides when the model is usable.
+  exhausted.sort(
+    (a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0),
+  );
   if (model === undefined) return exhausted[0];
-  const resetOrder = (left: ServerProviderUsageWindow, right: ServerProviderUsageWindow) =>
-    (Date.parse(right.resetsAt ?? "") || 0) - (Date.parse(left.resetsAt ?? "") || 0);
-  exhausted.sort(resetOrder);
   // A null model asks when the first usable pool reopens for the account.
   // Within a pool, every exhausted window must reset before it is usable.
   if (model === null) {
@@ -117,16 +118,14 @@ export function exhaustedUsageWindow(
           return limits.find(({ id }) => id === "totalPercentUsed");
         return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
       case "antigravity": {
-        const hasGeminiPool =
-          windows.some(({ id }) => id.startsWith("gemini-")) ||
-          provider.models.some((entry) => antigravityModelPool(provider, entry.slug) === "gemini");
-        const has3pPool =
-          windows.some(({ id }) => id.startsWith("3p-")) ||
-          provider.models.some((entry) => antigravityModelPool(provider, entry.slug) === "3p");
-        const requiredPools = hasGeminiPool && has3pPool ? 2 : 1;
+        const requiredPools =
+          windows.some(({ id }) => id.startsWith("gemini-")) &&
+          windows.some(({ id }) => id.startsWith("3p-"))
+            ? 2
+            : 1;
         const pools = new Set<string>();
         return limits.find(({ id }) => {
-          const pool = antigravityWindowPool(id);
+          const pool = /^(gemini|3p)-/.exec(id)?.[1];
           if (!pool) return true;
           pools.add(pool);
           return pools.size === requiredPools;
@@ -150,11 +149,8 @@ export function exhaustedUsageWindow(
       return total ?? (/^(auto|default|grok|composer)/.test(model) ? auto && api : api);
     }
     case "antigravity": {
-      const modelPool = antigravityModelPool(provider, model);
-      return exhausted.find((window) => {
-        const pool = antigravityWindowPool(window.id);
-        return pool === undefined || modelPool === undefined || pool === modelPool;
-      });
+      const slug = resolveModelAlias(provider, model);
+      return exhausted.find((window) => windowLimitsModel(window, slug));
     }
     case "opencode":
       return exhausted.find(
@@ -1181,6 +1177,7 @@ export function hubRoutes(
   sources: UsageLimitSourceSnapshots,
   driver: ServerProvider["driver"],
   model: string | null,
+  options?: { readonly requireListedModel?: boolean },
 ): (account: UsageLimitSourceAccount) => boolean {
   // Claude Code's 1M-context suffix is not part of the model id a hub routes.
   const full = model?.replace(/\[1m\]$/i, "");
@@ -1191,6 +1188,7 @@ export function hubRoutes(
   const slug = lists(base) ? base : full;
   const listed = (account: UsageLimitSourceAccount) =>
     slug !== undefined && account.models?.includes(slug) === true;
+  if (options?.requireListedModel) return listed;
   const serving = new Set(
     sources.flatMap((source) => source.accounts.filter(listed).map((account) => account.driver)),
   );

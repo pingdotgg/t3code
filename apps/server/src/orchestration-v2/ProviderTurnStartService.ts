@@ -35,7 +35,6 @@ import {
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -518,6 +517,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
+    readonly resetAt?: string;
     /** Owner of a native thread that was never released; the next start releases it again. */
     readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
@@ -788,6 +788,21 @@ export const layer: Layer.Layer<
               Effect.retry({ times: 2 }),
               Effect.catchCause(() => Effect.undefined),
             ),
+        // Some adapters store a refusal without its decision, so anything short of a clear yes counts.
+        hasUnacceptedRequest: (providerTurnId: ProviderTurnId) =>
+          projectionStore.getThreadRecords(input.threadId, ["runtimeRequests"]).pipe(
+            Effect.map(({ runtimeRequests }) =>
+              runtimeRequests.some(
+                (request) =>
+                  request.providerTurnId === providerTurnId &&
+                  request.answers === undefined &&
+                  (request.decision === undefined ||
+                    request.decision === "decline" ||
+                    request.decision === "cancel"),
+              ),
+            ),
+            Effect.catchCause(() => Effect.succeed(true)),
+          ),
       };
     };
 
@@ -868,7 +883,8 @@ export const layer: Layer.Layer<
         /** Checked right before the write; false leaves the run as it is. */
         readonly beforeWrite?: Effect.Effect<boolean>;
         readonly additionalEvents?: ReadonlyArray<OrchestrationV2DomainEvent>;
-        readonly observeLimit?: boolean;
+        /** Set when the provider refused the start here, so the launch queue learns its limit. */
+        readonly refusedInCwd?: string | null;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
@@ -932,16 +948,6 @@ export const layer: Layer.Layer<
         );
         if (input.beforeWrite !== undefined && !(yield* input.beforeWrite))
           return "unused" as const;
-        if (
-          status === "failed" &&
-          input.observeLimit !== false &&
-          item.type === "error" &&
-          item.failure.class === "usage_limit"
-        ) {
-          yield* launches.observe(run.providerInstanceId, item, {
-            model: run.modelSelection.model,
-          });
-        }
         const written = yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
@@ -952,6 +958,18 @@ export const layer: Layer.Layer<
         // A steering restart that cannot start still ends a run whose earlier turns counted.
         if (!written.committed) return "stopped" as const;
         if (status === "starting") return "switched" as const;
+        if (
+          input.refusedInCwd !== undefined &&
+          item.type === "error" &&
+          item.failure.class === "usage_limit"
+        ) {
+          yield* launches.observe(run.providerInstanceId, item, {
+            timedRetries: new Map(),
+            cwd: input.refusedInCwd,
+            isUsageReportCurrent: () => Effect.succeed(true),
+            model: run.modelSelection.model,
+          });
+        }
         yield* launches.finish(attempt.id, false);
         yield* turnAnalytics.runSettled({
           runId,
@@ -1265,9 +1283,6 @@ export const layer: Layer.Layer<
         }
       }
       captureStartingRun(run);
-      const delegated = isDelegatedAppThread(projection.thread);
-      const boundStart = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        delegated ? DelegateLaunches.boundDelegatedTurnStart(effect) : effect;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -1371,6 +1386,51 @@ export const layer: Layer.Layer<
         keptAcceptedAfterFirstHandoff.every((source) => commandMessageIds.has(source.userMessageId))
           ? firstHandoff
           : undefined;
+      // A server stopped before the prompt went out queues the run again, and the session it had
+      // opened resumes without the unsent history. A later rewind can discard turns that history
+      // quotes, but a range from another thread (a fork source, a merge-back) numbers other runs.
+      const isUnsent = (handoff: OrchestrationV2ContextHandoff) =>
+        handoff.delivery === undefined &&
+        !(
+          handoff.fromProviderThreadIds.some((id) =>
+            projection.providerThreads.some((candidate) => candidate.id === id),
+          ) &&
+          projection.runs.some(
+            (source) =>
+              source.status === "rolled_back" &&
+              source.completedAt !== null &&
+              DateTime.isGreaterThan(source.completedAt, handoff.createdAt) &&
+              source.ordinal >= handoff.coveredRunOrdinals.from &&
+              source.ordinal <= handoff.coveredRunOrdinals.to,
+          )
+        );
+      const isOwnSummary = (handoff: OrchestrationV2ContextHandoff) =>
+        handoff.strategy === "full_thread_summary" &&
+        handoff.toProviderThreadId === providerThread?.id &&
+        handoff.fromProviderThreadIds.length > 0 &&
+        handoff.fromProviderThreadIds.every((id) => id === providerThread?.id);
+      const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
+      // The session has the turns of an unsent summary when it ran them itself (the server stopped
+      // before saving the replacement) or took a later summary. Sending it would repeat them.
+      const isHeldByNativeSession = (handoff: OrchestrationV2ContextHandoff) =>
+        nativeThreadId != null &&
+        handoff.delivery === undefined &&
+        isOwnSummary(handoff) &&
+        (projection.attempts.some(
+          (source) =>
+            source.providerThreadId === providerThread?.id &&
+            source.nativeThreadId === nativeThreadId &&
+            source.startedAt !== null &&
+            DateTime.isLessThan(source.startedAt, handoff.createdAt) &&
+            deliveredAttemptIds.has(source.id),
+        ) ||
+          projection.contextHandoffs.some(
+            (later) =>
+              isOwnSummary(later) &&
+              later.delivery?.nativeThreadId === nativeThreadId &&
+              later.delivery.status !== "pending" &&
+              later.coveredRunOrdinals.to >= handoff.coveredRunOrdinals.to,
+          ));
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
@@ -1398,7 +1458,8 @@ export const layer: Layer.Layer<
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
                     // Slash command turns defer history to the next turn.
-                    commandMessageIds.has(source.userMessageId))),
+                    commandMessageIds.has(source.userMessageId)) ||
+                  (source.status === "queued" && isUnsent(handoff))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
@@ -1406,6 +1467,7 @@ export const layer: Layer.Layer<
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
+          !isHeldByNativeSession(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
           isPendingForRun(handoff),
       );
@@ -1441,18 +1503,16 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      if (
-        activeSideChatHandoffs.length > 0 &&
-        run.freshContext === true &&
-        !isScheduledFreshRun(run, projection.turnItems)
+      const retireHandoffs = Effect.fnUntraced(function* (
+        retired: ReadonlyArray<OrchestrationV2ContextHandoff>,
       ) {
         const updatedAt = yield* DateTime.now;
-        const retired = yield* eventSink.writeIfRunCurrent({
+        return yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
-          events: yield* Effect.forEach(activeSideChatHandoffs, (handoff) =>
+          events: yield* Effect.forEach(retired, (handoff) =>
             Effect.map(idAllocator.allocate.event({ threadId: projection.thread.id }), (id) => ({
               id,
               type: "context-handoff.updated" as const,
@@ -1464,7 +1524,13 @@ export const layer: Layer.Layer<
             })),
           ),
         });
-        if (!retired.committed) return;
+      });
+      if (
+        activeSideChatHandoffs.length > 0 &&
+        run.freshContext === true &&
+        !isScheduledFreshRun(run, projection.turnItems)
+      ) {
+        if (!(yield* retireHandoffs(activeSideChatHandoffs)).committed) return;
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
@@ -1483,8 +1549,10 @@ export const layer: Layer.Layer<
           readonly error: Error;
           readonly message?: string;
           readonly code?: string;
+          readonly refusedInCwd?: string | null;
         }) {
           yield* writeBeforeStart({
+            ...(failed.refusedInCwd === undefined ? {} : { refusedInCwd: failed.refusedInCwd }),
             run,
             rootNode,
             attempt,
@@ -1932,9 +2000,17 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      const boundStart = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        isDelegatedAppThread(projection.thread)
+          ? DelegateLaunches.boundDelegatedTurnStart(effect)
+          : effect;
+      // Another try cannot help a spent quota, and would double the deadline.
+      const endsStart = (failure: { readonly _tag: string }) =>
+        failure._tag === "DelegatedTurnStartTimeout" ||
+        makeProviderFailure({ cause: failure }).class === "usage_limit";
       const sessionResult = yield* Effect.result(
-        boundStart(
-          providerSessions.open({
+        providerSessions
+          .open({
             threadId: projection.thread.id,
             initialTurnAllowsPromptSuggestions: canSuggestPrompt({
               appThread: projection.thread,
@@ -1957,8 +2033,8 @@ export const layer: Layer.Layer<
                   initialProviderItemIdentityVersion:
                     providerThread.nativeMetadata.itemIdentityVersion,
                 }),
-          }),
-        ),
+          })
+          .pipe(boundStart),
       );
       if (sessionResult._tag === "Failure") {
         const failure = sessionResult.failure;
@@ -1967,19 +2043,13 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        const usageLimit = makeProviderFailure({ cause: failure }).class === "usage_limit";
-        if (
-          input.willRetry === true &&
-          !requiresSignIn &&
-          !workspaceMissing &&
-          !usageLimit &&
-          failure._tag !== "DelegatedTurnStartTimeout"
-        )
+        if (input.willRetry === true && !requiresSignIn && !workspaceMissing && !endsStart(failure))
           return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
           error: failure,
+          refusedInCwd: resolvedRuntimePolicy.cwd,
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
             : {}),
@@ -2201,6 +2271,12 @@ export const layer: Layer.Layer<
         if (!settled.committed) return EARLIER_TURN_ENDED;
         return CUT_TURN_SETTLED;
       }
+      // Left ready, a skipped summary makes every later start read the whole thread, and a
+      // compaction that moves the session would send it again.
+      const heldHandoffs = projection.contextHandoffs.filter(
+        (handoff) => handoff.status === "ready" && isHeldByNativeSession(handoff),
+      );
+      if (heldHandoffs.length > 0 && !(yield* retireHandoffs(heldHandoffs)).committed) return;
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -2252,14 +2328,16 @@ export const layer: Layer.Layer<
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
         load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>,
       ) {
-        const loaded = yield* Effect.result(boundStart(load));
+        // A native fork can copy a long session for many minutes, within its adapter's own limit.
+        const loaded = yield* Effect.result(
+          nativeForkTransfer === undefined ? boundStart(load) : load,
+        );
         if (loaded._tag === "Success") return loaded.success;
-        const usageLimit = makeProviderFailure({ cause: loaded.failure }).class === "usage_limit";
         if (
           input.willRetry === true &&
           loaded.failure._tag !== "DelegatedTurnStartTimeout" &&
-          !outcomeUnknown(loaded.failure) &&
-          !usageLimit
+          !endsStart(loaded.failure) &&
+          !outcomeUnknown(loaded.failure)
         ) {
           return yield* loaded.failure;
         }
@@ -2267,6 +2345,7 @@ export const layer: Layer.Layer<
           signal: "provider-thread-load-failure",
           title: "Provider turn failed to start",
           error: loaded.failure,
+          refusedInCwd: resolvedRuntimePolicy.cwd,
         });
         return undefined;
       });
@@ -4235,6 +4314,11 @@ export const layer: Layer.Layer<
           baseline,
         ),
         recoverLostNativeSession,
+        abandonStart: providerSessions.detach({
+          providerSessionId,
+          threadId: projection.thread.id,
+          detail: "The provider did not start the delegated turn in time.",
+        }),
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
         ...(!pendingBackgroundTasks?.length
           ? {}
@@ -4264,6 +4348,7 @@ export const layer: Layer.Layer<
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         loadRunInterruptReason: runControls.loadRunInterruptReason,
+        hasUnacceptedRequest: runControls.hasUnacceptedRequest,
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
         loadWorktreeHandoffTool: runControls.loadWorktreeHandoffTool,
         loadDroppedInlineHandoffs: () =>
@@ -4340,59 +4425,12 @@ export const layer: Layer.Layer<
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
-        const failQuotaBlockedStart = Effect.fn("ProviderTurnStartService.failQuotaBlockedStart")(
-          function* (runId: RunId, quota: DelegateLaunches.DelegateQuotaBlock) {
-            const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
-            const run = projection.runs.find((candidate) => candidate.id === runId);
-            if (
-              run === undefined ||
-              run.status !== "starting" ||
-              run.activeAttemptId === null ||
-              run.rootNodeId === null
-            ) {
-              return;
-            }
-            const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-            const attempt = projection.attempts.find(
-              (candidate) => candidate.id === run.activeAttemptId,
-            );
-            if (rootNode === undefined || attempt === undefined) return;
-            const now = yield* DateTime.now;
-            const message =
-              quota.resetsAt !== null
-                ? `Provider ${run.providerInstanceId} reached its usage limit and resets at ${quota.resetsAt}.`
-                : `Provider ${run.providerInstanceId} reached its usage limit.`;
-            yield* writeBeforeStart({
-              run,
-              rootNode,
-              attempt,
-              turnItems: projection.turnItems,
-              signal: "provider-usage-limit",
-              status: "failed",
-              now,
-              providerInstanceId: run.providerInstanceId,
-              itemProviderThreadId: run.providerThreadId,
-              observeLimit: false,
-              item: {
-                type: "error",
-                title: "Usage limit reached",
-                failure: makeProviderFailure({
-                  class: "usage_limit",
-                  code: "quota_exhausted",
-                  message,
-                  retryable: true,
-                  resetAt: quota.resetsAt,
-                }),
-              },
-            });
-          },
-        );
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           let admission;
-          if (isDelegatedAppThread(thread)) {
+          if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
               input.threadId,
               ["runs", "messages"],
@@ -4410,38 +4448,27 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
-              if (input.launchSlot !== undefined) {
-                const waitOnQuota = yield* serverSettings.getSettings.pipe(
-                  Effect.map(
-                    (settings) =>
-                      resolveProjectSettings(settings, thread.projectId).settings
-                        .autoResumeLimitedThreads,
-                  ),
-                  Effect.orElseSucceed(() => false),
-                );
-                admission = yield* launches.acquire(
-                  run.providerInstanceId,
-                  thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
-                  run.activeAttemptId,
-                  input.launchSlot,
-                  run.modelSelection.model,
-                  thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-                  { waitOnQuota },
-                );
-                if (admission.outcome.kind === "quota_exhausted") {
-                  yield* failQuotaBlockedStart(input.runId, admission.outcome.quota);
-                  return;
-                }
-              } else {
-                const blocked = yield* launches.activeQuotaLimit(
-                  run.providerInstanceId,
-                  run.modelSelection.model,
-                );
-                if (blocked !== undefined) {
-                  yield* failQuotaBlockedStart(input.runId, blocked);
-                  return;
-                }
-              }
+              captureStartingRun(run);
+              admission = yield* launches.acquire(
+                run.providerInstanceId,
+                thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
+                run.activeAttemptId,
+                {
+                  ...input.launchSlot,
+                  cwd: runtimePolicy
+                    .resolve({
+                      thread,
+                      modelSelection: run.modelSelection,
+                      includeWorkspace: false,
+                    })
+                    .pipe(
+                      Effect.map((policy) => policy.cwd),
+                      Effect.orElseSucceed(() => null),
+                    ),
+                },
+                run.modelSelection.model,
+                thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+              );
             }
           }
           const admissionValid = admission?.valid;
@@ -4491,11 +4518,7 @@ export const layer: Layer.Layer<
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
-              const retried = yield* admission.retry;
-              if (retried.kind === "quota_exhausted") {
-                yield* failQuotaBlockedStart(input.runId, retried.quota);
-                return;
-              }
+              yield* admission.retry;
             } else if (providerTurn === NATIVE_FORK_PENDING) {
               yield* nativeFork.settled;
               thread = (yield* projectionStore.getThreadRecords(input.threadId, [])).thread;
@@ -4524,6 +4547,21 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          Effect.catchTags({
+            DelegateQuotaExceeded: ({ resetAt }) => {
+              if (startingRun?.activeAttemptId == null || startingRun.rootNodeId == null)
+                return Effect.fail(
+                  new ProviderTurnStartRunStateMissingError({ runId: input.runId }),
+                );
+              return service.failStartingRun({
+                threadId: input.threadId,
+                runId: input.runId,
+                attemptId: startingRun.activeAttemptId,
+                rootNodeId: startingRun.rootNodeId,
+                resetAt,
+              });
+            },
+          }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
@@ -4551,10 +4589,18 @@ export const layer: Layer.Layer<
           ),
         ),
     );
-    return ProviderTurnStartServiceV2.of({
+    const service: ProviderTurnStartServiceV2Shape = ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
-        function* ({ threadId, runId, attemptId, rootNodeId, message, unreleasedProviderThread }) {
+        function* ({
+          threadId,
+          runId,
+          attemptId,
+          rootNodeId,
+          message,
+          resetAt,
+          unreleasedProviderThread,
+        }) {
           const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
           const run = projection.runs.find((candidate) => candidate.id === runId);
           if (
@@ -4601,7 +4647,13 @@ export const layer: Layer.Layer<
             item: {
               type: "error",
               title: "Turn failed to start",
-              failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
+              failure: resetAt
+                ? makeProviderFailure({
+                    class: "usage_limit",
+                    message: `Provider usage limit reached. Try again at ${resetAt}.`,
+                    resetAt,
+                  })
+                : makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
             },
           });
         },
@@ -4615,5 +4667,6 @@ export const layer: Layer.Layer<
           ),
       ),
     });
+    return service;
   }),
 );

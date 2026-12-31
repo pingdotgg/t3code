@@ -125,26 +125,24 @@ export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
   "process_exited",
 ]);
 
+// Neither protocol has an error code for a spent quota, only its wording. A plain HTTP 429 is a
+// rate limit that clears in seconds, so it stays retryable.
 const PROVIDER_REQUEST_QUOTA =
-  /\b(?:HTTP(?: status)?[ :]+429|429 Too Many Requests|RESOURCE_EXHAUSTED|rate.limit.exceeded|usage.limit.reached|hit your usage limit|quota.{0,32}(?:exhausted|exceeded|reached))\b/iu;
+  /\b(?:usage limit (?:reached|exceeded)|hit your usage limit|quota.{0,32}(?:exhausted|exceeded|reached))\b/iu;
 
 function protocolQuotaFailure(cause: object) {
   const request = cause as Record<string, unknown>;
-  const message = stringField(request, "errorMessage") ?? "";
-  const details = stringField(request.data, "details") ?? "";
   if (
-    request.code !== 429 &&
-    !(request._tag === "AcpRequestError" && request.code === -32003) &&
-    !PROVIDER_REQUEST_QUOTA.test(message) &&
-    !PROVIDER_REQUEST_QUOTA.test(details)
-  ) {
+    ![stringField(request, "errorMessage"), stringField(request.data, "details")].some(
+      (text) => text !== undefined && PROVIDER_REQUEST_QUOTA.test(text),
+    )
+  )
     return undefined;
-  }
   return {
     known: "The provider reached its usage limit.",
     class: "usage_limit" as const,
     code: "quota_exhausted",
-    resetAt: stringField(request.data, "resetsAt") ?? stringField(request.data, "resetAt"),
+    resetAt: stringField(request.data, "resetAt"),
   };
 }
 
@@ -378,7 +376,7 @@ export function knownProviderFailureMessage(cause: unknown): string | undefined 
 
 function stringField(
   value: unknown,
-  key: "message" | "errorMessage" | "code" | "details" | "resetAt" | "resetsAt",
+  key: "message" | "errorMessage" | "code" | "details" | "resetAt",
 ): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
@@ -479,9 +477,7 @@ export function makeProviderFailure(input: {
     class: failureClass,
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable: requestTooLarge
-      ? false
-      : (input.retryable ?? (failureClass === "usage_limit" ? true : null)),
+    retryable: requestTooLarge ? false : (input.retryable ?? null),
     ...(failureClass === "usage_limit" && resetAt != null && Number.isFinite(Date.parse(resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetAt)) }
       : {}),
