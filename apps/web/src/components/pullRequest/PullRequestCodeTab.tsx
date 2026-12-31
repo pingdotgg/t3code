@@ -542,7 +542,7 @@ function PullRequestCodeTab({
     diffLayout: settings.diffLayout,
     wordWrap: settings.wordWrap,
   }));
-  const [lastViewedFileKey, setLastViewedFileKey] = useState<string | null>(null);
+  const [lastViewedFoldKey, setLastViewedFoldKey] = useState<string | null>(null);
   const [visibleCommitCount, setVisibleCommitCount] = useState(COMMIT_PAGE_SIZE);
   const diffLayout = settings.diffLayout;
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -599,7 +599,7 @@ function PullRequestCodeTab({
   ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
-    setLastViewedFileKey(null);
+    setLastViewedFoldKey(null);
     setDraft(null);
     setSelectedLines(null);
     setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
@@ -1166,12 +1166,11 @@ function PullRequestCodeTab({
 
   const setFileViewed = useStableCallback(
     (fileKey: string, viewed: boolean, extendRange: boolean) => {
-      const range = getFileViewedRange(
-        annotatedFiles,
-        fileKey,
-        extendRange ? lastViewedFileKey : null,
-      );
-      setLastViewedFileKey(fileKey);
+      const anchor = extendRange
+        ? annotatedFiles.find((file) => file.foldKey === lastViewedFoldKey)
+        : undefined;
+      const range = getFileViewedRange(annotatedFiles, fileKey, anchor?.fileKey ?? null);
+      setLastViewedFoldKey(range.find((file) => file.fileKey === fileKey)?.foldKey ?? null);
       for (const file of range) {
         // A commit's diff names that commit's version of the file, not the head's.
         setViewed(file.path, viewed, commit === null ? file.fileDiff.newObjectId : undefined);
@@ -2314,4 +2313,5 @@ function WithheldFileNotice({
   );
 }
 
-export default PullRequestCodeTab;
+// Memoized: the panel re-renders whenever its header folds, also while this tab is hidden.
+export default memo(PullRequestCodeTab);

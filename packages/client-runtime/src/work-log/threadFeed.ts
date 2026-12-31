@@ -37,6 +37,7 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
+  collapseWorkEntryWhitespace,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -320,6 +321,8 @@ type ThreadFeedEntryContent =
       readonly workingSince?: string;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
+      /** Every agent running in the thread, on the latest fold only. */
+      readonly threadActiveAgents?: number;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -356,11 +359,21 @@ export interface ThreadFeedLatestRun {
 const WORK_LOG_LABEL_MAX_LENGTH = 200;
 
 function compactWorkEntryText(value: string): string {
-  return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
+  // Two UTF-16 units per code point plus lookahead for truncate's grapheme boundary.
+  const prefix = value.slice(0, 1_024).replace(/\s+/gu, " ").trim();
+  return truncate(
+    value.length <= 1_024 || prefix.length >= 2 * (WORK_LOG_LABEL_MAX_LENGTH + 1)
+      ? prefix
+      : collapseWorkEntryWhitespace(value),
+    WORK_LOG_LABEL_MAX_LENGTH,
+  );
 }
 
 export function formatLiveThoughtPreview(markdown: string): string {
-  return compactWorkEntryText(liveThoughtLine(markdown));
+  return truncate(
+    liveThoughtLine(markdown, undefined, WORK_LOG_LABEL_MAX_LENGTH),
+    WORK_LOG_LABEL_MAX_LENGTH,
+  );
 }
 
 export function workEntryRowLabel(
@@ -1951,10 +1964,7 @@ function deriveThreadFeedRunFolds(
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const duration = elapsedMs === null ? null : formatWholeSecondsDuration(elapsedMs, resolve);
-    const interrupted =
-      stopped ||
-      (latestRunMatches &&
-        (latestRun.status === "interrupted" || latestRun.status === "cancelled"));
+    const interrupted = stopped || (latestRunMatches && latestRun.status === "interrupted");
     const label = interrupted
       ? duration
         ? resolve(msg`You stopped after ${{ duration }}`)
@@ -2428,6 +2438,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
+  /** Every agent running in the thread; without it the latest fold counts only its own turn's. */
+  readonly activeAgentCount?: number | undefined;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -3021,7 +3033,60 @@ export function deriveThreadFeedPresentation(
       failedRunIds,
     };
   }
-  return result;
+  return display.hasSubagents && display.activeAgentCount !== undefined
+    ? withThreadActiveAgents(result, display.activeAgentCount)
+    : result;
+}
+
+type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
+
+const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
+
+/** Leaves `rows` alone: the next build reuses them, and by then another fold can be the latest. */
+function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadFeedEntry[] {
+  const index = rows.findLastIndex((row) => row.type === "run-fold");
+  const fold = rows[index];
+  if (fold?.type !== "run-fold") return rows;
+  let counted = threadActiveAgentRows.get(fold);
+  if (counted?.threadActiveAgents !== count) {
+    counted = { ...fold, threadActiveAgents: count };
+    threadActiveAgentRows.set(fold, counted);
+  }
+  const next = rows.slice();
+  next[index] = counted;
+  return next;
+}
+
+/** A fold's agents link. An open fold lists its own agents, so it only counts ones running elsewhere. */
+export function runFoldAgentsLink(
+  fold: ThreadFeedRunFoldRow,
+  resolve: M,
+): { readonly label: string; readonly active: boolean } | null {
+  const own = fold.agents?.active ?? 0;
+  const running = fold.threadActiveAgents ?? own;
+  if (running > (fold.expanded ? own : 0)) {
+    return {
+      label: resolve(
+        msg`${plural(
+          { count: running },
+          {
+            one: part`${{ count: running }} active agent`,
+            other: part`${{ count: running }} active agents`,
+          },
+        )}`,
+      ),
+      active: true,
+    };
+  }
+  if (fold.agentsOnly) return { label: fold.label, active: false };
+  const count = fold.agents?.total ?? 0;
+  if (fold.expanded || count === 0) return null;
+  return {
+    label: resolve(
+      msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+    ),
+    active: false,
+  };
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();

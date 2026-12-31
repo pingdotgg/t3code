@@ -181,16 +181,18 @@ export function WrappedStory({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arrow, space and escape keys work wherever focus is
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       // The command palette and other dialogs open over the story and keep their own keys.
       if (isKeyForDialog(event)) return;
-      if (event.key === "Escape") close();
-      else if (event.key === "ArrowRight") step(1);
+      if (event.key === "Escape") {
+        if (!event.repeat) close();
+      } else if (event.key === "ArrowRight") step(1);
       else if (event.key === "ArrowLeft") step(-1);
       else if (event.key === " ") {
         // A control reached with Tab keeps its own Space.
         if (document.activeElement?.closest("button, a[href], input, select, textarea")) return;
-        toggle();
+        if (!event.repeat) toggle();
       } else return;
       event.preventDefault();
       event.stopPropagation();
