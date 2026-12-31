@@ -27,6 +27,7 @@ export const CopilotProviderCapabilities = {
     // A steer moves a running command to the background instead of ending it.
     activeSteeringInterruptsTools: true,
     activeSteeringAcceptsAttachments: true,
+    compactsWithInstructions: true,
     supportsSteeringByInterruptRestart: true,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",

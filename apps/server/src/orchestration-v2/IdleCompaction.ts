@@ -1,6 +1,6 @@
 import type { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  isCompactionCommandMessage,
+  isCompactionRequestMessage,
   isListedThreadLineage,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
@@ -118,7 +118,7 @@ export function idleCompactionWindow(
     return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
-  if (message === undefined || isCompactionCommandMessage(message)) return null;
+  if (message === undefined || isCompactionRequestMessage(message)) return null;
   // Delegated children report later as their own message, so they never count as native work.
   const pendingNativeBackgroundWork = derivePendingBackgroundWork({
     latestRun,

@@ -7,7 +7,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-  isBareCompactionMessage,
   isCompactionCommandMessage,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
@@ -199,7 +198,7 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
 
 /** A bare /compact only asks the old provider to compact; it carries no user instruction. */
 const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean =>
-  message.compactionCommand ?? isBareCompactionMessage(message);
+  message.compactionCommand ?? isCompactionCommandMessage(message);
 
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
@@ -263,7 +262,8 @@ export function historicalMessage(
       ? { automatedPrompt: true }
       : {}),
     // History drops attachments, so classify now; a /compact with files is an ordinary prompt.
-    ...(item.type === "user_message" && isBareCompactionMessage({ role: "user", text: item.text })
+    ...(item.type === "user_message" &&
+    isCompactionCommandMessage({ role: "user", text: item.text })
       ? { compactionCommand: item.attachments.length === 0 }
       : {}),
   };

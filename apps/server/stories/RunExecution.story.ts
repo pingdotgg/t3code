@@ -34,6 +34,45 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  // regression: #69873 the text alone does not say whether the turn compacts
+  it.effect.each([true, false])(
+    "Send now during /compact with instructions skips a compaction or steers a chat (compacts: %s)",
+    (compactsWithInstructions) => {
+      const t1 = Thread.ref(`compact-instructions-${compactsWithInstructions}`);
+      const prompt = "/compact Keep auth decisions";
+      const instructedStory = Story.make({
+        name: "compact-instructions",
+        providers: { codex: { capabilities: { turns: { compactsWithInstructions } } } },
+      });
+      return instructedStory(
+        Story.runningTurn(t1, "hello"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, prompt)),
+        Story.turnStarts(t1, prompt),
+        Story.when(Thread.queue(t1, "Include the migration plan")),
+        Story.when(Thread.promoteQueued(t1)),
+        compactsWithInstructions
+          ? [
+              Story.call(Provider.interruptTurn, { threadId: t1 }),
+              Story.succeed(Provider.interruptTurn),
+              Story.emit(Provider.turnInterrupted(t1)),
+              ...Story.turnStarts(t1, "Include the migration plan"),
+            ]
+          : [
+              Story.call(Provider.steerTurn, { threadId: t1, text: "Include the migration plan" }),
+              Story.succeed(Provider.steerTurn),
+            ],
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(
+          t1,
+          compactsWithInstructions
+            ? ["completed", "interrupted", "completed"]
+            : ["completed", "completed", "cancelled"],
+        ),
+      );
+    },
+  );
+
   it.effect("sends a /compact with attachments to the provider as a normal prompt", () => {
     const t1 = Thread.ref("compact-with-attachment");
     const notes = ChatFileAttachment.make({

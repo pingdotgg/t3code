@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
-  isBareCompactionMessage,
+  isCompactionCommandMessage,
   isMovedThreadId,
   linkOriginIsFenced,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
@@ -639,7 +639,7 @@ const make = Effect.gen(function* () {
         const held = new Set<OrchestratorMcpImportedMessage>();
         if (items.some((item) => item.sender !== undefined)) {
           const typed = (item: OrchestratorMcpImportedMessage) =>
-            item.role === "user" && item.sender === undefined && !isBareCompactionMessage(item);
+            item.role === "user" && item.sender === undefined && !isCompactionCommandMessage(item);
           for (const item of [items.find(typed), items.findLast(typed)]) {
             if (item === undefined || held.has(item)) continue;
             held.add(item);

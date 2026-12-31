@@ -12,7 +12,7 @@ import {
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
+import { startsCompactionTurn } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type RuntimeMode,
@@ -23,7 +23,7 @@ import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-w
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
-  threadSteersDuringCompaction,
+  threadTurnCapabilities,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   announcedRun,
@@ -178,28 +178,30 @@ const selectRunlessWorkStartedAt = (structure: ThreadStructure | null) =>
 const selectProviderSubagentStatus = (structure: ThreadStructure | null) =>
   structure === null ? null : deriveProviderSubagentStatus(structure);
 
-function selectRunCompaction(activeRunId: string | null) {
+function selectRunCompaction(activeRunId: string | null, compactsWithInstructions: boolean) {
   return (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) => {
     const compactMessage = rows.findLast(
       ({ item }) =>
         item.runId === activeRunId &&
         item.type === "user_message" &&
-        isCompactionCommandMessage({ role: "user", ...item }),
-    );
-    const statuses = rows.flatMap(({ item }) =>
-      item.runId === activeRunId && item.type === "compaction" ? [item.status] : [],
+        startsCompactionTurn({ ...item, role: "user" }, { compactsWithInstructions }),
     );
     return {
       commandActive:
         compactMessage !== undefined &&
-        !statuses.some(
-          (status) =>
-            status === "completed" ||
-            status === "failed" ||
-            status === "interrupted" ||
-            status === "cancelled",
+        !rows.some(
+          ({ item }) =>
+            item.runId === activeRunId &&
+            item.type === "compaction" &&
+            (item.status === "completed" ||
+              item.status === "failed" ||
+              item.status === "interrupted" ||
+              item.status === "cancelled"),
         ),
-      running: statuses.includes("running"),
+      running: rows.some(
+        ({ item }) =>
+          item.runId === activeRunId && item.type === "compaction" && item.status === "running",
+      ),
     };
   };
 }
@@ -419,7 +421,12 @@ export function useThreadComposerState(input: {
     selectedThreadRuntime?.activeRunId && threadRuntimeIsActive(selectedThreadRuntime)
       ? selectedThreadRuntime.activeRunId
       : null;
-  const selectCompaction = useMemo(() => selectRunCompaction(activeRunId), [activeRunId]);
+  const turnCapabilities = threadTurnCapabilities(selectedThreadProjection?.projection);
+  const compactsWithInstructions = turnCapabilities?.compactsWithInstructions === true;
+  const selectCompaction = useMemo(
+    () => selectRunCompaction(activeRunId, compactsWithInstructions),
+    [activeRunId, compactsWithInstructions],
+  );
   const runCompaction = useQuietVisibleTurnItemsValue(
     activeRunId === null ? null : selectedThreadDetailRef,
     selectCompaction,
@@ -428,14 +435,14 @@ export function useThreadComposerState(input: {
     selectedThreadQueuedMessages.some(
       (message) =>
         message.messageId === dispatchingQueuedMessageId &&
-        isCompactionCommandMessage({ role: "user", ...message }),
+        startsCompactionTurn({ ...message, role: "user" }, turnCapabilities),
     ) || runCompaction.commandActive;
   const compactionRunning = runCompaction.running;
   const isCompacting = compactCommandIsActive || compactionRunning;
   const compactionBlocksSteer = compactionBlocksSteering({
     compactCommandIsActive,
     compactionRunning,
-    steersDuringCompaction: threadSteersDuringCompaction(selectedThreadProjection?.projection),
+    steersDuringCompaction: turnCapabilities?.activeSteeringDuringCompaction === true,
     run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
     messages: selectedThreadMessages,
   });

@@ -98,8 +98,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  isBareCompactionMessage,
-  isCompactionCommandMessage,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
@@ -160,6 +158,7 @@ import {
   getUserQueuedThreadRuns,
   hasPendingMergeBack,
   threadCanSteer,
+  threadCompactsFor,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { canContinueConversation, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
@@ -1789,16 +1788,14 @@ export default function ChatView(props: ChatViewProps) {
   const latestServerUserItem = serverConversationRows.findLast(
     (row) => row.item.type === "user_message",
   )?.item;
-  const activeRequests = [
-    ...(isSendBusy && optimisticCompactionMessage !== undefined
-      ? [optimisticCompactionMessage]
-      : []),
-    ...(latestServerUserItem?.type === "user_message" &&
-    latestServerUserItem.runId === activeActivityRun?.runId &&
-    !isLatestRunSettled(activeActivityRun, activeRuntime)
-      ? [{ ...latestServerUserItem, role: "user" as const }]
-      : []),
-  ];
+  const compactRequestIsActive =
+    (isSendBusy &&
+      optimisticCompactionMessage !== undefined &&
+      threadCompactsFor(serverProjection, optimisticCompactionMessage)) ||
+    (latestServerUserItem?.type === "user_message" &&
+      threadCompactsFor(serverProjection, latestServerUserItem) &&
+      latestServerUserItem.runId === activeActivityRun?.runId &&
+      !isLatestRunSettled(activeActivityRun, activeRuntime));
   const compactionSettled = serverCompactionRows.some(
     ({ item }) =>
       item.type === "compaction" &&
@@ -1815,13 +1812,10 @@ export default function ChatView(props: ChatViewProps) {
       item.runId === activeRuntime?.activeRunId &&
       item.status === "running",
   );
-  const compactCommandIsActive =
-    activeRequests.some(isCompactionCommandMessage) && !compactionSettled;
+  const compactCommandIsActive = compactRequestIsActive && !compactionSettled;
   const isCompacting =
     (isSendBusy || phase === "connecting" || phase === "running") &&
-    (compactionRunning ||
-      // Some providers answer instructions as chat, so those wait for the compaction row.
-      (activeRequests.some(isBareCompactionMessage) && !compactionSettled));
+    (compactionRunning || compactCommandIsActive);
   const steerInput = {
     compactCommandIsActive,
     compactionRunning,

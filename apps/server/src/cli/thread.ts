@@ -45,7 +45,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import { isBareMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
+import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
@@ -988,7 +988,7 @@ const launchTitle = (title: Option.Option<string>, message: string) =>
     onSome: (title) => ({ title, generateTitle: false }),
     onNone: () => ({
       title: titleFromMessage(message),
-      generateTitle: isBareMaintenanceCommand({ text: message, attachments: [] }),
+      generateTitle: isNativeMaintenanceCommand({ text: message, attachments: [] }),
     }),
   });
 

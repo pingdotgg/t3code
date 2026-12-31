@@ -2,7 +2,7 @@ import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas"
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  isCompactionCommandMessage,
+  startsCompactionTurn,
   type OrchestrationV2Command,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
@@ -78,17 +78,6 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
-/** A maintenance command that says nothing about the thread, so it never names it. */
-export function isBareMaintenanceCommand(message: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-}): boolean {
-  return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
-  );
-}
-
 export function isNativeMaintenanceCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -97,7 +86,18 @@ export function isNativeMaintenanceCommand(message: {
     | undefined;
 }): boolean {
   return (
-    isBareMaintenanceCommand(message) || isCompactionCommandMessage({ role: "user", ...message })
+    message.attachments.length === 0 &&
+    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
+  );
+}
+
+/** Whether a turn started by this message is a compaction or sign-out, which takes no steers. */
+export function startsMaintenanceTurn(
+  message: Parameters<typeof isNativeMaintenanceCommand>[0],
+  turns: Parameters<typeof startsCompactionTurn>[1],
+): boolean {
+  return (
+    isNativeMaintenanceCommand(message) || startsCompactionTurn({ role: "user", ...message }, turns)
   );
 }
 
@@ -150,14 +150,14 @@ export function resolveMessageDispatchIntent(
   // Compaction and sign-out cannot accept steers; queue follow-ups.
   const target = projection.runs.find((run) => run.id === mode.targetRunId);
   const targetMessage = projection.messages.find((message) => message.id === target?.userMessageId);
-  if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
-    return { type: "queue_after_active" };
-  }
-  // A provider that can neither steer nor restart its turn takes the message after the turn.
   const turns =
     target === undefined || !isActiveRun(target)
       ? undefined
       : providerTurnCapabilities(projection, target);
+  if (targetMessage !== undefined && startsMaintenanceTurn(targetMessage, turns)) {
+    return { type: "queue_after_active" };
+  }
+  // A provider that can neither steer nor restart its turn takes the message after the turn.
   return turns !== undefined && !turns.supportsActiveSteering && providerSwitchWaitsForTurn(turns)
     ? { type: "queue_after_active" }
     : mode;
@@ -248,7 +248,7 @@ export function unattendedSteerAllowed(
   const turns = providerTurnCapabilities(projection, target);
   return (
     targetMessage !== undefined &&
-    !isNativeMaintenanceCommand(targetMessage) &&
+    !startsMaintenanceTurn(targetMessage, turns) &&
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
     ) &&

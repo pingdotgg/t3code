@@ -19,6 +19,7 @@ const capabilities = (input?: {
   readonly interrupt?: boolean;
   readonly nativeFork?: boolean;
   readonly portableFork?: boolean;
+  readonly compactsWithInstructions?: boolean;
 }) =>
   ({
     turns: {
@@ -26,6 +27,7 @@ const capabilities = (input?: {
       supportsActiveSteering: input?.steer ?? false,
       supportsSteeringByInterruptRestart: input?.restartSteer ?? false,
       supportsInterrupt: input?.interrupt ?? false,
+      compactsWithInstructions: input?.compactsWithInstructions ?? false,
     },
     threads: {
       canForkThread: input?.nativeFork ?? false,
@@ -239,10 +241,13 @@ describe("thread workflows", () => {
 
   // regression: #69873 Nitro offered Steer while the server could only queue
   it.each([
-    ["Fix the build", true],
-    ["/compact", false],
-    ["/compact Keep auth decisions", false],
-  ])("promotes a queued message during %s; a new one can steer: %s", (text, takesSteer) => {
+    ["Fix the build", true, true],
+    ["/compact", false, false],
+    ["/compact Keep auth decisions", true, false],
+    // Codex answers it as chat.
+    ["/compact Keep auth decisions", false, true],
+  ])("during %s (compacts with instructions: %s) a new message can steer: %s", (...row) => {
+    const [text, compactsWithInstructions, takesSteer] = row;
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },
       runs: [
@@ -259,13 +264,18 @@ describe("thread workflows", () => {
         { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
       ],
       providerSessions: [
-        { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, compactsWithInstructions }),
+        },
       ],
       providerTurns: [{ runAttemptId: "attempt", status: "running" }],
       turnItems: [],
     } as never);
 
     expect(state.canPromoteToSteer).toBe(true);
+    expect(state.promoteSkipsCompaction).toBe(!takesSteer);
     expect(queueWorkflowTakesSteer(state)).toBe(takesSteer);
   });
 

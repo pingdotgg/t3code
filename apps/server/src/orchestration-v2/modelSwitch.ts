@@ -1,6 +1,6 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  isBareCompactionMessage,
+  isCompactionCommandMessage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -15,7 +15,7 @@ export const isShownUserMessageItem = (item: OrchestrationV2TurnItem): boolean =
   item.type === "user_message" &&
   !(item.inputIntent === "queued_turn" && item.status === "pending") &&
   !item.messageId.startsWith("async-answer:") &&
-  !isBareCompactionMessage({ role: "user", ...item });
+  !isCompactionCommandMessage({ role: "user", ...item });
 
 type ModelSwitchRun = OrchestrationV2ThreadProjection["runs"][number];
 

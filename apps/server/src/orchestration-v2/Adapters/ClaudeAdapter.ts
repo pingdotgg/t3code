@@ -145,7 +145,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  isCompactionCommandMessage,
+  isCompactionRequestMessage,
   parseGoalCommand,
   OrchestrationV2ProviderGoal,
   TOOL_STOPPED_AWAITING_APPROVAL,
@@ -3827,7 +3827,7 @@ const claudeStoppedPromptUuid = (
   }
   const uuid = ref.nativeId.split(STOPPED_PROMPT_SEPARATOR)[1];
   // A stopped /compact rewinds past itself.
-  return uuid === undefined || (message !== undefined && isCompactionCommandMessage(message))
+  return uuid === undefined || (message !== undefined && isCompactionRequestMessage(message))
     ? undefined
     : uuid;
 };
@@ -3866,7 +3866,7 @@ const claudeCursorBeforeCompaction = (
   compactionTurn: OrchestrationV2ProviderTurn,
   message: ProviderAdapter.ProviderAdapterForkThreadInput["message"],
 ): string | null => {
-  if (message === undefined || !isCompactionCommandMessage(message)) return null;
+  if (message === undefined || !isCompactionRequestMessage(message)) return null;
   const earlierTurn = turns
     .filter((turn) => turn.ordinal < compactionTurn.ordinal)
     .toSorted((left, right) => left.ordinal - right.ordinal)
@@ -15922,7 +15922,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             message.type === "assistant" &&
             "local_command_source" in message &&
             context.compactionReported &&
-            isCompactionCommandMessage({ role: "user", ...context.input.message })
+            isCompactionRequestMessage({ role: "user", ...context.input.message })
           ) {
             return;
           }

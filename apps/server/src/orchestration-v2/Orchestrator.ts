@@ -65,6 +65,8 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   idleCompactionOf,
   isCompactionCommandMessage,
+  isCompactionRequestMessage,
+  startsCompactionTurn,
   latestResultCompletedAt,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
@@ -198,8 +200,8 @@ import {
   followUpOwnerRun,
   goalCommandStopsActiveRun,
   isActiveRun,
-  isBareMaintenanceCommand,
   isNativeMaintenanceCommand,
+  startsMaintenanceTurn,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
   resolveMessageDispatch,
@@ -8341,6 +8343,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // Read only for a `/compact <instructions>` turn, the one these capabilities decide. Before its
+  // provider session starts, the adapter's capabilities stand in for the session's own.
+  const compactTurns = Effect.fnUntraced(function* (
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "messages" | "providerSessions" | "providerThreads"
+    >,
+    run: OrchestrationV2Run,
+  ) {
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    if (message === undefined || !isCompactionRequestMessage(message)) return undefined;
+    return (
+      providerTurnCapabilities(projection, run) ??
+      (yield* providerAdapters.get(run.providerInstanceId).pipe(
+        Effect.flatMap((adapter) => adapter.getCapabilities()),
+        Effect.map((capabilities) => capabilities.turns),
+        Effect.orElseSucceed(() => undefined),
+      ))
+    );
+  });
+
   const ensureSteeringMessage = Effect.fn("Orchestrator.ensureSteeringMessage")(function* (
     command: Extract<
       OrchestrationV2Command,
@@ -8353,9 +8376,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: isCompactionCommandMessage({ role: "user", ...message })
-          ? "Context compaction must run as a separate turn. Queue it or wait for the active turn to finish."
-          : "Signing out must run as a separate turn. Queue it or wait for the active turn to finish.",
+        cause:
+          message.text.trim().toLowerCase() === "/compact"
+            ? "Context compaction must run as a separate turn. Queue it or wait for the active turn to finish."
+            : "Signing out must run as a separate turn. Queue it or wait for the active turn to finish.",
       });
     }
     if (parseGoalCommand(message) !== null) {
@@ -8469,11 +8493,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const targetMessage = input.projection.messages.find(
       (message) => message.id === targetRun.userMessageId,
     );
-    if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
+    if (
+      targetMessage !== undefined &&
+      startsMaintenanceTurn(targetMessage, yield* compactTurns(input.projection, targetRun))
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
         commandType: input.command.type,
-        cause: isCompactionCommandMessage(targetMessage)
+        cause: isCompactionRequestMessage(targetMessage)
           ? "Wait for context compaction to finish before steering the thread."
           : "Wait for sign-out to finish before steering the thread.",
       });
@@ -9814,7 +9841,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const onlyMaintenanceHistory = [
       ...userMessages,
       ...projection.turnItems.flatMap((item) => (item.type === "user_message" ? [item] : [])),
-    ].every(isBareMaintenanceCommand)
+    ].every(isNativeMaintenanceCommand)
       ? projectionStore
           .getThreadRecords(command.threadId, ["messages"], { messageRoles: ["user"] })
           .pipe(
@@ -9823,7 +9850,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ProjectionStoreThreadNotFoundError: () => Effect.succeed({ messages: [] }),
             }),
             Effect.map(({ messages }) => [...messages, ...userMessages]),
-            Effect.map((all) => all.length > 0 && all.every(isBareMaintenanceCommand)),
+            Effect.map((all) => all.length > 0 && all.every(isNativeMaintenanceCommand)),
             mapDispatchError(command),
           )
       : Effect.succeed(false);
@@ -9835,7 +9862,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         0 &&
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
     if (
-      !isBareMaintenanceCommand(command) &&
+      !isNativeMaintenanceCommand(command) &&
       (seedsUntitledThread ||
         (command.createdBy === "user" &&
           // A draft opened by `/compact` is titled after it, so only a chosen title stays here.
@@ -9881,6 +9908,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+    // Without a provider session yet, the projection cannot say whether the turn will compact.
+    if (dispatchMode.type === "steer_active") {
+      const targetRunId = dispatchMode.targetRunId;
+      const target = projection.runs.find((run) => run.id === targetRunId);
+      const targetMessage = projection.messages.find(
+        (message) => message.id === target?.userMessageId,
+      );
+      if (
+        target !== undefined &&
+        targetMessage !== undefined &&
+        startsCompactionTurn(targetMessage, yield* compactTurns(projection, target))
+      ) {
+        dispatchMode = { type: "queue_after_active" };
+      }
+    }
     if (dispatchMode.type === "steer_active" && askingProviderThreadId !== undefined) {
       const targetRunId = dispatchMode.targetRunId;
       // A turn on another session cannot take the answer, so it waits for its own turn.
@@ -10084,7 +10126,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !unattended &&
           isLiveRun(target) &&
           goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
-          (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+          (targetMessage === undefined ||
+            !startsMaintenanceTurn(targetMessage, yield* compactTurns(projection, target))) &&
           !(yield* stopReachedRun(command, command.threadId, target.id))
         ) {
           queuedRunStop = { runId: target.id, reason: "Stopped to apply /goal" };
@@ -10192,7 +10235,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turns.supportsInterrupt &&
         turns.supportsQueuedMessages &&
         !turns.supportsSteeringByInterruptRestart &&
-        (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+        (targetMessage === undefined ||
+          !startsMaintenanceTurn(targetMessage, yield* compactTurns(projection, target))) &&
         !(yield* stopReachedRun(command, command.threadId, target.id))
       ) {
         // The restart replaces the stopped turn, so an older held queue does not hold it.
@@ -10247,7 +10291,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             active.modelSelection,
             command.attachments.length > 0,
           )) &&
-        (activeMessage === undefined || !isNativeMaintenanceCommand(activeMessage))
+        (activeMessage === undefined ||
+          !startsMaintenanceTurn(activeMessage, yield* compactTurns(projection, active)))
       ) {
         const session = yield* providerSessions
           .get(providerThread.providerSessionId)
@@ -15228,6 +15273,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
     );
+    const targetCompacts =
+      target !== undefined &&
+      targetMessage !== undefined &&
+      startsCompactionTurn(targetMessage, yield* compactTurns(projection, target));
     const unattendedRefusal = new OrchestratorDispatchError({
       commandId: command.commandId,
       commandType: command.type,
@@ -15260,7 +15309,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         target === undefined ||
         !isLiveRun(target) ||
         queuedRun.queueHeld === true ||
-        (targetMessage !== undefined && isCompactionCommandMessage(targetMessage)))
+        targetCompacts)
     ) {
       return yield* staleRestart();
     }
@@ -15289,10 +15338,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const startsReleased =
       queuedRun.queueHeld === true && target !== undefined && !isLiveRun(target);
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
-    if (
-      target !== undefined &&
-      (startsReleased || (targetMessage !== undefined && isCompactionCommandMessage(targetMessage)))
-    ) {
+    if (target !== undefined && (startsReleased || targetCompacts)) {
       if (startsReleased) yield* Ref.set(startsQueuedRun, true);
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
@@ -15392,7 +15438,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         target !== undefined &&
         isLiveRun(target) &&
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
-        (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+        (targetMessage === undefined ||
+          !startsMaintenanceTurn(targetMessage, yield* compactTurns(projection, target))) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
       const alreadyFirst =
         queue.find((run) => !isAutomaticCompletionRun(projection, run))?.id === queuedRun.id;

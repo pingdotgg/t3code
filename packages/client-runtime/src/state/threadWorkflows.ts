@@ -1,7 +1,8 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  isCompactionCommandMessage,
+  isCompactionRequestMessage,
+  startsCompactionTurn,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
@@ -131,13 +132,22 @@ function resolveThreadProviderSession(
   );
 }
 
-export function threadSteersDuringCompaction(
+/** What the thread's session says about its turns, or undefined before one attaches. */
+export function threadTurnCapabilities(projection: ProviderSessionSource | null | undefined) {
+  return projection == null
+    ? undefined
+    : resolveThreadProviderSession(projection)?.capabilities.turns;
+}
+
+/** Whether this message's turn is a compaction on the thread's session. */
+export function threadCompactsFor(
   projection: ProviderSessionSource | null | undefined,
+  message: Omit<Parameters<typeof startsCompactionTurn>[0], "role">,
 ): boolean {
-  if (projection == null) return false;
+  const request = { ...message, role: "user" } as const;
   return (
-    resolveThreadProviderSession(projection)?.capabilities.turns.activeSteeringDuringCompaction ===
-    true
+    isCompactionRequestMessage(request) &&
+    startsCompactionTurn(request, threadTurnCapabilities(projection))
   );
 }
 
@@ -259,7 +269,7 @@ export function deriveThreadQueueWorkflowState(
       ? undefined
       : projection.messages.find((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
-    activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+    activeMessage !== undefined && startsCompactionTurn(activeMessage, capabilities);
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
     activeRun.activeAttemptId !== null &&

@@ -1,6 +1,6 @@
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
-import { isBareCompactionMessage } from "@t3tools/contracts/orchestrationV2";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import {
   LIVE_ACTIVITY_ROW_ID,
   terminalAnswerIds,
@@ -234,7 +234,7 @@ export function createPendingTurnAppender() {
       last.message.role !== "user" ||
       last.pendingMessage === undefined ||
       last.pendingMessage.creation !== undefined ||
-      isBareCompactionMessage(last.message) ||
+      isCompactionCommandMessage(last.message) ||
       feed.some(
         (entry) =>
           (entry.type === "run-fold" && entry.workingSince !== undefined) ||
@@ -270,6 +270,6 @@ export function isCompactionCommandFeedEntry(entry: PendingThreadFeedEntry): boo
   return (
     entry.type === "message" &&
     entry.pendingMessage === undefined &&
-    isBareCompactionMessage(entry.message)
+    isCompactionCommandMessage(entry.message)
   );
 }

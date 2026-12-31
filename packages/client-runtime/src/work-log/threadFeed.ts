@@ -85,7 +85,6 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserMessageInputIntent,
   idleCompactionOf,
-  isBareCompactionMessage,
   isCompactionCommandMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -2679,7 +2678,7 @@ export function deriveThreadFeedPresentation(
     if (
       entry.type === "message" &&
       entry.message.runId !== null &&
-      isBareCompactionMessage(entry.message)
+      isCompactionCommandMessage(entry.message)
     ) {
       compactionCommandRunIds.add(entry.message.runId);
     } else if (
@@ -2836,7 +2835,7 @@ export function deriveThreadFeedPresentation(
       (entry.type === "message" &&
         entry.message.runId !== null &&
         compactionItemRunIds.has(entry.message.runId) &&
-        isBareCompactionMessage(entry.message)) ||
+        isCompactionCommandMessage(entry.message)) ||
       (entry.type === "activity-group" &&
         entry.runId !== null &&
         compactionItemRunIds.has(entry.runId) &&

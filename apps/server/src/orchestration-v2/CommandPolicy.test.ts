@@ -235,7 +235,7 @@ it.each([
 it.each(["/compact", "/compact Keep auth decisions"])(
   "queues a steer sent while %s runs",
   (text) => {
-    const projection = dispatchProjection(baseCapabilities);
+    const projection = dispatchProjection(ClaudeProviderCapabilities);
     const maintenance = {
       ...projection,
       messages: [{ id: userMessageId, text, attachments: [] }],

@@ -1,6 +1,6 @@
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  isBareCompactionMessage,
+  isCompactionCommandMessage,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
 } from "@t3tools/contracts/orchestrationV2";
@@ -17,7 +17,7 @@ export type ThreadTitleMessage = {
 };
 
 const isAutomatedNotice = (message: ThreadTitleMessage) =>
-  isBareCompactionMessage(message) ||
+  isCompactionCommandMessage(message) ||
   (message.role === "user" && message.createdBy === "agent" && message.creationSource === "server");
 
 // The title model cannot hear a recording, so it is named for what it is, not its file name.

@@ -418,6 +418,8 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   activeSteeringAcceptsAttachments: Schema.optional(Schema.Boolean),
   // Only where a steer leaves a running automatic compaction intact; otherwise clients queue.
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
+  // `/compact <instructions>` compacts. Elsewhere the agent reads it as an ordinary prompt.
+  compactsWithInstructions: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,
   supportsQueuedMessages: Schema.Boolean,
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
@@ -783,8 +785,17 @@ interface CompactionMessageFields {
   readonly idleCompaction?: OrchestrationV2IdleCompaction | undefined;
 }
 
-/** `/compact`, with or without instructions, so its turn is the compaction itself. */
+/** A prompt that only asks the provider to compact, so its turn is the compaction itself. */
 export function isCompactionCommandMessage(message: CompactionMessageFields): boolean {
+  return (
+    message.role === "user" &&
+    message.text.trim().toLowerCase() === IDLE_COMPACTION_TEXT &&
+    (message.attachments?.length ?? 0) === 0
+  );
+}
+
+/** `/compact`, alone or followed by instructions. Only some providers compact for the latter. */
+export function isCompactionRequestMessage(message: CompactionMessageFields): boolean {
   return (
     message.role === "user" &&
     /^\/compact(?:\s|$)/i.test(message.text.trim()) &&
@@ -792,11 +803,14 @@ export function isCompactionCommandMessage(message: CompactionMessageFields): bo
   );
 }
 
-/** A `/compact` without instructions. Only its text can be dropped, hidden or replaced. */
-export function isBareCompactionMessage(message: CompactionMessageFields): boolean {
+/** Whether a turn started by this message is a compaction on a provider with these capabilities. */
+export function startsCompactionTurn(
+  message: CompactionMessageFields,
+  turns: Pick<OrchestrationV2TurnCapabilities, "compactsWithInstructions"> | undefined,
+): boolean {
   return (
-    isCompactionCommandMessage(message) &&
-    message.text.trim().length === IDLE_COMPACTION_TEXT.length
+    isCompactionCommandMessage(message) ||
+    (turns?.compactsWithInstructions === true && isCompactionRequestMessage(message))
   );
 }
 
@@ -867,7 +881,7 @@ export function parseGoalCommand(message: {
 export function idleCompactionOf(
   message: CompactionMessageFields,
 ): OrchestrationV2IdleCompaction | undefined {
-  if (!isBareCompactionMessage(message)) return undefined;
+  if (!isCompactionCommandMessage(message)) return undefined;
   if (message.idleCompaction !== undefined) return message.idleCompaction;
   // Servers before `idleCompaction` marked their own as agent-created.
   return message.createdBy === "agent" && message.creationSource === "server"
