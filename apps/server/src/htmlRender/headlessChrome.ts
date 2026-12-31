@@ -195,14 +195,19 @@ const SETTLE_EXPRESSION =
 // A label hidden at preview width may appear in full screen, so visibility is not checked.
 const PREVIEW_EXPRESSION = String.raw`${SETTLE_EXPRESSION}.then(() => {
   const stretch = ':is(svg, symbol)[viewBox][preserveAspectRatio~="none"]';
-  if (!document.querySelector(stretch)) return false;
+  const hasContent = (text) => text.textContent.trim() !== "";
+  if (!document.querySelector(stretch) || ![...document.querySelectorAll("text")].some(hasContent))
+    return false;
   // The same <use> target can be drawn both inside and outside a stretching SVG.
   const stretched = new Set();
   for (const nodes of [new Set(document.querySelectorAll("svg:not(svg svg)")), stretched]) {
     for (const node of nodes) {
-      if (nodes === stretched && node instanceof SVGTextElement) return true;
+      if (nodes === stretched && node instanceof SVGTextElement && hasContent(node)) return true;
       if (node.matches("defs, clipPath, pattern, mask, marker")) continue;
       const children = node.matches(stretch) ? stretched : nodes;
+      // Skips the shapes of a large chart that cannot lead to stretched text.
+      const leads = children === stretched ? "text, use" : stretch + ", use";
+      if (node instanceof SVGSVGElement && !node.querySelector(leads)) continue;
       if (node instanceof SVGUseElement) {
         const href = node.href.baseVal;
         const target = href.startsWith("#") && document.getElementById(href.slice(1));
