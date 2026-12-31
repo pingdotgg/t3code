@@ -2475,12 +2475,6 @@ export const make = Effect.gen(function* () {
         limit: workflowApprovalLimit,
       });
     }
-    const exactHeads = heads.filter(
-      (pullRequest) =>
-        pullRequest.headSha === input.headSha &&
-        pullRequest.isCrossRepository === input.isCrossRepository &&
-        pullRequest.headRepositoryOwner?.toLowerCase() === input.headRepositoryOwner.toLowerCase(),
-    );
     const own = heads.find(({ number }) => number === input.number);
     if (own !== undefined && own.headSha !== input.headSha) {
       return yield* new GitHubWorkflowApprovalHeadChangedError({
@@ -2488,6 +2482,12 @@ export const make = Effect.gen(function* () {
         number: input.number,
       });
     }
+    const exactHeads = heads.filter(
+      (pullRequest) =>
+        pullRequest.headSha === input.headSha &&
+        pullRequest.isCrossRepository === input.isCrossRepository &&
+        pullRequest.headRepositoryOwner?.toLowerCase() === input.headRepositoryOwner.toLowerCase(),
+    );
     if (exactHeads.length !== 1 || exactHeads[0]?.number !== input.number) {
       return yield* new GitHubWorkflowApprovalRefusedError({
         cwd: input.cwd,
@@ -3883,6 +3883,7 @@ export const make = Effect.gen(function* () {
           };
           for (const run of yield* listCandidateRuns(approval)) {
             const current = yield* listCandidateRuns(approval);
+            // Read the head last, not alongside the runs: a push during the run read must stop approval.
             yield* requireUniqueHead(approval);
             if (!current.some(({ id }) => id === run.id)) continue;
             yield* api.rest({
