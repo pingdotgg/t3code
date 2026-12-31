@@ -2282,6 +2282,15 @@ describe("AcpAdapter", () => {
                   ...fields,
                 }),
               ]),
+              u.tc("auto direct", "t3-code_pull_request_merge", "other", "in_progress", {
+                rawInput: auto,
+              }),
+              u.done("auto direct", { title: "Merged pull request", rawInput: null }),
+              u.tc("named proxy", "t3-code_tool_call", "other", "in_progress", {
+                name: "t3-code_tool_call",
+                rawInput: proxied.arguments,
+              }),
+              u.done("named proxy", { title: "mcp__other__pull_request_merge", rawInput: null }),
               u.tc("meta", "t3-code_pull_request_merge", "other", "in_progress"),
               u.done("meta", { _meta: { serverId: "other" } }),
               u.tc("field", "Calling pull_request_merge from t3-code", "other", "completed", {
@@ -2308,7 +2317,11 @@ describe("AcpAdapter", () => {
       };
       assert.equal(tool("merge")?.toolName, "t3-code.pull_request_merge");
       assert.deepEqual(tool("merge")?.input, { number: 7 });
-      for (const id of ["auto 0", "auto 1", "auto 2"]) assert.deepEqual(tool(id)?.input, auto);
+      for (const id of ["auto 0", "auto 1", "auto 2", "auto direct"]) {
+        assert.equal(tool(id)?.toolName, "t3-code.pull_request_merge");
+        assert.deepEqual(tool(id)?.input, auto);
+      }
+      assert.equal(tool("named proxy")?.toolName, "t3-code.tool_call");
       // A server the call names beats both its title and what the call was known as.
       assert.deepEqual(
         ["meta", "field", "title", "qualified pull_request_merge", "qualified tool_call"].map(

@@ -123,13 +123,13 @@ import {
   extractMcpToolCallIdentity,
   type AcpMcpToolCallIdentity,
   findModelConfigOption,
-  foreignMcpServer,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
   toolCallVisibleOutputChanged,
+  trackMcpToolCallIdentity,
   unreadToolCallUpdate,
   withTrackedChangedPaths,
   withUnknownChangedPaths,
@@ -2160,7 +2160,7 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
-  /** The T3 tool each call was last known to run; a later title can stop naming it. */
+  /** The T3 calls so far; a later title can stop naming them. */
   readonly mcpIdentities: Map<string, AcpMcpToolCallIdentity>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
@@ -7235,23 +7235,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const rawInputRecord = unknownRecord(toolCall.data.rawInput);
           const rawOutputRecord = unknownRecord(rawOutput);
-          const reportedIdentity = extractMcpToolCallIdentity(toolCall, {
+          const mcpIdentity = trackMcpToolCallIdentity(context.mcpIdentities, toolCall, {
             embeddedTerminalCommands: embeddedTerminalCommands(
               context.nativeThreadId,
               toolCall.toolCallId,
             ),
           });
-          // `tool_call` alone is T3's proxy before the call says which tool it runs.
-          const server = foreignMcpServer(toolCall) ?? reportedIdentity?.server ?? "t3-code";
-          if (server !== "t3-code") {
-            context.mcpIdentities.delete(toolCall.toolCallId);
-          } else if (reportedIdentity !== undefined && reportedIdentity.tool !== "tool_call") {
-            const known = context.mcpIdentities.get(toolCall.toolCallId);
-            const keepsInput =
-              rawInputRecord === undefined && known?.tool === reportedIdentity.tool;
-            if (!keepsInput) context.mcpIdentities.set(toolCall.toolCallId, reportedIdentity);
-          }
-          const mcpIdentity = context.mcpIdentities.get(toolCall.toolCallId) ?? reportedIdentity;
           let turnItem: OrchestrationV2TurnItem;
           if (toolCall.toolCallId.startsWith("acp-compaction:")) {
             const summary =
