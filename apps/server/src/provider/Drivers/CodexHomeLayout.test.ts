@@ -460,11 +460,75 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             "Answer in French.",
           );
 
+          // A shared file that is removed takes its copy along, live and at the next setup.
+          yield* fileSystem.remove(path.join(sharedHome, "AGENTS.md"));
+          yield* onWindowsWithoutSymlinks(shareCodexSessionFile(layout, "AGENTS.md"));
+          expect(yield* fileSystem.exists(path.join(shadowHome, "AGENTS.md"))).toBe(false);
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.override.md"), "Answer in German.");
+          yield* onWindowsWithoutSymlinks(materializeCodexShadowHome(layout));
+          yield* fileSystem.remove(path.join(sharedHome, "AGENTS.override.md"));
+          yield* onWindowsWithoutSymlinks(materializeCodexShadowHome(layout));
+          expect(yield* fileSystem.exists(path.join(shadowHome, "AGENTS.override.md"))).toBe(false);
+
           // Once Codex or the user changes the copy, it is theirs.
           yield* writeTextFile(shadowConfig, 'model = "local"\n');
           yield* writeTextFile(sharedConfig, 'model = "gpt-5.5"\n');
           yield* onWindowsWithoutSymlinks(materializeCodexShadowHome(layout));
           expect(yield* fileSystem.readFileString(shadowConfig)).toBe('model = "local"\n');
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "drops links to a shared home that is no longer the instance's",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const firstHome = yield* makeTempDir("t3code-codex-shared-");
+          const secondHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(firstHome, "AGENTS.override.md"), "Answer in French.");
+          yield* writeTextFile(path.join(firstHome, "config.toml"), 'model = "first"\n');
+          yield* writeTextFile(path.join(secondHome, "config.toml"), 'model = "second"\n');
+
+          for (const homePath of [firstHome, secondHome]) {
+            yield* materializeCodexShadowHome(
+              yield* resolveCodexHomeLayout(
+                decodeCodexSettings({ homePath, shadowHomePath: shadowHome }),
+              ),
+            );
+          }
+
+          expect(yield* fileSystem.readDirectory(shadowHome)).not.toContain("AGENTS.override.md");
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "second"\n',
+          );
+        }),
+    );
+
+    // Codex saves project trust to config.toml, and would create a real one in the shadow home.
+    it.effect.skipIf(!symlinksSupported)(
+      "links a config.toml the shared home does not have yet",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+          // As Codex does through the account folder, then the default provider in the shared home.
+          yield* fileSystem.writeFileString(path.join(shadowHome, "config.toml"), "trusted\n");
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, "config.toml"))).toBe(
+            "trusted\n",
+          );
         }),
     );
 

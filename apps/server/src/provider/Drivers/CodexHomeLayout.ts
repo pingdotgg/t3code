@@ -324,6 +324,8 @@ const removeShadowSymlink = Effect.fn("CodexHomeLayout.removeShadowSymlink")(fun
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly entryName: string;
+  /** Keep a link that still points into the shared home. */
+  readonly onlyFromAnotherHome?: boolean;
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const privatePath = path.join(input.effectiveHomePath, input.entryName);
@@ -331,7 +333,13 @@ const removeShadowSymlink = Effect.fn("CodexHomeLayout.removeShadowSymlink")(fun
     ...input,
     linkPath: privatePath,
   });
-  if (state._tag === "Symlink") {
+  if (state._tag !== "Symlink") return;
+  const target = path.resolve(input.effectiveHomePath, state.target);
+  if (
+    !input.onlyFromAnotherHome ||
+    (path.basename(target) === input.entryName &&
+      target !== path.join(input.sharedHomePath, input.entryName))
+  ) {
     yield* input.fileSystem.remove(privatePath).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -520,8 +528,17 @@ const copySharedSessionFile = Effect.fn("CodexHomeLayout.copySharedSessionFile")
     fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined));
   const source = yield* read(path.join(input.sharedHomePath, input.entryName));
   const current = yield* read(local);
-  if (source === undefined || current === source) return;
+  if (current === source) return;
   if (current !== undefined && current !== (yield* read(copied))) return;
+  if (source === undefined) {
+    // The shared file is gone, so its untouched copy goes too.
+    return yield* fileSystem
+      .remove(local, { force: true })
+      .pipe(
+        Effect.andThen(fileSystem.remove(copied, { force: true })),
+        Effect.ignoreCause({ log: true }),
+      );
+  }
   yield* fileSystem
     .makeDirectory(path.dirname(copied), { recursive: true })
     .pipe(
@@ -532,8 +549,8 @@ const copySharedSessionFile = Effect.fn("CodexHomeLayout.copySharedSessionFile")
 });
 
 /**
- * Brings a shared session file created or changed after setup into the shadow home. Leaves a
- * file the shadow home already has for itself alone.
+ * Brings a shared session file created, changed or removed after setup into the shadow home.
+ * Leaves a file the shadow home already has for itself alone.
  */
 export const shareCodexSessionFile = Effect.fn("CodexHomeLayout.shareCodexSessionFile")(
   function* (layout: CodexHomeLayout, entryName: string) {
@@ -547,7 +564,11 @@ export const shareCodexSessionFile = Effect.fn("CodexHomeLayout.shareCodexSessio
       effectiveHomePath,
       entryName,
     };
-    if (!(yield* fileSystem.exists(path.join(layout.sharedHomePath, entryName)))) return;
+    if (!(yield* fileSystem.exists(path.join(layout.sharedHomePath, entryName)))) {
+      // A link to a removed file reads as missing by itself; a copy has to be taken away.
+      if (yield* HostProcess.isWindows) yield* copySharedSessionFile(input);
+      return;
+    }
     const state = yield* readLinkState({
       ...input,
       linkPath: path.join(effectiveHomePath, entryName),
@@ -625,6 +646,14 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { concurrency: "unbounded" },
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
+  if (!sharedEntryNames.includes("config.toml")) {
+    // Codex saves project trust to config.toml. Without a shared one to link, it would write a
+    // real file here that conflicts once the shared home gets its own.
+    yield* fileSystem
+      .writeFileString(path.join(layout.sharedHomePath, "config.toml"), "", { flag: "wx" })
+      .pipe(Effect.ignore);
+    entries.add("config.toml");
+  }
   for (const entryName of sharedEntryNames) {
     if (
       !isPrivateEntryName(entryName) &&
@@ -646,11 +675,36 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
             effectiveHomePath,
             entryName,
           })
-        : Effect.void,
+        : entries.has(entryName) || isPrivateEntryName(entryName)
+          ? Effect.void
+          : // A link left from another shared home (CODEX_HOME changed) would keep serving its files.
+            removeShadowSymlink({
+              fileSystem,
+              sharedHomePath: layout.sharedHomePath,
+              effectiveHomePath,
+              entryName,
+              onlyFromAnotherHome: true,
+            }),
     { discard: true },
   );
 
   const isWindows = yield* HostProcess.isWindows;
+  if (isWindows) {
+    // A copy of a shared session file that is gone has no link to dangle, so take it away.
+    yield* Effect.forEach(
+      SHARED_SESSION_FILE_NAMES,
+      (entryName) =>
+        entries.has(entryName)
+          ? Effect.void
+          : copySharedSessionFile({
+              fileSystem,
+              sharedHomePath: layout.sharedHomePath,
+              effectiveHomePath,
+              entryName,
+            }),
+      { discard: true },
+    );
+  }
   yield* Effect.forEach(
     entries,
     (entryName) => {
