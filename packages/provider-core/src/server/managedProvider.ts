@@ -625,7 +625,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const intervalUsageRead = (snapshot: ServerProvider) => {
     if (!snapshot.installed || snapshot.status !== "ready") return undefined;
-    if (snapshot.auth.status !== "authenticated") return undefined;
+    if (snapshot.auth.status === "unauthenticated") return undefined;
     if (input.recoverUsageOnInterval && snapshot.usageLimits?.unavailable?.reason === "probeFailed")
       return input.checkUsageLimits;
     return snapshot.usageLimits?.windows.length ? input.refreshUsageOnInterval : undefined;

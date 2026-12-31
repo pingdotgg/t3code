@@ -476,6 +476,64 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
+  it.effect("keeps usage limits current on the interval while the catalog is ready", () =>
+    Effect.gen(function* () {
+      let percent: number | undefined;
+      const replies = {
+        ...OPENCODE_2_RESPONSES,
+        "/api/model": {
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            location: { directory: "/work" },
+            data: [openCode2Model("opencode-go", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash")],
+          }),
+        },
+      };
+      const replay = replayOpenCodeServer(replies, "secret");
+      const server = HttpClient.make((request) => {
+        if (new URL(request.url).pathname !== "/api/experimental/usage/limits") {
+          return replay.execute(request);
+        }
+        const meter = { percent, limited: false, resetsAt: Date.parse("2026-12-07T00:00:00Z") };
+        const response =
+          percent === undefined
+            ? Response.json({ message: "usage unavailable" }, { status: 500 })
+            : Response.json({
+                location: { directory: "/work" },
+                data: {
+                  workspace: { id: "ws_go", usageURL: "https://opencode.ai/console" },
+                  go: { rolling: meter, weekly: meter, monthly: meter },
+                  budgets: [],
+                },
+              });
+        return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+      });
+      const instance = yield* create(
+        { serverUrl: "http://127.0.0.1:4096", serverPassword: "secret" },
+        server,
+      );
+      const ready = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.status === "ready"),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(ready);
+      const failed = yield* instance.snapshot.getSnapshot;
+      assert.strictEqual(failed.usageLimits?.unavailable?.reason, "probeFailed");
+
+      for (const next of [10, 40]) {
+        percent = next;
+        yield* TestClock.adjust("5 minutes");
+        const { usageLimits } = yield* instance.snapshot.getSnapshot;
+        assert.strictEqual(usageLimits?.unavailable, undefined);
+        assert.strictEqual(usageLimits?.windows[0]?.usedPercent, next);
+      }
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
   it.effect("lists a project's own opencode.jsonc models in that project's snapshot", () =>
     Effect.gen(function* () {
       const snapshotFor = yield* makeOpenCode2ProjectInstance("listed");
