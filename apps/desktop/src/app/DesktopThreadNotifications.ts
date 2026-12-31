@@ -106,16 +106,10 @@ const make = Effect.gen(function* () {
   };
   const flush = () => {
     if (!queued || !listening) return false;
-    if (listening.isDestroyed() || listening.mainFrame.isDestroyed()) {
-      stopListening();
-      return false;
-    }
     try {
+      if (listening.isDestroyed() || listening.mainFrame.isDestroyed()) throw new Error();
       listening.send(THREAD_NOTIFICATION_EVENT_CHANNEL, { type: "activated", target: queued });
-      if (listening.mainFrame.isDestroyed()) {
-        stopListening();
-        return false;
-      }
+      if (listening.mainFrame.isDestroyed()) throw new Error();
       queued = null;
       return true;
     } catch {
