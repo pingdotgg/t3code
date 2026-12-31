@@ -65,8 +65,9 @@ export const makeAntigravitySessionShell = Effect.fn("makeAntigravitySessionShel
     const { PATH } = input.environment;
     // NixOS's envfs looks /bin/sh up on the caller's PATH, where the shim comes first: it would
     // interpret itself. A shebang cannot hold a path with whitespace.
-    const sh = yield* resolveCommandPath("sh", { env: input.environment });
-    const interpreter = sh === null || /\s/.test(sh) ? "/bin/sh" : path.resolve(sh);
+    const found = yield* resolveCommandPath("sh", { env: input.environment });
+    const sh = path.resolve(found ?? "/bin/sh");
+    const interpreter = /\s/.test(sh) ? "/bin/sh" : sh;
     for (const name of ["sh", "bash", "zsh"]) {
       const shell = yield* resolveCommandPath(name, { env: input.environment });
       if (shell === null) continue;
