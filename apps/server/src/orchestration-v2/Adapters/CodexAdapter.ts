@@ -2913,15 +2913,45 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        // An administrator can allow servers by command, which Codex sees only if it starts them.
-        const unmanaged = yield* Effect.cached(
+        /** Null when nothing is managed, undefined when Codex did not say. */
+        const managedRequirements = yield* Effect.cached(
           ensureInitialized.pipe(
             Effect.andThen(client.request("configRequirements/read", undefined)),
-            Effect.map(({ requirements }) => requirements == null),
+            Effect.map(({ requirements }) => requirements ?? null),
             Effect.timeout("5 seconds"),
-            Effect.orElseSucceed(() => false),
+            Effect.orElseSucceed(() => undefined),
           ),
         );
+        // An administrator can allow servers by command, which Codex sees only if it starts them.
+        const unmanaged = Effect.map(managedRequirements, (requirements) => requirements === null);
+        let fullAccessNeedsAutoReview = false;
+        // Read only after a refusal, so no other turn waits for the requirements. The remaining
+        // modes keep their reviewer: who approves is what the user chose there.
+        const startWithAllowedReviewer = Effect.fnUntraced(function* (
+          runtimeMode: RuntimeMode,
+          params: CodexTurnStartParams,
+        ) {
+          const start = client.request("turn/start", params);
+          if (runtimeMode !== "full-access") return yield* start;
+          const startReviewed = client.request("turn/start", {
+            ...params,
+            approvalsReviewer: "auto_review",
+          });
+          if (fullAccessNeedsAutoReview) return yield* startReviewed;
+          return yield* start.pipe(
+            Effect.catchTags({
+              CodexAppServerRequestError: (error) =>
+                Effect.flatMap(managedRequirements, (requirements) => {
+                  const reviewers = requirements?.allowedApprovalsReviewers;
+                  if (!reviewers?.includes("auto_review") || reviewers.includes("user")) {
+                    return Effect.fail(error);
+                  }
+                  fullAccessNeedsAutoReview = true;
+                  return startReviewed;
+                }),
+            }),
+          );
+        });
         /** The session as Codex gets it. Only what builds a thread's config needs this one. */
         const readThreadMcpSession = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
@@ -9797,21 +9827,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
             const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
-            const started = yield* client
-              .request("turn/start", {
-                ...turnStartParams,
-                input,
-                ...(turnTrigger === undefined ? {} : { turnTrigger }),
-                // Retries and continuations resend no prompt, so they carry no steers to confirm.
-                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                  ? {}
-                  : { clientUserMessageId: turnInput.message.messageId }),
-              })
-              .pipe(withAppServerDeadline("turn/start"), (request) =>
-                continuation === undefined
-                  ? request
-                  : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
-              );
+            const started = yield* startWithAllowedReviewer(turnInput.runtimePolicy.runtimeMode, {
+              ...turnStartParams,
+              input,
+              ...(turnTrigger === undefined ? {} : { turnTrigger }),
+              // Retries and continuations resend no prompt, so they carry no steers to confirm.
+              ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
+                ? {}
+                : { clientUserMessageId: turnInput.message.messageId }),
+            }).pipe(withAppServerDeadline("turn/start"), (request) =>
+              continuation === undefined
+                ? request
+                : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
+            );
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
