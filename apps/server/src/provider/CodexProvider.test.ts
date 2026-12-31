@@ -17,6 +17,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as CodexSchema from "effect-codex-app-server/schema";
 
 import {
+  type CodexAppServerProviderSnapshot,
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
   codexCustomEndpoint,
@@ -24,6 +25,7 @@ import {
   codexRuntimeAccess,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
+  probeCodexAppServerProvider,
 } from "./CodexProvider.ts";
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
@@ -41,6 +43,7 @@ function makeFakeCodexAppServers(sound = false) {
     loadSound: Deferred.makeUnsafe<Effect.Effect<void>>(),
     polled: Deferred.makeUnsafe<void>(),
     holdAccount: false,
+    requirements: undefined as CodexSchema.V2ConfigRequirements | undefined,
     accountRequested: Deferred.makeUnsafe<void>(),
   };
   const spawner = ChildProcessSpawner.make((command) =>
@@ -110,7 +113,20 @@ function makeFakeCodexAppServers(sound = false) {
               if (frame.method === "account/read") {
                 return startupWork.holdAccount
                   ? Deferred.succeed(startupWork.accountRequested, undefined)
-                  : respond(frame.id, { account: null, requiresOpenaiAuth: true });
+                  : respond(frame.id, {
+                      account: null,
+                      requiresOpenaiAuth: !startupWork.requirements,
+                    });
+              }
+              if (frame.method === "configRequirements/read") {
+                return respond(frame.id, { requirements: startupWork.requirements });
+              }
+              if (frame.method === "model/list") {
+                const error = { code: -32603, message: "Catalog unavailable" };
+                return Queue.offer(
+                  output,
+                  new TextEncoder().encode(`${JSON.stringify({ id: frame.id, error })}\n`),
+                );
               }
               if (frame.method === "plugin/installed") {
                 const plugin = {
@@ -448,36 +464,31 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   assert.strictEqual(codexCustomEndpoint({}), undefined);
 });
 
-it.effect("reports a policy that leaves no compatible Codex access mode", () =>
+it.effect("keeps a policy that rules out every mode across a model error and a probe timeout", () =>
   Effect.gen(function* () {
-    const runtimeAccess = codexRuntimeAccess({
-      requirements: {
-        allowedSandboxModes: ["read-only"],
-        allowedApprovalsReviewers: ["auto_review"],
-      },
-    });
-    const provider = yield* checkCodexProviderStatus(
-      defaultCodexSettings,
-      () =>
-        Effect.succeed({
-          account: { account: null, requiresOpenaiAuth: false },
-          version: "0.180.0",
-          models: [{ slug: "test", name: "Test", isCustom: false, capabilities: null }],
-          skills: [],
-          runtimeAccess,
-        }),
-      {},
-    );
+    const { spawner, startupWork } = makeFakeCodexAppServers();
+    startupWork.requirements = {
+      allowedSandboxModes: ["read-only"],
+      allowedApprovalsReviewers: ["auto_review"],
+    };
+    const settings = { ...defaultCodexSettings, customModels: ["private-model"] };
+    const snapshot: CodexAppServerProviderSnapshot = yield* probeCodexAppServerProvider({
+      binaryPath: "codex",
+      cwd: "/project",
+      probeTimeoutMs: 10_000,
+      startupWorkScope: yield* Scope.Scope,
+    }).pipe(Effect.scoped, Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const provider = yield* checkCodexProviderStatus(settings, () => Effect.succeed(snapshot), {});
     assert.deepEqual(provider.supportedRuntimeModes, []);
     assert.deepEqual(provider.models, []);
     assert.equal(provider.status, "error");
     assert.include(provider.message, "sandbox and reviewer");
 
     const refresh = yield* checkCodexProviderStatus(
-      { ...defaultCodexSettings, customModels: ["private-model"] },
+      settings,
       () => Effect.never,
       {},
-      { runtimeAccess: () => runtimeAccess },
+      { runtimeAccess: () => snapshot.runtimeAccess },
     ).pipe(Effect.forkChild);
     yield* TestClock.adjust("1 minute");
     const timedOut = yield* Fiber.join(refresh);

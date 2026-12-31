@@ -623,10 +623,14 @@ const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
   let cursor: string | null | undefined = undefined;
 
   do {
-    const response: CodexSchema.V2ModelListResponse = yield* client.request(
-      "model/list",
-      cursor ? { cursor } : {},
-    );
+    const response: CodexSchema.V2ModelListResponse | undefined = yield* client
+      .request("model/list", cursor ? { cursor } : {})
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logDebug("Codex model list failed.", { cause }).pipe(Effect.as(undefined)),
+        ),
+      );
+    if (!response) return undefined;
     models.push(...parseCodexModelListResponse(response));
     cursor = response.nextCursor;
   } while (cursor);
@@ -890,7 +894,11 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
     const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
     const discovery = yield* Effect.all(
       [
-        withCodexDiscoveryDeadline(opened.listSkills(input.cwd), deadlineMs),
+        withCodexDiscoveryDeadline(opened.listSkills(input.cwd), deadlineMs).pipe(
+          Effect.catch((cause) =>
+            Effect.logDebug("Codex skill list failed.", { cause }).pipe(Effect.as(undefined)),
+          ),
+        ),
         accountResponse.account?.type === "chatgpt"
           ? requestCodexChatGptModels({
               client,
@@ -1445,9 +1453,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   const message = noMode
     ? CODEX_NO_RUNTIME_MODES
     : (accountStatus.message ??
-      (snapshot.models === undefined
-        ? "Codex did not return its model catalog in time."
-        : undefined));
+      (snapshot.models === undefined ? "Codex did not return its model catalog." : undefined));
   return buildServerProvider({
     presentation,
     enabled: codexSettings.enabled,

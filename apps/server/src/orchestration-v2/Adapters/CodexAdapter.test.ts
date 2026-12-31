@@ -72,6 +72,7 @@ import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachme
 import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
+import type { CodexRuntimeAccess } from "../../provider/CodexProvider.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
@@ -1545,30 +1546,37 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("keeps the session policy for a confirmed renewal but not a replacement login", () =>
+  it.effect("uses the running app-server's policy after a login change", () =>
     Effect.gen(function* () {
-      let login = { account: "first" };
+      let login: { account: string; access?: CodexRuntimeAccess } = { account: "first" };
+      let unavailable = false;
       const { thread, controller } = yield* openCodexHarness({
         runtimePolicy: { runtimeMode: "full-access" },
-        runtimeAccess: () => undefined,
+        runtimeAccess: () => login.access,
         usageLogin: () => login,
         client: {
-          onRequest: (method, _params, _controller, fallback) =>
-            method === "configRequirements/read"
-              ? Effect.succeed({ requirements: null })
-              : fallback(),
+          onRequest: (method, _params, _controller, fallback) => {
+            if (method !== "configRequirements/read") return fallback();
+            if (unavailable) return Effect.fail(codexRpcError(method, -32603, "Unavailable"));
+            return Effect.succeed({ requirements: { allowedApprovalsReviewers: ["auto_review"] } });
+          },
         },
       });
-      // Rewriting auth.json creates a new login object even for the same account and workspace.
-      login = { account: "first" };
+      yield* thread.turn("Before discovery.");
+      // A confirmed renewal can use the new probe. A different login must use neither cache.
+      login = { account: "first", access: {} };
       yield* thread.turn("Continue after renewal.");
-      login = { account: "second" };
+      login = { account: "second", access: { supportedRuntimeModes: [] } };
+      unavailable = true;
       const error = yield* Effect.flip(thread.turn("Continue."));
       assert.instanceOf(error.cause, ProviderSetupError);
-      assert.lengthOf(
-        controller.requests().filter((r) => r.method === "turn/start"),
-        1,
-      );
+      unavailable = false;
+      yield* thread.turn("Try again on the same session.");
+      const turns = controller.requests().filter((r) => r.method === "turn/start");
+      assert.lengthOf(turns, 3);
+      assert.deepInclude(turns[0]?.params, { approvalsReviewer: "auto_review" });
+      assert.deepInclude(turns[1]?.params, { approvalsReviewer: "user" });
+      assert.deepInclude(turns[2]?.params, { approvalsReviewer: "auto_review" });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

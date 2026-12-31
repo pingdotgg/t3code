@@ -2922,25 +2922,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        const sessionRequirements = yield* ensureInitialized.pipe(
+        const readSessionRequirements = ensureInitialized.pipe(
           Effect.andThen(client.request("configRequirements/read", undefined)),
           Effect.timeout("5 seconds"),
+        );
+        const sessionRequirements = yield* readSessionRequirements.pipe(
           Effect.cachedWithTTL((exit) =>
             Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
           ),
-          Effect.map(Effect.orElseSucceed(() => undefined)),
         );
         const allowedApprovalsReviewers = Effect.fnUntraced(function* (mode: RuntimeMode) {
           const readAccess = adapterOptions.runtimeAccess;
           if (!readAccess) return undefined;
-          let access = readAccess(resolvedRuntime?.revision);
+          // After an auth.json rewrite the running app-server may still use the old login.
+          // Neither login's cached policy can tell us what that process now allows.
+          const login = adapterOptions.usageLogin?.();
+          const current = isUsageLoginCurrent();
+          const providerAccess = () =>
+            current ? readAccess(resolvedRuntime?.revision) : undefined;
+          let access = providerAccess();
           if (!access) {
-            // A restart can run before discovery. Use this session instead of waiting for startup.
-            const response = yield* sessionRequirements;
-            // A running app-server can retain the previous login after auth.json changes.
-            access =
-              readAccess(resolvedRuntime?.revision) ??
-              (isUsageLoginCurrent() ? codexRuntimeAccess(response) : undefined);
+            const response = yield* (current ? sessionRequirements : readSessionRequirements).pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
+            if (login === adapterOptions.usageLogin?.()) {
+              access = providerAccess() ?? codexRuntimeAccess(response);
+            }
           }
           if (!access) {
             return yield* new ProviderSetupError({
