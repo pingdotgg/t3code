@@ -207,6 +207,7 @@ interface ActiveTurn {
   missedEvents: boolean;
   steps: number;
   readonly models: Set<string>;
+  reportedModel: string | undefined;
   lastStep: Tokens | undefined;
   before: string | null | undefined;
   compaction: { readonly nativeId: string; readonly startedAt: DateTime.Utc } | undefined;
@@ -897,6 +898,12 @@ const commandOf = (text: string) => {
 const skillMentions = (text: string) => [
   ...new Set(matchSkillMentions(text).map((match) => match.name)),
 ];
+
+const reportedModelSlug = (providerID: string | undefined, modelID: string | undefined) => {
+  const provider = providerID?.trim();
+  const model = modelID?.trim();
+  return provider && model ? `${provider}/${model}` : undefined;
+};
 
 const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["status"]) => {
   // A step whose start was missed, in a reconnect gap or as an unreadable event, ran on an unreported model.
@@ -2127,6 +2134,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       missedEvents: false,
       steps: 0,
       models: new Set(),
+      reportedModel: undefined,
       lastStep: undefined,
       before: undefined,
       compaction: undefined,
@@ -3217,6 +3225,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         completedAt,
         ...(promptDropped ? { promptDropped: true } : {}),
         turnTokenUsage: turnTokenUsage(turn, terminal.status),
+        ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
         ...(lastStep === undefined
           ? {}
           : { tokenUsage: stepTokenUsage(lastStep, window, completedAt) }),
@@ -3963,10 +3972,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* emitCompaction(state, turn, "completed", event.data.text);
         case "session.compaction.failed":
           return yield* emitCompaction(state, turn, "failed");
-        case "session.step.started":
+        case "session.step.started": {
           turn.startedSteps += 1;
-          turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
+          const model = reportedModelSlug(event.data.model.providerID, event.data.model.id);
+          if (model !== undefined) {
+            turn.models.add(model);
+            turn.reportedModel = model;
+          }
           return;
+        }
         case "session.step.ended":
         case "session.step.failed": {
           const tokens = event.data.tokens;
@@ -4985,6 +4999,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               continue;
             }
             if (message.type !== "assistant") continue;
+            const backfilledModel = reportedModelSlug(message.model.providerID, message.model.id);
+            if (backfilledModel !== undefined) turn.reportedModel = backfilledModel;
             const ordinals = { text: 0, reasoning: 0 };
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {
