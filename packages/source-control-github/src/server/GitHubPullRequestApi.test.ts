@@ -86,6 +86,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
       viewerPermission: "WRITE",
       defaultBranchRef: null as Readonly<Record<string, unknown>> | null,
       pullRequest: {
+        id: "PR_7",
         number: 7,
         title: "Pull request 7",
         url: "https://github.com/acme/web/pull/7",
@@ -3172,6 +3173,37 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       expect(variablesOf("addComment(")).toEqual([{ subjectId: "PR_7", body: "Looks good." }]);
       expect(queryAt(mockedExecute.mock.calls.length - 1)).not.toContain("Looks good.");
+    }),
+  );
+
+  it.effect("comments on the pull request its detail named, without asking for it again", () =>
+    Effect.gen(function* () {
+      const input = { ...pullRequestInput, number: 6952 };
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      route(...detailRoutes(coreResponse({ id: "PR_6952", number: 6952 })));
+      yield* cli.getPullRequestDetail(input);
+
+      // The repository name has changed hands: the number is no pull request there any more.
+      route([NODE_ID_QUERY, { data: { repository: { pullRequest: null } } }]);
+      yield* cli.commentOnPullRequest({ ...input, body: "Looks good." });
+
+      expect(variablesOf(NODE_ID_QUERY)).toEqual([]);
+      expect(variablesOf("addComment(")).toEqual([{ subjectId: "PR_6952", body: "Looks good." }]);
+      expect(mockedExecute.mock.calls.every(([call]) => call.kind === "graphql")).toBe(true);
+    }),
+  );
+
+  it.effect("refuses a comment on a number that is no pull request and was never read", () =>
+    Effect.gen(function* () {
+      route([NODE_ID_QUERY, { data: { repository: { pullRequest: null } } }]);
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const error = yield* Effect.flip(
+        cli.commentOnPullRequest({ ...pullRequestInput, number: 6953, body: "Looks good." }),
+      );
+
+      expect(error._tag).toBe("GitHubApiNotFoundError");
+      expect(variablesOf("addComment(")).toEqual([]);
     }),
   );
 

@@ -1546,8 +1546,24 @@ export const make = Effect.gen(function* () {
     return { pages, truncated: repeated || (last !== undefined && options.hasNextPage(last)) };
   });
 
-  // Immutable PR node IDs can be cached across viewed-file toggles.
+  // Immutable PR node IDs can be cached across viewed-file toggles. Only an ID GitHub gave for a
+  // pull request is held, so a write that follows one never lands on an issue of the same number.
   const nodeIds = new Map<string, string>();
+  const nodeIdKey = (input: {
+    readonly repository: string;
+    readonly host: string;
+    readonly number: number;
+  }) => {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    return `${input.host} ${owner}/${name} ${input.number}`;
+  };
+  const rememberNodeId = (key: string, nodeId: string) => {
+    if (!nodeIds.delete(key) && nodeIds.size >= NODE_ID_CACHE_CAPACITY) {
+      const oldest = nodeIds.keys().next().value;
+      if (oldest !== undefined) nodeIds.delete(oldest);
+    }
+    nodeIds.set(key, nodeId);
+  };
 
   const pullRequestNodeId = (input: {
     readonly cwd: string;
@@ -1557,7 +1573,7 @@ export const make = Effect.gen(function* () {
     readonly operation: string;
   }): Effect.Effect<string, GitHubPullRequestApiError> => {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const key = `${input.host} ${owner}/${name} ${input.number}`;
+    const key = nodeIdKey(input);
     const held = nodeIds.get(key);
     if (held !== undefined) {
       nodeIds.delete(key);
@@ -1568,15 +1584,7 @@ export const make = Effect.gen(function* () {
       graphql({ ...input, allowReserve: true }),
       Effect.map(toPullRequestNodeId),
       Effect.flatMap(found(input)),
-      Effect.tap((nodeId) =>
-        Effect.sync(() => {
-          if (nodeIds.size >= NODE_ID_CACHE_CAPACITY) {
-            const oldest = nodeIds.keys().next().value;
-            if (oldest !== undefined) nodeIds.delete(oldest);
-          }
-          nodeIds.set(key, nodeId);
-        }),
-      ),
+      Effect.tap((nodeId) => Effect.sync(() => rememberNodeId(key, nodeId))),
     );
   };
 
@@ -2334,6 +2342,7 @@ export const make = Effect.gen(function* () {
     const { core, repository } = yield* detail.pipe(graphql(target));
     const pr = repository?.pullRequest;
     if (repository == null || pr == null) return core;
+    rememberNodeId(nodeIdKey(input), pr.id);
     if (!("viewerCanUpdateBranch" in pr)) {
       if (core.state !== "open") return core;
       const behindBy = yield* compareEnterpriseBase(target, pr);

@@ -352,6 +352,7 @@ describe("pull request detail decoding", () => {
           autoMergeAllowed: true,
           viewerPermission: "WRITE",
           pullRequest: {
+            id: "PR_7",
             number: 7,
             title: "Detail",
             url: "https://github.com/pingdotgg/t3code/pull/7",
