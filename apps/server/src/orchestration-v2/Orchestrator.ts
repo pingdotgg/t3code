@@ -329,6 +329,7 @@ import {
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
@@ -4570,6 +4571,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
       return;
+    if (
+      !resolveProjectSettings(
+        yield* serverSettings.getSettings.pipe(Effect.orDie),
+        thread.projectId,
+      ).settings.generateThreadTitles
+    )
+      return;
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [
@@ -6703,6 +6711,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestResultAt, { milliseconds: 1 });
     }
+    const regenerateTitleEnabled =
+      command.type === "thread.metadata.update" && command.regenerateTitle === true
+        ? resolveProjectSettings(
+            yield* serverSettings.getSettings.pipe(Effect.orDie),
+            thread.projectId,
+          ).settings.generateThreadTitles
+        : false;
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -6947,7 +6962,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       : []),
                   ],
                 }),
-            ...(command.regenerateTitle === true
+            ...(command.regenerateTitle === true && regenerateTitleEnabled
               ? { titleRegeneration: { requestId: command.commandId, startedAt: now } }
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
@@ -7503,7 +7518,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     }
 
-    if (command.type === "thread.metadata.update" && command.regenerateTitle === true) {
+    if (
+      command.type === "thread.metadata.update" &&
+      command.regenerateTitle === true &&
+      regenerateTitleEnabled
+    ) {
       yield* Ref.update(effects, (existing) => [
         ...existing,
         pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
@@ -9835,13 +9854,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* projectionStore.getMessageCount(command.threadId).pipe(mapDispatchError(command))) ===
         0 &&
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
+    const generateThreadTitles =
+      (seedsUntitledThread ||
+        (command.createdBy === "user" && projection.thread.titleRenamed !== true)) &&
+      resolveProjectSettings(
+        yield* serverSettings.getSettings.pipe(Effect.orDie),
+        projection.thread.projectId,
+      ).settings.generateThreadTitles;
     if (
       !isNativeMaintenanceCommand(command) &&
       (seedsUntitledThread ||
         (command.createdBy === "user" &&
           // A draft opened by `/compact` is titled after it, so only a chosen title stays here.
           projection.thread.titleRenamed !== true &&
-          (yield* onlyMaintenanceHistory)))
+          (yield* onlyMaintenanceHistory))) &&
+      generateThreadTitles
     ) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {

@@ -4261,16 +4261,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { name: "blank", text: "blank", settled: false },
-    { name: "chip", text: "chip", settled: false },
-    { name: "settled", text: "blank", settled: true },
+    { name: "blank", text: "blank", settled: false, disabled: false },
+    { name: "chip", text: "chip", settled: false, disabled: false },
+    { name: "settled", text: "blank", settled: true, disabled: false },
+    { name: "disabled", text: "blank", settled: false, disabled: true },
   ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
-    ({ name, text, settled }) =>
+    "handles voice-only thread retitling after its first turn completes ($name)",
+    ({ name, text, settled, disabled }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
         const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+        if (disabled) {
+          yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+            generateThreadTitles: false,
+          });
+        }
         const threadId = ThreadId.make(`runtime-layer-voice-title-${name}`);
         const recording = {
           type: "file" as const,
@@ -4341,24 +4347,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             requestId: CommandId.make(`runtime-layer-voice-title-${name}-message`),
           });
           const projection = yield* orchestrator.getThreadProjection(threadId);
-          assert.isNull(projection.thread.titleRegeneration);
+          assert.isNotOk(projection.thread.titleRegeneration);
         }
 
-        const retitled = yield* orchestrator
-          .streamStoredEventsFrom({
-            threadId,
-            afterSequence: 0,
-            eventType: "thread.metadata-updated",
-          })
-          .pipe(
-            Stream.filter(
-              (stored) =>
-                stored.event.type === "thread.metadata-updated" &&
-                stored.event.payload.titleRegeneration?.requestId === requestId,
-            ),
-            Stream.runHead,
-            Effect.forkChild,
-          );
+        const retitled = disabled
+          ? undefined
+          : yield* orchestrator
+              .streamStoredEventsFrom({
+                threadId,
+                afterSequence: 0,
+                eventType: "thread.metadata-updated",
+              })
+              .pipe(
+                Stream.filter(
+                  (stored) =>
+                    stored.event.type === "thread.metadata-updated" &&
+                    stored.event.payload.titleRegeneration?.requestId === requestId,
+                ),
+                Stream.runHead,
+                Effect.forkChild,
+              );
         const now = yield* DateTime.now;
         yield* eventSink.write({
           commandId: CommandId.make(`runtime-layer-voice-title-${name}-completed`),
@@ -4373,7 +4381,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
           ],
         });
-        yield* Fiber.join(retitled);
+        if (disabled) {
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.isNotOk(projection.thread.titleRegeneration);
+          assert.isTrue(
+            Option.isNone(yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`)),
+          );
+          return;
+        }
+        if (retitled !== undefined) yield* Fiber.join(retitled);
 
         const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);
         assert.deepEqual(Option.getOrUndefined(effect)?.request, {
@@ -4381,6 +4397,72 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           kind: { type: "regenerate" },
         });
       }),
+  );
+
+  it.effect("does not arm initial or manual title generation when disabled", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+        generateThreadTitles: false,
+      });
+      const threadId = ThreadId.make("runtime-layer-title-generation-disabled");
+      const projectId = ProjectId.make("runtime-layer-title-generation-disabled-project");
+      yield* seedProject({
+        projectId,
+        title: "Disabled title generation",
+        workspaceRoot: "/tmp/runtime-layer-title-generation-disabled-project",
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-title-generation-disabled-create"),
+        threadId,
+        projectId,
+        title: "New thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const messageCommandId = CommandId.make("runtime-layer-title-generation-disabled-message");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: messageCommandId,
+        threadId,
+        messageId: MessageId.make("runtime-layer-title-generation-disabled-message"),
+        text: "Investigate the flaky login test",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNotOk(initial.thread.titleRegeneration);
+      assert.isTrue(
+        Option.isNone(yield* effectOutbox.get(`effect:${messageCommandId}:thread-title.generate`)),
+      );
+
+      const regenerateCommandId = CommandId.make("runtime-layer-title-generation-disabled-manual");
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: regenerateCommandId,
+        threadId,
+        regenerateTitle: true,
+      });
+      const manual = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNotOk(manual.thread.titleRegeneration);
+      assert.isTrue(
+        Option.isNone(
+          yield* effectOutbox.get(`effect:${regenerateCommandId}:thread-title.generate`),
+        ),
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.

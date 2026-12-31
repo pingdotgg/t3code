@@ -515,10 +515,6 @@ describe("ThreadTitleRegenerationService", () => {
         assert.equal(harness.generateThreadTitle.mock.calls.length, 0);
         assert.equal(projection.thread.title, "Seed title");
         assert.isNotOk(projection.thread.titleRegeneration);
-        assert.deepInclude(projection.thread.lastTitleRegeneration, {
-          requestId,
-          status: "unchanged",
-        });
       }).pipe(Effect.provide(harness.layer));
     }),
   );
