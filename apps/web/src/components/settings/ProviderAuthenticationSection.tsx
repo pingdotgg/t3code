@@ -605,14 +605,16 @@ export function ProviderAuthenticationSection({
                               const input = terminalQueue.current.shift()!;
                               const result = await respond({ environmentId, input });
                               if (result._tag !== "Success") {
-                                terminalQueue.current = [];
+                                // A sign-in started since then shares this queue, and its input still goes out.
+                                terminalQueue.current = terminalQueue.current.filter(
+                                  (queued) => queued.flowId !== input.flowId,
+                                );
                                 if (!isAtomCommandInterrupted(result))
                                   setError({
                                     ...attempt,
                                     flowId: input.flowId,
                                     message: gt`The provider sign-in terminal is no longer available.`,
                                   });
-                                break;
                               }
                             }
                           })()
