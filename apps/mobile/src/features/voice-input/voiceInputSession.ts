@@ -40,6 +40,7 @@ export type VoiceInputSnapshot = {
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
   readonly rawAudio: boolean;
+  readonly hasFailedRecording: boolean;
 };
 
 export type VoiceRecordingSample = {
@@ -116,6 +117,7 @@ export class VoiceInputSession {
     pendingSendOwnerKey: null,
     draftHadText: false,
     rawAudio: false,
+    hasFailedRecording: false,
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
@@ -313,6 +315,7 @@ export class VoiceInputSession {
       ...this.snapshot,
       state,
       rawAudio: Boolean(this.target?.recordingHandler),
+      hasFailedRecording: this.controller.hasFailedRecording,
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,

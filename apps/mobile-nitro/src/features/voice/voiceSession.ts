@@ -147,6 +147,7 @@ export type VoiceInputSnapshot = {
   /** A send waits until the recording or transcript is in the owner's draft. */
   readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
   readonly rawAudio: boolean;
+  readonly hasFailedRecording: boolean;
 };
 
 const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
@@ -158,6 +159,7 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   focusedOwners: new Set(),
   pendingSend: null,
   rawAudio: false,
+  hasFailedRecording: false,
 };
 
 function capturesAudio(phase: VoiceInputPhase): boolean {
@@ -375,6 +377,7 @@ class GlobalVoiceSession {
       ...this.snapshot,
       state,
       rawAudio: Boolean(this.target?.recordingHandler),
+      hasFailedRecording: this.controller?.hasFailedRecording ?? false,
       pendingSend,
       ownerKey: this.target?.ownerKey ?? null,
       label: this.target?.label ?? null,

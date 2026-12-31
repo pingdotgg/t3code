@@ -192,6 +192,15 @@ export function useVoiceInputController(input: {
       session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
     blocksSubmission: isBusy,
     start,
+    /** Sends the kept recording again; undefined when `start` would record a new one. */
+    retry:
+      owns &&
+      global.hasFailedRecording &&
+      global.rawAudio === !!input.recordingHandler &&
+      isAvailable &&
+      !input.disabled
+        ? start
+        : undefined,
     stop: global.stop,
     cancel: global.cancel,
     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),

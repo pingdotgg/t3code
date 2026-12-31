@@ -489,6 +489,7 @@ describe("global voice input", () => {
     await session.start(createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 }));
     await session.controller.stop();
     expect(session.controller.currentState.phase).toBe("error");
+    expect(session.getSnapshot().hasFailedRecording).toBe(true);
     expect(deleteRecording).not.toHaveBeenCalled();
 
     await session.retry();

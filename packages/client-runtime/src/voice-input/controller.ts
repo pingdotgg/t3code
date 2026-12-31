@@ -564,6 +564,11 @@ export class VoiceInputController {
     }
   }
 
+  /** The next start sends this recording again instead of opening the microphone. */
+  get hasFailedRecording(): boolean {
+    return this.retryRecording !== null;
+  }
+
   stop(): Promise<void> {
     if (this.state.phase !== "recording") return Promise.resolve();
     return this.finishRecording(false, null);

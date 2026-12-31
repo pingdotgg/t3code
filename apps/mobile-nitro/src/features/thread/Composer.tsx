@@ -105,6 +105,7 @@ import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { Button } from "../../ui/Button.tsx";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -498,6 +499,7 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly onRetry?: (() => void) | undefined;
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
@@ -524,6 +526,11 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
+      {props.onRetry ? (
+        <View>
+          <Button label={m(msg("Retry"))} compact onPress={props.onRetry} />
+        </View>
+      ) : null}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -2149,6 +2156,7 @@ export const Composer = memo(function Composer(props: {
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
+            onRetry={dictation.canRetry ? dictation.start : undefined}
             onDismiss={dictation.cancel}
           />
         )
