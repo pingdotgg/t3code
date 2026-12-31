@@ -190,22 +190,29 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
 
-/** Gives each unsent new chat back the model, permissions and files it was saved with. */
-export async function restoreUnsentNewChats(): Promise<void> {
-  const [outboxReady] = await Promise.all([
-    startThreadOutbox(),
-    waitForComposerDraftsLoaded(),
-    waitForReviewCommentsLoaded(),
-  ]);
-  if (appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
-  const drafts = appAtomRegistry.get(composerDraftsAtom);
-  // An existing thread's unsent files, which need no outbox; ones attached since the launch stay.
-  for (const [key, { files, newChat }] of Object.entries(drafts)) {
+let threadFilesRestored = false;
+
+// An existing thread's unsent files, once: a later pass would bring back files a send has taken.
+function restoreThreadDraftFiles() {
+  if (threadFilesRestored) return;
+  threadFilesRestored = true;
+  for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
     if (files && !newChat && readDraftAttachments(key).length === 0) {
       restoreDraftAttachments(key, files.environmentId, files.attachments);
     }
   }
-  if (!outboxReady) return;
+}
+
+/** Gives each unsent new chat back the model, permissions and files it was saved with. */
+export async function restoreUnsentNewChats(): Promise<void> {
+  const [outboxReady] = await Promise.all([
+    startThreadOutbox(),
+    // With the drafts' text, so a thread's draft is never shown without its files.
+    waitForComposerDraftsLoaded().then(restoreThreadDraftFiles),
+    waitForReviewCommentsLoaded(),
+  ]);
+  if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
+  const drafts = appAtomRegistry.get(composerDraftsAtom);
   for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
     if (!newChatFromCache || !newChat) continue;
     if (appAtomRegistry.get(creationStartedAtom(newChat))) {
