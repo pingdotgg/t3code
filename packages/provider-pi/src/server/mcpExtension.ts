@@ -12,14 +12,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { Type } from "typebox";
+import { expandedAssistantCitationRanges } from "@t3tools/shared/assistantCitations";
 import { piMcpConfig } from "./mcpExtensionSource.ts";
 
 const ANTHROPIC_FAST_MODE_MODELS = new Set<string>(piMcpConfig.ANTHROPIC_FAST_MODE_MODELS);
 const PI_SKILL_MENTION_PATTERN = new RegExp(piMcpConfig.SKILL_MENTION_PATTERN, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(piMcpConfig.SKILL_TRAILING_PUNCTUATION);
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
-const EXPANDED_ASSISTANT_CITATION_BLOCK =
-  /\n\n<assistant_citations>\n[\s\S]*?\n<\/assistant_citations>/g;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set<string>(piMcpConfig.FILE_CHANGE_TOOLS);
@@ -372,43 +371,48 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     inlineContext = undefined;
     const ownText = event.text.slice(context?.length ?? 0);
     const code = context?.code ?? [];
-    const citationRanges = [...ownText.matchAll(EXPANDED_ASSISTANT_CITATION_BLOCK)].map(
-      (match) => ({
-        start: match.index,
-        end: match.index + match[0].length,
-      }),
-    );
+    const citationRanges = expandedAssistantCitationRanges(ownText);
     if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    let passed = 0;
-    for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
-      if (citationRanges.some(({ start, end }) => match.index >= start && match.index < end)) {
-        continue;
+    const loadMentions = async (text: string, citationComment = false) => {
+      let passed = 0;
+      for (const match of text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+        if (
+          !citationComment &&
+          citationRanges.some(({ start, end }) => match.index >= start && match.index < end)
+        ) {
+          continue;
+        }
+        // Inside a range, an odd number of its sorted boundaries has passed.
+        while (!citationComment && code[passed] !== undefined && code[passed]! <= match.index)
+          passed++;
+        if (!citationComment && passed % 2 === 1) continue;
+        // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
+        const token = match[1] ?? "";
+        let end = token.length;
+        while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
+        const name = token.slice(0, end);
+        if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
+        const command = commands.find((candidate) => candidate.name === "skill:" + name);
+        if (command === undefined) continue;
+        seen.add(name);
+        const path = command.sourceInfo.path;
+        try {
+          const body = stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
+          blocks.push(
+            `<skill name="${name}" location="${path}">\nReferences are relative to ${NodePath.dirname(path)}.\n\n${body}\n</skill>`,
+          );
+        } catch {
+          ctx.ui.notify(`Could not load skill ${name} from ${path}.`, "error");
+        }
       }
-      // Inside a range, an odd number of its sorted boundaries has passed.
-      while (code[passed] !== undefined && code[passed]! <= match.index) passed++;
-      if (passed % 2 === 1) continue;
-      // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
-      const token = match[1] ?? "";
-      let end = token.length;
-      while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
-      const name = token.slice(0, end);
-      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
-      const command = commands.find((candidate) => candidate.name === "skill:" + name);
-      if (command === undefined) continue;
-      seen.add(name);
-      const path = command.sourceInfo.path;
-      try {
-        const body = stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
-        blocks.push(
-          `<skill name="${name}" location="${path}">\nReferences are relative to ${NodePath.dirname(path)}.\n\n${body}\n</skill>`,
-        );
-      } catch {
-        ctx.ui.notify(`Could not load skill ${name} from ${path}.`, "error");
-      }
+    };
+    await loadMentions(ownText);
+    for (const comment of citationRanges.flatMap(({ comments }) => comments)) {
+      await loadMentions(comment, true);
     }
     if (blocks.length === 0) return;
     return {

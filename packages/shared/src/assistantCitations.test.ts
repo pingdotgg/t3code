@@ -8,6 +8,8 @@ import {
   expandAssistantCitationsForProvider,
   formatAssistantCitationHref,
   parseAssistantCitationHref,
+  reindexExpandedAssistantCitationIds,
+  rewriteOutsideExpandedAssistantCitations,
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "./assistantCitations.ts";
@@ -146,6 +148,38 @@ describe("assistant citation references", () => {
     expect(range).toBeDefined();
     expect(expanded.slice(range!.start, range!.end)).toContain("<assistant_citations>");
     expect(range?.comments).toStrictEqual(["$review this"]);
+  });
+
+  it("rewrites citation comments without touching quoted fields", () => {
+    const expanded = expandAssistantCitationsForProvider(
+      serializeAssistantCitation({
+        ...citation,
+        text: "Quoted $review text",
+        comment: "Please $review this",
+      }),
+    );
+
+    const rewritten = rewriteOutsideExpandedAssistantCitations(expanded, (text) =>
+      text.replace(/\$review/g, "/review"),
+    );
+
+    expect(rewritten).toContain('"text": "Quoted $review text"');
+    expect(rewritten).toContain('"comment": "Please /review this"');
+  });
+
+  it("reindexes citation blocks expanded independently before joining", () => {
+    const first = expandAssistantCitationsForProvider(serializeAssistantCitation(citation));
+    const second = expandAssistantCitationsForProvider(
+      serializeAssistantCitation({ ...citation, messageId: MessageId.make("assistant-two") }),
+    );
+
+    const reindexed = reindexExpandedAssistantCitationIds(`${first}\n\n${second}`);
+
+    expect(reindexed).toMatch(/^\[assistant-quote-1\][\s\S]*\n\n\[assistant-quote-2\]/);
+    expect(reindexed.match(/"id": "assistant-quote-[12]"/g)).toEqual([
+      '"id": "assistant-quote-1"',
+      '"id": "assistant-quote-2"',
+    ]);
   });
 
   it("replaces each marker once, including adjacent and repeated citations", () => {

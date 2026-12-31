@@ -201,11 +201,9 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
 
 // Expansion escapes "<" inside the block, so a match never scans past the next tag.
 const EXPANDED_CITATIONS = /\n\n<assistant_citations>\n[^<[]*(\[[^<]*)<\/assistant_citations>/g;
-const decodeCitationComments = Schema.decodeUnknownOption(
+const decodeExpandedCitations = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Array(
-      Schema.Struct({ citation: Schema.Struct({ comment: Schema.optional(Schema.String) }) }),
-    ),
+    Schema.Array(Schema.Struct({ id: Schema.String, citation: AssistantCitation })),
   ),
 );
 
@@ -220,13 +218,16 @@ export function expandedAssistantCitationRanges(
   prompt: string,
 ): ReadonlyArray<ExpandedAssistantCitationRange> {
   return [...prompt.matchAll(EXPANDED_CITATIONS)].flatMap((match) => {
-    const comments = Option.match(decodeCitationComments(match[1]!), {
-      onNone: () => null,
-      onSome: (citations) => citations.map(({ citation }) => citation.comment ?? ""),
-    });
-    return comments === null
+    const citations = Option.getOrNull(decodeExpandedCitations(match[1]!));
+    return citations === null
       ? []
-      : [{ start: match.index, end: match.index + match[0].length, comments }];
+      : [
+          {
+            start: match.index,
+            end: match.index + match[0].length,
+            comments: citations.map(({ citation }) => citation.comment ?? ""),
+          },
+        ];
   });
 }
 
@@ -251,10 +252,68 @@ export function rewriteOutsideExpandedAssistantCitations(
   let text = "";
   for (const range of expandedAssistantCitationRanges(prompt)) {
     text += rewrite(prompt.slice(cursor, range.start));
-    text += prompt.slice(range.start, range.end);
+    const block = prompt.slice(range.start, range.end);
+    const dataStart = block.indexOf("[");
+    const dataEnd = block.lastIndexOf("]") + 1;
+    const data = dataStart >= 0 && dataEnd > dataStart ? block.slice(dataStart, dataEnd) : "";
+    const citations = Option.getOrNull(decodeExpandedCitations(data));
+    if (citations === null) {
+      text += block;
+    } else {
+      const rewritten = citations.map(({ id, citation }) => ({
+        id,
+        citation:
+          citation.comment === undefined
+            ? citation
+            : { ...citation, comment: rewrite(citation.comment) },
+      }));
+      const encoded = JSON.stringify(rewritten, null, 2)
+        .replace(/</g, "\\u003c")
+        .replace(/>/g, "\\u003e")
+        .replace(/&/g, "\\u0026");
+      text += `${block.slice(0, dataStart)}${encoded}${block.slice(dataEnd)}`;
+    }
     cursor = range.end;
   }
   return text + rewrite(prompt.slice(cursor));
+}
+
+/** Renumber independently expanded citation blocks so their inline IDs stay unambiguous. */
+export function reindexExpandedAssistantCitationIds(prompt: string): string {
+  let cursor = 0;
+  let nextId = 1;
+  let text = "";
+  for (const range of expandedAssistantCitationRanges(prompt)) {
+    const before = prompt.slice(cursor, range.start);
+    const block = prompt.slice(range.start, range.end);
+    const dataStart = block.indexOf("[");
+    const dataEnd = block.lastIndexOf("]") + 1;
+    const data = dataStart >= 0 && dataEnd > dataStart ? block.slice(dataStart, dataEnd) : "";
+    const citations = Option.getOrNull(decodeExpandedCitations(data));
+    if (citations === null) {
+      text += before + block;
+      cursor = range.end;
+      continue;
+    }
+    const ids = new Map<string, string>();
+    const rewritten = citations.map(({ id, citation }) => {
+      const next = `assistant-quote-${nextId++}`;
+      ids.set(id, next);
+      return { id: next, citation };
+    });
+    const rewrittenBefore = before.replace(/\[assistant-quote-[^\]]+\]/g, (marker) => {
+      const id = marker.slice(1, -1);
+      const replacement = ids.get(id);
+      return replacement === undefined ? marker : `[${replacement}]`;
+    });
+    const encoded = JSON.stringify(rewritten, null, 2)
+      .replace(/</g, "\\u003c")
+      .replace(/>/g, "\\u003e")
+      .replace(/&/g, "\\u0026");
+    text += `${rewrittenBefore}${block.slice(0, dataStart)}${encoded}${block.slice(dataEnd)}`;
+    cursor = range.end;
+  }
+  return text + prompt.slice(cursor);
 }
 
 export type AssistantTextSelector = {

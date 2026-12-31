@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { reindexExpandedAssistantCitationIds } from "@t3tools/shared/assistantCitations";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -94,7 +95,9 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         withMessageReferences(message, session, false),
         previous.createdBy,
       );
-      const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
+      const joined = reindexExpandedAssistantCitationIds(
+        [promptText, text].filter((part) => part !== "").join("\n\n"),
+      );
       const files = [...attachments, ...message.attachments];
       if (
         joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
@@ -152,9 +155,11 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
-    const promptText = promptMessages
-      .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
-      .join("\n\n");
+    const promptText = reindexExpandedAssistantCitationIds(
+      promptMessages
+        .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
+        .join("\n\n"),
+    );
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
       promptText,
