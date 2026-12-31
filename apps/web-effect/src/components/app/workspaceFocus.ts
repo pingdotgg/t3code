@@ -59,6 +59,13 @@ function isInScrollView(target: HTMLElement): boolean {
   });
 }
 
+/**
+ * apps/web's canReturnFocusTo: focus can go back to an element without surprising the user while
+ * it is still in a visible workspace area and in view, so no list scrolls.
+ */
+export const canReturnFocusTo = (element: HTMLElement): boolean =>
+  element.closest(AREA_SELECTOR) !== null && isVisible(element) && isInScrollView(element);
+
 function focusArea(
   area: HTMLElement,
   lastFocused: ReadonlyMap<string, HTMLElement>,

@@ -244,3 +244,44 @@ it.live(
       ),
     ),
 );
+
+const panelOpenOnLauncher = makeBrowserApp({
+  url: "/local/thread-1",
+  primary: {
+    shell: {
+      threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" })],
+    },
+    threads: { timelines: { "thread-1": { projection: clampTurn } } },
+  },
+  storage: {
+    local: savedRightPanels({
+      "local:thread-1": { surfaces: [], activeSurfaceId: null, isOpen: true },
+    }),
+  },
+}).pipe(Layer.merge(appHostLayer));
+
+const rightPanel = () => document.querySelector<HTMLElement>("[data-layout-panel]");
+const panelButton = () =>
+  Array.from(rightPanel()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
+    (button) => !button.matches('[aria-label^="Toggle right panel"]') && button.tabIndex >= 0,
+  );
+const closePanelFromItsToggle = () =>
+  step(() =>
+    userEvent.click(
+      rightPanel()!.querySelector<HTMLElement>('button[aria-label^="Toggle right panel"]')!,
+    ),
+  );
+
+it.live("closing the panel returns focus to the control focus entered it from, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* mountApp;
+    const sidebarRow = () =>
+      document.querySelector<HTMLElement>('[data-sidebar-row][aria-label^="Timeline thread,"]');
+    yield* step(() => expect.poll(() => sidebarRow() && panelButton(), SETUP).toBeTruthy());
+    sidebarRow()!.focus();
+    panelButton()!.focus();
+    yield* closePanelFromItsToggle();
+    yield* step(() => expect.poll(() => rightPanel()?.hasAttribute("inert")).toBe(true));
+    yield* step(() => expect.poll(() => document.activeElement).toBe(sidebarRow()));
+  }).pipe(Effect.provide(panelOpenOnLauncher)),
+);
