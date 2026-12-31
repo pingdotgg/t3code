@@ -50,7 +50,9 @@ export function scoreModelPickerSearch(
   query: string,
 ): number | null {
   const parsed = parseModelPickerQuery(query);
-  return parsed === null ? 0 : scoreParsedModelPickerSearch(prepareSearchModel(model), parsed);
+  return parsed === null
+    ? 0
+    : scoreParsedModelPickerSearch(prepareSearchModel(model), parsed, model.isFavorite === true);
 }
 
 function parseModelPickerQuery(query: string) {
@@ -81,6 +83,7 @@ function prepareSearchModel(model: ModelPickerSearchableModel): SearchModel {
 function scoreParsedModelPickerSearch(
   prepared: SearchModel,
   parsed: { tokens: string[]; normalizedQuery: string },
+  isFavorite: boolean,
 ): number | null {
   if (prepared.exactNames.includes(parsed.normalizedQuery)) return MODEL_PICKER_EXACT_NAME_SCORE;
   const {
@@ -124,7 +127,7 @@ function scoreParsedModelPickerSearch(
     score += best;
   }
 
-  return model.isFavorite ? score - MODEL_PICKER_FAVORITE_SCORE_BOOST : score;
+  return isFavorite ? score - MODEL_PICKER_FAVORITE_SCORE_BOOST : score;
 }
 
 export function rankModelPickerSearch<T>(
@@ -132,25 +135,34 @@ export function rankModelPickerSearch<T>(
   query: string,
   toSearchable: (item: T) => ModelPickerSearchableModel,
 ): T[] {
-  return rankSearch(items, query, toSearchable);
+  return rankSearch(
+    items,
+    query,
+    (item) => prepareSearchModel(toSearchable(item)),
+    (_, { model }) => model.isFavorite === true,
+  );
 }
 
-/** Reuse text preparation and unchanged results while the catalog and its preferences are stable. */
-export function createModelPickerSearch<T, Preferences>(
-  toSearchable: (item: T, preferences: Preferences) => ModelPickerSearchableModel,
-): (items: readonly T[], query: string, preferences: Preferences) => readonly T[] {
-  let catalog: readonly T[] | undefined;
-  let catalogPreferences: Preferences | undefined;
-  let prepared: SearchModel[] = [];
-  let previous: readonly T[] = [];
-  return (items, query, preferences) => {
-    if (catalog !== items || catalogPreferences !== preferences) {
-      catalog = items;
-      catalogPreferences = preferences;
-      prepared = [];
+/**
+ * Prepares each item's text once, for as long as the item object lives, and returns the previous
+ * array when a query ranks the same items.
+ */
+export function createModelPickerSearch<T extends object>(
+  toSearchable: (item: T) => Omit<ModelPickerSearchableModel, "isFavorite">,
+): (items: readonly T[], query: string, isFavorite: (item: T) => boolean) => readonly T[] {
+  const preparedByItem = new WeakMap<T, SearchModel>();
+  const prepare = (item: T) => {
+    let prepared = preparedByItem.get(item);
+    if (!prepared) {
+      prepared = prepareSearchModel(toSearchable(item));
+      preparedByItem.set(item, prepared);
     }
-    const next = rankSearch(items, query, (item) => toSearchable(item, preferences), prepared);
-    if (previous.length !== next.length || !next.every((item, index) => item === previous[index])) {
+    return prepared;
+  };
+  let previous: readonly T[] = [];
+  return (items, query, isFavorite) => {
+    const next = rankSearch(items, query, prepare, isFavorite);
+    if (previous.length !== next.length || next.some((item, index) => item !== previous[index])) {
       previous = next;
     }
     return previous;
@@ -160,8 +172,8 @@ export function createModelPickerSearch<T, Preferences>(
 function rankSearch<T>(
   items: ReadonlyArray<T>,
   query: string,
-  toSearchable: (item: T) => ModelPickerSearchableModel,
-  prepared?: SearchModel[],
+  prepare: (item: T) => SearchModel,
+  isFavoriteItem: (item: T, prepared: SearchModel) => boolean,
 ): T[] {
   const parsed = parseModelPickerQuery(query);
   const ranked: Array<{
@@ -171,22 +183,10 @@ function rankSearch<T>(
     order: number;
   }> = [];
   items.forEach((item, order) => {
-    const cached = prepared?.[order];
-    const searchable = cached?.model ?? toSearchable(item);
-    let score: number | null = 0;
-    if (parsed !== null) {
-      const model = cached ?? prepareSearchModel(searchable);
-      if (prepared && cached === undefined) prepared[order] = model;
-      score = scoreParsedModelPickerSearch(model, parsed);
-    }
-    if (score !== null) {
-      ranked.push({
-        item,
-        score,
-        isFavorite: searchable.isFavorite === true,
-        order,
-      });
-    }
+    const prepared = prepare(item);
+    const isFavorite = isFavoriteItem(item, prepared);
+    const score = parsed === null ? 0 : scoreParsedModelPickerSearch(prepared, parsed, isFavorite);
+    if (score !== null) ranked.push({ item, score, isFavorite, order });
   });
   return ranked
     .sort(

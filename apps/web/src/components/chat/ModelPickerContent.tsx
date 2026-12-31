@@ -131,6 +131,15 @@ function shouldIncludeModelPickerOption(input: {
   );
 }
 
+const searchModels = createModelPickerSearch((model: ModelPickerItem) => ({
+  name: model.name,
+  slug: model.slug,
+  ...(model.shortName ? { shortName: model.shortName } : {}),
+  ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+  driverKind: model.driverKind,
+  providerDisplayName: model.instanceDisplayName,
+}));
+
 // Keep the compiler's catalog cache independent of the query that consumes it.
 function useModelPickerCatalog(
   environmentId: EnvironmentId | null,
@@ -377,7 +386,7 @@ function ModelPickerList({
     const index = itemKeys.indexOf(selectedKey);
     if (index <= 0) return undefined;
     return {
-      initialScrollIndex: { index, viewPosition: 0.5 },
+      initialScrollIndex: { index, viewPosition: 1 },
       alwaysRender: { keys: [selectedKey] },
     };
   });
@@ -775,25 +784,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
-  const searchingModels =
-    isSearching && lockedProvider !== null ? flatModels.filter(matchesLockedProvider) : flatModels;
-
-  const [searchModels] = useState(() =>
-    createModelPickerSearch((model: ModelPickerItem, favoriteKeys: ReadonlySet<string>) => ({
-      name: model.name,
-      slug: model.slug,
-      ...(model.shortName ? { shortName: model.shortName } : {}),
-      ...(model.subProvider ? { subProvider: model.subProvider } : {}),
-      driverKind: model.driverKind,
-      providerDisplayName: model.instanceDisplayName,
-      isFavorite: favoriteKeys.has(providerModelKey(model.instanceId, model.slug)),
-    })),
-  );
-
   const filteredModels = (() => {
     let result = flatModels;
 
-    if (isSearching) return searchModels(searchingModels, searchQuery, favoritesSet);
+    if (isSearching) {
+      const candidates = lockedProvider !== null ? result.filter(matchesLockedProvider) : result;
+      return searchModels(candidates, searchQuery, (model) =>
+        favoritesSet.has(providerModelKey(model.instanceId, model.slug)),
+      );
+    }
 
     if (lockedProvider !== null) {
       result = result.filter((m) => matchesLockedProvider(m));

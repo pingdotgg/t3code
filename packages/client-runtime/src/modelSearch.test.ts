@@ -136,21 +136,18 @@ function search(query: string, models: ReadonlyArray<CatalogModel> = catalog): s
 }
 
 describe("rankModelPickerSearch", () => {
-  it("reuses results only while successive queries return the same ranked models", () => {
-    const indexed = createModelPickerSearch(
-      (model: CatalogModel, favorites: ReadonlySet<string>) => ({
-        ...model,
-        isFavorite: favorites.has(model.name),
-      }),
+  it("reuses results until the ranking or the favorites change", () => {
+    const indexed = createModelPickerSearch((model: CatalogModel) => model);
+    const none = () => false;
+    const results = indexed(catalog, "gpt-6", none);
+    expect(indexed([...catalog], "GPT-6", none)).toBe(results);
+    expect(indexed(catalog, "gpt-6 luna", none)).toEqual(
+      rankModelPickerSearch(catalog, "gpt-6 luna", (model) => model),
     );
-    const favorites = new Set<string>();
-    const results = indexed(catalog, "gpt-6", favorites);
-    expect(indexed(catalog, "GPT-6", favorites)).toBe(results);
-    const narrowed = indexed(catalog, "gpt-6 luna", favorites);
-    expect(narrowed).not.toBe(results);
-    expect(narrowed).toEqual(rankModelPickerSearch(catalog, "gpt-6 luna", (model) => model));
     expect(results[0]?.name).not.toBe("GPT-6 Luna");
-    expect(indexed(catalog, "gpt-6", new Set(["GPT-6 Luna"]))[0]?.name).toBe("GPT-6 Luna");
+    expect(indexed(catalog, "gpt-6", (model) => model.name === "GPT-6 Luna")[0]?.name).toBe(
+      "GPT-6 Luna",
+    );
   });
 
   it("keeps newest first when a version token narrows the family", () => {

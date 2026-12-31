@@ -3,7 +3,7 @@ import {
   withRememberedModelOptions,
   withStoredModelOptions,
 } from "@t3tools/client-runtime/model-option-memory";
-import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { createModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
   isReasoningSelect,
   selectableProviderOptionChoices,
@@ -779,6 +779,14 @@ function EmptyView(props: { readonly message: string }) {
   );
 }
 
+const searchModels = createModelPickerSearch((option: ModelOption) => ({
+  driverKind: option.driver,
+  providerDisplayName: option.providerLabel,
+  name: option.label,
+  slug: option.selection.model,
+  shortName: option.shortName,
+}));
+
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
@@ -853,14 +861,7 @@ function ModelPickerContent() {
     ...older.filter((option) => legacyExpanded || option.key === current?.key),
   ];
   const visible = searching
-    ? rankModelPickerSearch(filtered, query, (option) => ({
-        driverKind: option.driver,
-        providerDisplayName: option.providerLabel,
-        name: option.label,
-        slug: option.selection.model,
-        shortName: option.shortName,
-        isFavorite: favoriteKeys.has(option.key),
-      }))
+    ? searchModels(filtered, query, (option) => favoriteKeys.has(option.key))
     : filtered;
 
   const descriptors = optionDescriptors(current, selection);
