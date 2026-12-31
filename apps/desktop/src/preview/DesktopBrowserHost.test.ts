@@ -17,6 +17,14 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeCdpReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Number })),
 );
+const decodeNetworkMessage = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      method: Schema.optional(Schema.String),
+      params: Schema.optional(Schema.Struct({ requestId: Schema.optional(Schema.String) })),
+    }),
+  ),
+);
 const decodeScreenshotReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({ id: Schema.Number, result: Schema.Struct({ data: Schema.String }) }),
@@ -142,7 +150,10 @@ const makeDebuggee = (
       webContents: webContents as unknown as Electron.WebContents,
       debugger: debuggee as unknown as Electron.Debugger,
     },
-    emit: (method: string, params: unknown) => emitter.emit("message", {}, method, params, ""),
+    emit: (method: string, params: unknown, sessionId = "") =>
+      emitter.emit("message", {}, method, params, sessionId),
+    startNavigation: () =>
+      webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
     navigate: () => webContents.emit("did-navigate"),
     reloads: () => reloads,
     /** The page's unsaved-changes guard blocks an unload, as Electron reports it; true if let through. */
@@ -241,6 +252,56 @@ const enableDownloadEvents = (
       expect(yield* Queue.take(replies)).toBe(id);
     }
   });
+
+/**
+ * A hidden guest with a client whose page and worker both asked for Network. `network` lists the
+ * Network commands Chromium got, and `requests` what the client heard about its requests.
+ */
+const hiddenNetworkGuest = Effect.gen(function* () {
+  const host = yield* makeDrawnHost;
+  const network: Array<string> = [];
+  const requests: Array<string> = [];
+  const debuggee = makeDebuggee({
+    answer: (method, sessionId) => {
+      if (method.startsWith("Network.")) network.push(`${sessionId ?? "page"} ${method}`);
+      return {};
+    },
+  });
+  host.attach(key, debuggee.tab);
+  host.setShown(key, false);
+  yield* host.events.pipe(
+    Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        if (event.type !== "cdp") return;
+        const { method, params } = decodeNetworkMessage(event.message);
+        if (/^Network\.(?:loading|response)/.test(method ?? ""))
+          requests.push(`${params?.requestId} ${method}`);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+  yield* Effect.yieldNow;
+  debuggee.emit("Target.attachedToTarget", {
+    sessionId: "WORKER",
+    targetInfo: { targetId: "WORKER", type: "worker" },
+  });
+  for (const message of [
+    { id: 1, method: "Target.setAutoAttach" },
+    { id: 2, method: "Network.enable", sessionId: "t3-preview-page" },
+    { id: 3, method: "Network.enable", sessionId: "WORKER" },
+  ]) {
+    yield* host.handleCommandLine(
+      encodeJson({ type: "cdp", ...key, message: encodeJson(message) }),
+    );
+  }
+  yield* settle;
+  const turn = (active: boolean) =>
+    host
+      .handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }))
+      .pipe(Effect.andThen(settle));
+  return { host, debuggee, network, requests, turn };
+});
 
 /** Whether the client should paint the guest, each time that changes. */
 const watchPainting = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]) =>
@@ -738,6 +799,95 @@ describe("DesktopBrowserHost", () => {
       yield* TestClock.adjust("1 minute");
       expect(debuggee.focusEmulation).toEqual([true, false]);
     }),
+  );
+
+  // Chromium keeps a record of every request while Network is enabled.
+  it.effect("records a hidden guest's network only while a turn or a viewer needs it", () =>
+    Effect.gen(function* () {
+      const { host, network, turn } = yield* hiddenNetworkGuest;
+      const enabled = ["page Network.enable", "WORKER Network.enable"];
+      const disabled = ["page Network.disable", "WORKER Network.disable"];
+      expect(network.splice(0)).toEqual([]);
+
+      yield* turn(true);
+      expect(network.splice(0)).toEqual(enabled);
+
+      // A pause between turns or a thread switch leaves recording alone, however many follow.
+      for (let i = 0; i < 3; i++) {
+        yield* turn(false);
+        yield* TestClock.adjust("20 seconds");
+        host.setShown(key, true);
+        host.setShown(key, false);
+        yield* TestClock.adjust("20 seconds");
+        yield* turn(true);
+      }
+      expect(network.splice(0)).toEqual([]);
+
+      yield* turn(false);
+      yield* TestClock.adjust("30 seconds");
+      expect(network.splice(0)).toEqual(disabled);
+      host.setShown(key, true);
+      expect(network.splice(0)).toEqual(enabled);
+    }).pipe(Effect.scoped),
+  );
+
+  // Chromium does not repeat an answer it gave while Network was disabled.
+  it.effect("records a hidden guest until the requests already sent are answered", () =>
+    Effect.gen(function* () {
+      const { host, debuggee, network, requests, turn } = yield* hiddenNetworkGuest;
+      const request = (requestId: string, sessionId?: string) =>
+        debuggee.emit("Network.requestWillBeSent", { requestId }, sessionId);
+      yield* turn(true);
+      network.length = 0;
+      request("failing");
+      request("worker", "WORKER");
+      request("stream");
+      debuggee.emit("Network.responseReceived", { requestId: "stream" });
+      yield* turn(false);
+      yield* TestClock.adjust("30 seconds");
+      // The page polls on, which must not keep recording on.
+      request("poll");
+      debuggee.emit("Network.responseReceived", { requestId: "failing" });
+      expect(network).toEqual([]);
+      debuggee.emit("Target.detachedFromTarget", { sessionId: "WORKER" });
+      expect(network.splice(0)).toEqual(["page Network.disable"]);
+      yield* settle;
+      expect(requests).toEqual([
+        "stream Network.responseReceived",
+        "failing Network.responseReceived",
+      ]);
+
+      host.setShown(key, true);
+      host.setShown(key, false);
+      yield* TestClock.adjust("30 seconds");
+      expect(network).toEqual(["page Network.enable", "page Network.disable"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records a navigation a hidden guest makes by itself", () =>
+    Effect.gen(function* () {
+      const { debuggee, network, turn } = yield* hiddenNetworkGuest;
+      yield* turn(true);
+      yield* turn(false);
+      yield* TestClock.adjust("30 seconds");
+      network.length = 0;
+
+      debuggee.startNavigation();
+      expect(network.splice(0)).toContain("page Network.enable");
+      debuggee.emit("Network.requestWillBeSent", { requestId: "refused" });
+      yield* TestClock.adjust("1 minute");
+      expect(network).toEqual([]);
+      debuggee.emit("Network.loadingFailed", { requestId: "refused" });
+      expect(network.splice(0)).toContain("page Network.disable");
+
+      // The renderer this replaces takes its unanswered request with it.
+      debuggee.startNavigation();
+      debuggee.emit("Network.requestWillBeSent", { requestId: "gone" });
+      debuggee.navigate();
+      network.length = 0;
+      yield* TestClock.adjust("30 seconds");
+      expect(network).toContain("page Network.disable");
+    }).pipe(Effect.scoped),
   );
 
   it.effect("keeps a streamed guest focused until its screencast ends", () =>

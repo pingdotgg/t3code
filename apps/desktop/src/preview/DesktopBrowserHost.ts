@@ -65,6 +65,8 @@ const PAINT_NUDGE_LONGEST_MS = 2_000;
 const PAINT_NUDGE_IN_FLIGHT = 2;
 /** Well inside the server's 10 s DESKTOP_ATTACH_TIMEOUT, for a first page that never reports it is up. */
 const FIRST_PAGE_TIMEOUT = "5 seconds";
+/** Long enough that switching threads and the pause between turns leave Network recording alone. */
+const NETWORK_IDLE = "30 seconds";
 const DOWNLOAD_COPY_TIMEOUT = "30 seconds";
 const ERR_ABORTED = -3;
 
@@ -212,6 +214,19 @@ interface AttachedTab {
    */
   agentUsed: boolean;
   focusReleasing: boolean;
+  /**
+   * The client's own Network.enable for each session it asked for, by session id; the page's is
+   * undefined. A worker or cross-site frame records on its own.
+   */
+  readonly networkSessions: Map<string | undefined, Record<string, unknown>>;
+  /** Whether those sessions are recording. */
+  networkRecording: boolean;
+  /** Waits out NETWORK_IDLE before recording stops. */
+  networkIdle: Fiber.Fiber<void> | null;
+  /** Requests recorded without an answer yet, by id, with the session that sent each. */
+  readonly unansweredRequests: Map<string, string>;
+  /** Those left once NETWORK_IDLE is over; recording stops with the last of them. */
+  awaitedRequests: Set<string> | null;
   /** The sessions sharing the guest's one Chromium screencast; it stops with the last of them. */
   readonly screencasts: Map<string | undefined, { started: boolean; pending: number }>;
   readonly onMessage: (
@@ -298,6 +313,8 @@ export const make = Effect.gen(function* () {
   }>();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const tabs = new Map<string, AttachedTab>();
+  /** The same tabs by thread, so a turn touches only its own. */
+  const threadTabs = new Map<string, Set<AttachedTab>>();
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
   // Kept apart from attachment: the renderer can show a webview before its debugger attaches,
@@ -588,6 +605,111 @@ export const make = Effect.gen(function* () {
     syncPainting(tab);
   };
 
+  /**
+   * Chromium keeps a record of every request while Network is enabled, so a polling page would
+   * grow for as long as it is open. Only record while someone can use the events.
+   */
+  const wantsNetwork = (tab: AttachedTab) =>
+    agentTurns.has(tab.key.threadId) ||
+    shownTabs.get(keyOf(tab.key)) !== false ||
+    recordingTabs.has(keyOf(tab.key)) ||
+    tab.screencasts.size > 0;
+
+  /** Sent straight to the debugger, which keeps each session's commands in order. */
+  const setNetworkRecording = (tab: AttachedTab, recording: boolean) => {
+    tab.networkRecording = recording;
+    tab.awaitedRequests = null;
+    tab.unansweredRequests.clear();
+    for (const [sessionId, params] of tab.networkSessions) {
+      // Refused only by a session or debugger that has gone, which records nothing.
+      void tab.debuggee.debugger
+        .sendCommand(
+          recording ? "Network.enable" : "Network.disable",
+          recording ? params : {},
+          sessionId,
+        )
+        .catch(() => {});
+    }
+  };
+
+  const stopNetworkIdle = (tab: AttachedTab) => {
+    if (tab.networkIdle) runFork(Fiber.interrupt(tab.networkIdle));
+    tab.networkIdle = null;
+    tab.awaitedRequests = null;
+  };
+
+  /**
+   * Chromium never repeats an answer it gave while Network was disabled, so a request someone may
+   * have watched start keeps recording on until it has one. Requests sent after that do not.
+   */
+  const syncNetwork = (tab: AttachedTab) => {
+    if (wantsNetwork(tab)) {
+      stopNetworkIdle(tab);
+      if (!tab.networkRecording) setNetworkRecording(tab, true);
+    } else if (tab.networkRecording && tab.awaitedRequests === null) {
+      tab.networkIdle ??= runFork(
+        Effect.sleep(NETWORK_IDLE).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              tab.networkIdle = null;
+              if (tab.unansweredRequests.size === 0) setNetworkRecording(tab, false);
+              else tab.awaitedRequests = new Set(tab.unansweredRequests.keys());
+            }),
+          ),
+        ),
+      );
+    }
+  };
+
+  /** The server learns from a navigation's own request whether the page loaded. */
+  const recordNavigation = (tab: AttachedTab) => {
+    if (!tab.networkSessions.has(undefined)) return;
+    stopNetworkIdle(tab);
+    if (!tab.networkRecording) setNetworkRecording(tab, true);
+    syncNetwork(tab);
+  };
+
+  const requestAnswered = (tab: AttachedTab, requestId: string) => {
+    tab.unansweredRequests.delete(requestId);
+    if (tab.awaitedRequests?.delete(requestId) && tab.awaitedRequests.size === 0) {
+      setNetworkRecording(tab, false);
+    }
+  };
+
+  /** Playwright enables Network on every session it attaches; that waits until it is wanted. */
+  const requestNetwork = (
+    tab: AttachedTab,
+    sessionId: string | undefined,
+    method: "Network.enable" | "Network.disable",
+    params: Record<string, unknown>,
+  ): Promise<unknown> => {
+    syncNetwork(tab);
+    if (method === "Network.enable") tab.networkSessions.set(sessionId, params);
+    else tab.networkSessions.delete(sessionId);
+    return tab.networkRecording
+      ? tab.debuggee.debugger.sendCommand(method, params, sessionId)
+      : Promise.resolve({});
+  };
+
+  const trackNetworkRequest = (
+    tab: AttachedTab,
+    sessionId: string,
+    method: string,
+    params: unknown,
+  ) => {
+    if (!tab.networkRecording) return;
+    if (method === "Network.requestWillBeSent") {
+      tab.unansweredRequests.set((params as { readonly requestId: string }).requestId, sessionId);
+    } else if (
+      // A stream's body may never end, so its headers are the answer.
+      method === "Network.responseReceived" ||
+      method === "Network.loadingFinished" ||
+      method === "Network.loadingFailed"
+    ) {
+      requestAnswered(tab, (params as { readonly requestId: string }).requestId);
+    }
+  };
+
   const dropRelay = (tab: AttachedTab) => {
     tab.relay = null;
     tab.downloadCompletions.clear();
@@ -595,11 +717,13 @@ export const make = Effect.gen(function* () {
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
+    syncNetwork(tab);
   };
 
   /** An owner that leaves without stopping would otherwise keep the screencast running unseen. */
   const leaveScreencast = (tab: AttachedTab, owner: string | undefined) => {
     if (!tab.screencasts.delete(owner) || tab.screencasts.size > 0) return;
+    syncNetwork(tab);
     void tab.debuggee.debugger.sendCommand("Page.stopScreencast").catch(() => {});
   };
 
@@ -615,6 +739,10 @@ export const make = Effect.gen(function* () {
 
   /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
   const dropTargetHolds = (tab: AttachedTab, sessionId: string) => {
+    tab.networkSessions.delete(sessionId);
+    for (const [requestId, sender] of tab.unansweredRequests) {
+      if (sender === sessionId) requestAnswered(tab, requestId);
+    }
     for (const [pending, holder] of tab.focusPending) {
       if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
     }
@@ -628,12 +756,12 @@ export const make = Effect.gen(function* () {
    */
   const endAgentTurn = (threadId: string) => {
     agentTurns.delete(threadId);
-    for (const tab of tabs.values()) {
-      if (tab.key.threadId !== threadId) continue;
+    for (const tab of threadTabs.get(threadId) ?? []) {
       tab.agentUsed = false;
       // Still sent in turn, so the queue keeps moving, but no longer kept focused.
       for (const waiting of tab.waitingScreenshots) waiting.held = false;
       dropFocusHolds(tab);
+      syncNetwork(tab);
     }
   };
 
@@ -740,6 +868,9 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
+          if (method === "Network.enable" || method === "Network.disable") {
+            return requestNetwork(tab, sessionId, method, params);
+          }
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -749,9 +880,11 @@ export const make = Effect.gen(function* () {
             stream.pending += 1;
             tab.screencasts.set(owner, stream);
             if (owner !== undefined) streamingOwners.add(owner);
+            syncNetwork(tab);
             syncPainting(tab);
           } else if (sessionId === undefined && method === "Page.stopScreencast") {
             tab.screencasts.delete(owner);
+            syncNetwork(tab);
             syncPainting(tab);
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
@@ -913,6 +1046,10 @@ export const make = Effect.gen(function* () {
     const tab = tabs.get(id);
     if (!tab) return;
     tabs.delete(id);
+    const siblings = threadTabs.get(key.threadId);
+    siblings?.delete(tab);
+    if (siblings?.size === 0) threadTabs.delete(key.threadId);
+    stopNetworkIdle(tab);
     const announced = tab.stopWaiting === null;
     tab.stopWaiting?.();
     tab.relay = null;
@@ -971,6 +1108,11 @@ export const make = Effect.gen(function* () {
       painting: false,
       agentUsed: false,
       focusReleasing: false,
+      networkSessions: new Map(),
+      networkRecording: false,
+      networkIdle: null,
+      unansweredRequests: new Map(),
+      awaitedRequests: null,
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
@@ -1007,6 +1149,7 @@ export const make = Effect.gen(function* () {
           if (typeof detached === "string") dropTargetHolds(tab, detached);
         }
         tab.relay?.event(method, params, sessionId);
+        trackNetworkRequest(tab, sessionId, method, params);
       },
       leave: null,
       onPreventUnload: (event) => {
@@ -1017,7 +1160,10 @@ export const make = Effect.gen(function* () {
       },
       onNavigationStarted: (event) => {
         if (!event.isMainFrame) return;
-        if (!event.isSameDocument) tab.navigation++;
+        if (!event.isSameDocument) {
+          tab.navigation++;
+          recordNavigation(tab);
+        }
         if (tab.leave === null) return;
         if (tab.leave.state === "blocked") {
           if (event.isSameDocument) return;
@@ -1035,10 +1181,14 @@ export const make = Effect.gen(function* () {
         // A press taken after the navigation started still aimed at the document it replaced.
         tab.navigation++;
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
+        // A renderer the navigation replaced never answers for its requests.
+        tab.unansweredRequests.clear();
+        recordNavigation(tab);
       },
       stopWaiting: null,
     };
     tabs.set(id, tab);
+    threadTabs.set(key.threadId, (threadTabs.get(key.threadId) ?? new Set()).add(tab));
     debuggee.debugger.on("message", tab.onMessage);
     debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
     debuggee.webContents.on("before-input-event", tab.onLocalInput);
@@ -1091,13 +1241,16 @@ export const make = Effect.gen(function* () {
 
   const setShown = (key: DesktopBrowserTabKey, shown: boolean | undefined) => {
     const id = keyOf(key);
+    const tab = tabs.get(id);
     if (shown === undefined) {
       shownTabs.delete(id);
+      if (tab) syncNetwork(tab);
       return;
     }
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
-    if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
+    if (tab) syncNetwork(tab);
+    if (tab?.stopWaiting === null) emit({ type: "shown", ...key, shown });
   };
 
   const setRecording = (key: DesktopBrowserTabKey, recording: boolean) => {
@@ -1105,7 +1258,9 @@ export const make = Effect.gen(function* () {
     if (recordingTabs.has(id) === recording) return;
     if (recording) recordingTabs.add(id);
     else recordingTabs.delete(id);
-    if (tabs.get(id)?.stopWaiting === null) emit({ type: "recording", ...key, recording });
+    const tab = tabs.get(id);
+    if (tab) syncNetwork(tab);
+    if (tab?.stopWaiting === null) emit({ type: "recording", ...key, recording });
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
@@ -1128,8 +1283,11 @@ export const make = Effect.gen(function* () {
       const command = decodeCommand(line);
       if (Option.isNone(command)) return;
       if (command.value.type === "turn") {
-        if (command.value.active) agentTurns.add(command.value.threadId);
-        else endAgentTurn(command.value.threadId);
+        const { active, threadId } = command.value;
+        if (active) {
+          agentTurns.add(threadId);
+          for (const tab of threadTabs.get(threadId) ?? []) syncNetwork(tab);
+        } else endAgentTurn(threadId);
         return;
       }
       const tab = tabs.get(keyOf(command.value));
