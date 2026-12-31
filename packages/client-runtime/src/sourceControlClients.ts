@@ -41,6 +41,11 @@ export {
 
 export const sourceControlClients = builtInSourceControlDefinitions;
 
+/** What a host writes before a change request's number, as GitLab's `!12`. */
+export function changeRequestSigil(kind: string | null | undefined): PullRequestReferenceSigil {
+  return sourceControlClients.get(kind).changeRequestSigil ?? "#";
+}
+
 /**
  * What a forge is called where someone chooses or sets it up. Older servers report "Bitbucket" for
  * one of its two products; a sentence about a repository keeps the definition's `label`.
@@ -94,11 +99,6 @@ export function accountRuleLabels(
     add(repositories, project.repository);
   }
   return { owners, repositories };
-}
-
-/** What a host writes before a change request's number, as GitLab's `!12`. */
-export function changeRequestSigil(kind: string | null | undefined): PullRequestReferenceSigil {
-  return sourceControlClients.get(kind).changeRequestSigil ?? "#";
 }
 
 const isPullRequestUnavailable = Schema.is(PullRequestUnavailableError);
