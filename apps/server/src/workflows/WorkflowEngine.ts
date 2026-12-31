@@ -1792,9 +1792,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   });
 });
 
-// What a run cut off by a stop still has to do is read again at the next start. While its version
-// is missing, the engine would answer that with a failure that outlasts the version's return, so
-// that answer is not saved: the run goes on once an engine has its version again.
+// Effect answers the pending message of a workflow that stays unregistered with a saved failure,
+// which would outlast the workflow's return. Left unsaved, the message is read again at the next
+// engine start. Effect gives that failure no type, so only its text tells it apart.
 const layerMessages = Layer.effect(
   MessageStorage.MessageStorage,
   Effect.map(MessageStorage.MessageStorage, (storage) =>
