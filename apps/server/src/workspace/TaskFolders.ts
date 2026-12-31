@@ -436,6 +436,9 @@ export const isNetworkWorktreePath = (path: Path.Path, value: string) =>
 const leadsNowhere = (error: PlatformError.PlatformError) =>
   error.reason._tag === "NotFound" || error.reason._tag === "BadResource";
 
+const unreadPath = (error: PlatformError.PlatformError) =>
+  (error.reason._tag === "BadArgument" ? undefined : error.reason.pathOrDescriptor) ?? "a folder";
+
 /**
  * realPath keeps the letters it was given, so on a case-insensitive volume one folder has many
  * names. The disk tells them apart, whatever the platform: the first name seen stands for all.
@@ -443,6 +446,7 @@ const leadsNowhere = (error: PlatformError.PlatformError) =>
 export const makeFolderNames = (fs: FileSystem.FileSystem, path: Path.Path, isWindows: boolean) => {
   const byIdentity = new Map<string, string>();
   const byPath = new Map<string, string>();
+  const withoutInode = new Set<string>();
   // Untraced: cleanup asks for every thread's path.
   const nameOf: (real: string) => Effect.Effect<string, PlatformError.PlatformError> =
     Effect.fnUntraced(function* (real) {
@@ -451,16 +455,23 @@ export const makeFolderNames = (fs: FileSystem.FileSystem, path: Path.Path, isWi
       if (isWindows || parent === real) return real;
       const known = byPath.get(real);
       if (known !== undefined) return known;
-      const spelled = path.join(yield* nameOf(parent), path.basename(real));
+      const parentName = yield* nameOf(parent);
+      const base = path.basename(real);
       const inode = yield* fs.stat(real).pipe(
-        Effect.map((info) =>
-          info.ino.pipe(
+        Effect.map((info) => {
+          const usable = info.ino.pipe(
             // Drives without inodes give every folder one of these.
             Option.filter((ino) => ino !== 0n && ino !== 0xffff_ffff_ffff_ffffn),
-            Option.map((ino) => `${info.dev}:${ino}`),
-          ),
-        ),
+          );
+          if (Option.isNone(usable)) withoutInode.add(real);
+          return Option.map(usable, (ino) => `${info.dev}:${ino}`);
+        }),
         Effect.catchIf(leadsNowhere, () => Effect.succeed(Option.none<string>())),
+      );
+      // Such a drive may ignore case, so two spellings count as one folder there.
+      const spelled = path.join(
+        parentName,
+        withoutInode.has(real) || withoutInode.has(parent) ? base.toLowerCase() : base,
       );
       if (Option.isNone(inode)) return spelled;
       const name = byIdentity.get(inode.value) ?? spelled;
@@ -501,28 +512,36 @@ export const usesWorktreePath = Effect.fnUntraced(function* <E>(
   return false;
 });
 
-export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadIds")(function* (
-  bindings: ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
-  worktreePath: string,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
+const makeCanonical = (fs: FileSystem.FileSystem, path: Path.Path, isWindows: boolean) => {
   const paths = new Map<string, string>();
-  const nameOf = makeFolderNames(fileSystem, path, yield* HostProcess.isWindows);
-  const canonical = Effect.fnUntraced(function* (target: string) {
+  const nameOf = makeFolderNames(fs, path, isWindows);
+  return Effect.fnUntraced(function* (target: string) {
     const cached = paths.get(target);
     if (cached !== undefined) return cached;
-    const real = yield* fileSystem.realPath(target).pipe(
+    const real = yield* fs.realPath(target).pipe(
       Effect.flatMap(nameOf),
       Effect.catchIf(leadsNowhere, () => Effect.succeed(path.resolve(target))),
     );
     paths.set(target, real);
     return real;
   });
+};
+
+export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadIds")(function* (
+  bindings: ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
+  worktreePath: string,
+  /** Filled with the threads that only count because a path cannot be read, and that path. */
+  unreadable?: Map<ThreadId, string | number>,
+) {
+  const path = yield* Path.Path;
+  const canonical = makeCanonical(yield* FileSystem.FileSystem, path, yield* HostProcess.isWindows);
   const matches = yield* Effect.filter(bindings, (binding) =>
     usesWorktreePath(path, worktreePath, binding.worktreePath, canonical).pipe(
       // A folder that cannot be read may be this one.
-      Effect.orElseSucceed(() => true),
+      Effect.catch((error) => {
+        unreadable?.set(binding.threadId, unreadPath(error));
+        return Effect.succeed(true);
+      }),
     ),
   );
   return matches.map((binding) => binding.threadId);
@@ -2103,23 +2122,14 @@ const make = Effect.gen(function* () {
     return yield* removeLocked(taskFolder, input);
   });
 
-  // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
-  const withRealPath = (value: string, nameOf: ReturnType<typeof makeFolderNames>) =>
-    isWslSharePath(value)
-      ? Effect.succeed([value])
-      : fileSystem.realPath(value).pipe(
-          Effect.flatMap(nameOf),
-          Effect.map((real) => [value, real]),
-          Effect.catchIf(leadsNowhere, () => Effect.succeed([value])),
-        );
-
-  const worktreeThreadIds: TaskFolders["Service"]["worktreeThreadIds"] = Effect.fn(
-    "TaskFolders.worktreeThreadIds",
-  )(function* (worktreePath) {
+  const worktreeThreadIds = Effect.fn("TaskFolders.worktreeThreadIds")(function* (
+    worktreePath: string,
+    unreadable?: Map<ThreadId, string | number>,
+  ) {
     const bindings = yield* projections
       .getThreadWorktreePaths({ includeArchived: true })
       .pipe(Effect.mapError(fail("read", "Could not list the threads' worktrees")));
-    return yield* findWorktreeThreadIds(bindings, worktreePath).pipe(
+    return yield* findWorktreeThreadIds(bindings, worktreePath, unreadable).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
@@ -2127,12 +2137,17 @@ const make = Effect.gen(function* () {
 
   const checkBindings = Effect.fn("TaskFolders.checkUnused")(
     function* (root: string, owner?: ThreadId | ReadonlySet<ThreadId>) {
-      const ids = yield* worktreeThreadIds(root);
-      const blocked =
-        typeof owner === "object"
-          ? ids.length !== owner.size || ids.some((id) => !owner.has(id))
-          : ids.some((id) => id !== owner);
-      return blocked ? "The worktree is still used by a thread." : null;
+      const unreadable = new Map<ThreadId, string | number>();
+      const ids = yield* worktreeThreadIds(root, unreadable);
+      const others = ids.filter((id) =>
+        typeof owner === "object" ? !owner.has(id) : id !== owner,
+      );
+      if (others.length === 0 && (typeof owner !== "object" || ids.length === owner.size))
+        return null;
+      const unread = unreadable.get(others[0]!);
+      return unread !== undefined && others.every((id) => unreadable.has(id))
+        ? `Could not check whether a thread uses the worktree: ${unread} cannot be read.`
+        : "The worktree is still used by a thread.";
     },
     Effect.orElseSucceed(() => "Could not check whether the task folder is in use."),
   );
@@ -2165,23 +2180,33 @@ const make = Effect.gen(function* () {
       found !== null && (target === found.root || target === found.projectPath) ? found : null;
     if (initialFound !== null && found === null && !(yield* exists(target))) return;
     const usedByProject = Effect.gen(function* () {
-      // A project added through a symbolic link into the worktree only matches once resolved.
-      const nameOf = makeFolderNames(fileSystem, path, onWindows);
-      const removedPaths = (yield* Effect.forEach(
+      const canonical = makeCanonical(fileSystem, path, onWindows);
+      // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
+      const resolved = (value: string) =>
+        isWslSharePath(value) ? Effect.succeed(value) : canonical(value);
+      const removedPaths =
         taskFolder === null
           ? [target]
-          : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
-        (value) => withRealPath(value, nameOf),
-      )).flat();
+          : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)];
       for (const project of yield* projects.listShells()) {
-        const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot), nameOf);
-        const inside = removedPaths.some((removedPath) =>
-          projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
-        );
-        if (inside) return `The worktree is still used by the project "${project.title}".`;
+        const projectPath = path.resolve(project.workspaceRoot);
+        for (const removedPath of removedPaths) {
+          if (
+            isSameOrInsideProjectPath(yield* resolved(removedPath), yield* resolved(projectPath)) ||
+            (yield* usesWorktreePath(path, removedPath, projectPath, canonical))
+          )
+            return `The worktree is still used by the project "${project.title}".`;
+        }
       }
       return null;
-    }).pipe(Effect.orElseSucceed(() => "Could not check which projects use the worktree."));
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.catch((error) =>
+        Effect.succeed(
+          `Could not check which projects use the worktree${error._tag === "PlatformError" ? `: ${unreadPath(error)} cannot be read` : ""}.`,
+        ),
+      ),
+    );
     const projectReason = yield* usedByProject;
     if (projectReason !== null)
       return yield* new TaskFolderError({ operation: "remove", detail: projectReason });

@@ -2211,6 +2211,15 @@ const make = Effect.gen(function* () {
           const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
           if (yield* containsProjectRoot(guardedPaths, [project, ...latestProjects], canonical))
             return "contains a project checkout";
+          // A project's path can pass through the folder and leave it again.
+          for (const { workspaceRoot } of fresh ? latestProjects : []) {
+            if (
+              yield* TaskFolders.usesWorktreePath(path, guardedPath, workspaceRoot, canonical).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+              )
+            )
+              return "contains a project checkout";
+          }
           const bindings = fresh
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
             : [];
@@ -2309,8 +2318,9 @@ const make = Effect.gen(function* () {
               return waitForStop("provider session is still open");
           }
           // A folder that cannot be read may be this one.
-          return fresh && unreadablePaths.size > 0
-            ? "could not check whether the folder is in use"
+          const [unreadable] = unreadablePaths;
+          return fresh && unreadable !== undefined
+            ? `could not check whether the folder is in use: ${unreadable} cannot be read`
             : null;
         });
         const settingsChangedSinceCheck = Effect.gen(function* () {
