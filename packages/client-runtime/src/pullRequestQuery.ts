@@ -207,22 +207,32 @@ export function boundPullRequestFilters(filters: PullRequestListFilters): PullRe
   };
 }
 
+interface PullRequestSearch {
+  readonly query: string;
+  readonly author: string | undefined;
+}
+
 /**
- * What a saved view compares of its query and menu author: case and `@me` for `me` change no
- * results, so they do not count. Labels keep their spelling, and every other edit counts, even to
- * qualifiers the list ignores: a match hides "Update saved view", so it could not be saved.
+ * Whether a saved view's query and menu author still hold: case and `@me` for `me` change no
+ * results. Label spelling and every other edit count, even to qualifiers the list ignores: a match
+ * hides "Update saved view", so the edit could not be saved.
  */
-export function pullRequestSearchKey(query: string, menuAuthor: string | undefined): string {
+export function pullRequestSearchMatches(saved: PullRequestSearch, current: PullRequestSearch) {
+  if (authorKey(saved.author ?? "") !== authorKey(current.author ?? "")) return false;
+  const left = saved.query.trim();
+  const right = current.query.trim();
+  if (left === right) return true;
+  // Runs per saved view while typing, so only queries this close are parsed.
+  const loose = (query: string) => query.toLowerCase().replaceAll("@me", "me");
+  return loose(left) === loose(right) && typedSearchKey(left) === typedSearchKey(right);
+}
+
+function typedSearchKey(query: string): string {
   const { labels, excludedLabels } = parsePullRequestQuery(query).filters;
-  return JSON.stringify([
-    query
-      .trim()
-      .toLowerCase()
-      .replace(/(^|\s)author:@me(?=\s|$)/g, "$1author:me"),
-    labels,
-    excludedLabels,
-    menuAuthor === undefined ? undefined : authorKey(menuAuthor),
-  ]);
+  const text = query.replace(QUERY_TOKEN, (token) =>
+    /^author:@me$/i.test(token) ? "author:me" : token,
+  );
+  return JSON.stringify([text.toLowerCase(), labels, excludedLabels]);
 }
 
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */

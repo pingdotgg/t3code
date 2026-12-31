@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
-import { pullRequestSearchKey } from "@t3tools/client-runtime/pull-request-query";
+import { pullRequestSearchMatches } from "@t3tools/client-runtime/pull-request-query";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 
 import type { SavedView, SavedViewsKind } from "../SavedViewsMenu";
@@ -15,15 +15,17 @@ function pullRequestViewMatches(
   view: SavedView<typeof PullRequestListPreferencesSchema.Type>,
   preferences: PullRequestListPreferences,
 ): boolean {
-  const key = (value: PullRequestListPreferences) => {
-    const { q, author, ...rest } = pullRequestListPreferences(value);
-    return JSON.stringify({
-      ...rest,
-      search: pullRequestSearchKey(q ?? "", author),
-      labels: rest.labels?.toSorted(),
-    });
-  };
-  return key(pullRequestListPreferences(view.preferences)) === key(preferences);
+  const saved = pullRequestListPreferences(view.preferences);
+  const current = pullRequestListPreferences(preferences);
+  const key = ({ q: _q, author: _author, ...rest }: PullRequestListPreferences) =>
+    JSON.stringify({ ...rest, labels: rest.labels?.toSorted() });
+  return (
+    key(saved) === key(current) &&
+    pullRequestSearchMatches(
+      { query: saved.q ?? "", author: saved.author },
+      { query: current.q ?? "", author: current.author },
+    )
+  );
 }
 
 export const PULL_REQUEST_SAVED_VIEWS = {

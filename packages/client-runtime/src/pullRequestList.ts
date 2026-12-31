@@ -14,7 +14,7 @@ import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import {
   combinePullRequestFilters,
   parsePullRequestQuery,
-  pullRequestSearchKey,
+  pullRequestSearchMatches,
 } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -391,10 +391,9 @@ export function pullRequestViewMatches(
   view: PullRequestSavedViewScope,
   scope: PullRequestSavedViewScope,
 ) {
-  const key = ({ environmentId, controls, query }: PullRequestSavedViewScope) =>
+  const key = ({ environmentId, controls }: PullRequestSavedViewScope) =>
     JSON.stringify([
       environmentId,
-      pullRequestSearchKey(query, controls.filters.author),
       controls.state,
       controls.involvement,
       controls.sort,
@@ -408,7 +407,13 @@ export function pullRequestViewMatches(
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
       controls.filters.excludedLabels ? [...controls.filters.excludedLabels].sort() : undefined,
     ]);
-  return key(view) === key(scope);
+  return (
+    key(view) === key(scope) &&
+    pullRequestSearchMatches(
+      { query: view.query, author: view.controls.filters.author },
+      { query: scope.query, author: scope.controls.filters.author },
+    )
+  );
 }
 
 /** Whether a list row would draw the same; rows are rebuilt on every answer. */

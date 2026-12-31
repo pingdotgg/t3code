@@ -9,7 +9,7 @@ export function issueViewMatches(view: IssueSavedViewScope, scope: IssueSavedVie
         ? [value.projectEnvironmentId, value.projectId]
         : null;
     return JSON.stringify([
-      value.query.trim().toLowerCase(),
+      value.query.trim(),
       value.state,
       value.involvement,
       value.sort,

@@ -92,6 +92,7 @@ describe("pullRequestViewMatches", () => {
   it.each([
     ["Fix Bug", "fix bug", true],
     ["author:@me", "Author:me", true],
+    ['"fix author:@me parsing"', '"fix author:me parsing"', false],
     ["label:Bug", "label:bug", false],
     ["espanol", "español", false],
     ["fix", "fix repo:t3code", false],
