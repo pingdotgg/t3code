@@ -1491,13 +1491,16 @@ export function buildBoundedThreadProjection(input: {
     });
   const whole = selectRecent(windowBudget);
   const openWithPrompt = (prompt: DetachedPrompt) => {
+    // A prompt too large to share the window's budget stays behind the top cursor.
+    if (bytesOfJson(prompt.item) > THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES) return undefined;
     const promptRow = detachedPromptRow(prompt, threadId);
     // The prompt shares the window's byte budget; it is not an allowance on top of it.
-    const promptBytes = rowEncodedBytes(promptRow);
-    const rest = selectRecent(Math.max(windowBudget - promptBytes, 0));
-    const restBytes = rest.items.reduce((total, row) => total + rowEncodedBytes(row), 0);
+    const restBudget = windowBudget - rowEncodedBytes(promptRow);
+    const fits = (page: SelectTimelinePageResult) =>
+      page.items.reduce((total, row) => total + rowEncodedBytes(row), 0) <= restBudget;
+    const rest = fits(whole) ? whole : selectRecent(Math.max(restBudget, 0));
     // The selector always admits the newest row, which alone can leave the prompt no room.
-    return restBytes + promptBytes <= windowBudget
+    return fits(rest)
       ? withDetachedPrompt(rest, prompt, promptRow, threadId, input.snapshotSequence)
       : undefined;
   };

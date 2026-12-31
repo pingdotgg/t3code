@@ -1450,7 +1450,7 @@ export interface ProjectionStoreV2Shape {
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
-      /** Look up the newest user turn's prompt; see `detachedPrompt`. */
+      /** Return the newest user turn's prompt; see `detachedPrompt`. */
       readonly detachPrompt?: boolean | undefined;
     },
   ) => Effect.Effect<
@@ -13234,26 +13234,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // A window from inside one long turn starts after its prompt. Rows before the window are
     // read from older pages; the prompt joins the window on its own, so the open shows it.
-    // The byte budget can later cut a prompt these rows hold, so that prompt is read too.
     const readDetachedPrompt = Effect.fn("ProjectionStore.readDetachedPrompt")(function* (
       threadId: ThreadId,
       projection: OrchestrationV2ThreadProjection,
       options: Parameters<ProjectionStoreV2Shape["getThreadSnapshotWindow"]>[1],
     ) {
       const visible = projection.visibleTurnItems;
-      // -1 when the window starts after the prompt, so its first row follows the prompt.
-      const promptIndex = visible.findLastIndex((row) => isThreadHistoryUserTurn(row.item));
-      const firstAfterPrompt = visible[promptIndex + 1];
+      const first = visible[0];
       if (
         options.detachPrompt !== true ||
         options.anchorItemId !== undefined ||
         options.requiredRunId !== undefined ||
-        firstAfterPrompt === undefined ||
+        first === undefined ||
         inheritedRunFork(projection.thread) !== null ||
         visible.some((row) => row.visibility !== "local")
       ) {
         return undefined;
       }
+      // The byte budget can later cut a prompt these rows hold, so keep it without a query.
+      const promptIndex = visible.findLastIndex((row) => isThreadHistoryUserTurn(row.item));
+      const prompt = visible[promptIndex];
+      if (prompt !== undefined) return { item: prompt.item, hasEarlier: promptIndex > 0 };
       // History hides rolled-back runs and queued input that never ran (see eligibleItems).
       const visibleRow = (row: Statement.Fragment, run: Statement.Fragment) => sql`
         (${run}.status IS NULL OR ${run}.status <> 'rolled_back')
@@ -13263,8 +13264,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
           AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
         )`;
-      // The prompt must start the turn `firstAfterPrompt` is in. A turn start between them, such
-      // as a wake's notification or another user turn, means that row belongs to a different turn.
+      // The prompt must start the turn the window is inside. A later turn start, such as a
+      // wake's notification or another user turn, means the window belongs to a different turn,
+      // including one that starts at the window's first row.
       const rows = yield* sql<{
         // Null when the prompt is over the byte cap, so an oversized payload never leaves SQL.
         readonly payload_json: string | null;
@@ -13294,7 +13296,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             JOIN orchestration_v2_projection_runs AS boundary_run
               ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'notification'
-              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${firstAfterPrompt.item.ordinal}
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
               AND boundary_run.status NOT IN ('rolled_back', 'queued')
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items AS prior_input
@@ -13308,7 +13310,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LEFT JOIN orchestration_v2_projection_runs AS boundary_run
               ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'user_message'
-              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${firstAfterPrompt.item.ordinal}
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
               AND json_extract(boundary.payload_json, '$.inputIntent')
                 IN ('turn_start', 'queued_turn')
               AND ${visibleRow(sql`boundary`, sql`boundary_run`)}
@@ -13318,7 +13320,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
-          AND item.ordinal < ${firstAfterPrompt.item.ordinal}
+          AND item.ordinal < ${first.item.ordinal}
           AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
           AND ${visibleRow(sql`item`, sql`run`)}
         ORDER BY item.ordinal DESC
