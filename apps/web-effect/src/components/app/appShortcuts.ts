@@ -100,7 +100,17 @@ export function shortcutOf(
   if (phase === "bubble" && model.narrow === true && model.overlayOpen && press.key === "Escape") {
     return AppMessage.RequestedToggleSidebar();
   }
-  if (phase === "bubble" && model.route._tag === "PullRequests" && press.key === "Escape") {
+  // apps/web leaves only on a plain Escape, and never on one meant for an open dialog.
+  if (
+    phase === "bubble" &&
+    model.route._tag === "PullRequests" &&
+    press.key === "Escape" &&
+    !press.shift &&
+    !press.ctrl &&
+    !press.alt &&
+    !press.meta &&
+    !press.modal
+  ) {
     return AppMessage.PressedEscapeOnPullRequests();
   }
   if (phase === "capture" && focus.keybindingCapture) return undefined;

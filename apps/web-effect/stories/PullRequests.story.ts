@@ -185,6 +185,39 @@ it.effect(
 );
 
 it.effect(
+  "Pull requests closes only on a plain Escape outside a dialog, as apps/web (#69362)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const onPullRequests = () => router.location().url.startsWith("/pull-requests");
+      yield* play.click(row(142));
+      yield* play.click(HtmlLocator.role("button", { name: "Merge stack" }));
+      yield* play.expect(Locator.text("Merge 1 pull request?", { exact: false })).toExist();
+      // The dialog's own Escape, even one it leaves unhandled, never reaches the page. The test
+      // host never opens the dialog as a modal, so the press says so as the browser's would.
+      yield* play.press("Escape", { modal: true });
+      yield* play.expectIgnored();
+      assert.isTrue(onPullRequests());
+      yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+      yield* play.expect(Locator.text("Merge 1 pull request?", { exact: false })).toBeAbsent();
+
+      // Shift and Alt are the page's own modes, so it hears those presses, only not as leaving.
+      for (const details of [{ shift: true }, { alt: true }]) {
+        yield* play.press("Escape", details);
+        assert.isTrue(onPullRequests());
+      }
+      for (const details of [{ ctrl: true }, { meta: true }]) {
+        yield* play.press("Escape", details);
+        yield* play.expectIgnored();
+        assert.isTrue(onPullRequests());
+      }
+      yield* play.press("Escape");
+      assert.isFalse(onPullRequests());
+    }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+it.effect(
   "a pull request's comments react, edit and page in place; its guide tours to the review; it checks out into a new thread",
   () =>
     Effect.gen(function* () {
