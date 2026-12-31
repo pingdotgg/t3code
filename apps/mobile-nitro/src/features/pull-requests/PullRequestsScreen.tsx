@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { pullRequestInboxFilter } from "@t3tools/client-runtime/pull-request-list-merge";
 import {
   distinctIgnoringCase,
   filterPullRequestList,
@@ -239,7 +240,12 @@ export function PullRequestsScreen() {
     [input, serving],
   );
   const list = usePullRequestList(targets, environments);
-  const listing = list.listing;
+  const listing = useMemo(() => {
+    const include = pullRequestInboxFilter(allProjects, controls.projectId);
+    if (list.listing === null || !include) return list.listing;
+    const { entries, errors } = list.listing;
+    return { ...list.listing, entries: entries.filter(include), errors: errors.filter(include) };
+  }, [list.listing, allProjects, controls.projectId]);
   const coveredRepositories = useMemo(
     () => pullRequestListCoveredRepositories(list.answeredHeads, allProjects, connectedIds),
     [allProjects, connectedIds, list.answeredHeads],

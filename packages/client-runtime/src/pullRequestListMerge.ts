@@ -151,6 +151,23 @@ export interface AssignableProject {
     | undefined;
 }
 
+/** A held answer can outlive its query. A missing project, though, can just be offline. */
+export function pullRequestInboxFilter(
+  projects: ReadonlyArray<AssignableProject>,
+  projectId: string | undefined,
+) {
+  if (projectId !== undefined) return undefined;
+  const archived = new Set<string>();
+  for (const project of projects) {
+    if (project.archivedAt != null)
+      archived.add(pullRequestProjectRefKey(project.environmentId, project.id));
+  }
+  if (archived.size === 0) return undefined;
+  return (row: { readonly environmentId: EnvironmentId; readonly projectId?: ProjectId }) =>
+    row.projectId === undefined ||
+    !archived.has(pullRequestProjectRefKey(row.environmentId, row.projectId));
+}
+
 export interface PullRequestHostRead {
   readonly observedAt: number;
   readonly resetAt?: number;

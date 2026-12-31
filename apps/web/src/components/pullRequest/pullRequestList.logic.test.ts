@@ -4,6 +4,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   comparePullRequestsByRecency,
   mergePullRequestLists,
+  pullRequestInboxFilter,
   type EnvironmentPullRequestEntry,
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -513,6 +514,34 @@ describe("the priority groups against a paginated feed", () => {
     expect(
       groups.find((group) => group.key === "others")?.entries.map((row) => row.number),
     ).toEqual([6123]);
+  });
+
+  it("drops archived rows from the held feed and priorities while another server is offline", () => {
+    const archived = entry({ number: 1 });
+    const offline = entry({ number: 2, environmentId: ENV_2 });
+    const projects = [
+      { id: archived.projectId, environmentId: ENV_1, archivedAt: "2026-08-10T17:00:00Z" },
+    ];
+    const { entries, groups } = pullRequestGroups({
+      known: [archived, offline],
+      baseline: undefined,
+      providers: [],
+      viewers: VIEWERS,
+      involvement: "all",
+      localFilters: {},
+      hasLocalFilters: false,
+      text: "",
+      answeredLocally: false,
+      baselineEmpty: false,
+      held: { authored: [archived], reviewing: [offline] },
+      authored: undefined,
+      reviewing: undefined,
+      partitionsWanted: true,
+      includeProject: pullRequestInboxFilter(projects, undefined),
+    });
+    expect(entries).toEqual([offline]);
+    expect(groups.flatMap((group) => group.entries)).toEqual([offline]);
+    expect(pullRequestInboxFilter(projects, archived.projectId)).toBeUndefined();
   });
 
   it("seeds tab statuses for priority rows the feed page does not hold", () => {

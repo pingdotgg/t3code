@@ -28,6 +28,7 @@ export const pullRequestListEntryId = (target: Parameters<typeof pullRequestSurf
 /** The held rows narrowed to what the reader asked for, in the groups the list shows. */
 export function pullRequestGroups({
   known,
+  includeProject,
   baseline,
   providers,
   viewers,
@@ -43,6 +44,7 @@ export function pullRequestGroups({
   partitionsWanted,
 }: {
   known: ReadonlyArray<EnvironmentPullRequestEntry>;
+  includeProject?: ((entry: EnvironmentPullRequestEntry) => boolean) | undefined;
   /** The text-free rows already loaded, or undefined when the typed filters cannot vet them. */
   baseline: ReadonlyArray<EnvironmentPullRequestEntry> | undefined;
   providers: PullRequestListResult["providers"];
@@ -63,12 +65,14 @@ export function pullRequestGroups({
   );
 
   const narrowRows = (rows: ReadonlyArray<EnvironmentPullRequestEntry>) => {
-    const involvementEntries = filterPullRequestsByInvolvement(rows, viewers, involvement);
-    return hasLocalFilters
-      ? involvementEntries.filter((entry) =>
-          matchesPullRequestFilters(entry, localFilters, pullRequestEntryViewer(entry, viewers)),
-        )
-      : involvementEntries;
+    const involved = filterPullRequestsByInvolvement(rows, viewers, involvement);
+    if (!includeProject && !hasLocalFilters) return involved;
+    return involved.filter(
+      (entry) =>
+        (includeProject === undefined || includeProject(entry)) &&
+        (!hasLocalFilters ||
+          matchesPullRequestFilters(entry, localFilters, pullRequestEntryViewer(entry, viewers))),
+    );
   };
 
   const entries = (() => {
@@ -97,11 +101,7 @@ export function pullRequestGroups({
       return groupPullRequestsByInvolvement(entries, viewers);
     }
     const narrow = (rows: ReadonlyArray<EnvironmentPullRequestEntry> | undefined) =>
-      rows === undefined || !hasLocalFilters
-        ? rows
-        : rows.filter((entry) =>
-            matchesPullRequestFilters(entry, localFilters, pullRequestEntryViewer(entry, viewers)),
-          );
+      rows === undefined ? undefined : narrowRows(rows);
     const narrowedAuthored = narrow(partitionsWanted ? (authored ?? held?.authored) : undefined);
     const narrowedReviewing = narrow(partitionsWanted ? (reviewing ?? held?.reviewing) : undefined);
     if (narrowedAuthored === undefined || narrowedReviewing === undefined) {

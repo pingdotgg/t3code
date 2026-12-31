@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { pullRequestInboxFilter } from "@t3tools/client-runtime/pull-request-list-merge";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
@@ -151,6 +152,11 @@ describe("pull request list pagination and stats cache", () => {
       "Laptop: timed out",
       "code: GitHub sign-in expired",
     ]);
+    const include = pullRequestInboxFilter(
+      [{ id: projectId, environmentId: first, archivedAt: "2026-09-01T00:00:00Z" }],
+      undefined,
+    );
+    expect(merged.errors.filter(include!).map((row) => row.environmentId)).toEqual([second]);
   });
 
   it("advances via cursors first, then truncated limit up to the cap", () => {
