@@ -292,7 +292,6 @@ const RawWorkflowRunsSchema = Schema.Struct({
       event: Schema.optional(Schema.String),
       conclusion: Schema.optional(Schema.NullOr(Schema.String)),
       workflow_id: Schema.optional(Schema.Int),
-      run_attempt: Schema.optional(Schema.Int),
       updated_at: Schema.optional(Schema.String),
       pull_requests: Schema.optional(Schema.Array(Schema.Struct({ number: Schema.Int }))),
       name: Schema.optional(Schema.NullOr(Schema.String)),
@@ -475,7 +474,7 @@ export interface GitHubWorkflowRunApproval {
 }
 
 export type GitHubSupplementalWorkflowRun = GitHubWorkflowRunApproval & {
-  readonly attempt: number;
+  readonly updatedAt: string;
   readonly status: "pending" | "action-required" | "success" | "failure" | "cancelled";
 };
 
@@ -1498,7 +1497,6 @@ interface HeadWorkflowRun {
   readonly event: string | undefined;
   readonly status: string;
   readonly conclusion: string | null | undefined;
-  readonly updatedAt: string;
 }
 
 /**
@@ -1517,8 +1515,8 @@ function toSupplementalRuns(
     const kept = finished.get(run.workflowId);
     if (
       kept === undefined ||
-      run.updatedAt > kept.updatedAt ||
-      (run.updatedAt === kept.updatedAt && run.read.id > kept.read.id)
+      run.read.updatedAt > kept.read.updatedAt ||
+      (run.read.updatedAt === kept.read.updatedAt && run.read.id > kept.read.id)
     ) {
       finished.set(run.workflowId, run);
     }
@@ -1553,7 +1551,7 @@ export function decodeSupplementalWorkflowRunsJson(
           read: {
             pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
             id: run.id,
-            attempt: run.run_attempt ?? 1,
+            updatedAt: run.updated_at ?? "",
             name: trimmed(run.name) ?? `Workflow run ${run.id}`,
             url: trimmed(run.html_url),
             ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
@@ -1562,7 +1560,6 @@ export function decodeSupplementalWorkflowRunsJson(
           event: run.event,
           status: run.status ?? "",
           conclusion: run.conclusion,
-          updatedAt: run.updated_at ?? "",
         })),
     ),
   );
@@ -1577,22 +1574,24 @@ export function toHeadWorkflowRuns(
 ): GitHubHeadWorkflowRuns | undefined {
   const pr = result.repository?.pullRequest;
   const commit = nodesOf(pr?.commits)[0]?.commit;
-  if (!commit?.oid || commit.oid !== pr?.headRefOid) return undefined;
-  const suites = commit.checkSuites;
+  const suites = commit?.checkSuites;
   const nodes = nodesOf(suites);
   if (suites == null || nodes.length !== suites.totalCount) return undefined;
+  // Right after a push this can still be the previous commit, whose outcomes say nothing here.
+  const isHead = commit?.oid === pr?.headRefOid;
   const runs: HeadWorkflowRun[] = [];
   let awaitingApproval = false;
   for (const { status, conclusion, workflowRun: run } of nodes) {
     if (run === null) return undefined;
     awaitingApproval ||= conclusion === "ACTION_REQUIRED";
+    if (status === "COMPLETED" && (!isHead || run.event !== "workflow_dispatch")) continue;
     const id = Number(workflowRunIdOf(run.url));
     if (!Number.isSafeInteger(id) || id <= 0) return undefined;
     runs.push({
       read: {
         pullRequestNumbers: [],
         id,
-        attempt: run.runAttempt,
+        updatedAt: run.updatedAt,
         name: trimmed(run.workflow.name) ?? `Workflow run ${id}`,
         url: run.url,
         ...(status === "WAITING" ? { waitingNodeId: run.id } : {}),
@@ -1601,7 +1600,6 @@ export function toHeadWorkflowRuns(
       event: run.event,
       status: status.toLowerCase(),
       conclusion,
-      updatedAt: run.updatedAt,
     });
   }
   return { awaitingApproval, supplemental: toSupplementalRuns(runs) };

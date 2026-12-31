@@ -502,6 +502,7 @@ fragment HeadChecks on PullRequest {
     nodes {
       commit {
         oid @include(if: $workflowRuns)
+        # Enterprise Server gets this document too, and has no WorkflowRun.runAttempt before 3.22.
         # A run has no check runs until its jobs start, so the rollup can lack it. 15368 is GitHub
         # Actions on github.com; unfiltered, other apps' suites can triple the time of this read.
         checkSuites(first: 100, filterBy: { appId: 15368 }) @include(if: $workflowRuns) {
@@ -512,7 +513,6 @@ fragment HeadChecks on PullRequest {
             workflowRun {
               id
               event
-              runAttempt
               updatedAt
               url
               workflow {

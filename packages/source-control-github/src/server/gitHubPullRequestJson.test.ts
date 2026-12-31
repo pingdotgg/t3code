@@ -1328,7 +1328,6 @@ describe("head workflow runs", () => {
     __typename: "WorkflowRun",
     id: "WFR_1",
     event: "push",
-    runAttempt: 1,
     updatedAt: "2026-07-01T00:00:00Z",
     url,
     workflow: { id: "W_1", name: "CI" },
@@ -1378,7 +1377,7 @@ describe("head workflow runs", () => {
     // An outcome nobody can act on must not expose the older one it replaced.
     expect(outcomes(dispatch(2, "STALE"), dispatch(1, "SUCCESS"))).toEqual([]);
     // The suites can still be the previous head's right after a push.
-    expect(read([dispatch(1, "SUCCESS")], 1, "previous")).toBeUndefined();
+    expect(read([dispatch(1, "SUCCESS")], 1, "previous")?.supplemental).toEqual([]);
   });
 
   // Undefined sends the caller to the runs API, which alone can tell these apart.
@@ -1397,7 +1396,7 @@ describe("head workflow runs", () => {
         {
           pullRequestNumbers: [],
           id: 51531903326,
-          attempt: 1,
+          updatedAt: "2026-07-01T00:00:00Z",
           name: "CI",
           url,
           status: "pending",

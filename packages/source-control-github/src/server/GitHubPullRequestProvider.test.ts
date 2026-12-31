@@ -515,7 +515,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             {
               pullRequestNumbers: [],
               id: 201,
-              attempt: 1,
+              updatedAt: "2026-07-01T00:00:00Z",
               name: "Lint",
               url: "https://github.com/acme/web/actions/runs/201",
               status: "pending",
@@ -523,7 +523,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             {
               pullRequestNumbers: [],
               id: 202,
-              attempt: 1,
+              updatedAt: "2026-07-01T00:00:00Z",
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
               status: "pending",
@@ -531,7 +531,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             {
               pullRequestNumbers: [],
               id: 203,
-              attempt: 1,
+              updatedAt: "2026-07-01T00:00:00Z",
               name: "deploy",
               url: "https://github.com/acme/web/actions/runs/203/job/9",
               status: "action-required",
@@ -539,7 +539,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             {
               pullRequestNumbers: [],
               id: 204,
-              attempt: 1,
+              updatedAt: "2026-07-01T00:00:00Z",
               name: "Manual",
               url: "https://github.com/acme/web/actions/runs/204",
               status: "failure",
@@ -573,7 +573,7 @@ it.effect("shows a finished dispatch when the rollup has no Actions jobs", () =>
         status: "failure",
         description: null,
         url: "https://github.com/acme/web/actions/runs/202",
-        attemptId: "202/2",
+        attemptId: "202/2026-07-01T00:00:00Z",
       },
     ]);
   }).pipe(
@@ -591,7 +591,7 @@ it.effect("shows a finished dispatch when the rollup has no Actions jobs", () =>
             {
               pullRequestNumbers: [],
               id: 202,
-              attempt: 2,
+              updatedAt: "2026-07-01T00:00:00Z",
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
               status: "failure",
