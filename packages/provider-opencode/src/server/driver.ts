@@ -172,25 +172,27 @@ function workspaceModelsFor(
     : { models: cwdModels.value, workspaceModels: cwdModels.value };
 }
 
-/** Project config OpenCode reads for `directory`: it looks in every parent, past the git root. */
-const findProjectConfig = Effect.fn("OpenCodeDriver.findProjectConfig")(function* (
+/** Whether OpenCode may read project config for `directory`; it looks in every parent, past the git root. */
+const hasProjectConfig = Effect.fn("OpenCodeDriver.hasProjectConfig")(function* (
   directory: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const candidates: Array<string> = [];
   let folder = path.resolve(directory);
   while (true) {
-    for (const name of [".opencode", "opencode.json", "opencode.jsonc"]) {
-      candidates.push(path.join(folder, name));
+    for (const name of ["opencode.json", "opencode.jsonc"]) {
+      if (yield* fileSystem.exists(path.join(folder, name))) return true;
+    }
+    const dotFolder = path.join(folder, ".opencode");
+    if (yield* fileSystem.exists(dotFolder)) {
+      // The curl installer keeps only its binary in `~/.opencode/bin`.
+      const entries = yield* fileSystem.readDirectory(dotFolder);
+      if (entries.some((entry) => entry !== "bin")) return true;
     }
     const parent = path.dirname(folder);
-    if (parent === folder) break;
+    if (parent === folder) return false;
     folder = parent;
   }
-  return yield* Effect.filter(candidates, (candidate) => fileSystem.exists(candidate), {
-    concurrency: "unbounded",
-  });
 });
 
 // Hot reads use the last successful probe; session opens await it to select the correct protocol.
@@ -922,17 +924,9 @@ export const OpenCodeDriver: ProviderDriver<
           );
         // OpenCode 2 also reads per-project config here, under an id only it can compute.
         if (yield* fileSystem.exists(pathService.join(configDirectory, "project"))) return true;
-        const [workspaceConfig, machineConfig] = yield* Effect.all(
-          [findProjectConfig(cwd), findProjectConfig(host.paths.cwd)],
-          { concurrency: "unbounded" },
-        );
-        if (!Equal.equals(workspaceConfig, machineConfig)) return true;
-        // OpenCode 1 stops at the git root, so shared parent config may reach only one of the two.
-        // It reads `~/.opencode` everywhere.
-        const homeConfig = pathService.join(homeDirectory, ".opencode");
-        // The probe keeps only 2.x results.
-        const isOpenCode2 = Option.isSome(yield* runtimeProbe.lastSuccess);
-        return !isOpenCode2 && workspaceConfig.some((path) => path !== homeConfig);
+        // The machine catalog includes the server folder's own config. Finding the same files for
+        // both folders proves nothing: they can be newer than that catalog.
+        return (yield* hasProjectConfig(cwd)) || (yield* hasProjectConfig(host.paths.cwd));
       },
       Effect.orElseSucceed(() => true),
       Effect.provideService(FileSystem.FileSystem, fileSystem),

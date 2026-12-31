@@ -496,6 +496,61 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
+  it.effect("scans for workspace models once a folder or its parent has OpenCode config", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-config-" });
+      const folder = (...parts: ReadonlyArray<string>) => NodePath.join(home, ...parts);
+      yield* Effect.forEach(
+        [".opencode/bin", "work/repo/.git", "own/.opencode/plugin"],
+        (path) => fs.makeDirectory(folder(path), { recursive: true }),
+        { discard: true },
+      );
+      const http = HttpClient.make((request) => {
+        const path = new URL(request.url).pathname;
+        const body =
+          path === "/api/info"
+            ? JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body)
+            : {
+                location: { directory: folder("work") },
+                data:
+                  path === "/api/model"
+                    ? [openCode2Model("opencode", "big-pickle", "Big Pickle")]
+                    : [],
+              };
+        return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
+      });
+      const instance = yield* create({}, http).pipe(
+        Effect.provide(TestProviderHost.layer({ cwd: folder("work") })),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          ...openCode2Runtime,
+          startOpenCodeServerProcess: ({ verify }) =>
+            Effect.gen(function* () {
+              const url = "http://127.0.0.1:4096";
+              const version = verify ? yield* verify(url) : "2.0.18";
+              return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
+            }),
+        }),
+      );
+      const ready = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.status === "ready"),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(ready);
+      const listsModels = (path: string) => instance.listsWorkspaceModels!(folder(path));
+
+      assert.isFalse(yield* listsModels("work/repo"));
+      assert.isTrue(yield* listsModels("own"));
+      // The server's folder is the parent here, and its catalog predates this file.
+      yield* fs.writeFileString(folder("work", "opencode.json"), "{}");
+      assert.isTrue(yield* listsModels("work/repo"));
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
   it.effect.each([{ name: "reads no Go key before usage access is allowed", usageAccess: false }])(
     "$name when the local server has no Console workspace",
     ({ usageAccess }) =>
@@ -817,31 +872,6 @@ const openCode1Runtime = {
 it.layer(Layer.mergeAll(layer, Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, openCode1Runtime)))(
   "OpenCodeDriver on OpenCode 1",
   (it) => {
-    it.effect("scans for workspace models only where a folder adds its own config", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-config-" });
-        const folder = (...parts: ReadonlyArray<string>) => NodePath.join(home, ...parts);
-        yield* Effect.forEach(
-          [".opencode", "plain", "own/.opencode", "parent/repo/.git"],
-          (path) => fs.makeDirectory(folder(path), { recursive: true }),
-          { discard: true },
-        );
-        yield* fs.writeFileString(folder("parent", "opencode.json"), "{}");
-        const instance = yield* create({}, noHttp).pipe(
-          Effect.provide(TestProviderHost.layer({ cwd: home })),
-          Effect.provideService(HostProcess.HomeDirectory, home),
-          Effect.provideService(HostProcess.Environment, {}),
-        );
-        const listsModels = (path: string) => instance.listsWorkspaceModels!(folder(path));
-
-        yield* instance.snapshot.refresh;
-        assert.isFalse(yield* listsModels("plain"));
-        assert.isTrue(yield* listsModels("own"));
-        assert.isTrue(yield* listsModels("parent/repo"));
-      }).pipe(Effect.scoped),
-    );
-
     it.effect("lists a project's own opencode.jsonc models in that project's snapshot", () =>
       Effect.gen(function* () {
         const instance = yield* create({}, noHttp);
