@@ -16,7 +16,6 @@ import { useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
-import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
@@ -133,7 +132,6 @@ export function FileMarkdownPreview(props: {
   readonly onRefresh?: () => Promise<void> | void;
 }) {
   const navigation = useNavigation();
-  const openLocalPreview = useOpenLocalPreview();
   const gt = useGT();
   const bottomInset = useUnadjustedBottomInset();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
@@ -285,12 +283,10 @@ export function FileMarkdownPreview(props: {
       void tryOpenWebLink(href, "markdown-link");
       return;
     }
-    const environmentId = String(props.environmentId);
-    if (props.threadId === null) {
-      navigation.navigate("ThreadLocalPreview", { environmentId, url: deviceUrl });
-    } else {
-      openLocalPreview({ environmentId, threadId: String(props.threadId) }, deviceUrl);
-    }
+    navigation.navigate("ThreadLocalPreview", {
+      environmentId: String(props.environmentId),
+      url: deviceUrl,
+    });
   };
 
   const refreshControl = props.onRefresh ? (
