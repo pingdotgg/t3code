@@ -66,6 +66,8 @@ pub struct X11 {
     /// The server's pointer mapping: the logical button of each physical one, from the first.
     buttons: Vec<u8>,
     buttons_stale: bool,
+    /// Logical buttons that are down, each with the physical one that was pressed for it.
+    buttons_down: Vec<(u8, u8)>,
     wheel: (WheelNotches, WheelNotches),
     /// The first connection error, reported by the next `pump` or `capture`.
     lost: Option<String>,
@@ -197,6 +199,7 @@ pub fn open() -> Result<impl Desktop, Failure> {
         spare_typed: HashMap::new(),
         buttons: Vec::new(),
         buttons_stale: true,
+        buttons_down: Vec::new(),
         wheel: Default::default(),
         lost: None,
     };
@@ -260,17 +263,60 @@ impl X11 {
     /// Presses or releases the button the host takes for logical `button`. XTEST works the
     /// physical buttons, which a left-handed pointer mapping has swapped.
     fn fake_button(&mut self, button: u8, pressed: bool) {
-        let physical = self
-            .buttons
+        let down = self
+            .buttons_down
             .iter()
-            .position(|logical| *logical == button)
-            .map_or(button, |index| index as u8 + 1);
+            .position(|(logical, _)| *logical == button);
+        let physical = match down.map(|index| self.buttons_down.remove(index).1) {
+            // The one that went down, whatever the mapping has become since: another would
+            // leave it down for good.
+            Some(physical) if !pressed => physical,
+            _ => self
+                .buttons
+                .iter()
+                .position(|logical| *logical == button)
+                .map_or(button, |index| index as u8 + 1),
+        };
+        if pressed {
+            self.buttons_down.push((button, physical));
+        }
         let kind = if pressed {
             xproto::BUTTON_PRESS_EVENT
         } else {
             xproto::BUTTON_RELEASE_EVENT
         };
         self.fake_input(kind, physical, 0, 0);
+    }
+
+    /// Takes in what the server has reported since the last look.
+    fn read_events(&mut self) -> Result<(), ConnectionError> {
+        while let Some(event) = self.connection.poll_for_event()? {
+            match event {
+                Event::DamageNotify(event) => {
+                    let area = Rect {
+                        x: usize::try_from(event.area.x).unwrap_or(0),
+                        y: usize::try_from(event.area.y).unwrap_or(0),
+                        width: usize::from(event.area.width),
+                        height: usize::from(event.area.height),
+                    };
+                    self.dirty = Some(self.dirty.map_or(area, |dirty| dirty.union(area)));
+                }
+                Event::XfixesCursorNotify(_) => self.cursor_stale = true,
+                Event::ConfigureNotify(event)
+                    if event.window == self.root
+                        && (event.width, event.height) != (self.width, self.height) =>
+                {
+                    self.resize(event.width, event.height);
+                }
+                Event::MappingNotify(event) if event.request == xproto::Mapping::POINTER => {
+                    self.buttons_stale = true;
+                }
+                Event::MappingNotify(_) => self.keyboard_stale = true,
+                // A refused request, such as a keycode the server does not have, changes nothing.
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn fake_key(&mut self, keycode: u8, pressed: bool) {
@@ -349,7 +395,9 @@ impl X11 {
         Some((shift, self.keyboard.key_typing(keysym, shifted)?))
     }
 
-    fn type_keysym(&mut self, keysym: u32, state: State) {
+    /// Types `keysym`, unless it needs a borrowed keycode that has yet to rest and this call
+    /// may not wait for it (`may_rest`). False when it was left untyped.
+    fn type_keysym(&mut self, keysym: u32, state: State, may_rest: bool) -> bool {
         if let Some(keycode) = self.keyboard.key_typing(keysym, state) {
             self.tap(keycode);
         } else if let Some((shift, keycode)) =
@@ -358,14 +406,26 @@ impl X11 {
             self.fake_key(shift, true);
             self.tap(keycode);
             self.fake_key(shift, false);
-        } else if let Some(spare) = self.keyboard.spare(keysym) {
-            if spare.recycled {
-                // What it typed before has to be on its way for the rest to count.
+        } else {
+            let typed = self
+                .keyboard
+                .recycled_for(keysym)
+                .and_then(|keycode| self.spare_typed.get(&keycode).copied());
+            if let Some(typed) = typed {
+                // What the keycode typed before has to be on its way for the rest to count.
                 let _ = self.connection.flush();
-                if let Some(typed) = self.spare_typed.get(&spare.keycode) {
-                    std::thread::sleep(RECYCLE_REST.saturating_sub(typed.elapsed()));
+                let rest = RECYCLE_REST.saturating_sub(typed.elapsed());
+                if !rest.is_zero() {
+                    if !may_rest {
+                        return false;
+                    }
+                    std::thread::sleep(rest);
                 }
             }
+            let Some(spare) = self.keyboard.spare(keysym) else {
+                // No keycode to borrow: the character cannot be typed here.
+                return true;
+            };
             if spare.remap {
                 // Both levels, so the character comes out whatever Shift is doing.
                 let result = self
@@ -377,6 +437,7 @@ impl X11 {
             self.tap(spare.keycode);
             self.spare_typed.insert(spare.keycode, Instant::now());
         }
+        true
     }
 
     /// Switches the server's Caps Lock without a key press.
@@ -486,6 +547,15 @@ impl Backend for X11 {
             Button::Middle => 2,
             Button::Right => 3,
         };
+        if pressed {
+            // A host that swapped its buttons since the last look has said so by now. A
+            // connection that failed here is reported by the next `pump`.
+            let result = self.read_events();
+            self.sent(result);
+            if self.buttons_stale {
+                let _ = self.load_buttons();
+            }
+        }
         self.fake_button(detail, pressed);
     }
 
@@ -541,7 +611,7 @@ impl Backend for X11 {
             .or_else(|| self.physical_key(keys::code_for_key(key)?))
     }
 
-    fn type_text(&mut self, text: &str) {
+    fn type_text(&mut self, text: &str) -> usize {
         let mut state = self.state();
         // Caps Lock capitalizes the letter of any key, a borrowed keycode's too, so no key
         // could type a small one. It is off for as long as the text takes.
@@ -550,12 +620,21 @@ impl Backend for X11 {
             self.lock_caps(false);
             state.caps_lock = false;
         }
-        for keysym in text.chars().filter_map(keymap::text_keysym) {
-            self.type_keysym(keysym, state);
+        // A borrowed keycode's rest is only waited out for the first character, so one call
+        // is never much longer than a rest and the session can end between two.
+        let mut typed = 0;
+        for ch in text.chars() {
+            let done = keymap::text_keysym(ch)
+                .is_none_or(|keysym| self.type_keysym(keysym, state, typed == 0));
+            if !done {
+                break;
+            }
+            typed += 1;
         }
         if caps_lock {
             self.lock_caps(true);
         }
+        typed
     }
 }
 
@@ -569,32 +648,7 @@ impl Desktop for X11 {
             return Err(lost(error));
         }
         self.connection.flush().map_err(lost)?;
-        while let Some(event) = self.connection.poll_for_event().map_err(lost)? {
-            match event {
-                Event::DamageNotify(event) => {
-                    let area = Rect {
-                        x: usize::try_from(event.area.x).unwrap_or(0),
-                        y: usize::try_from(event.area.y).unwrap_or(0),
-                        width: usize::from(event.area.width),
-                        height: usize::from(event.area.height),
-                    };
-                    self.dirty = Some(self.dirty.map_or(area, |dirty| dirty.union(area)));
-                }
-                Event::XfixesCursorNotify(_) => self.cursor_stale = true,
-                Event::ConfigureNotify(event)
-                    if event.window == self.root
-                        && (event.width, event.height) != (self.width, self.height) =>
-                {
-                    self.resize(event.width, event.height);
-                }
-                Event::MappingNotify(event) if event.request == xproto::Mapping::POINTER => {
-                    self.buttons_stale = true;
-                }
-                Event::MappingNotify(_) => self.keyboard_stale = true,
-                // A refused request, such as a keycode the server does not have, changes nothing.
-                _ => {}
-            }
-        }
+        self.read_events().map_err(lost)?;
         if self.keyboard_stale {
             let setup = self.connection.setup();
             let (first_keycode, last_keycode) = (setup.min_keycode, setup.max_keycode);

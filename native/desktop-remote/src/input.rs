@@ -70,8 +70,10 @@ pub trait Backend {
     /// A key with no character, by DOM `key` name ("Enter", "Shift") and physical `code`.
     fn named_key(&mut self, key: &str, code: &str) -> Option<Self::Key>;
     /// Types text as characters, leaving nothing held. `\n` is Enter and `\t` is Tab; other
-    /// control characters are skipped. Never more than `TEXT_PIECE_CHARS` at a time.
-    fn type_text(&mut self, text: &str);
+    /// control characters are skipped. Never more than `TEXT_PIECE_CHARS` at a time. Returns
+    /// how many characters it got through, at least one of a text that has any: a host that
+    /// has to wait before it can type on stops there, and is called again with the rest.
+    fn type_text(&mut self, text: &str) -> usize;
 }
 
 /// Characters typed between two looks at whether the session is over.
@@ -217,9 +219,15 @@ impl<Key: Copy + PartialEq> Input<Key> {
                 };
                 backend.pointer(x, y);
                 if delta_x.is_finite() && delta_y.is_finite() {
+                    // The turn has its own modifiers, and a drag under way gets its back.
+                    let drag = self
+                        .pointer_modifiers
+                        .iter()
+                        .fold(0, |mask, (modifier, _)| mask | modifier);
                     self.hold_pointer_modifiers(*modifiers, backend);
                     backend.wheel(*delta_x, *delta_y);
-                    self.settle_pointer_modifiers(backend);
+                    let after = if self.buttons.is_empty() { 0 } else { drag };
+                    self.hold_pointer_modifiers(after, backend);
                 }
             }
             Command::Key {
@@ -288,18 +296,16 @@ impl<Key: Copy + PartialEq> Input<Key> {
             _ => {}
         }
         let mut characters = key.chars();
-        let resolved = match (characters.next(), characters.next()) {
+        // A character no host key types right now is typed as text instead.
+        let (resolved, typed) = match (characters.next(), characters.next()) {
             (Some(ch), None) if !self.alt_graph && modifiers & (ALT | CTRL | META) != 0 => {
-                backend.shortcut_key(ch, code)
+                (backend.shortcut_key(ch, code), false)
             }
             (Some(ch), None) => {
                 let resolved = backend.char_key(ch, modifiers & SHIFT != 0);
-                if resolved.is_none() {
-                    backend.type_text(key);
-                }
-                resolved
+                (resolved, resolved.is_none())
             }
-            _ => backend.named_key(key, code),
+            _ => (backend.named_key(key, code), false),
         };
         if let Some(index) = held {
             if resolved == Some(self.keys[index].key) {
@@ -307,9 +313,13 @@ impl<Key: Copy + PartialEq> Input<Key> {
                 backend.key_repeat(self.keys[index].key);
                 return;
             }
-            // The character is on another host key now, or on none and was typed instead.
+            // The character is on another host key now, or on none. The old key goes up
+            // before the new character arrives.
             let previous = self.keys.remove(index).key;
             self.let_go(previous, backend);
+        }
+        if typed {
+            backend.type_text(key);
         }
         if let Some(resolved) = resolved {
             backend.key(resolved, true);
@@ -420,6 +430,29 @@ impl<Key: Copy + PartialEq> Input<Key> {
         }
     }
 
+    /// The letting go of a key-up or a button-up, ahead of the command's turn and without the
+    /// pointer move it comes with. The command still takes its turn, where nothing is left
+    /// for it to release.
+    pub fn release_early(&mut self, command: &Command, backend: &mut impl Backend<Key = Key>) {
+        match command {
+            Command::Mouse {
+                action: MouseAction::Up,
+                button,
+                ..
+            } => {
+                if let Some(button) = Button::of(*button) {
+                    self.release_button(button, backend);
+                    self.settle_pointer_modifiers(backend);
+                }
+            }
+            Command::Key {
+                action: KeyAction::Up,
+                ..
+            } => self.handle(command, (0, 0), backend),
+            _ => {}
+        }
+    }
+
     /// Lets go of every key and button this helper holds on the host.
     pub fn release_all(&mut self, backend: &mut impl Backend<Key = Key>) {
         self.release_where(|_| true, backend);
@@ -521,8 +554,9 @@ mod tests {
                 _ => None,
             }
         }
-        fn type_text(&mut self, text: &str) {
+        fn type_text(&mut self, text: &str) -> usize {
             self.sent.push(Sent::Text(text.to_owned()));
+            text.chars().count()
         }
     }
 
@@ -703,6 +737,24 @@ mod tests {
             ],
         );
         assert!(input.keys.is_empty());
+
+        // The same key turns into a character this host can only type as text: its old host
+        // key is up before the character arrives.
+        let (_, host) = run(&[
+            &key("down", "3", "Digit3", 0),
+            &key("down", "Shift", "ShiftLeft", 8),
+            &key("down", "£", "Digit3", 8),
+        ]);
+        let three = u32::from('3');
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(three, true),
+                Sent::Key(1, true),
+                Sent::Key(three, false),
+                Sent::Text("£".into()),
+            ],
+        );
     }
 
     #[test]
@@ -742,6 +794,74 @@ mod tests {
             ],
         );
         assert!(input.pointer_modifiers.is_empty());
+
+        // A turn of the wheel mid-drag has its own modifiers and leaves the drag its own.
+        let wheel = |modifiers: u32| {
+            format!(r#"{{"type":"wheel","x":0,"y":0,"deltaY":60,"modifiers":{modifiers}}}"#)
+        };
+        let (input, host) = run(&[
+            &click("down", 0),
+            &wheel(2),
+            &click("up", 0),
+            &click("down", 2),
+            &wheel(0),
+            &click("up", 2),
+        ]);
+        assert_eq!(
+            host.sent,
+            [
+                at(),
+                Sent::Button(Button::Left, true, 1),
+                at(),
+                Sent::Key(2, true),
+                Sent::Wheel(0.0, 60.0),
+                Sent::Key(2, false),
+                at(),
+                Sent::Button(Button::Left, false, 1),
+                at(),
+                Sent::Key(2, true),
+                Sent::Button(Button::Left, true, 1),
+                at(),
+                Sent::Key(2, false),
+                Sent::Wheel(0.0, 60.0),
+                Sent::Key(2, true),
+                at(),
+                Sent::Button(Button::Left, false, 1),
+                Sent::Key(2, false),
+            ],
+        );
+        assert!(input.pointer_modifiers.is_empty());
+    }
+
+    #[test]
+    fn lets_go_ahead_of_a_release_s_turn_and_only_once() {
+        let (mut input, mut host) =
+            run(&[&key("down", "Shift", "ShiftLeft", 8), &click("down", 2)]);
+        host.sent.clear();
+        let ahead = [
+            mouse("up", 5.0, 5.0, "left", 0),
+            key("up", "Shift", "ShiftLeft", 0),
+            // Presses and moves wait for their turn.
+            key("down", "a", "KeyA", 0),
+            mouse("move", 9.0, 9.0, "none", 0),
+        ];
+        for line in &ahead {
+            input.release_early(&parse(line.as_bytes()).unwrap(), &mut host);
+        }
+        // The button goes up where the pointer is, and the click's own Control with it.
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Button(Button::Left, false, 1),
+                Sent::Key(2, false),
+                Sent::Key(1, false),
+            ],
+        );
+        host.sent.clear();
+        for line in &ahead[..2] {
+            input.handle(&parse(line.as_bytes()).unwrap(), SIZE, &mut host);
+        }
+        assert_eq!(host.sent, [Sent::Pointer(5, 5)]);
     }
 
     #[test]

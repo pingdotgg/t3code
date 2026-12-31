@@ -15,9 +15,6 @@ pub struct Spare {
     pub keycode: u8,
     /// The server has to be given the keycode's new keysym first.
     pub remap: bool,
-    /// The keycode typed something else until now. Programs look a keycode up when they get
-    /// to its event, so they need time to finish with the old meaning first.
-    pub recycled: bool,
 }
 
 /// The keysym of a printable character: Latin-1 is its own keysym, the rest of Unicode is
@@ -194,16 +191,40 @@ impl Keyboard {
     }
 
     /// The key that carries `keysym` at any level, preferring one where it is unshifted. A
-    /// letter listed alone carries its capital too.
+    /// letter listed alone carries its capital too, in either group.
     pub fn key_carrying(&self, keysym: u32) -> Option<u8> {
         self.keys()
             .find(|(_, symbols)| symbols.first() == Some(&keysym))
             .or_else(|| {
                 self.keys().find(|(_, symbols)| {
-                    symbols.contains(&keysym) || levels(symbols, 0).1 == keysym
+                    symbols.contains(&keysym)
+                        || (0..2).any(|group| levels(symbols, group).1 == keysym)
                 })
             })
             .map(|(keycode, _)| keycode)
+    }
+
+    /// A keycode the mapping leaves unused, while there are borrowed ones to spare.
+    fn unused(&self) -> Option<u8> {
+        (self.spares.len() < SPARE_KEYS)
+            .then(|| {
+                self.keys()
+                    .rev()
+                    .find(|(_, symbols)| symbols.iter().all(|symbol| *symbol == NO_SYMBOL))
+                    .map(|(keycode, _)| keycode)
+            })
+            .flatten()
+    }
+
+    /// The keycode `spare` would take from another character to give to `keysym`. Programs look
+    /// a keycode up when they get to its event, so they need time to finish with the old
+    /// meaning first.
+    pub fn recycled_for(&self, keysym: u32) -> Option<u8> {
+        let has_one = self.spares.iter().any(|(_, held)| *held == keysym);
+        if has_one || self.unused().is_some() {
+            return None;
+        }
+        self.spares.first().map(|(keycode, _)| *keycode)
     }
 
     /// A borrowed keycode for `keysym`: one already typing it, else an unused one, else the
@@ -215,18 +236,9 @@ impl Keyboard {
             return Some(Spare {
                 keycode: spare.0,
                 remap: false,
-                recycled: false,
             });
         }
-        let unused = (self.spares.len() < SPARE_KEYS)
-            .then(|| {
-                self.keys()
-                    .rev()
-                    .find(|(_, symbols)| symbols.iter().all(|symbol| *symbol == NO_SYMBOL))
-                    .map(|(keycode, _)| keycode)
-            })
-            .flatten();
-        let keycode = match unused {
+        let keycode = match self.unused() {
             Some(keycode) => keycode,
             None if self.spares.is_empty() => return None,
             None => self.spares.remove(0).0,
@@ -235,7 +247,6 @@ impl Keyboard {
         Some(Spare {
             keycode,
             remap: true,
-            recycled: unused.is_none(),
         })
     }
 
@@ -274,8 +285,9 @@ mod tests {
         set(RETURN_KEY, &[RETURN]);
         set(SHIFT_KEY, &[SHIFT_LEFT]);
         set(KEYPAD_ENTER, &[0xff8d]);
-        // A letter listed alone.
+        // A letter listed alone, and one alone in the second group.
         set(24, &[0x71]);
+        set(25, &[0x77, 0x57, 0x79]);
         Keyboard::new(8, width as u8, symbols)
     }
 
@@ -367,35 +379,32 @@ mod tests {
         // Ctrl+Shift+A names the capital; it is still the A key.
         assert_eq!(keyboard.key_carrying(0x41), Some(A));
         assert_eq!(keyboard.key_carrying(0x51), Some(24));
+        assert_eq!(keyboard.key_carrying(0x59), Some(25));
         assert_eq!(keyboard.key_carrying(0xffe2), None);
     }
 
-    fn spare(keycode: u8, remap: bool, recycled: bool) -> Option<Spare> {
-        Some(Spare {
-            keycode,
-            remap,
-            recycled,
-        })
+    fn spare(keycode: u8, remap: bool) -> Option<Spare> {
+        Some(Spare { keycode, remap })
     }
 
     #[test]
     fn borrows_unused_keycodes_for_other_characters() {
         let mut keyboard = keyboard();
         let euro = char_keysym('€').unwrap();
-        assert_eq!(keyboard.spare(euro), spare(255, true, false));
-        assert_eq!(keyboard.spare(euro), spare(255, false, false));
+        assert_eq!(keyboard.spare(euro), spare(255, true));
+        assert_eq!(keyboard.spare(euro), spare(255, false));
         // A borrowed keycode is not one of the layout's keys.
         assert_eq!(keyboard.key_typing(euro, State::default()), None);
         for extra in 1..SPARE_KEYS as u32 {
-            assert_eq!(
-                keyboard.spare(euro + extra),
-                spare(255 - extra as u8, true, false)
-            );
+            assert_eq!(keyboard.recycled_for(euro + extra), None);
+            assert_eq!(keyboard.spare(euro + extra), spare(255 - extra as u8, true));
         }
         // With every spare taken, the one unused longest is given the new character.
-        assert_eq!(keyboard.spare(euro), spare(255, false, false));
-        assert_eq!(keyboard.spare(0x0100_2603), spare(254, true, true));
-        assert_eq!(keyboard.spare(euro + 1), spare(253, true, true));
+        assert_eq!(keyboard.recycled_for(euro), None);
+        assert_eq!(keyboard.spare(euro), spare(255, false));
+        assert_eq!(keyboard.recycled_for(0x0100_2603), Some(254));
+        assert_eq!(keyboard.spare(0x0100_2603), spare(254, true));
+        assert_eq!(keyboard.spare(euro + 1), spare(253, true));
         assert_eq!(keyboard.take_spares().len(), SPARE_KEYS);
         assert!(keyboard.take_spares().is_empty());
     }
@@ -404,8 +413,8 @@ mod tests {
     fn keeps_only_the_borrowed_keycodes_the_server_still_shows() {
         let mut keyboard = keyboard();
         let (euro, snowman) = (char_keysym('€').unwrap(), char_keysym('☃').unwrap());
-        assert_eq!(keyboard.spare(euro), spare(255, true, false));
-        assert_eq!(keyboard.spare(snowman), spare(254, true, false));
+        assert_eq!(keyboard.spare(euro), spare(255, true));
+        assert_eq!(keyboard.spare(snowman), spare(254, true));
         // The server's mapping after both were set, and after the host then took 254 back
         // for a key of its own.
         let mut symbols = vec![NO_SYMBOL; (256 - 8) * 2];
@@ -413,7 +422,7 @@ mod tests {
         symbols[(254 - 8) * 2..(255 - 8) * 2].copy_from_slice(&[0x61, 0x41]);
         keyboard.reload(8, 2, symbols);
         assert_eq!(keyboard.key_typing(0x61, State::default()), Some(254));
-        assert_eq!(keyboard.spare(euro), spare(255, false, false));
+        assert_eq!(keyboard.spare(euro), spare(255, false));
         assert_eq!(keyboard.take_spares(), [255]);
     }
 

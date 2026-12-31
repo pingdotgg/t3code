@@ -561,7 +561,7 @@ impl Backend for Host {
         Key::of_code(named_code(key, code))
     }
 
-    fn type_text(&mut self, text: &str) {
+    fn type_text(&mut self, text: &str) -> usize {
         let mut events = Vec::with_capacity(text.len() * 2);
         let mut tap = |down: INPUT, up: INPUT| events.extend([down, up]);
         for ch in text.chars() {
@@ -583,6 +583,7 @@ impl Backend for Host {
             }
         }
         send(&events);
+        text.chars().count()
     }
 }
 

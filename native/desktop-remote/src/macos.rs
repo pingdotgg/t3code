@@ -895,7 +895,7 @@ impl Backend for Mac {
             .or_else(|| virtual_key(keys::code_for_key(key).unwrap_or(code)))
     }
 
-    fn type_text(&mut self, text: &str) {
+    fn type_text(&mut self, text: &str) -> usize {
         let mut units = Vec::with_capacity(MAX_TEXT_UNITS);
         for character in text.chars() {
             let key = match character {
@@ -917,6 +917,7 @@ impl Backend for Mac {
         if !units.is_empty() {
             self.stroke(0, &units);
         }
+        text.chars().count()
     }
 }
 

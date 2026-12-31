@@ -23,6 +23,9 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(100);
 const BACKLOG_BYTES: usize = 16 * 1024 * 1024;
 /// Commands applied before a due frame gets its turn.
 const COMMAND_BATCH: usize = 64;
+/// Commands looked at in one turn while they wait behind text. Looking is all it takes to see
+/// that the viewer let go, so many more of them fit in a turn than can be applied.
+const SORT_BATCH: usize = 4096;
 
 /// Why the helper stopped by itself. The message goes to stderr and the variant picks the exit
 /// code, which is how the server tells a missing permission from a host that cannot do this.
@@ -125,6 +128,9 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
     // What is left of the text being typed. It goes out a piece per turn of the loop, so a
     // long paste holds up neither frames nor noticing that the session is over.
     let mut typing: VecDeque<String> = VecDeque::new();
+    // Commands that arrived behind that text, each with the bytes it came as. They keep their
+    // order and take their turn once the text is out.
+    let mut waiting: VecDeque<(Command, usize)> = VecDeque::new();
     loop {
         if over() {
             return Ok(());
@@ -139,46 +145,92 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
         } else {
             next_frame.saturating_duration_since(Instant::now())
         };
-        if let Some(piece) = typing.pop_front() {
-            // Commands keep their order, so the next one waits for the text before it.
-            held.desktop.type_text(&piece);
-        } else if let Some(first) = inbox.next(wait) {
-            let batch = std::iter::once(first).chain(std::iter::from_fn(|| inbox.queued()));
-            for command in batch.take(COMMAND_BATCH) {
-                // Commands still queued when stdin ends are dropped, not applied: releasing
-                // what is held must not wait behind them.
-                if over() {
-                    return Ok(());
+        // Text on its way out keeps the loop turning by itself.
+        let behind = !typing.is_empty() || !waiting.is_empty();
+        let first = if behind {
+            inbox.queued()
+        } else {
+            inbox.next(wait)
+        };
+        let arrived = first
+            .into_iter()
+            .chain(std::iter::from_fn(|| inbox.queued()))
+            .take(if behind { SORT_BATCH } else { COMMAND_BATCH });
+        for (command, bytes) in arrived {
+            // Commands still queued when stdin ends are dropped, not applied: releasing
+            // what is held must not wait behind them.
+            if over() {
+                return Ok(());
+            }
+            // Text takes as long as the host needs to type it, a paste full of characters its
+            // layout lacks minutes. A viewer that lets go is not kept waiting for it.
+            let in_turn = typing.is_empty() && waiting.is_empty();
+            match command {
+                Command::Pause => {
+                    // A paused viewer is not looking at what its input would do, the rest of
+                    // a paste included.
+                    paused = true;
+                    typing.clear();
+                    waiting.retain(|(command, bytes)| {
+                        matches!(command, Command::FrameCap { .. }) || inbox.applied(*bytes)
+                    });
+                    held.input.release_all(&mut held.desktop);
+                    held.desktop.pause();
                 }
-                match command {
-                    Command::Pause => {
-                        paused = true;
-                        held.input.release_all(&mut held.desktop);
-                        held.desktop.pause();
-                    }
-                    Command::Resume => {
-                        paused = false;
-                        owed = true;
-                    }
-                    Command::ReleaseControl => held.input.release_all(&mut held.desktop),
-                    Command::FrameCap {
-                        max_width,
-                        max_height,
-                    } => {
-                        cap = Some((cap_edge(max_width), cap_edge(max_height)));
-                        owed = true;
-                    }
-                    // A paused viewer is not looking at what its input would do.
-                    _ if paused => {}
-                    Command::Text { text } => {
-                        typing.extend(input::text_pieces(&text));
-                        break;
-                    }
-                    command => {
-                        let size = held.desktop.size();
-                        held.input.handle(&command, size, &mut held.desktop);
-                    }
+                Command::Resume => {
+                    paused = false;
+                    owed = true;
                 }
+                Command::ReleaseControl => {
+                    // The keys and clicks the viewer sent before it let go are no longer
+                    // wanted. Its text is, and goes on being typed.
+                    waiting.retain(|(command, bytes)| {
+                        matches!(command, Command::Text { .. } | Command::FrameCap { .. })
+                            || inbox.applied(*bytes)
+                    });
+                    held.input.release_all(&mut held.desktop);
+                }
+                _ if paused && !matches!(command, Command::FrameCap { .. }) => {}
+                command if in_turn => apply(command, &mut held, &mut typing, &mut cap, &mut owed),
+                command => {
+                    // A release lets go now and takes its turn later, where it finds nothing
+                    // left to do.
+                    held.input.release_early(&command, &mut held.desktop);
+                    waiting.push_back((command, bytes));
+                    continue;
+                }
+            }
+            inbox.applied(bytes);
+        }
+        for _ in 0..COMMAND_BATCH {
+            if !typing.is_empty() {
+                break;
+            }
+            let Some((command, bytes)) = waiting.pop_front() else {
+                break;
+            };
+            if over() {
+                return Ok(());
+            }
+            let text = matches!(command, Command::Text { .. });
+            apply(command, &mut held, &mut typing, &mut cap, &mut owed);
+            inbox.applied(bytes);
+            if text {
+                // What was let go of while this text waited is not held through it either.
+                for (command, _) in &waiting {
+                    held.input.release_early(command, &mut held.desktop);
+                }
+            }
+        }
+        if let Some(piece) = typing.front_mut() {
+            let typed = held.desktop.type_text(piece);
+            let rest = piece
+                .char_indices()
+                .nth(typed)
+                .map_or(piece.len(), |(at, _)| at);
+            piece.drain(..rest);
+            if piece.is_empty() {
+                typing.pop_front();
             }
         }
         held.desktop.pump()?;
@@ -219,6 +271,30 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
     }
 }
 
+/// Applies a command whose turn it is. Text only starts here: it is typed a piece per turn.
+fn apply<D: Desktop>(
+    command: Command,
+    held: &mut Held<D>,
+    typing: &mut VecDeque<String>,
+    cap: &mut Option<(u16, u16)>,
+    owed: &mut bool,
+) {
+    match command {
+        Command::FrameCap {
+            max_width,
+            max_height,
+        } => {
+            *cap = Some((cap_edge(max_width), cap_edge(max_height)));
+            *owed = true;
+        }
+        Command::Text { text } => typing.extend(input::text_pieces(&text)),
+        command => {
+            let size = held.desktop.size();
+            held.input.handle(&command, size, &mut held.desktop);
+        }
+    }
+}
+
 fn cap_edge(edge: f64) -> u16 {
     edge.clamp(1.0, f64::from(u16::MAX)) as u16
 }
@@ -229,7 +305,7 @@ fn cap_edge(edge: f64) -> u16 {
 struct Inbox {
     /// Each command with the bytes it arrived as.
     commands: Receiver<(Command, usize)>,
-    /// Bytes read and not yet taken.
+    /// Bytes read and not yet applied.
     waiting: Arc<AtomicUsize>,
     /// Stdin ended. The channel says so too, but only after everything queued before the end.
     ended: Arc<AtomicBool>,
@@ -273,20 +349,21 @@ impl Inbox {
         inbox
     }
 
-    /// The next command, waiting up to `wait` for one to arrive.
-    fn next(&self, wait: Duration) -> Option<Command> {
-        self.taken(self.commands.recv_timeout(wait).ok())
+    /// The next command and its bytes, waiting up to `wait` for one to arrive.
+    fn next(&self, wait: Duration) -> Option<(Command, usize)> {
+        self.commands.recv_timeout(wait).ok()
     }
 
-    /// The next command if one has arrived already.
-    fn queued(&self) -> Option<Command> {
-        self.taken(self.commands.try_recv().ok())
+    /// The next command and its bytes, if one has arrived already.
+    fn queued(&self) -> Option<(Command, usize)> {
+        self.commands.try_recv().ok()
     }
 
-    fn taken(&self, received: Option<(Command, usize)>) -> Option<Command> {
-        let (command, bytes) = received?;
+    /// A command of `bytes` was applied or dropped, and no longer counts as waiting. False,
+    /// so that a `retain` can drop what it reports.
+    fn applied(&self, bytes: usize) -> bool {
         self.waiting.fetch_sub(bytes, Ordering::Relaxed);
-        Some(command)
+        false
     }
 }
 

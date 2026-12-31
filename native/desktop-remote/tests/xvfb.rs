@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -18,8 +18,12 @@ use x11rb::wrapper::ConnectionExt as _;
 const SCREEN: (u32, u32) = (320, 240);
 const SHIFT_LEFT: u32 = 0xffe1;
 const CONTROL_LEFT: u32 = 0xffe3;
+const VOID_SYMBOL: u32 = 0x00ff_ffff;
 /// Far longer than anything here takes; only a hung helper waits this long.
 const PATIENCE: Duration = Duration::from_secs(20);
+const START_TRIES: usize = 5;
+/// How soon the host has to act on something that must not wait for text to be typed.
+const PROMPT: Duration = Duration::from_secs(2);
 
 struct Xvfb {
     server: Child,
@@ -29,6 +33,24 @@ struct Xvfb {
 impl Xvfb {
     /// None where Xvfb is not installed.
     fn start() -> Option<Self> {
+        // Servers started side by side, as the tests of one run are, now and then report a
+        // display that refuses connections. Such a start is thrown away and made again.
+        for _ in 0..START_TRIES {
+            let xvfb = Self::spawn()?;
+            let listening = (0..100).any(|_| {
+                RustConnection::connect(Some(&xvfb.display)).is_ok() || {
+                    thread::sleep(Duration::from_millis(10));
+                    false
+                }
+            });
+            if listening {
+                return Some(xvfb);
+            }
+        }
+        panic!("Xvfb took no connections in {START_TRIES} starts");
+    }
+
+    fn spawn() -> Option<Self> {
         let mut server = match Command::new("Xvfb")
             // The server picks a free display number and reports it once it is listening.
             .args(["-displayfd", "1", "-screen", "0", "320x240x24"])
@@ -222,6 +244,41 @@ impl Keys {
     }
 }
 
+/// Waits for the host to get somewhere it has to reach while text is still being typed. No
+/// frame marks that moment: a frame cap waits its turn behind the text.
+fn promptly(what: &str, mut there: impl FnMut() -> bool) {
+    let asked = Instant::now();
+    while !there() {
+        assert!(asked.elapsed() < PROMPT, "{what}: not within {PROMPT:?}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The key presses the test's window got since the last count.
+fn presses(connection: &RustConnection) -> usize {
+    connection.sync().unwrap();
+    let mut presses = 0;
+    while let Some(event) = connection.poll_for_event().unwrap() {
+        presses += usize::from(matches!(event, Event::KeyPress(_)));
+    }
+    presses
+}
+
+/// Leaves the layout one unused keycode, so text it has no key for is typed a character per
+/// rest of that keycode.
+fn leave_one_keycode(connection: &RustConnection) {
+    let keys = Keys::read(connection);
+    let unused: Vec<u8> = (keys.first_keycode..=u8::MAX)
+        .filter(|keycode| (0..keys.width).all(|level| keys.symbol(*keycode, level) == 0))
+        .collect();
+    for keycode in &unused[..unused.len() - 1] {
+        connection
+            .change_keyboard_mapping(1, *keycode, 1, &[VOID_SYMBOL])
+            .unwrap();
+    }
+    connection.sync().unwrap();
+}
+
 /// The keycodes the server holds as pressed.
 fn pressed(connection: &RustConnection) -> Vec<u8> {
     let keymap = connection.query_keymap().unwrap().reply().unwrap().keys;
@@ -263,6 +320,20 @@ fn pointer(connection: &RustConnection) -> (i16, i16, bool) {
         reply.root_y,
         reply.mask.contains(xproto::KeyButMask::BUTTON1),
     )
+}
+
+/// Whether the server holds any of the three mouse buttons as pressed.
+fn any_button(connection: &RustConnection) -> bool {
+    let root = connection.setup().roots[0].root;
+    let mask = connection
+        .query_pointer(root)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .mask;
+    let buttons =
+        xproto::KeyButMask::BUTTON1 | xproto::KeyButMask::BUTTON2 | xproto::KeyButMask::BUTTON3;
+    mask.intersects(buttons)
 }
 
 #[test]
@@ -382,6 +453,84 @@ fn presses_the_buttons_a_left_handed_host_means() {
     helper.send(&[&mouse("down", 10, 10, "left", 1)]);
     helper.settle(80);
     assert_eq!(pointer(&connection), (10, 10, true));
+
+    // A click right behind another change comes up as whichever button it went down as.
+    helper.send(&[&mouse("up", 10, 10, "left", 0)]);
+    helper.settle(160);
+    map.swap(0, 2);
+    connection
+        .set_pointer_mapping(&map)
+        .unwrap()
+        .reply()
+        .unwrap();
+    helper.send(&[&mouse("down", 10, 10, "left", 1)]);
+    helper.settle(80);
+    assert!(any_button(&connection));
+    helper.send(&[&mouse("up", 10, 10, "left", 0)]);
+    helper.settle(160);
+    assert!(!any_button(&connection));
+}
+
+#[test]
+fn lets_go_without_waiting_for_text_to_be_typed() {
+    let Some(xvfb) = Xvfb::start() else { return };
+    let connection = xvfb.connect();
+    leave_one_keycode(&connection);
+    let keys = Keys::read(&connection);
+    key_window(&connection);
+    let mut helper = xvfb.helper();
+
+    helper.send(&[
+        &mouse("down", 20, 20, "left", 1),
+        &key("down", "Control", "ControlLeft", 2),
+    ]);
+    helper.settle(160);
+    assert_eq!(pressed(&connection), [keys.keycode(CONTROL_LEFT)]);
+    assert!(any_button(&connection));
+    presses(&connection);
+
+    // Ten seconds of typing: each character waits for the one keycode there is to rest.
+    let paste: String = ('一'..).take(40).collect();
+    let text = format!(r#"{{"type":"text","text":"{paste}"}}"#);
+    helper.send(&[&text, &key("up", "Control", "ControlLeft", 0)]);
+    promptly("a key let go of mid-text comes up", || {
+        pressed(&connection).is_empty()
+    });
+    assert!(any_button(&connection));
+
+    // Giving up control lets go of the rest, and the text keeps coming.
+    helper.send(&[r#"{"type":"releaseControl"}"#]);
+    promptly("the button comes up with control", || {
+        !any_button(&connection)
+    });
+    let mut typed = presses(&connection);
+    promptly("the text goes on", || {
+        typed += presses(&connection);
+        typed > 2
+    });
+
+    // A viewer that stops watching stops its text too.
+    helper.send(&[r#"{"type":"pause"}"#, r#"{"type":"resume"}"#]);
+    helper.settle(80);
+    typed += presses(&connection);
+    assert!(typed < paste.chars().count(), "{typed} typed");
+
+    // The server ends stdin and kills what is still running two seconds later. Text in the
+    // middle of a rest must not keep what is held, or a borrowed keycode, past that.
+    helper.send(&[&mouse("down", 20, 20, "left", 1), &text]);
+    promptly("the text is under way again", || presses(&connection) > 0);
+    assert!(any_button(&connection));
+    let ended = Instant::now();
+    assert_eq!(helper.end(), Some(0));
+    assert!(
+        ended.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        ended.elapsed()
+    );
+    assert!(!any_button(&connection));
+    let pasted = 0x0100_4e00..0x0100_4e00 + paste.chars().count() as u32;
+    let keys = Keys::read(&connection);
+    assert!(!keys.symbols.iter().any(|symbol| pasted.contains(symbol)));
 }
 
 #[test]
