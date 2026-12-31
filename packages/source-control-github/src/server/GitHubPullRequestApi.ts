@@ -2055,6 +2055,13 @@ export const make = Effect.gen(function* () {
     timeToLive: "10 minutes",
     lookup: (_key: string) => Effect.void,
   });
+  // GitHub's comment endpoint also takes issue numbers. Remember which numbers a read showed to be
+  // pull requests, never their IDs: a repository can move and leave its address to another.
+  const knownPullRequests = yield* Cache.make({
+    capacity: 512,
+    timeToLive: "1 hour",
+    lookup: (_key: string) => Effect.void,
+  });
   const refusalKey = Effect.fn("GitHubPullRequestApi.refusalKey")(function* (input: {
     readonly host: string;
     readonly repository: string;
@@ -2334,6 +2341,7 @@ export const make = Effect.gen(function* () {
     const { core, repository } = yield* detail.pipe(graphql(target));
     const pr = repository?.pullRequest;
     if (repository == null || pr == null) return core;
+    yield* Cache.set(knownPullRequests, reviewerKey, undefined);
     if (!("viewerCanUpdateBranch" in pr)) {
       if (core.state !== "open") return core;
       const behindBy = yield* compareEnterpriseBase(target, pr);
@@ -4101,18 +4109,22 @@ export const make = Effect.gen(function* () {
       });
     }),
 
-    commentOnPullRequest: Effect.fn("GitHubPullRequestApi.commentOnPullRequest")(function (input) {
+    commentOnPullRequest: Effect.fn("GitHubPullRequestApi.commentOnPullRequest")(function* (input) {
+      const target = { ...input, operation: "commentOnPullRequest" };
+      const known = yield* Cache.has(
+        knownPullRequests,
+        `${yield* refusalKey(input)}\0${input.number}`,
+      );
+      if (!known) yield* pullRequestNodeId(target);
       const { owner, name } = parseRepositorySelector(input.repository);
-      return api
-        .rest({
-          host: input.host,
-          operation: "commentOnPullRequest",
-          method: "POST",
-          path: `repos/${owner}/${name}/issues/${input.number}/comments`,
-          body: { body: input.body },
-          discardSuccessBody: true,
-        })
-        .pipe(Effect.asVoid);
+      yield* api.rest({
+        host: input.host,
+        operation: target.operation,
+        method: "POST",
+        path: `repos/${owner}/${name}/issues/${input.number}/comments`,
+        body: { body: input.body },
+        discardSuccessBody: true,
+      });
     }),
 
     readCheckLogs: Effect.fn("GitHubPullRequestApi.readCheckLogs")(function* (input) {

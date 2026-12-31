@@ -737,7 +737,9 @@ it.effect(
         HttpClient.make((request) =>
           Effect.sync(() => {
             requests.push({ url: request.url, authorization: request.headers["authorization"] });
-            const body = request.url.endsWith("/user") ? { id: 123, login: "same-account" } : {};
+            const body = request.url.endsWith("/user")
+              ? { id: 123, login: "same-account" }
+              : { data: { repository: { pullRequest: { id: "PR_1" } } } };
             return HttpClientResponse.fromWeb(
               request,
               new Response(encodeJson(body), { headers: { "content-type": "application/json" } }),
@@ -778,9 +780,9 @@ it.effect(
       expect(encodeJson([first, second])).not.toContain("restricted-credential");
       expect(
         requests
-          .filter((request) => request.url.endsWith("/comments"))
+          .filter((request) => !request.url.endsWith("/user"))
           .map((request) => request.authorization),
-      ).toEqual(["Bearer broad-credential"]);
+      ).toEqual(["Bearer broad-credential", "Bearer broad-credential"]);
       expect(
         requests
           .filter((request) => request.url.endsWith("/user"))
@@ -3162,6 +3164,18 @@ layer("GitHubPullRequestApi.layer", (it) => {
           { method: "POST", body: { body: "Looks good." } },
         ]);
       }),
+  );
+
+  it.effect("never comments on a number that is not a pull request", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      route(["PullRequestNodeId", { data: { repository: { pullRequest: null } } }]);
+
+      const comment = cli.commentOnPullRequest({ ...pullRequestInput, number: 4242, body: "Hi" });
+      yield* Effect.flip(comment);
+
+      expect(mockedExecute.mock.calls.map(([call]) => call.kind)).toEqual(["graphql"]);
+    }),
   );
 
   it.effect("reads one files page when GitHub refuses the diff, and says it is the last", () =>
