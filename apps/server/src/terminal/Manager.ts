@@ -420,6 +420,7 @@ type DrainProcessEventAction =
       sequence: number;
       history: BoundedTerminalHistory | null;
       data: string;
+      cursorReport: string | null;
     }
   | {
       type: "exit";
@@ -671,21 +672,38 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   session.omittedQueries = queries;
 }
 
-/** The cursor position after output of plain lines only; null when anything else could move it. */
+/**
+ * Where the history leaves the cursor, counted from its last absolute move. Relative moves are not
+ * followed and lines from before a resize keep their old rows. Null inside a full-screen program.
+ */
 function cursorPositionReport(session: TerminalSessionState): string | null {
-  const text = session.history
-    .value()
-    .replaceAll(INHERITED_INPUT_RESET, "")
-    .replace(/\u001b(?:=|\[\?1h|\[[\d;]*m|\]0;[^\u0007\u001b]*\u0007)/g, "");
-  if (!/^(?:[\x20-\x7e]|\r\n)*$/.test(text)) return null;
-  const lines = text.split("\r\n").map((line) => line.length);
-  const row = lines.reduce(
-    (rows, length) => rows + Math.max(1, Math.ceil(length / session.cols)),
-    0,
-  );
-  const last = lines.at(-1)!;
-  const column = last === 0 ? 1 : Math.min(((last - 1) % session.cols) + 2, session.cols);
-  return `\u001b[${Math.min(row, session.rows)};${column}R`;
+  const text = session.history.value().replace(/\u001b\[\?1049h[^]*?\u001b\[\?1049l/g, "");
+  if (text.includes("\u001b[?1049h")) return null;
+  const move = [...text.matchAll(/\u001b\[(\d*)(?:;(\d*))?H/g)].at(-1);
+  let row = Number(move?.[1] || 1);
+  let column = Number(move?.[2] || 1);
+  const output = text
+    .slice(move ? move.index + move[0].length : 0)
+    .replace(/\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[ -?]*[@-~]|[ -/]*[0-Z\\^-~])/g, "");
+  for (const char of output) {
+    if (char === "\n") row += 1;
+    else if (char === "\r") column = 1;
+    else if (char === "\t") column = Math.min(column + 8 - ((column - 1) % 8), session.cols);
+    else if (char >= " ") {
+      const width =
+        /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]|\p{Emoji_Presentation}/u.test(
+          char,
+        )
+          ? 2
+          : 1;
+      if (column + width > session.cols + 1) {
+        row += 1;
+        column = 1;
+      }
+      column += width;
+    }
+  }
+  return `\u001b[${Math.min(row, session.rows)};${Math.min(column, session.cols)}R`;
 }
 
 /**
@@ -2709,8 +2727,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
   // Shells whose first input already started a watch, so later short input skips it.
   const watchedInputs = new WeakSet<PtyAdapter.PtyProcess>();
-  // Shells that got any input. A restarted terminal keeps its session but gets a new process.
-  const writtenProcesses = new WeakSet<PtyAdapter.PtyProcess>();
   // A held line resolves `true` once written; input typed after a failed one is dropped with it.
   const heldLines = new WeakMap<
     PtyAdapter.PtyProcess,
@@ -3489,26 +3505,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
-            // PowerShell on Linux and macOS waits for the cursor position as it starts and reads typed
-            // commands as the answer. A viewer that attaches later never gets the query. After any
-            // input the asker may be another program, so only a viewer answers.
-            const report =
-              platform !== "win32" &&
-              !writtenProcesses.has(session.process) &&
-              omitted.at(-1) === CURSOR_QUERY &&
-              `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
-              /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "") &&
-              !terminalViewers.has(toSessionKey(session.threadId, session.terminalId))
-                ? cursorPositionReport(session)
-                : null;
-            if (report !== null) {
-              try {
-                session.process.write(report);
-              } catch {
-                // The PTY is closing, so nothing waits for the answer.
-              }
-            }
           }
+          // PowerShell on Linux and macOS waits for the cursor position before every prompt. A viewer
+          // that attaches later never gets the query, so without one the server answers it.
+          const cursorReport =
+            platform !== "win32" &&
+            omitted.at(-1) === CURSOR_QUERY &&
+            `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
+            /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "") &&
+            !terminalViewers.has(toSessionKey(session.threadId, session.terminalId))
+              ? cursorPositionReport(session)
+              : null;
           recordOutputDelta(
             session,
             eventStamp.sequence,
@@ -3523,6 +3530,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             sequence: eventStamp.sequence,
             history: sanitized.visibleText.length > 0 ? session.history : null,
             data: nextEvent.data,
+            cursorReport,
           } as const;
         }
 
@@ -3566,6 +3574,29 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (action.type === "output") {
         if (action.history !== null) {
           yield* queuePersist(action.threadId, action.terminalId, action.history);
+        }
+
+        const { cursorReport } = action;
+        if (cursorReport !== null) {
+          // A program in the shell may never read an answer, which would then spoil the next command.
+          // Background jobs are PowerShell processes of their own and do not use the terminal.
+          const { snapshot } = yield* fetchProcessTableSnapshot(CLOSE_IDLE_QUERY_TIMEOUT.posix);
+          const shellAsks =
+            Result.isSuccess(snapshot) &&
+            (snapshot.success.childrenByParent.get(expectedPid) ?? []).every((pid) =>
+              normalizeChildCommandName(
+                snapshot.success.commandById.get(pid) ?? "",
+                platform,
+              )?.startsWith("pwsh"),
+            );
+          if (
+            shellAsks &&
+            session.pid === expectedPid &&
+            !session.pendingProcessEvents[session.pendingProcessEventIndex]
+          ) {
+            // Writing fails only while the PTY closes, when nothing waits for the answer.
+            yield* Effect.sync(() => session.process?.write(cursorReport)).pipe(Effect.ignoreCause);
+          }
         }
 
         yield* publishEvent({
@@ -4954,7 +4985,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.try({
         try: () => {
           session.inputCount += 1;
-          writtenProcesses.add(process);
           process.write(PtyAdapter.ptyInput(data, binary));
           // Without a viewer there is no delivery to compare, and a refused write must retire nothing.
           if (viewerId === undefined) session.omittedQueries = [];

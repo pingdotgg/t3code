@@ -900,13 +900,17 @@ it.layer(
   // Unanswered, PowerShell reads the commands typed later as the answer.
   it.effect("answers PowerShell's cursor query only while no viewer is attached", () =>
     Effect.gen(function* () {
+      let programRuns = false;
       const { logsDir, manager, ptyAdapter } = yield* createManager(5, {
         shellResolver: () => "/usr/bin/pwsh",
+        processTable: Effect.sync(() => [
+          { pid: 2, ppid: 9000, name: programRuns ? "python3" : "pwsh" },
+        ]),
       }).pipe(Effect.provide(layerWithHostPlatform("linux")));
       const fs = yield* FileSystem.FileSystem;
       yield* fs.writeFileString(yield* historyLogPath(logsDir), "\u001b[32mold\u001b[0m\r\n");
       yield* manager.open(openInput({ cols: 10, rows: 5 }));
-      let process = ptyAdapter.processes[0]!;
+      const process = ptyAdapter.processes[0]!;
       const emitAndWait = Effect.fnUntraced(function* (data: string) {
         const seen = yield* Deferred.make<void>();
         const stop = yield* manager.subscribe((event) =>
@@ -921,22 +925,19 @@ it.layer(
       yield* emitAndWait("PowerShell 7\r\nPS /a> \u001b[6");
       yield* emitAndWait("n");
       expect(process.writes).toEqual(["\u001b[4;8R"]);
-      yield* emitAndWait("\r\u001b[6n");
-      expect(process.writes).toHaveLength(1);
+      yield* manager.write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "x" });
+      // PowerShell redraws typed input with absolute moves; the reading starts after the last one.
+      yield* emitAndWait("\u001b[2;8H\u001b[93mx\u001b[0m\r\n日本\r\nPS /a> \u001b[6n");
+      expect(process.writes.slice(2)).toEqual(["\u001b[4;8R"]);
 
       const stop = yield* manager.attachStream(openInput(), () => Effect.void, undefined, "viewer");
-      yield* emitAndWait("\nPS /b> \u001b[6n");
+      yield* emitAndWait("\r\nPS /b> \u001b[6n");
       stop();
-      expect(process.writes).toHaveLength(1);
-
-      yield* manager.write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "x" });
-      yield* manager.open(openInput({ cols: 10, rows: 5, env: { CHANGED: "1" } }));
-      process = ptyAdapter.processes[1]!;
-      yield* emitAndWait("PS /a> \u001b[6n");
-      expect(process.writes).toEqual(["\u001b[1;8R"]);
-      yield* manager.write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "x" });
-      yield* emitAndWait("\r\nPS /a> \u001b[6n");
-      expect(process.writes).toEqual(["\u001b[1;8R", "x"]);
+      programRuns = true;
+      yield* emitAndWait("\r\nask \u001b[6n");
+      programRuns = false;
+      yield* emitAndWait("\u001b[?1049h\u001b[6n");
+      expect(process.writes).toHaveLength(3);
     }),
   );
 
