@@ -10,7 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { DEFAULT_SERVER_SETTINGS, SecretProviderKind } from "@t3tools/contracts/settings";
-import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
+import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -42,7 +42,13 @@ function harness(
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
-  tokenFailure?: "timeout" | "keyring" | "--hostname" | "--user",
+  tokenFailure?:
+    | "timeout"
+    | "keyring"
+    | "--hostname"
+    | "--user"
+    | "active-timeout"
+    | "active-failure",
   loginAtDefaultLookup = activeLogin,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
@@ -114,8 +120,20 @@ function harness(
         stderrTruncated: false,
       };
     });
-  const run: typeof answer = (input) =>
-    tokenFailure === "timeout" && input.args[0] === "auth"
+  const run: typeof answer = (input) => {
+    const active = input.args[0] === "auth" && !input.args.includes("--user");
+    if (active && tokenFailure === "active-failure") {
+      return Effect.fail(
+        new VcsProcessSpawnError({
+          operation: input.operation,
+          command: "gh",
+          cwd: "/",
+          cause: new Error("spawn failed"),
+        }),
+      );
+    }
+    return (tokenFailure === "timeout" && input.args[0] === "auth") ||
+      (active && tokenFailure === "active-timeout")
       ? Effect.sync(() => calls.push(input.args)).pipe(
           Effect.andThen(
             new VcsProcessTimeoutError({
@@ -127,6 +145,7 @@ function harness(
           ),
         )
       : answer(input);
+  };
   const layer = GitHubCredentials.layer.pipe(
     Layer.provideMerge(
       TestSourceControlHost.layer({
@@ -347,6 +366,27 @@ describe("GitHubCredentials", () => {
       expect((yield* credentials.get("github.com", "other/web")).passedOver).toBeUndefined();
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect.each(["active-timeout", "active-failure"] as const)(
+    "keeps the first selected login when the active fallback fails (%s)",
+    (failure) => {
+      const { layer } = harness(
+        { "github.com": { account: "personal", repositories: { "acme/web": "work" } } },
+        ["work", "personal"],
+        {},
+        "active",
+        failure,
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const error = yield* Effect.flip(credentials.get("github.com", "acme/web"));
+        expect(error).toMatchObject({
+          _tag: failure === "active-timeout" ? "GitHubCliTimeoutError" : "GitHubCliFailedError",
+          account: "work",
+        });
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("remembers a gh that timed out, so the next readers do not each wait on it", () => {
     const { layer, calls } = harness(

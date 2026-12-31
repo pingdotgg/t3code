@@ -250,8 +250,9 @@ export const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  const fromGh = (host: string, account: string | undefined) => {
-    const login = account && LOGIN.test(account) ? { host, account } : { host };
+  const fromGh = (host: string, account: string | undefined, selected = account) => {
+    // Keep the original choice for errors without changing which token gh is asked for.
+    const login = selected && LOGIN.test(selected) ? { host, account: selected } : { host };
     return process
       .run({
         operation: "GitHubCredentials.get",
@@ -307,7 +308,10 @@ export const make = Effect.gen(function* () {
               );
             }
             return Effect.fail(
-              new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) }),
+              new GitHubNotSignedInError({
+                host,
+                ...(selected === undefined ? {} : { account: selected }),
+              }),
             );
           },
         ),
@@ -333,9 +337,12 @@ export const make = Effect.gen(function* () {
 
   // A named lookup can stall on a locked keyring. Let gh check its config first and
   // drop the account label if the active login changes during the lookup.
-  const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (host: string) {
+  const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (
+    host: string,
+    passedOver?: string,
+  ) {
     const login = yield* activeAccount(host);
-    const token = yield* fromGh(host, undefined);
+    const token = yield* fromGh(host, undefined, passedOver);
     const account =
       LOGIN.test(login) && login !== token && (yield* activeAccount(host)) === login
         ? login
@@ -382,7 +389,7 @@ export const make = Effect.gen(function* () {
     let passedOver: string | undefined;
     for (const choice of accounts) {
       if (selected !== null) break;
-      selected = yield* fromGh(host, choice).pipe(
+      selected = yield* fromGh(host, choice, passedOver).pipe(
         Effect.map((token) => ({ token, account: choice, namedLogin: true as const })),
         Effect.catchTags({
           GitHubNotSignedInError: () => {
@@ -390,23 +397,11 @@ export const make = Effect.gen(function* () {
             return Effect.succeed(null);
           },
           // Older versions of gh can read the active login but cannot select one with --user.
-          GitHubCliOutdatedError: () => fromActive(host),
+          GitHubCliOutdatedError: () => fromActive(host, passedOver),
         }),
       );
     }
-    const { token, account } =
-      selected ??
-      (yield* fromActive(host).pipe(
-        Effect.catchTags({
-          GitHubNotSignedInError: () =>
-            Effect.fail(
-              new GitHubNotSignedInError({
-                host,
-                ...(passedOver === undefined ? {} : { account: passedOver }),
-              }),
-            ),
-        }),
-      ));
+    const { token, account } = selected ?? (yield* fromActive(host, passedOver));
     return {
       host,
       token: Redacted.make(token),

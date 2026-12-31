@@ -61,6 +61,8 @@ import {
   decodeJsonReply,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
@@ -5578,6 +5580,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     yield* initRepo(cwd);
     const head = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
     const authenticatedPushes: string[] = [];
+    const pushRequests: Array<{ alternate: boolean; proxy: string | string[] | undefined }> = [];
     const submoduleLogins: string[] = [];
     // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
     const server = NodeHttp.createServer((request, response) => {
@@ -5597,6 +5600,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         return;
       }
       const push = path.startsWith("/fork/web.git/");
+      if (push)
+        pushRequests.push({
+          alternate: authorization === "Basic " + btoa("alternate:secret"),
+          proxy: request.headers["x-test-proxy"],
+        });
       const login = push ? "publisher" : accepted;
       if (request.headers.authorization !== "Basic " + btoa(login + ":secret")) {
         response.writeHead(401, { "WWW-Authenticate": 'Basic realm="test"' }).end();
@@ -5639,7 +5647,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     });
     yield* runGit(cwd, ["config", "credential.helper", ""]);
     yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal").command]);
-    return { cwd, url, helper, head, authenticatedPushes, submoduleLogins };
+    return { cwd, url, helper, head, authenticatedPushes, submoduleLogins, pushRequests };
   });
 
   it.effect(
@@ -5728,6 +5736,71 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* git.pushCurrentBranch(cwd, "main", { remoteName: url });
         expect(authenticatedPushes).toContain("/fork/web.git/info/refs?service=git-receive-pack");
       }),
+  );
+
+  it.effect("stops a selected push before inherited Authorization headers reach the remote", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper, pushRequests } = yield* authenticatedRemote("work");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const pushUrl = url.replace("/acme/", "/fork/");
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", pushUrl]);
+      yield* git.registerCredentialHelper(
+        Effect.succeed(() => Effect.succeed(helper("publisher"))),
+      );
+      const header = "aUtHoRiZaTiOn: Basic " + btoa("alternate:secret");
+      const push = git.pushCurrentBranch(cwd, "main", { remoteName: "origin" });
+      for (const key of ["http.extraHeader", `http.${pushUrl}.extraHeader`]) {
+        yield* runGit(cwd, ["config", "--add", key, header]);
+        yield* runGit(cwd, ["config", "--add", key, "X-Test-Proxy: needed"]);
+        const error = yield* Effect.flip(push);
+        expect(pushRequests).toHaveLength(0);
+        expect(error.detail).toContain("Authorization");
+        expect(error.detail).not.toContain(header);
+        yield* runGit(cwd, ["config", "--unset-all", key]);
+      }
+      yield* runGit(cwd, ["config", `http.${url}.extraHeader`, header]);
+      yield* runGit(cwd, ["config", "http.extraHeader", "X-Test-Proxy: needed"]);
+      yield* push;
+      expect(pushRequests.at(-1)?.proxy).toBe("needed");
+    }),
+  );
+
+  it.effect("never sends a netrc login in place of the selected push login", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper, pushRequests, authenticatedPushes } =
+        yield* authenticatedRemote("work");
+      const home = yield* makeTempDir("t3-netrc-");
+      yield* (yield* FileSystem.FileSystem).writeFileString(
+        NodePath.join(home, ".netrc"),
+        "machine 127.0.0.1 login alternate password secret\n",
+        { mode: 0o600 },
+      );
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      yield* runGit(cwd, [
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        url.replace("/acme/", "/fork/"),
+      ]);
+      yield* git.registerCredentialHelper(
+        Effect.succeed(() => Effect.succeed(helper("publisher"))),
+      );
+      const push = git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...(yield* HostProcess.Environment),
+          HOME: home,
+        }),
+      );
+      if (gitVersionAtLeast((yield* runGit(cwd, ["version"])).stdout, 46)) {
+        yield* push;
+        expect(authenticatedPushes).toHaveLength(1);
+        expect(pushRequests.some((request) => request.alternate)).toBe(false);
+      } else {
+        expect((yield* Effect.flip(push)).detail).toContain(".netrc");
+        expect(pushRequests).toHaveLength(0);
+      }
+    }),
   );
 
   it.effect("never lets Git's own login answer a push that a renamed repository redirects", () =>

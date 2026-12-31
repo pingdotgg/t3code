@@ -2040,6 +2040,82 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Ref.set(credentialHelper, previous),
       ).pipe(Effect.asVoid);
 
+  const checkPushAuthentication = Effect.fnUntraced(function* (
+    input: GitVcsDriver.ExecuteGitInput,
+    prefix: readonly string[],
+    urls: readonly string[],
+  ) {
+    const stop = (detail: string) =>
+      new GitCommandError({
+        ...gitCommandContext(input),
+        reason: "authentication_failed",
+        detail,
+      });
+    const inspect = (args: string[], stdin?: string) =>
+      executeRaw({
+        operation: "GitVcsDriver.checkPushAuthentication",
+        cwd: input.cwd,
+        args: [...prefix, ...args],
+        allowNonZeroExit: true,
+        ...(input.env === undefined ? {} : { env: input.env }),
+        ...(stdin === undefined ? {} : { stdin }),
+      });
+    // Git sends every extraHeader, but --get-urlmatch alone only reports the last one.
+    // Ask for names only so even a rejected push never reads header secrets into T3.
+    const headers = yield* inspect([
+      "config",
+      "--null",
+      "--name-only",
+      "--get-regexp",
+      "^http(\\..*)?\\.extraheader$",
+      "^[[:space:]]*[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn][[:space:]]*:",
+    ]);
+    const unreadable = "Could not check Git's HTTP authorization headers. Nothing was pushed.";
+    if (headers.stdoutTruncated || (headers.exitCode !== 0 && headers.exitCode !== 1))
+      return yield* stop(unreadable);
+    if (headers.exitCode === 0) {
+      const conflict =
+        "Git has an Authorization header for this destination. Remove it before pushing with the selected account.";
+      const keys = headers.stdout.split("\0").filter(Boolean);
+      if (keys.includes("http.extraheader")) return yield* stop(conflict);
+      // Let Git match the URL scopes, including path prefixes, usernames and wildcards.
+      const scopes = keys
+        .map(
+          (key) =>
+            `[http ${JSON.stringify(key.slice("http.".length, -".extraheader".length))}]\nextraHeader = configured\n`,
+        )
+        .join("");
+      for (const url of urls) {
+        const match = yield* inspect(
+          ["config", "--file", "-", "--get-urlmatch", "http.extraHeader", url],
+          scopes,
+        );
+        if (match.exitCode === 0) return yield* stop(conflict);
+        if (match.exitCode !== 1) return yield* stop(unreadable);
+      }
+    }
+
+    // Before Git 2.46, libcurl can use netrc before Git ever consults the selected helper.
+    const env = { ...(yield* HostProcess.Environment), ...input.env };
+    const home = env.HOME || (yield* HostProcess.HomeDirectory);
+    const files = hostPlatform === "win32" ? [".netrc", "_netrc"] : [".netrc"];
+    for (const file of files) {
+      if (
+        !(yield* fileSystem
+          .exists(path.resolve(input.cwd, home, file))
+          .pipe(Effect.orElseSucceed(() => true)))
+      )
+        continue;
+      const version = yield* inspect(["version"]);
+      if (version.exitCode !== 0 || !gitVersionAtLeast(version.stdout, 46)) {
+        return yield* stop(
+          "Git 2.46 or newer is required to push with the selected account when a .netrc file is present.",
+        );
+      }
+      break;
+    }
+  });
+
   const remoteCredentials = Effect.fnUntraced(function* (input: GitVcsDriver.ExecuteGitInput) {
     const { args, cwd } = input;
     let offset = 0;
@@ -2120,12 +2196,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.orElseSucceed(() => true),
     );
     const credentials = [];
+    const selectedPushUrls: string[] = [];
     const targets = new Set(urls);
     for (const url of targets) {
       const login = yield* helper(url, push).pipe(
         Effect.catch((cause) => (push ? Effect.fail(lookupFailed(cause)) : Effect.succeed(null))),
       );
       if (!login) continue;
+      if (push) selectedPushUrls.push(url);
       // GitHub redirects a renamed repository, and Git then asks for a login at the new path,
       // which must not be answered by another account. Several push URLs or submodules can need
       // several logins, so there the redirect is refused instead.
@@ -2134,8 +2212,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (!push && login.redirectUrls) {
         for (const alias of login.redirectUrls) credentials.push({ url: alias, login, push });
       }
-      credentials.push({ url, login, push, refuseRedirect: push && !sharesHost });
+      credentials.push({
+        url,
+        login,
+        push,
+        pushTarget: push ? { refuseRedirect: !sharesHost } : undefined,
+      });
     }
+    if (selectedPushUrls.length > 0)
+      yield* checkPushAuthentication(input, args.slice(0, offset), selectedPushUrls);
     return credentials;
   });
 
@@ -2185,9 +2270,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (useOverride) {
           for (const credential of yield* remoteCredentials(input)) {
             const key = `credential.${credential.url}.helper`;
-            if (credential.refuseRedirect) {
-              const redirects = `http.${credential.url}.followRedirects`;
-              Object.assign(serverEnv, gitConfigEnv(serverEnv, redirects, "false", hostPlatform));
+            if (credential.pushTarget) {
+              const scope = `http.${credential.url}`;
+              // Supply the selected login before libcurl has a chance to read .netrc.
+              Object.assign(
+                serverEnv,
+                gitConfigEnv(serverEnv, `${scope}.emptyAuth`, "false", hostPlatform),
+              );
+              Object.assign(
+                serverEnv,
+                gitConfigEnv(serverEnv, `${scope}.proactiveAuth`, "basic", hostPlatform),
+              );
+              if (credential.pushTarget.refuseRedirect) {
+                Object.assign(
+                  serverEnv,
+                  gitConfigEnv(serverEnv, `${scope}.followRedirects`, "false", hostPlatform),
+                );
+              }
             }
             // Clear inherited helpers first so the active login cannot answer ahead of the override.
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, "", hostPlatform));

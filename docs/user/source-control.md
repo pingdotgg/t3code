@@ -23,6 +23,8 @@ For HTTPS remotes on `github.com`, T3 uses the selected login for remote worktre
 
 Pushes follow the destination repository's account rules. If `gh` can't return a token for the first choice, T3 stops the push to avoid publishing as another account. Unlock the keyring or check `gh auth status` on the server, then retry. Check each submodule's Git credentials before pushing submodules. They don't inherit the parent repository's selected login. For pushes with multiple destinations or recursive submodule pushes, T3 refuses redirects for the selected login. If a repository was renamed, update its remote URL.
 
+If Git sets an `Authorization` header for the destination, T3 stops the push before connecting. Remove the conflicting `http.extraHeader` setting to use the selected login. If you have a `.netrc` file, pushing with a selected login requires Git 2.46 or newer.
+
 A token saved in Settings takes precedence for the GitHub API. Otherwise, API requests can use the GitHub App ahead of `GH_TOKEN` or `GITHUB_TOKEN`. A saved token or either environment token leaves Git using its own credentials.
 
 Git also handles authentication for clones, SSH remotes, terminal commands and versions of `gh` without `gh auth token --user` support. An HTTPS URL with an embedded password or token bypasses the selected login, even for pushes. Your active login and Git configuration stay unchanged.
