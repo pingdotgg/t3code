@@ -348,6 +348,7 @@ const hasSideChatResult = (environmentId: EnvironmentId, thread: AgentAwarenessT
   projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread }) !== null;
 
 function resolveAgentAwarenessRelayPublishSnapshot(input: {
+  readonly nowMs: number;
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
@@ -383,6 +384,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     environmentId: input.environmentId,
     project: input.project.value,
     thread: input.thread.value,
+    goalSnoozed: isSnoozed(input.thread.value, input.nowMs),
   };
   const state = projectThreadAwarenessV2({
     ...awarenessInput,
@@ -429,6 +431,7 @@ function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number)
 export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: number;
+  readonly nowMs?: number;
   readonly projects: ReadonlyArray<Pick<Project, "id" | "title">>;
   readonly threads: ReadonlyArray<AgentAwarenessThread>;
 }): ReadonlyArray<ThreadId> {
@@ -445,6 +448,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         environmentId: input.environmentId,
         project,
         thread,
+        goalSnoozed: isSnoozed(thread, input.nowMs ?? input.startedAt),
       });
       return (
         state !== null &&
@@ -767,6 +771,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
+      nowMs: (yield* DateTime.now).epochMilliseconds,
       environmentId,
       thread,
       project,
@@ -860,6 +865,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         Option.isSome(thread) &&
         thread.value.settledOverride === "settled"
           ? resolveAgentAwarenessRelayPublishSnapshot({
+              nowMs,
               environmentId,
               thread: Option.some({ ...thread.value, settledOverride: null }),
               project,
@@ -1134,6 +1140,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ...resolveAgentAwarenessRelayActiveThreadIds({
         environmentId,
         startedAt,
+        nowMs: (yield* DateTime.now).epochMilliseconds,
         projects: projectSnapshot.projects,
         threads: activitySnapshot.threads,
       }),

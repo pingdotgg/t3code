@@ -145,6 +145,8 @@ export interface ProjectThreadAwarenessV2Input {
     | "updatedAt"
   > &
     Partial<Pick<OrchestrationV2ThreadShell, "activeRunId" | "settledAt" | "latestRunCompletedAt">>;
+  /** An effective snooze can silence a blocked goal, but never a real request. */
+  readonly goalSnoozed?: boolean;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -156,7 +158,7 @@ export function projectThreadAwarenessV2(
   const sideChat = thread.lineage.sideChat === true;
   if (!sideChat && !isListedThreadLineage(thread.lineage)) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
-  const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
+  const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest, input.goalSnoozed === true);
   if (phase === null) {
     return null;
   }
@@ -213,6 +215,7 @@ export function projectThreadAwarenessV2(
 function resolveThreadAwarenessPhaseV2(
   thread: ProjectThreadAwarenessV2Input["thread"],
   subagentRequest: SubagentRequestAwareness | null,
+  goalSnoozed: boolean,
 ): AgentAwarenessPhase | null {
   if (thread.pendingRuntimeRequest?.kind === "user_input") return "waiting_for_input";
   if (
@@ -234,7 +237,7 @@ function resolveThreadAwarenessPhaseV2(
       ? blockedGoalReopensSettlement(thread)
       : blockedGoalNeedsAttention(thread)
   ) {
-    return "waiting_for_input";
+    return goalSnoozed ? null : "waiting_for_input";
   }
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":

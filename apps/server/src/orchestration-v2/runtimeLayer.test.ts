@@ -3634,6 +3634,49 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const joiner = (yield* orchestrator.getThreadProjection(joinerId)).thread;
       assert.equal(DateTime.formatIso(joiner.snoozedUntil!), "2099-07-25T09:00:00.000Z");
+      // An implicit group snooze must not hide a goal that needs the user.
+      const blockedId = ThreadId.make("lifecycle-blocked-joiner");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("blocked-create"),
+        threadId: blockedId,
+      });
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("blocked-provider"),
+            type: "provider-thread.updated",
+            threadId: blockedId,
+            occurredAt: now,
+            payload: {
+              id: ProviderThreadId.make("blocked-provider"),
+              driver,
+              providerInstanceId: modelSelection.instanceId,
+              providerSessionId: null,
+              appThreadId: blockedId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              goal: { objective: "Ship", status: "blocked" },
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("blocked-group"),
+        threadId: blockedId,
+        group: sleepers,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(blockedId)).thread.snoozedUntil);
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
       const workerWhileOff = yield* launchWorker("lifecycle-worker-while-off");

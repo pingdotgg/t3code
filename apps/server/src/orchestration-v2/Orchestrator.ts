@@ -160,6 +160,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  blockedGoalNeedsAttention,
   blockedGoalReopensSettlement,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
@@ -6675,9 +6676,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const shell = yield* projectionStore
           .getThreadShell(command.threadId)
           .pipe(mapDispatchError(command));
-        // Unlike a snooze the user picks, a join never hides a card, a guest message or a failure.
+        // A group join must never hide work that needs the user.
         const needsUser =
           shell === null ||
+          blockedGoalNeedsAttention(shell) ||
           shell.pendingRuntimeRequest !== null ||
           (shell.pendingGuestMessageCount ?? 0) > 0 ||
           backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ||

@@ -130,6 +130,17 @@ describe("startup agent activity", () => {
     const newCompleted = ThreadId.make("new-completed");
     const oldFailed = ThreadId.make("old-failed");
     const newFailed = ThreadId.make("new-failed");
+    const snoozedGoal = shell({
+      id: ThreadId.make("snoozed-goal"),
+      status: "completed",
+      goal: { objective: "Ship", status: "blocked" },
+      latestRunCompletedAt: DateTime.makeUnsafe(startedAt - 2000),
+      snoozedAt: DateTime.makeUnsafe(startedAt - 1000),
+      snoozedUntil: DateTime.makeUnsafe(startedAt + 1000),
+    });
+    const newerGoal = ThreadId.make("newer-goal");
+    const expired = ThreadId.make("expired-goal");
+    const request = ThreadId.make("goal-with-request");
     const ids = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
       environmentId: EnvironmentId.make("relay-env"),
       startedAt,
@@ -156,11 +167,23 @@ describe("startup agent activity", () => {
           status: "failed",
           latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:01.000Z"),
         }),
+        snoozedGoal,
+        { ...snoozedGoal, id: expired, snoozedUntil: DateTime.makeUnsafe(startedAt) },
+        {
+          ...snoozedGoal,
+          id: request,
+          pendingRuntimeRequest: waitingChild().pendingRuntimeRequest,
+        },
+        {
+          ...snoozedGoal,
+          id: newerGoal,
+          latestRunCompletedAt: DateTime.makeUnsafe(startedAt - 500),
+        },
         shell({ id: ThreadId.make("idle"), status: "idle" }),
         shell({ id: ThreadId.make("missing-project"), projectId: ProjectId.make("missing") }),
       ],
     });
-    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
+    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed, expired, request, newerGoal]);
   });
 });
 
