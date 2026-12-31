@@ -3261,9 +3261,10 @@ describe("PiAdapter", () => {
         const parent = stop === "nested prompt" ? { parentToolCallId: "edit-1" } : undefined;
         // Pi asks about every call in a batch before it runs the first one.
         for (const id of ["edit-1", "edit-2"]) {
+          const args = { path: `${id}.ts` };
           yield* fake.emitAll(
-            pi.toolStart(id, "edit", { path: `${id}.ts` }, id === "edit-2" ? parent : undefined),
-            pi.confirm(`ui-${id}`, "Allow edit?", id),
+            pi.toolStart(id, "edit", args, id === "edit-2" ? parent : undefined),
+            pi.confirm(`ui-${id}`, "Allow edit?", JSON.stringify(args, null, 2)),
           );
           const request = yield* harness.awaitRequest(
             (candidate) => candidate.nativeRequestRef?.nativeId === `ui-${id}`,
@@ -3281,12 +3282,12 @@ describe("PiAdapter", () => {
         );
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
         const edits = harness.turnItems(turn).filter(({ type }) => type === "file_change");
-        const marker = stop === "second prompt" ? TOOL_STOPPED_AWAITING_APPROVAL : undefined;
         assert.deepEqual(
           edits.map(({ status, toolNonExecutionKind }) => [status, toolNonExecutionKind]),
           [
-            ["interrupted", marker],
-            ["interrupted", marker],
+            // Only a nested prompt leaves the first call running.
+            ["interrupted", stop === "second prompt" ? TOOL_STOPPED_AWAITING_APPROVAL : undefined],
+            ["interrupted", stop === "after approval" ? undefined : TOOL_STOPPED_AWAITING_APPROVAL],
           ],
         );
       }),
