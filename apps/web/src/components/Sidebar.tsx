@@ -1190,10 +1190,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
-  // Drops a repeated settle, not one after an un-settle that is still being sent.
+  // Drops a repeated settle, not one after an un-settle that is still being sent. A running
+  // thread does not show as settled until the server accepts, so this looks for the un-settle.
   const isRepeatedSettle = (threadRef: ScopedThreadRef) =>
     settlingThreadKeysRef.current.has(scopedThreadKey(threadRef)) &&
-    readThreadShell(threadRef)?.settledOverride === "settled";
+    readThreadShell(threadRef)?.settledOverride !== "active";
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
