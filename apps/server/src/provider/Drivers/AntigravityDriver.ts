@@ -701,7 +701,9 @@ export const AntigravityDriver: ProviderDriver<
         }),
       ),
     );
-    const rememberProfileFailure = Effect.fnUntraced(function* (error: ProviderSetupError) {
+    const rememberProfileFailure = Effect.fn("AntigravityDriver.rememberProfileFailure")(function* (
+      error: ProviderSetupError,
+    ) {
       if (!isLastingProfileFailure(error)) return yield* error;
       refreshProfileFailure = (yield* antigravityHelperReplaced)
         ? new ProviderSetupError({
