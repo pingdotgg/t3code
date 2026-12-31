@@ -25,7 +25,7 @@ import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { withTurnStartLease } from "../workspace/workspaceLease.ts";
+import { withTurnStartLeases } from "../workspace/workspaceLease.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
@@ -368,19 +368,20 @@ it.effect(
     Effect.gen(function* () {
       const { fs, path, worktreePath, restore, thread } = yield* fixture;
       const entered = yield* Deferred.make<void>();
-      const started = yield* withTurnStartLease(
-        worktreePath,
-        Effect.gen(function* () {
-          const starting = yield* restore
-            .restore(thread)
-            .pipe(
-              Effect.ensuring(Deferred.succeed(entered, undefined)),
-              Effect.forkChild({ startImmediately: true }),
-            );
-          assert.isFalse(yield* Deferred.isDone(entered));
-          assert.isFalse(yield* fs.exists(worktreePath));
-          return starting;
-        }),
+      const started = yield* withTurnStartLeases([worktreePath], (exclusively) =>
+        exclusively(() =>
+          Effect.gen(function* () {
+            const starting = yield* restore
+              .restore(thread)
+              .pipe(
+                Effect.ensuring(Deferred.succeed(entered, undefined)),
+                Effect.forkChild({ startImmediately: true }),
+              );
+            assert.isFalse(yield* Deferred.isDone(entered));
+            assert.isFalse(yield* fs.exists(worktreePath));
+            return starting;
+          }),
+        ),
       );
       yield* Fiber.join(started);
       assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));

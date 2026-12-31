@@ -6,8 +6,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 const EXCLUSIVE = Number.MAX_SAFE_INTEGER;
@@ -75,26 +77,35 @@ const withCanonicalKey = <A, E, R>(
 
 const makeKeyedLease = () => {
   const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
-  return <A, E, R>(
+  const enter = (cwd: string) => {
+    const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(EXCLUSIVE), users: 0 };
+    leases.set(cwd, lease);
+    lease.users++;
+    return {
+      semaphore: lease.semaphore,
+      leave: Effect.sync(() => {
+        lease.users--;
+        if (lease.users === 0) leases.delete(cwd);
+      }),
+    };
+  };
+  const withLease = <A, E, R>(
     cwd: string,
     permits: number,
     effect: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E, R> =>
-    Effect.suspend(() => {
-      const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(EXCLUSIVE), users: 0 };
-      leases.set(cwd, lease);
-      lease.users++;
-      return lease.semaphore
-        .withPermits(permits)(effect)
-        .pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              lease.users--;
-              if (lease.users === 0) leases.delete(cwd);
-            }),
-          ),
-        );
-    });
+    Effect.acquireUseRelease(
+      Effect.sync(() => enter(cwd)),
+      ({ semaphore }) => semaphore.withPermits(permits)(effect),
+      ({ leave }) => leave,
+    );
+  /** Holds the lease until the scope closes. */
+  const hold = (cwd: string, permits: number): Effect.Effect<void, never, Scope.Scope> =>
+    Effect.acquireRelease(
+      Effect.sync(() => enter(cwd)),
+      ({ leave }) => leave,
+    ).pipe(Effect.flatMap(({ semaphore }) => semaphore.takeScoped(permits)));
+  return Object.assign(withLease, { hold });
 };
 
 const workspaceLease = makeKeyedLease();
@@ -114,34 +125,41 @@ const withSharedWorkspaceLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
 
+/**
+ * Keeps other turn starts, terminal opens and local Git changes out until `start` ends or runs
+ * `releaseCheckout`.
+ */
+export type WithExclusiveCheckout = <A, E, R>(
+  start: (releaseCheckout: Effect.Effect<void>) => Effect.Effect<A, E, R>,
+) => Effect.Effect<A, E, R>;
+
+// Turn startup can recreate the checkout and snapshots it, so only that part excludes terminals and
+// local Git changes. The folders stay alive for all of `run`, so a provider can boot in them.
 // Aliases can name the same non-reentrant lease, and projects can list checkouts in opposite orders.
 export const withTurnStartLeases = <A, E, R>(
   roots: ReadonlyArray<string>,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => {
-  if (roots.length === 1) return withTurnStartLease(roots[0]!, effect);
-  return Effect.forEach(roots, (root) => withCanonicalKey(root, Effect.succeed), {
-    concurrency: 8,
-  }).pipe(
-    Effect.flatMap((keys) =>
-      [...new Set(keys)]
-        .sort()
-        .reduceRight(
-          (next, key) => withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, next)),
-          effect,
-        ),
-    ),
-  );
-};
-
-// Turn startup can recreate the checkout. Keep it apart from terminal startup
-// and local Git changes, but let it overlap publishing an already prepared branch.
-export const withTurnStartLease = <A, E, R>(
-  cwd: string,
-  effect: Effect.Effect<A, E, R>,
+  run: (withExclusiveCheckout: WithExclusiveCheckout) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withCanonicalKey(cwd, (key) =>
-    withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, effect)),
+  Effect.forEach(roots, (root) => withCanonicalKey(root, Effect.succeed), { concurrency: 8 }).pipe(
+    Effect.flatMap((resolved) => {
+      const keys = [...new Set(resolved)].sort();
+      const withExclusiveCheckout: WithExclusiveCheckout = (start) =>
+        Effect.acquireUseRelease(
+          Scope.make(),
+          (checkout) =>
+            Effect.forEach(keys, (key) => turnStartLease.hold(key, EXCLUSIVE), {
+              discard: true,
+            }).pipe(
+              Scope.provide(checkout),
+              Effect.andThen(start(Scope.close(checkout, Exit.void))),
+            ),
+          Scope.close,
+        );
+      return keys.reduceRight(
+        (next, key) => withSharedWorkspaceLease(key, next),
+        run(withExclusiveCheckout),
+      );
+    }),
   );
 
 export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;

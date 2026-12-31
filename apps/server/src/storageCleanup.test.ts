@@ -61,7 +61,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { ServerActivation } from "./serverActivation.ts";
-import { withTurnStartLease } from "./workspace/workspaceLease.ts";
+import { withTurnStartLeases } from "./workspace/workspaceLease.ts";
 import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import { storageCleanupPullRequestMerged, storageCleanupThreadIdle } from "./storageCleanup.ts";
@@ -3437,17 +3437,18 @@ describe("storage cleanup reports and local file policies", () => {
         const fixture = yield* pausedMeasurementFixture();
         const cleanup = yield* fixture.service.runNow.pipe(Effect.forkChild);
         yield* Deferred.await(fixture.measuring);
-        yield* withTurnStartLease(
-          fixture.worktree,
-          Effect.sync(() => {
-            fixture.setThreads([
-              shell({
-                branch: "feature",
-                worktreePath: fixture.worktree,
-                status: "running",
-              }),
-            ]);
-          }),
+        yield* withTurnStartLeases([fixture.worktree], (exclusively) =>
+          exclusively(() =>
+            Effect.sync(() => {
+              fixture.setThreads([
+                shell({
+                  branch: "feature",
+                  worktreePath: fixture.worktree,
+                  status: "running",
+                }),
+              ]);
+            }),
+          ),
         );
         yield* Deferred.succeed(fixture.resume, undefined);
         const report = yield* Fiber.join(cleanup);

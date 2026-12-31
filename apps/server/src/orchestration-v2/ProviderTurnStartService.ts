@@ -60,7 +60,11 @@ import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterSupport.ts";
-import { withTurnStartLeases, withTurnStartReservation } from "../workspace/workspaceLease.ts";
+import {
+  type WithExclusiveCheckout,
+  withTurnStartLeases,
+  withTurnStartReservation,
+} from "../workspace/workspaceLease.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
@@ -1277,6 +1281,7 @@ export const layer: Layer.Layer<
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
       nativeFork: Effect.Success<ReturnType<typeof makeNativeFork>>,
+      releaseCheckout: Effect.Effect<void>,
     ) {
       const { runId, threadId } = input;
       let projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -2017,6 +2022,12 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      // Git must not change the files while the baseline reads them, but a provider can take
+      // seconds to boot, so other starts wait only for the capture.
+      yield* baseline.pipe(
+        Effect.ensuring(releaseCheckout),
+        Effect.forkChild({ startImmediately: true }),
+      );
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -4494,24 +4505,33 @@ export const layer: Layer.Layer<
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
-            const startAttempt = start(
-              input,
-              captureStartingRun,
-              admissionValid,
-              shared?.paths,
-              nativeFork,
-            );
             // These outcomes change what a start reads, so it starts again. Each repeat settles a
             // stopped turn, follows an earlier turn's reported end or uses up a prepared
             // compaction, so the thread's turns bound it.
-            const startSettled = Effect.gen(function* () {
-              let started = yield* startAttempt;
-              while (started === EARLIER_TURN_ENDED || started === CUT_TURN_SETTLED) {
-                started = yield* startAttempt;
-              }
-              return started;
-            });
-            if (cwd === undefined) return yield* startSettled;
+            const startSettled = (withExclusiveCheckout: WithExclusiveCheckout) => {
+              const startAttempt = withExclusiveCheckout((releaseCheckout) =>
+                start(
+                  input,
+                  captureStartingRun,
+                  admissionValid,
+                  shared?.paths,
+                  nativeFork,
+                  releaseCheckout,
+                ),
+              );
+              return Effect.gen(function* () {
+                let started = yield* startAttempt;
+                while (started === EARLIER_TURN_ENDED || started === CUT_TURN_SETTLED) {
+                  started = yield* startAttempt;
+                }
+                return started;
+              });
+            };
+            if (cwd === undefined) {
+              return yield* startSettled((startWithoutCheckout) =>
+                startWithoutCheckout(Effect.void),
+              );
+            }
             const resolvedCwd = path.resolve(cwd);
             return yield* withTurnStartReservation(
               fileSystem,

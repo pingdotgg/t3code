@@ -67,7 +67,7 @@ import * as GitWorkflowService from "./GitWorkflowService.ts";
 import {
   withGitCheckoutLease,
   withWorkspaceLease,
-  withTurnStartLease,
+  withTurnStartLeases,
 } from "../workspace/workspaceLease.ts";
 import type {
   SourceControlProvider,
@@ -2929,9 +2929,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                     : Effect.void,
               },
               beforeCheckout: Effect.gen(function* () {
-                yield* withTurnStartLease(cwd, record("start")).pipe(
-                  Effect.forkChild({ startImmediately: true }),
-                );
+                yield* withTurnStartLeases([cwd], (exclusively) =>
+                  exclusively(() => record("start")),
+                ).pipe(Effect.forkChild({ startImmediately: true }));
                 events.push("checkout");
               }),
             },
@@ -2941,9 +2941,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const checkout = yield* withGitCheckoutLease(cwd, record("switch")).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
-        const later = yield* withTurnStartLease(cwd, record("later")).pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
+        const later = yield* withTurnStartLeases([cwd], (exclusively) =>
+          exclusively(() => record("later")),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
         const cleanup = yield* withWorkspaceLease(cwd, record("cleanup")).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
