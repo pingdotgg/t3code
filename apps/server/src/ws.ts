@@ -67,6 +67,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
@@ -1825,8 +1826,10 @@ const projectLiveShellEvent = (stored: ApplicationStoredEvent) => {
   liveShellEvents.set(stored, compact);
   return compact;
 };
-type ShellRead = ReturnType<
-  ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]
+/** Null for a deleted thread, undefined for an unreadable one: clients keep the row they have. */
+type ShellRead = Effect.Effect<
+  OrchestrationV2ThreadShell | null | undefined,
+  Orchestrator.OrchestratorV2Error
 >;
 const shellReads = new WeakMap<
   Extract<ShellApplicationEvent, { event: unknown }>["event"],
@@ -1859,7 +1862,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
       function* (snapshotSequence: number) {
-        const enriched = yield* enrichProjectShells(yield* projects.listShells());
+        const enriched = yield* enrichProjectShells(
+          yield* projects.listShells({ skipDamaged: true }),
+        );
         return {
           snapshot: {
             schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -1879,9 +1884,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         readThreads: (threadIds) =>
           threadManagement.readShellSnapshot({
             location: "active",
+            skipDamaged: true,
             ...(threadIds === undefined ? {} : { threadIds }),
           }),
-        listProjects: projects.listShells(),
+        listProjects: projects.listShells({ skipDamaged: true }),
         latestSequence: applicationEvents.latestApplicationSequence,
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
@@ -1946,7 +1952,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                       ),
                     ),
                 ),
-                Effect.orElseSucceed(() => null),
+                Effect.catchCause(() => Effect.succeed(null)),
               )
             : Effect.succeed(null),
         );
@@ -1957,12 +1963,14 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               Effect.flatMap((batch) =>
                 batch === null
                   ? threadManagement.getThreadShell(key.threadId).pipe(
-                      // A thread the list can still show must not end every thread's updates.
-                      Effect.catch(() =>
-                        threadManagement.readShellSnapshot({ threadIds: [key.threadId] }).pipe(
-                          Effect.flatten,
-                          Effect.map((read) => read.threads[0] ?? read.archivedThreads[0] ?? null),
-                        ),
+                      // One unreadable thread must not end the updates of the others.
+                      Effect.catchCause(() =>
+                        threadManagement
+                          .readShellSnapshot({ threadIds: [key.threadId], skipDamaged: true })
+                          .pipe(
+                            Effect.flatten,
+                            Effect.map((read) => read.threads[0] ?? read.archivedThreads[0]),
+                          ),
                       ),
                     )
                   : Effect.succeed(batch.get(key.threadId) ?? null),
@@ -1980,10 +1988,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               return yield* projectItem(stored);
             }
             const shell = yield* shellReads.get(stored.event)!;
-            return shellStreamItemFromThreadShell({ stored, shell });
+            return shell === undefined ? null : shellStreamItemFromThreadShell({ stored, shell });
           }),
         { concurrency: 8 },
-      );
+      ).pipe(Effect.map((items) => items.filter((item) => item !== null)));
     });
 
     const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>
@@ -2018,6 +2026,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
           const changedProjects = (yield* projects.listShells({
             workspaceRoots: [...identities.keys()],
+            skipDamaged: true,
           })).map((project) => ({
             ...project,
             repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
@@ -3711,8 +3720,11 @@ const layerWsRpc = (
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
-              readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
-              listProjects: projectStore.listShells(),
+              readThreads: threadManagement.readShellSnapshot({
+                location: "archive",
+                skipDamaged: true,
+              }),
+              listProjects: projectStore.listShells({ skipDamaged: true }),
               latestSequence: applicationEvents.latestApplicationSequence,
             });
             const enriched = yield* enrichProjectShells(projects);
@@ -3813,7 +3825,11 @@ const layerWsRpc = (
               searchOlderSettled: threadSearch.searchOlderSettled,
               sql,
               readThreads: (threadIds) =>
-                threadManagement.readShellSnapshot({ location: "active", threadIds }),
+                threadManagement.readShellSnapshot({
+                  location: "active",
+                  threadIds,
+                  skipDamaged: true,
+                }),
               latestSequence: applicationEvents.latestApplicationSequence,
             }).pipe(
               Effect.mapError(
@@ -3851,7 +3867,11 @@ const layerWsRpc = (
               sql,
               listThreads: threadManagement.listOlderSettledThreads(input),
               readThreads: (threadIds) =>
-                threadManagement.readShellSnapshot({ location: "active", threadIds }),
+                threadManagement.readShellSnapshot({
+                  location: "active",
+                  threadIds,
+                  skipDamaged: true,
+                }),
               latestSequence: applicationEvents.latestApplicationSequence,
             }).pipe(
               Effect.map((page) => ({

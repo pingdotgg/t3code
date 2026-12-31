@@ -487,7 +487,7 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
   ),
 );
 
-it.effect("a damaged row costs its own thread some detail, not the whole thread list", () =>
+it.effect("one damaged row costs the visible list at most its own thread", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
@@ -498,36 +498,20 @@ it.effect("a damaged row costs its own thread some detail, not the whole thread 
       return threadId;
     });
     const healthy = yield* createCompleted("healthy");
-    const approval = yield* createCompleted("approval");
-    const subagent = yield* createCompleted("subagent");
-    const link = yield* createCompleted("link");
-    const roster = yield* createCompleted("roster");
     const message = yield* createCompleted("message");
+    const roster = yield* createCompleted("roster");
     const unreadable = yield* createCompleted("unreadable");
     const fork = yield* createCompleted("fork");
     const badDate = yield* createCompleted("bad-date");
-    // One payload is not JSON, the other is JSON of the wrong shape.
     yield* sql`
-      INSERT INTO orchestration_v2_projection_runtime_requests
-        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-      VALUES ('request:damaged', ${approval}, 'node:damaged', 'command', 'pending', ${at}, '{}')
-    `;
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_turn_items
-        (turn_item_id, thread_id, node_id, ordinal, type, status, updated_at, payload_json)
-      VALUES
-        ('item:subagent', ${subagent}, 'node:subagent', 1, 'subagent', 'running', ${at}, '{'),
-        ('item:link', ${link}, 'node:link', 1, 'link_request', 'waiting', ${at}, '{')
+      INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES ('message:damaged', ${message}, 'user', 0, ${at}, ${at}, '{')
     `;
     yield* sql`
       INSERT INTO orchestration_v2_projection_provider_threads
         (provider_thread_id, thread_id, provider, status, updated_at, payload_json)
       VALUES ('provider-thread:damaged', ${roster}, 'codex', 'idle', ${at}, '{')
-    `;
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_messages
-        (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('message:damaged', ${message}, 'user', 0, ${at}, ${at}, '{')
     `;
     yield* sql`
       UPDATE orchestration_v2_projection_threads SET payload_json = '{'
@@ -545,30 +529,18 @@ it.effect("a damaged row costs its own thread some detail, not the whole thread 
       WHERE thread_id = ${badDate}
     `;
 
-    const intact = [healthy, approval, subagent, link, roster, message, fork];
+    const listed = (yield* yield* projections.readShellSnapshot({ skipDamaged: true })).threads;
     const index = yield* projections.listActiveShellIndex();
-    assert.sameMembers(
-      index.map((entry) => entry.id),
-      intact,
-    );
-    const listed = new Map(
-      (yield* yield* projections.readShellSnapshot()).threads.map((thread) => [thread.id, thread]),
-    );
-    assert.sameMembers([...listed.keys()], intact);
-    assert.equal(listed.get(approval)?.pendingRuntimeRequest?.kind, "command");
-    assert.equal(listed.get(link)?.pendingRuntimeRequest?.kind, "user_input");
-    assert.equal(listed.get(subagent)?.pendingBackgroundTasks?.[0]?.kind, "background_task");
-
-    // Work that cannot be read may still be open, so the sweep must not settle these threads.
-    const swept = new Map(
-      (yield* projections.getSettlementCandidates()).map((thread) => [thread.id, thread]),
-    );
-    assert.sameMembers([...swept.keys()], [healthy, subagent, message, fork]);
-    assert.lengthOf(swept.get(subagent)?.pendingBackgroundTasks ?? [], 1);
+    for (const threads of [listed, index]) {
+      assert.sameMembers(
+        threads.map((thread) => thread.id),
+        [healthy, message, roster, fork],
+      );
+    }
     // Storage cleanup must not take a thread's hidden work, or a hidden thread, for an unused worktree.
-    for (const threadId of [roster, unreadable]) {
+    for (const threadId of [message, roster, unreadable, fork, badDate]) {
       const read = projections.getShellSnapshot({ threadIds: [threadId] });
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(read)));
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(read)), threadId);
     }
   }).pipe(Effect.provide(layerRecoveryTest)),
 );

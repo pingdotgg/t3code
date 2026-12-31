@@ -8189,10 +8189,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
           WHERE thread_id = ${laterThreadId}`;
       yield* setPayload("{}");
-      const intact = yield* sql
+      const failure = yield* sql
         .withTransaction(projectionStore.readShellSnapshot())
-        .pipe(Effect.flatten, Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))));
-      assert.deepEqual(shellIds(intact), [readThreadId]);
+        .pipe(
+          Effect.flatMap(Effect.flip),
+          Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))),
+        );
+      assert.strictEqual(failure._tag, "ProjectionStoreReadError");
     }),
   );
 

@@ -104,9 +104,10 @@ export const layer = HttpApiBuilder.group(
           readThreads: (threadIds) =>
             threadManagement.readShellSnapshot({
               location: "active",
+              skipDamaged: true,
               ...(threadIds === undefined ? {} : { threadIds }),
             }),
-          listProjects: projectStore.listShells(),
+          listProjects: projectStore.listShells({ skipDamaged: true }),
           latestSequence: applicationEvents.latestApplicationSequence,
           options,
         });

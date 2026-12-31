@@ -1,10 +1,5 @@
 import type { ApplicationProjectEvent } from "@t3tools/contracts/applicationEvent";
-import {
-  IsoDateTime,
-  NonBlankString,
-  NonNegativeInt,
-  ProjectId,
-} from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, NonNegativeInt, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ThreadEnvMode } from "@t3tools/contracts/environment";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
@@ -66,30 +61,22 @@ const ProjectDbRow = Schema.Struct({
   scripts: Schema.fromJsonString(Schema.Array(ProjectScript)),
   trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
 });
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(ProjectDbRow));
 
 const orIfDamaged = <S extends Schema.Constraint>(schema: S, value: S["Type"]) =>
   Schema.catchDecoding<S>(() => Effect.succeedSome(value))(schema);
-
-// Every thread list also reads the projects, so a damaged value there costs that detail, not the
-// list. Only for display: reads that write a row back stay strict and leave the value as stored.
-const decodeListedRow = Schema.decodeUnknownOption(
-  ProjectDbRow.mapFields((fields) => ({
-    ...fields,
-    title: orIfDamaged(NonBlankString, "?"),
-    hasCustomTitle: orIfDamaged(fields.hasCustomTitle, false),
-    workspaceRoot: orIfDamaged(NonBlankString, "?"),
-    defaultModelSelection: orIfDamaged(fields.defaultModelSelection, null),
-    defaultThreadEnvMode: orIfDamaged(fields.defaultThreadEnvMode, null),
-    autoPull: orIfDamaged(fields.autoPull, false),
-    faviconPath: orIfDamaged(Schema.NullOr(NonBlankString), null),
-    projectIcon: orIfDamaged(fields.projectIcon, null),
-    scripts: orIfDamaged(fields.scripts, []),
-    trackedFolders: orIfDamaged(fields.trackedFolders, []),
-    pinnedAt: orIfDamaged(fields.pinnedAt, null),
-    archivedAt: orIfDamaged(fields.archivedAt, null),
-    createdAt: orIfDamaged(fields.createdAt, "1970-01-01T00:00:00.000Z"),
-    updatedAt: orIfDamaged(fields.updatedAt, "1970-01-01T00:00:00.000Z"),
-  })),
+// For lists a person looks at. Reads that act on a project or write it back stay strict.
+const decodeRowsWithoutDamage = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      ...ProjectDbRow.fields,
+      title: orIfDamaged(Schema.String, ""),
+      defaultModelSelection: orIfDamaged(ProjectDbRow.fields.defaultModelSelection, null),
+      projectIcon: orIfDamaged(ProjectDbRow.fields.projectIcon, null),
+      scripts: orIfDamaged(ProjectDbRow.fields.scripts, []),
+      trackedFolders: orIfDamaged(ProjectDbRow.fields.trackedFolders, []),
+    }),
+  ),
 );
 
 function toShell(row: ProjectRow): OrchestrationProjectShell {
@@ -138,6 +125,8 @@ export class ProjectStoreV2 extends Context.Service<
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
       readonly workspaceRoots?: ReadonlyArray<string>;
+      /** Only for lists a person looks at: an unreadable setting reads as unset. */
+      readonly skipDamaged?: boolean;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectStoreV2Error>;
   }
 >()("t3/orchestration-v2/ProjectStore/ProjectStoreV2") {}
@@ -147,18 +136,17 @@ export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const encodeRow = Schema.encodeEffect(ProjectDbRow);
 
-  const rowReader = <T>(Result: Schema.Decoder<T>) =>
-    SqlSchema.findAll({
-      Request: Schema.Struct({
-        projectId: Schema.optional(ProjectId),
-        projectIds: Schema.optional(Schema.Array(ProjectId)),
-        workspaceRoot: Schema.optional(Schema.String),
-        workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
-        includeDeleted: Schema.Boolean,
-        page: Schema.optional(ProjectPage),
-      }),
-      Result,
-      execute: (request) => sql`
+  const selectStoredRows = SqlSchema.findAll({
+    Request: Schema.Struct({
+      projectId: Schema.optional(ProjectId),
+      projectIds: Schema.optional(Schema.Array(ProjectId)),
+      workspaceRoot: Schema.optional(Schema.String),
+      workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
+      includeDeleted: Schema.Boolean,
+      page: Schema.optional(ProjectPage),
+    }),
+    Result: Schema.Unknown,
+    execute: (request) => sql`
       SELECT
         project_id AS "projectId",
         title,
@@ -191,10 +179,9 @@ export const make = Effect.gen(function* () {
       ORDER BY created_at ASC, project_id ASC
       ${request.page === undefined ? sql`` : sql`LIMIT ${request.page.limit} OFFSET ${request.page.cursor}`}
     `,
-    });
-
-  const selectRows = rowReader(ProjectDbRow);
-  const selectStoredRows = rowReader(Schema.Unknown);
+  });
+  const selectRows = (request: Parameters<typeof selectStoredRows>[0]) =>
+    selectStoredRows(request).pipe(Effect.flatMap(decodeRows));
 
   const upsertRow = (row: ProjectRow) =>
     encodeRow(row).pipe(
@@ -369,16 +356,16 @@ export const make = Effect.gen(function* () {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));
     }),
     listShells: Effect.fn("ProjectStoreV2.listShells")(function (options) {
-      return selectStoredRows({
-        includeDeleted: false,
-        ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
-        ...(options?.workspaceRoots === undefined
-          ? {}
-          : { workspaceRoots: options.workspaceRoots }),
-      }).pipe(
+      const { skipDamaged = false, ...filter } = options ?? {};
+      return selectStoredRows({ ...filter, includeDeleted: false }).pipe(
+        Effect.flatMap(skipDamaged ? decodeRowsWithoutDamage : decodeRows),
         NodeSqliteClient.readOnly,
         Effect.map((rows) =>
-          rows.flatMap((row) => Option.toArray(Option.map(decodeListedRow(row), toShell))),
+          rows.map((row) => {
+            if (!skipDamaged || row.title.trim() !== "") return toShell(row);
+            const folder = row.workspaceRoot.split(/[\\/]/).findLast((part) => part !== "");
+            return toShell({ ...row, title: folder ?? row.workspaceRoot });
+          }),
         ),
         mapError("list"),
       );
