@@ -1586,7 +1586,9 @@ export const make = Effect.gen(function* () {
           FiberHandle.run(pushWatch),
         );
       yield* Deferred.await(registered);
-    });
+      // A push may have made the missing directory before the watch could report it.
+      return watchedRef === ref && (yield* isDir(ref));
+    }).pipe(Effect.repeat({ while: (appeared) => appeared === true }));
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
     yield* fs
       .watch(headDirectory, {
