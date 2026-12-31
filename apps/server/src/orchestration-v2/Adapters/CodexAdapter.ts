@@ -1587,7 +1587,6 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
-  interruptReason?: string;
   appliedServiceTier?: string;
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
@@ -3252,6 +3251,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
         const goalHolds = new Map<string, CodexGoalHold>();
         const continuedRuns = new Map<ProviderTurnId, Array<ActiveCodexTurnContext>>();
+        const interruptReasons = new Map<ProviderTurnId, string>();
         const turnContinuations = new Map<
           string,
           {
@@ -8285,9 +8285,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(input.context.hookStopReason !== undefined
                 ? { reason: input.context.hookStopReason }
                 : {}),
-              ...(input.context.interruptReason !== undefined
-                ? { interruptReason: input.context.interruptReason }
-                : {}),
               threadDisposition: "reusable",
             };
           },
@@ -8325,6 +8322,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   failureResetAt(event.failure, yield* Ref.get(rateLimitSnapshot)),
               },
             };
+          } else if (event.status === "interrupted") {
+            // Another Stop, or a later turn of the same goal, can end the run first.
+            const interruptReason = (continuedRuns.get(context.providerTurnId) ?? [context])
+              .map((turn) => interruptReasons.get(turn.providerTurnId))
+              .find((reason) => reason !== undefined);
+            if (interruptReason !== undefined) current = { ...event, interruptReason };
           }
           yield* emitProviderEvent(current);
           if (current.status === "failed" && current.failure.class === "usage_limit") {
@@ -8375,6 +8378,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           for (const turn of continued) {
             continuedRuns.delete(turn.providerTurnId);
+            interruptReasons.delete(turn.providerTurnId);
           }
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
           const rootProviderThread =
@@ -9436,10 +9440,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
               ...(heldBefore?.providerTurnId === requestedTurnId ? [heldBefore] : []),
             ];
-            // An earlier Stop can end the turn while this one still waits for the pause.
-            if (turnInput.reason !== undefined) {
-              for (const context of turnsBefore) context.interruptReason = turnInput.reason;
-            }
             const activation = goalActivations.get(goalThreadId);
             if (activation !== undefined) activation.stopped = true;
             if (goalsByNativeThread.get(goalThreadId)?.status === "active") {
@@ -9472,16 +9472,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 );
                 if (!held) return { turnInput: { ...turnInput, providerTurnId }, goalTurns };
                 goalHolds.delete(goalThreadId);
-                yield* settleGoalHold(
-                  {
-                    ...hold,
-                    event: {
-                      ...hold.event,
-                      interruptReason: turnInput.reason ?? hold.context.interruptReason,
-                    },
-                  },
-                  "interrupted",
-                );
+                yield* settleGoalHold(hold, "interrupted");
                 return {
                   turnInput: { ...turnInput, providerTurnId, requestRuntimeRestart: true },
                   goalTurns,
@@ -10935,6 +10926,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ),
           interruptTurn: Effect.fn("CodexAdapter.interruptTurn")(
             function* (requestedInput) {
+              if (requestedInput.reason !== undefined) {
+                interruptReasons.set(requestedInput.providerTurnId, requestedInput.reason);
+              }
               const nativeThreadId = requestedInput.providerThread.nativeThreadRef?.nativeId;
               const continuation =
                 nativeThreadId == null ? undefined : turnContinuations.get(nativeThreadId);
@@ -10990,9 +10984,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...outlivingSubagents,
                 ]),
               );
-              if (requestedInput.reason !== undefined) {
-                for (const root of lineageRoots) root.interruptReason = requestedInput.reason;
-              }
               const inLineage = (context: ActiveCodexTurnContext) =>
                 lineageRoots.some(
                   (root) => context === root || isDescendantCodexTurn(context, root),
