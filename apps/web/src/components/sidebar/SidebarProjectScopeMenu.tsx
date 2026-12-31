@@ -4,7 +4,14 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { part, plural, T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
+import {
+  CheckIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  LayoutGridIcon,
+  ListFilterIcon,
+  SettingsIcon,
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -78,6 +85,7 @@ export interface SidebarProjectScopeMenuProps {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly onSetProjectScopeKeys: (keys: readonly string[]) => void;
   readonly onToggleProjectScopeKey: (key: string) => void;
+  readonly onOpenProjectOverview: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
 }
@@ -100,6 +108,7 @@ export function SidebarProjectScopeMenu({
   keybindings,
   onSetProjectScopeKeys,
   onToggleProjectScopeKey,
+  onOpenProjectOverview,
   onOpenProjectSettings,
   onOpenAddProject,
 }: SidebarProjectScopeMenuProps) {
@@ -190,6 +199,18 @@ export function SidebarProjectScopeMenu({
   const pinShortcutLabel = hasPopupContent
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
+
+  const handleProjectOverview = (
+    event: ReactMouseEvent<HTMLElement>,
+    projectGroup: SidebarProjectSnapshot,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    suppressNextScopeChangeRef.current = true;
+    combobox.clearHighlight();
+    dispatchMenu({ type: "project-settings-opened" });
+    onOpenProjectOverview(projectGroup);
+  };
 
   const handleProjectSettings = (
     event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
@@ -458,19 +479,34 @@ export function SidebarProjectScopeMenu({
                       ) : null
                     }
                     settings={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        title={gt`Project settings for ${{ project: project.displayName }}`}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          handleProjectSettings(event, project);
-                        }}
-                      >
-                        <SettingsIcon className="size-3.5" />
-                      </Button>
+                      <>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          tabIndex={-1}
+                          aria-hidden="true"
+                          title={gt`Open project overview for ${{ project: project.displayName }}`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            handleProjectOverview(event, project);
+                          }}
+                        >
+                          <LayoutGridIcon className="size-3.5" />
+                        </Button>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          tabIndex={-1}
+                          aria-hidden="true"
+                          title={gt`Project settings for ${{ project: project.displayName }}`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            handleProjectSettings(event, project);
+                          }}
+                        >
+                          <SettingsIcon className="size-3.5" />
+                        </Button>
+                      </>
                     }
                   />
                 ) : (

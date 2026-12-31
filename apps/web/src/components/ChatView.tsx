@@ -1439,18 +1439,27 @@ export default function ChatView(props: ChatViewProps) {
   };
   const handleNewThreadInActiveProjectStable = useStableCallback(handleNewThreadInActiveProject);
   const projectGroupingSettings = selectProjectGroupingSettings(settings);
-  const activeDraftLogicalProjectKey =
-    !isServerThread && activeProject
-      ? deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings)
-      : undefined;
+  const activeLogicalProjectKey = activeProject
+    ? deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings)
+    : undefined;
+  const activeDraftLogicalProjectKey = !isServerThread ? activeLogicalProjectKey : undefined;
   const handleOpenDraftProjectSettings = () => {
     if (!activeDraftLogicalProjectKey) return;
     void navigate({
-      to: "/projects/$projectKey",
-      params: { projectKey: activeDraftLogicalProjectKey },
+      to: "/settings/projects",
+      search: { project: activeDraftLogicalProjectKey, machine: undefined },
     });
   };
   const handleOpenDraftProjectSettingsStable = useStableCallback(handleOpenDraftProjectSettings);
+  const handleOpenProjectOverview = () => {
+    if (!activeProject || !activeLogicalProjectKey) return;
+    void navigate({
+      to: "/projects/$projectKey",
+      params: { projectKey: activeLogicalProjectKey },
+      search: { env: activeProject.environmentId, project: activeProject.id },
+    });
+  };
+  const handleOpenProjectOverviewStable = useStableCallback(handleOpenProjectOverview);
   const activeEnvironmentBootstrapComplete = useEnvironmentShellHasSnapshot(
     activeThread?.environmentId ?? null,
   );
@@ -3043,6 +3052,33 @@ export default function ChatView(props: ChatViewProps) {
     };
   })();
   const openOriginStable = useStableCallback(() => originLink?.open?.());
+  const specOrigin = activeThreadShell?.specOrigin ?? null;
+  const specOriginTitle =
+    originLink === null && specOrigin !== null
+      ? `§ ${specOrigin.sectionTitle ?? specOrigin.sectionRef}`
+      : null;
+  const specOriginDescription =
+    specOriginTitle !== null && specOrigin !== null
+      ? gt`Open Sakuban section: ${{ title: specOrigin.sectionTitle ?? specOrigin.sectionRef }}`
+      : null;
+  const openHeaderOriginStable = useStableCallback(() => {
+    if (originLink !== null) {
+      originLink.open?.();
+      return;
+    }
+    if (specOrigin !== null && activeProject && activeLogicalProjectKey) {
+      void navigate({
+        to: "/projects/$projectKey",
+        params: { projectKey: activeLogicalProjectKey },
+        search: {
+          view: "board",
+          env: activeProject.environmentId,
+          project: activeProject.id,
+          section: specOrigin.sectionRef,
+        },
+      });
+    }
+  });
   // A fork names its source where it branched off, and a launch in its first message.
   const timelineOriginLink =
     originLink === null || originLink.kind === "fork" || originLink.kind === "launched"
@@ -4269,14 +4305,17 @@ export default function ChatView(props: ChatViewProps) {
                   : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label)
               }
               activeProject={activeProject ?? null}
-              originTitle={originLink?.title ?? null}
-              originDescription={originLink?.description ?? null}
-              onOpenOrigin={openOriginStable}
+              originTitle={originLink?.title ?? specOriginTitle}
+              originDescription={originLink?.description ?? specOriginDescription}
+              onOpenOrigin={openHeaderOriginStable}
               originThreadEnvironmentId={originRef?.environmentId}
               originThreadId={originRef?.threadId}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               // A pop-out is pinned to its thread, so its project is a label there.
               {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
+              {...(poppedOut || !activeProject
+                ? {}
+                : { onOpenProjectOverview: handleOpenProjectOverviewStable })}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}

@@ -40,7 +40,7 @@ const SIDEBAR_COLLAPSE_DRAG_RATIO = 0.75;
 type SidebarContextProps = {
   state: ResponsiveSidebarState;
   open: boolean;
-  setOpen: (open: boolean) => void;
+  setOpen: (open: boolean, options?: { readonly persist?: boolean }) => void;
   openMobile: boolean;
   mobileSheetMounted: boolean;
   setMobileSheetMounted: (mounted: boolean) => void;
@@ -180,7 +180,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     state = next;
     for (const listener of listeners) listener();
   };
-  const setOpen = (open: boolean) => {
+  const setOpen = (open: boolean, options?: { readonly persist?: boolean }) => {
     if (!open && state.open) {
       for (const listener of collapseListeners) listener();
       moveFocusOutOfCollapsingSidebar();
@@ -189,7 +189,9 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
       if (!isMobileViewport()) announceSidebarVisibility(open, m);
       publish({ ...state, open });
     }
-    if (storageKey) writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
+    if (storageKey && options?.persist !== false) {
+      writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
+    }
   };
   const setOpenMobile = (openMobile: boolean) => {
     if (openMobile === state.openMobile) return;

@@ -30,6 +30,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ThreadSpecOrigin } from "@t3tools/contracts/sakuban";
 import {
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
   TaskFolderError,
@@ -154,6 +155,8 @@ export interface ThreadLaunchInput {
   readonly launchedFrom?: OrchestrationV2ThreadReference;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
+  /** The Sakuban spec section this thread was launched from. */
+  readonly specOrigin?: ThreadSpecOrigin;
 }
 
 type PreparationInput = Pick<
@@ -1770,6 +1773,7 @@ const make = Effect.gen(function* () {
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
               ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
+              ...(input.specOrigin === undefined ? {} : { specOrigin: input.specOrigin }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
               ...(initialMessage === undefined

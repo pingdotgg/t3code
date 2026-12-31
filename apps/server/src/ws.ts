@@ -149,6 +149,7 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as SakubanService from "./sakuban/SakubanService.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -3566,6 +3567,7 @@ const layerWsRpc = (
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const sakuban = yield* SakubanService.SakubanService;
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
@@ -3908,6 +3910,7 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.specOrigin === undefined ? {} : { specOrigin: input.specOrigin }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
@@ -4812,6 +4815,17 @@ const layerWsRpc = (
             ),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
           [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
+          [WS_METHODS.sakubanGetWorkspace]: (input) => sakuban.getWorkspace(input),
+          [WS_METHODS.sakubanWriteChapter]: (input) => sakuban.writeChapter(input),
+          [WS_METHODS.sakubanDeleteChapter]: (input) => sakuban.deleteChapter(input),
+          [WS_METHODS.sakubanRenameChapter]: (input) => sakuban.renameChapter(input),
+          [WS_METHODS.sakubanCompileContext]: (input) => sakuban.compileContext(input),
+          [WS_METHODS.sakubanPrepareLaunch]: (input) => sakuban.prepareLaunch(input),
+          [WS_METHODS.sakubanGetThreadProposals]: (input) => sakuban.getThreadProposals(input),
+          [WS_METHODS.sakubanGetThreadSpecDiff]: (input) => sakuban.getThreadSpecDiff(input),
+          [WS_METHODS.sakubanGetThreadTelemetry]: (input) => sakuban.getThreadTelemetry(input),
+          [WS_METHODS.sakubanGetSectionHistory]: (input) => sakuban.getSectionHistory(input),
+          [WS_METHODS.sakubanCheckpoint]: (input) => sakuban.checkpoint(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(
               Effect.mapError(
@@ -5328,6 +5342,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const sakuban = yield* SakubanService.SakubanService;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5379,6 +5394,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(Layer.succeed(SakubanService.SakubanService, sakuban)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

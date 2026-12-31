@@ -46,6 +46,8 @@ export class HostResources extends Context.Service<
     readonly pressure: Stream.Stream<HostPressure>;
     /** The latest pressure, sampling once when nobody listens. */
     readonly readPressure: Effect.Effect<HostPressure>;
+    /** Per-agent resource usage on demand, cached for 5 seconds. */
+    readonly readAgentUsage: Effect.Effect<ReadonlyArray<HostPressureAgent>>;
   }
 >()("t3/resourceTelemetry/HostResources") {}
 
@@ -1401,9 +1403,84 @@ const make = Effect.fn("makeHostResources")(function* () {
     };
   });
 
+  const lastAgentUsageCpu = yield* Ref.make<{
+    readonly at: number;
+    readonly usage: ReadonlyMap<string, number>;
+  } | null>(null);
+
+  const sampleAgentUsage = Effect.fn("HostResources.sampleAgentUsage")(function* () {
+    if (platform === "linux") {
+      const cgroup = yield* serverCgroup;
+      if (cgroup === null) return [] as ReadonlyArray<HostPressureAgent>;
+      const agents = yield* agentScope.controlGroups;
+      if (agents === undefined) return [] as ReadonlyArray<HostPressureAgent>;
+      const root = yield* cgroupRoot;
+      const now = yield* Clock.currentTimeMillis;
+      const cpuUsage = new Map(
+        yield* Effect.forEach(agents.scopes, (agent) =>
+          readFile(`${root}${agent.path}/cpu.stat`).pipe(
+            Effect.map((stat) => [agent.path, cgroupNumber(stat, /^usage_usec (\d+)$/m)] as const),
+          ),
+        ),
+      );
+      const previousCpu = yield* Ref.getAndSet(lastAgentUsageCpu, {
+        at: now,
+        usage: new Map(
+          [...cpuUsage].flatMap(([path, usage]) =>
+            usage === null ? [] : [[path, usage] as const],
+          ),
+        ),
+      });
+      const elapsedMicros =
+        previousCpu === null || now - previousCpu.at > CPU_SAMPLE_MAX_AGE_MS
+          ? null
+          : (now - previousCpu.at) * 1000;
+      return yield* Effect.forEach(agents.scopes, (agent) =>
+        Effect.all([
+          readFile(`${root}${agent.path}/memory.current`),
+          readFile(`${root}${agent.path}/memory.stat`),
+        ]).pipe(
+          Effect.map(([current, stat]): HostPressureAgent => {
+            const usage = cpuUsage.get(agent.path);
+            const before = previousCpu?.usage.get(agent.path);
+            return {
+              threadId: agent.threadId === undefined ? null : ThreadId.make(agent.threadId),
+              agent: agent.agent,
+              memoryBytes: cgroupHeldMemory(current, stat),
+              cpuCores:
+                elapsedMicros === null ||
+                elapsedMicros <= 0 ||
+                usage === null ||
+                usage === undefined ||
+                before === undefined
+                  ? null
+                  : Math.max(0, usage - before) / elapsedMicros,
+            };
+          }),
+        ),
+      );
+    }
+    if (platform === "darwin") {
+      const roots = agentScope.processes?.roots;
+      if (!nativeTelemetry.processFootprints || !roots?.size) {
+        return [] as ReadonlyArray<HostPressureAgent>;
+      }
+      const footprints = yield* nativeTelemetry.processFootprints.pipe(
+        Effect.orElseSucceed(() => []),
+      );
+      return macAgentUsage(roots, footprints);
+    }
+    return [] as ReadonlyArray<HostPressureAgent>;
+  });
+
   const cache = yield* Cache.make({
     capacity: 1,
     lookup: (_key: "host") => sample(),
+    timeToLive: "5 seconds",
+  });
+  const agentUsageCache = yield* Cache.make({
+    capacity: 1,
+    lookup: (_key: "agents") => sampleAgentUsage(),
     timeToLive: "5 seconds",
   });
   const pressure = yield* Stream.fromEffectSchedule(
@@ -1416,7 +1493,12 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
-  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
+  return HostResources.of({
+    read: Cache.get(cache, "host"),
+    pressure,
+    readPressure,
+    readAgentUsage: Cache.get(agentUsageCache, "agents"),
+  });
 });
 
 export const layer = Layer.effect(HostResources, make());

@@ -1,4 +1,5 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
+import { ThreadSpecOrigin } from "./sakuban.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
@@ -642,6 +643,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** The thread whose agent launched this one as a thread of its own. Not on shells. */
   launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+  specOrigin: Schema.optional(ThreadSpecOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   movedFrom: Schema.optional(OrchestrationV2MovedFrom),
   /** Local branches from a previous move. The original child threads stay on the source. */
@@ -2870,6 +2872,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+  specOrigin: Schema.optional(ThreadSpecOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   movedFrom: Schema.optional(OrchestrationV2MovedFrom),
   latestRunId: Schema.NullOr(RunId),
@@ -2984,6 +2987,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   linkOrigin: OrchestrationV2ThreadShell.fields.linkOrigin,
   delegatedFrom: OrchestrationV2ThreadShell.fields.delegatedFrom,
   workflowRun: OrchestrationV2ThreadShell.fields.workflowRun,
+  specOrigin: OrchestrationV2ThreadShell.fields.specOrigin,
   handoff: OrchestrationV2ThreadShell.fields.handoff,
   movedFrom: OrchestrationV2ThreadShell.fields.movedFrom,
   latestRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestRunId),
@@ -3741,6 +3745,7 @@ export const OrchestrationV2Command = Schema.Union([
     launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    specOrigin: Schema.optional(ThreadSpecOrigin),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -4713,6 +4718,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  specOrigin: Schema.optional(ThreadSpecOrigin),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

@@ -72,6 +72,7 @@ interface ChatHeaderProps {
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
+  onOpenProjectOverview?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
@@ -100,6 +101,7 @@ export const ChatHeader = memo(function ChatHeader({
   originThreadId,
   rightPanelOpen,
   onNewThreadInProject,
+  onOpenProjectOverview,
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
@@ -333,7 +335,7 @@ export const ChatHeader = memo(function ChatHeader({
         {activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
-              {onNewThreadInProject === undefined ? (
+              {onOpenProjectOverview === undefined && onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
                   render={
                     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground" />
@@ -347,18 +349,44 @@ export const ChatHeader = memo(function ChatHeader({
                   render={
                     <button
                       type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
+                      aria-label={
+                        onOpenProjectOverview
+                          ? gt`Open project overview for ${{ project: activeProjectName }}`
+                          : gt`New thread in ${{ project: activeProjectName }}`
+                      }
+                      onClick={(event) => {
+                        if (onOpenProjectOverview) {
+                          if (event.shiftKey && onNewThreadInProject) {
+                            onNewThreadInProject();
+                            return;
+                          }
+                          onOpenProjectOverview();
+                          return;
+                        }
+                        onNewThreadInProject?.();
+                      }}
                       className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       data-abandons-rename
                     />
                   }
                   label={
-                    <>
-                      <T>
-                        New thread in <Var>{activeProjectName}</Var>
-                      </T>
-                    </>
+                    onOpenProjectOverview ? (
+                      onNewThreadInProject ? (
+                        <T>
+                          Open <Var>{activeProjectName}</Var> overview (Shift+click for new thread)
+                        </T>
+                      ) : (
+                        <T>
+                          Open <Var>{activeProjectName}</Var> overview
+                        </T>
+                      )
+                    ) : (
+                      <>
+                        <T>
+                          New thread in <Var>{activeProjectName}</Var>
+                        </T>
+                      </>
+                    )
                   }
                 >
                   {projectLabel}

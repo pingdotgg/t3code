@@ -357,6 +357,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  onInspectModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  multiSelect?: boolean;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -371,6 +373,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
   docked?: boolean;
+  inline?: boolean;
+  inspectedModelKey?: string | null | undefined;
+  modelEffortLabels?: ReadonlyMap<string, string> | undefined;
+  focusInstanceSignal?:
+    | { readonly instanceId: ProviderInstanceId; readonly seq: number }
+    | null
+    | undefined;
   /** Right at the end of the search text moves into the popup's effort column. */
   onFocusEffort?: () => void;
   /** Closes the list column, inside the popup's fixed height. */
@@ -396,7 +405,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
-  useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
+  useLayoutEffect(() => {
+    if (props.inline) return;
+    return registerModelPickerContent(view.document);
+  }, [props.inline, view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
@@ -445,6 +457,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
     () => {
       if (
+        (props.inline && props.inspectedModelKey) ||
         props.lockedProvider !== null ||
         activeInstanceHasSelectableUnavailableModel ||
         activeInstanceNeedsSetup
@@ -470,30 +483,74 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return hasPickableFavorite ? "favorites" : props.activeInstanceId;
     },
   );
+  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
+  const resolveModelExpansion = (key: string | null | undefined) => {
+    if (!key) return null;
+    const parsed = parseModelPickerModelKey(key);
+    if (!parsed) return null;
+    const option = modelOptionsByInstance
+      .get(parsed.instanceId)
+      ?.find((candidate) => candidate.slug === parsed.slug);
+    if (!option) return null;
+    return {
+      legacyInstanceId: option.isLegacy ? parsed.instanceId : null,
+      subProviderKey: option.subProvider
+        ? modelPickerSubProviderSectionKey(parsed.instanceId, option.subProvider)
+        : null,
+    };
+  };
+  const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(() => {
+    const initial = new Set<ProviderInstanceId>(
+      activeModel?.isLegacy &&
+        !favoritesSet.has(providerModelKey(props.activeInstanceId, activeModelSlug))
+        ? [props.activeInstanceId]
+        : [],
+    );
+    if (props.inline) {
+      const inspected = resolveModelExpansion(props.inspectedModelKey);
+      if (inspected?.legacyInstanceId) {
+        initial.add(inspected.legacyInstanceId);
+      }
+    }
+    return initial;
+  });
+  // The thread's backend opens expanded, so its models show without a click.
+  const [expandedSubProviderKeys, setExpandedSubProviderKeys] = useState(() => {
+    const initial = new Set<string>(
+      activeModel?.subProvider
+        ? [modelPickerSubProviderSectionKey(props.activeInstanceId, activeModel.subProvider)]
+        : [],
+    );
+    if (props.inline) {
+      const inspected = resolveModelExpansion(props.inspectedModelKey);
+      if (inspected?.subProviderKey) {
+        initial.add(inspected.subProviderKey);
+      }
+    }
+    return initial;
+  });
+  const [prevFocusSeq, setPrevFocusSeq] = useState(props.focusInstanceSignal?.seq ?? 0);
+  if (props.focusInstanceSignal && props.focusInstanceSignal.seq !== prevFocusSeq) {
+    setPrevFocusSeq(props.focusInstanceSignal.seq);
+    setSearchQuery("");
+    setSelectedInstanceId(props.focusInstanceSignal.instanceId);
+    const inspected = resolveModelExpansion(props.inspectedModelKey);
+    if (inspected?.legacyInstanceId && !expandedLegacyInstances.has(inspected.legacyInstanceId)) {
+      const next = new Set(expandedLegacyInstances);
+      next.add(inspected.legacyInstanceId);
+      setExpandedLegacyInstances(next);
+    }
+    if (inspected?.subProviderKey && !expandedSubProviderKeys.has(inspected.subProviderKey)) {
+      const next = new Set(expandedSubProviderKeys);
+      next.add(inspected.subProviderKey);
+      setExpandedSubProviderKeys(next);
+    }
+  }
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
-  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
-  const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
-    () =>
-      new Set<ProviderInstanceId>(
-        activeModel?.isLegacy &&
-          !favoritesSet.has(providerModelKey(props.activeInstanceId, activeModelSlug))
-          ? [props.activeInstanceId]
-          : [],
-      ),
-  );
-  // The thread's backend opens expanded, so its models show without a click.
-  const [expandedSubProviderKeys, setExpandedSubProviderKeys] = useState(
-    () =>
-      new Set<string>(
-        activeModel?.subProvider
-          ? [modelPickerSubProviderSectionKey(props.activeInstanceId, activeModel.subProvider)]
-          : [],
-      ),
-  );
   const serverKeybindings = useAtomValue(primaryServerKeybindingsAtom);
   const keybindings = providedKeybindings ?? serverKeybindings;
   const [searchHeight, setSearchHeight] = useState(0);
@@ -550,7 +607,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel) return null;
-    if (additive && onToggleModel) {
+    if ((additive || props.multiSelect) && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
       onInstanceModelChange(instanceId, resolvedModel);
@@ -893,11 +950,27 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ),
     ))();
 
-  const modelJumpLabelByKey = modelJumpLabelsByKey(
-    modelJumpModelKeys,
-    keybindings,
-    props.terminalOpen,
-  );
+  const focusSignalSeq = props.focusInstanceSignal?.seq ?? 0;
+  const scheduleScrollInspectedIntoView = useEffectEvent((_seq: number) => {
+    if (!props.inspectedModelKey) return null;
+    const index = filteredItemKeys.indexOf(props.inspectedModelKey);
+    if (index < 0) return null;
+    return view.requestAnimationFrame(() => {
+      void modelListRef.current?.scrollIndexIntoView?.({ index, animated: false });
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized model list to keep the inspected row visible when opening Run or clicking a model chip
+  useEffect(() => {
+    if (!props.inline) return;
+    const frameId = scheduleScrollInspectedIntoView(focusSignalSeq);
+    return () => {
+      if (frameId !== null) view.cancelAnimationFrame(frameId);
+    };
+  }, [props.inline, focusSignalSeq, view]);
+
+  const modelJumpLabelByKey = props.inline
+    ? EMPTY_MODEL_JUMP_LABELS
+    : modelJumpLabelsByKey(modelJumpModelKeys, keybindings, props.terminalOpen);
   const badgedInstanceIds = new Set(
     instanceEntries
       .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
@@ -918,9 +991,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelJumpLabelByKey,
     activeModelKey,
     selectedModelKeySet,
+    multiSelect: props.multiSelect ?? false,
+    inspectedModelKey: props.inspectedModelKey ?? null,
+    modelEffortLabels: props.modelEffortLabels,
   };
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+    if (props.inline) {
+      const target = event.target;
+      const inScope =
+        target instanceof Node &&
+        (pickerContentRef.current?.contains(target) ||
+          Boolean(
+            (target instanceof Element ? target : target.parentElement)?.closest(
+              '[data-sakuban="run-panel"]',
+            ),
+          ));
+      if (!inScope) {
+        return;
+      }
+    }
     if (
       event.defaultPrevented ||
       event.repeat ||
@@ -959,6 +1049,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     event.preventDefault();
     event.stopPropagation();
+    if (props.inline) {
+      return;
+    }
 
     const targetModelKey = modelJumpModelKeys[jumpIndex];
     if (!targetModelKey) {
@@ -968,12 +1061,22 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (!model) {
       return;
     }
+    const wasSelected = selectedModelKeySet.has(targetModelKey);
     const selectedSlug = handleModelSelect(model.slug, model.instanceId);
     if (selectedSlug === null) return;
     const name = flatModels.find(
       (item) => item.slug === selectedSlug && item.instanceId === model.instanceId,
     )?.name;
-    announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
+    if (props.multiSelect) {
+      announce(
+        wasSelected
+          ? gt`Deselected ${{ name: name ?? selectedSlug }}`
+          : gt`Selected ${{ name: name ?? selectedSlug }}`,
+        "model-picker",
+      );
+    } else {
+      announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
+    }
   };
 
   return (
@@ -983,12 +1086,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex flex-row overflow-hidden",
+          props.inline
+            ? "min-h-0 flex-1 w-full"
+            : cn(
+                "w-screen max-w-90",
+                props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+              ),
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
-          props.docked
+          props.docked || props.inline
             ? undefined
             : isSearching
               ? { height: searchHeight }
@@ -1110,6 +1218,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
+                  if (props.inline && searchQuery.length > 0) {
+                    setSearchQuery("");
+                    return;
+                  }
                   onRequestClose?.();
                   return;
                 }
@@ -1124,6 +1236,23 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 ) {
                   e.preventDefault();
                   e.stopPropagation();
+                  if (props.multiSelect) {
+                    const highlightedKey = highlightedModelKeyRef.current;
+                    if (
+                      highlightedKey &&
+                      selectedModelKeySet.has(highlightedKey) &&
+                      props.onInspectModel
+                    ) {
+                      const highlighted = parseModelPickerModelKey(highlightedKey);
+                      if (highlighted) {
+                        props.onInspectModel(highlighted.instanceId, highlighted.slug);
+                        view.requestAnimationFrame(() => props.onFocusEffort?.());
+                        return;
+                      }
+                    }
+                    props.onFocusEffort();
+                    return;
+                  }
                   // The column shows the selected model's effort, so a highlighted model is picked
                   // first; the owning popup then moves focus to that model's levels.
                   const highlighted = highlightedModelKeyRef.current
@@ -1236,6 +1365,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                const isSelected =
+                  selectedModelKeys !== undefined
+                    ? selectedModelKeySet.has(modelKey)
+                    : modelKey === activeModelKey;
                 return (
                   <ModelListRow
                     key={modelKey}
@@ -1256,11 +1389,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     acpRegistryAgentId={model.acpRegistryAgentId}
                     acpRegistryIconUrl={model.acpRegistryIconUrl}
                     isFavorite={favoritesSet.has(providerModelKey(model.instanceId, model.slug))}
-                    isSelected={
-                      selectedModelKeys !== undefined
-                        ? selectedModelKeySet.has(modelKey)
-                        : modelKey === activeModelKey
-                    }
+                    isSelected={isSelected}
+                    isInspected={Boolean(
+                      props.multiSelect && isSelected && props.inspectedModelKey === modelKey,
+                    )}
+                    effortLabel={props.modelEffortLabels?.get(modelKey) ?? null}
+                    {...(props.onInspectModel
+                      ? {
+                          onInspect: () => {
+                            props.onInspectModel?.(model.instanceId, model.slug);
+                            view.requestAnimationFrame(() => props.onFocusEffort?.());
+                          },
+                        }
+                      : {})}
+                    multiSelect={props.multiSelect ?? false}
                     favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}

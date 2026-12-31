@@ -1402,18 +1402,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         setOpenMobile(false);
       }
       void router.navigate({
-        to: "/projects/$projectKey",
-        params: {
-          projectKey: getSidebarProjectSettingsKey(
+        to: "/settings/projects",
+        search: {
+          project: getSidebarProjectSettingsKey(
             projectGroup,
             projectGroupingSettings,
             projects,
             projectRef,
           ),
+          machine: undefined,
         },
       });
     },
   );
+  const openProjectOverview = useStableCallback((projectGroup: SidebarProjectSnapshot) => {
+    if (isMobile) {
+      setOpenMobile(false);
+    }
+    void router.navigate({
+      to: "/projects/$projectKey",
+      params: { projectKey: projectGroup.projectKey },
+      search: {},
+    });
+  });
   const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
   const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(null);
   const draggedProject =
@@ -1464,6 +1475,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt`Pin project`, icon: "pin" },
                   ]
                 : []),
+              { id: "project-overview", label: gt`Project overview`, icon: "layout-grid" },
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
             ],
             position,
@@ -1481,6 +1493,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "pin":
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
+            return;
+          case "project-overview":
+            openProjectOverview(group);
             return;
           case "project-settings":
             openProjectSettings(group);
@@ -3878,6 +3893,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   keybindings={keybindings}
                   onSetProjectScopeKeys={setProjectScopeKeys}
                   onToggleProjectScopeKey={toggleProjectScopeKey}
+                  onOpenProjectOverview={openProjectOverview}
                   onOpenProjectSettings={openProjectSettings}
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
@@ -4361,6 +4377,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               draggedProject={draggedProject}
                               onDropProject={dropProject}
                               onToggle={toggleProjectFolder}
+                              onOpenOverview={openProjectOverview}
                               onNewThread={startThreadInProjectFolder}
                               onContextMenu={handleProjectFolderContextMenu}
                             />,

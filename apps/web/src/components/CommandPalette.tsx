@@ -74,6 +74,8 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  KanbanIcon,
+  LayoutGridIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -2132,32 +2134,64 @@ function OpenCommandPaletteDialog(props: {
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
   if (contextualProjectGroup) {
-    actionItems.push({
-      kind: "action",
-      value: "action:project-settings",
-      searchTerms: [
-        "project",
-        "settings",
-        "name",
-        "icon",
-        "scripts",
-        "model",
-        "workspace",
-        "grouping",
-        "checkout",
-        "remove",
-        "t3.json",
-      ],
-      title: gt`Project settings`,
-      description: contextualProjectGroup.displayName,
-      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({
-          to: "/projects/$projectKey",
-          params: { projectKey: contextualProjectGroup.projectKey },
-        });
+    actionItems.push(
+      {
+        kind: "action",
+        value: "action:project-overview",
+        searchTerms: ["project", "overview", "sakuban", "dashboard", "specs", "board"],
+        title: gt`Open project overview`,
+        description: contextualProjectGroup.displayName,
+        icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({
+            to: "/projects/$projectKey",
+            params: { projectKey: contextualProjectGroup.projectKey },
+            search: {},
+          });
+        },
       },
-    });
+      {
+        kind: "action",
+        value: "action:sakuban-board",
+        searchTerms: ["sakuban", "board", "kanban", "spec", "sections", "project"],
+        title: gt`Open Sakuban board`,
+        description: contextualProjectGroup.displayName,
+        icon: <KanbanIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({
+            to: "/projects/$projectKey",
+            params: { projectKey: contextualProjectGroup.projectKey },
+            search: { view: "board" },
+          });
+        },
+      },
+      {
+        kind: "action",
+        value: "action:project-settings",
+        searchTerms: [
+          "project",
+          "settings",
+          "name",
+          "icon",
+          "scripts",
+          "model",
+          "workspace",
+          "grouping",
+          "checkout",
+          "remove",
+          "t3.json",
+        ],
+        title: gt`Project settings`,
+        description: contextualProjectGroup.displayName,
+        icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({
+            to: "/settings/projects",
+            search: { project: contextualProjectGroup.projectKey, machine: undefined },
+          });
+        },
+      },
+    );
   }
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);

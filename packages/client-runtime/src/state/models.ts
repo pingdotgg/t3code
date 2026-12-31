@@ -230,6 +230,8 @@ export interface EnvironmentThreadShell {
   readonly movedFrom?: OrchestrationV2ThreadShell["movedFrom"];
   /** The workflow run this thread is an agent step of, if it is one. */
   readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
+  /** The Sakuban spec section this thread was launched from, if any. */
+  readonly specOrigin?: OrchestrationV2ThreadShell["specOrigin"];
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   readonly runtime: ThreadRuntimeSummary | null;
@@ -423,6 +425,7 @@ export function presentThreadShell(
     handoff: thread.handoff ?? null,
     movedFrom: thread.movedFrom,
     workflowRun: thread.workflowRun ?? null,
+    ...(thread.specOrigin === undefined ? {} : { specOrigin: thread.specOrigin }),
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
     runtime,

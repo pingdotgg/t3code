@@ -2726,6 +2726,9 @@ export function threadShellFromProjection(
     ...(projection.thread.workflowRun === undefined
       ? {}
       : { workflowRun: projection.thread.workflowRun }),
+    ...(projection.thread.specOrigin === undefined
+      ? {}
+      : { specOrigin: projection.thread.specOrigin }),
     ...(projection.thread.handoff === undefined ? {} : { handoff: projection.thread.handoff }),
     ...(projection.thread.movedFrom === undefined
       ? {}
@@ -3043,6 +3046,9 @@ function shellFromState(input: {
     ...(input.state.thread.workflowRun === undefined
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
+    ...(input.state.thread.specOrigin === undefined
+      ? {}
+      : { specOrigin: input.state.thread.specOrigin }),
     ...(input.state.thread.handoff === undefined ? {} : { handoff: input.state.thread.handoff }),
     ...(input.state.thread.movedFrom === undefined
       ? {}

@@ -543,6 +543,31 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  SakubanCheckpointInput,
+  SakubanCheckpointResult,
+  SakubanCompileContextInput,
+  SakubanCompileContextResult,
+  SakubanDeleteChapterInput,
+  SakubanDeleteChapterResult,
+  SakubanGetSectionHistoryInput,
+  SakubanGetThreadProposalsInput,
+  SakubanGetThreadSpecDiffInput,
+  SakubanGetThreadTelemetryInput,
+  SakubanGetWorkspaceInput,
+  SakubanOperationError,
+  SakubanPrepareLaunchInput,
+  SakubanPrepareLaunchResult,
+  SakubanRenameChapterInput,
+  SakubanRenameChapterResult,
+  SakubanSectionHistoryResult,
+  SakubanThreadProposalsResult,
+  SakubanThreadSpecDiffResult,
+  SakubanThreadTelemetryResult,
+  SakubanWorkspaceSnapshot,
+  SakubanWriteChapterInput,
+  SakubanWriteChapterResult,
+} from "./sakuban.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -552,6 +577,17 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
+  sakubanGetWorkspace: "sakuban.getWorkspace",
+  sakubanWriteChapter: "sakuban.writeChapter",
+  sakubanDeleteChapter: "sakuban.deleteChapter",
+  sakubanRenameChapter: "sakuban.renameChapter",
+  sakubanCompileContext: "sakuban.compileContext",
+  sakubanPrepareLaunch: "sakuban.prepareLaunch",
+  sakubanGetThreadProposals: "sakuban.getThreadProposals",
+  sakubanGetThreadSpecDiff: "sakuban.getThreadSpecDiff",
+  sakubanGetThreadTelemetry: "sakuban.getThreadTelemetry",
+  sakubanGetSectionHistory: "sakuban.getSectionHistory",
+  sakubanCheckpoint: "sakuban.checkpoint",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
@@ -1878,6 +1914,72 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const WsSakubanGetWorkspaceRpc = Rpc.make(WS_METHODS.sakubanGetWorkspace, {
+  payload: SakubanGetWorkspaceInput,
+  success: SakubanWorkspaceSnapshot,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanWriteChapterRpc = Rpc.make(WS_METHODS.sakubanWriteChapter, {
+  payload: SakubanWriteChapterInput,
+  success: SakubanWriteChapterResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanDeleteChapterRpc = Rpc.make(WS_METHODS.sakubanDeleteChapter, {
+  payload: SakubanDeleteChapterInput,
+  success: SakubanDeleteChapterResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanRenameChapterRpc = Rpc.make(WS_METHODS.sakubanRenameChapter, {
+  payload: SakubanRenameChapterInput,
+  success: SakubanRenameChapterResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanCompileContextRpc = Rpc.make(WS_METHODS.sakubanCompileContext, {
+  payload: SakubanCompileContextInput,
+  success: SakubanCompileContextResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanPrepareLaunchRpc = Rpc.make(WS_METHODS.sakubanPrepareLaunch, {
+  payload: SakubanPrepareLaunchInput,
+  success: SakubanPrepareLaunchResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanGetThreadProposalsRpc = Rpc.make(WS_METHODS.sakubanGetThreadProposals, {
+  payload: SakubanGetThreadProposalsInput,
+  success: SakubanThreadProposalsResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanGetThreadSpecDiffRpc = Rpc.make(WS_METHODS.sakubanGetThreadSpecDiff, {
+  payload: SakubanGetThreadSpecDiffInput,
+  success: SakubanThreadSpecDiffResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanGetThreadTelemetryRpc = Rpc.make(WS_METHODS.sakubanGetThreadTelemetry, {
+  payload: SakubanGetThreadTelemetryInput,
+  success: SakubanThreadTelemetryResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanGetSectionHistoryRpc = Rpc.make(WS_METHODS.sakubanGetSectionHistory, {
+  payload: SakubanGetSectionHistoryInput,
+  success: SakubanSectionHistoryResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSakubanCheckpointRpc = Rpc.make(WS_METHODS.sakubanCheckpoint, {
+  payload: SakubanCheckpointInput,
+  success: SakubanCheckpointResult,
+  error: Schema.Union([SakubanOperationError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   payload: ProjectMutation,
   success: Project,
@@ -2993,6 +3095,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
+  WsSakubanGetWorkspaceRpc,
+  WsSakubanWriteChapterRpc,
+  WsSakubanDeleteChapterRpc,
+  WsSakubanRenameChapterRpc,
+  WsSakubanCompileContextRpc,
+  WsSakubanPrepareLaunchRpc,
+  WsSakubanGetThreadProposalsRpc,
+  WsSakubanGetThreadSpecDiffRpc,
+  WsSakubanGetThreadTelemetryRpc,
+  WsSakubanGetSectionHistoryRpc,
+  WsSakubanCheckpointRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
   WsWorkspaceListFoldersRpc,

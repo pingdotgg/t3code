@@ -30,6 +30,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
   /** In Favorites every row is starred, so the star shows only on hover. */
   favoriteStarOnHover?: boolean;
   isSelected: boolean;
+  isInspected?: boolean;
+  effortLabel?: string | null | undefined;
+  onInspect?: (() => void) | undefined;
+  multiSelect?: boolean;
   /** Marks this instance apart from another of the same provider. */
   showInstanceBadge: boolean;
   providerBadgeText?: string | undefined;
@@ -51,6 +55,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
     <ComboboxItem
       hideIndicator
       selectedFill={false}
+      inspected={Boolean(props.multiSelect && props.isInspected)}
       index={props.index}
       value={modelPickerModelKey(props.instanceId, props.slug)}
       disabled={Boolean(props.disabledReason)}
@@ -60,6 +65,19 @@ export const ModelListRow = memo(function ModelListRow(props: {
           "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}
     >
+      {props.multiSelect ? (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "inline-flex size-3.5 shrink-0 items-center justify-center rounded-xs border transition-colors",
+            props.isSelected
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-muted-foreground/45 bg-transparent",
+          )}
+        >
+          {props.isSelected ? <CheckIcon className="size-2.5 text-primary-foreground" /> : null}
+        </span>
+      ) : null}
       {/* The logo names the provider; only a sub-provider needs a second line. */}
       <ProviderInstanceIcon
         driverKind={props.driverKind}
@@ -75,7 +93,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         indicatorBackground="var(--popover)"
       />
       <div className="min-w-0 flex-1 text-left">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <div
             className="line-clamp-2 min-w-0 text-sm font-normal leading-snug wrap-break-word"
             // Names the row in full on hover only when it is cut off.
@@ -91,7 +109,38 @@ export const ModelListRow = memo(function ModelListRow(props: {
               {props.subProvider && !props.showSubProvider ? `, ${props.subProvider}` : null}
             </span>
           </div>
-          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+          {props.multiSelect && props.isSelected && props.effortLabel ? (
+            props.onInspect ? (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onInspect?.();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") event.stopPropagation();
+                }}
+                disabled={Boolean(props.disabledReason)}
+                aria-pressed={Boolean(props.isInspected)}
+                aria-label={gt`Configure reasoning for ${{ model: getDisplayModelName(model) }}: ${{ effort: props.effortLabel }}`}
+                className={cn(
+                  "shrink-0 rounded px-1.5 py-0.5 text-2xs font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                  props.isInspected
+                    ? "bg-primary text-primary-foreground"
+                    : "border border-border/70 bg-background/80 text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                {props.effortLabel}
+              </button>
+            ) : (
+              <span className="shrink-0 rounded border border-border/70 bg-background/80 px-1.5 py-0.5 text-2xs font-medium leading-none text-muted-foreground">
+                {props.effortLabel}
+              </span>
+            )
+          ) : null}
+          {props.isSelected && !props.multiSelect ? (
+            <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : null}
           {props.showNewBadge ? (
             <span
               className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"

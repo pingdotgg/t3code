@@ -1,0 +1,191 @@
+@layer components {
+  [data-sakuban="canvas-frame"],
+  [data-sakuban="canvas"],
+  [data-sakuban="document"] {
+    --sakuban-desk: color-mix(in oklab, black 5%, var(--background));
+    --sakuban-paper: var(--card);
+    --sakuban-paper-near: color-mix(in oklab, var(--sakuban-paper) 68%, var(--sakuban-desk));
+    --sakuban-paper-far: color-mix(in oklab, var(--sakuban-paper) 34%, var(--sakuban-desk));
+  }
+
+  [data-sakuban="trail-strip"] {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-height: 2.25rem;
+    padding: 8px 12px 0;
+  }
+
+  [data-sakuban="trail"] {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 2px 6px;
+    border: 1px solid var(--border);
+    border-radius: 9999px;
+    background: var(--card);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    scrollbar-width: none;
+  }
+
+  [data-sakuban="trail"]::-webkit-scrollbar {
+    display: none;
+  }
+
+  [data-sakuban="canvas"] {
+    --sakuban-column: clamp(16rem, 33.333%, 24rem);
+  }
+
+  /* Room for the first and the last column to reach the middle. */
+  [data-sakuban="canvas"]::before,
+  [data-sakuban="canvas"]::after {
+    content: "";
+    flex: 0 0 calc(50% - var(--sakuban-column) / 2);
+  }
+
+  [data-sakuban="column"] {
+    width: var(--sakuban-column);
+    scrollbar-width: none;
+  }
+
+  [data-sakuban="column"]::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Not padding: a sticky foot would stop at its edge, in the middle of the card. */
+  [data-sakuban="column"]::before,
+  [data-sakuban="column"]::after {
+    content: "";
+    display: block;
+    height: 46vh;
+  }
+
+  @media (width < 40rem) {
+    [data-sakuban="canvas"] {
+      --sakuban-column: 86%;
+    }
+  }
+
+  [data-sakuban="prose"] {
+    font-size: 0.84rem;
+    line-height: 1.62;
+    color: inherit;
+  }
+
+  [data-sakuban="prose"] > * {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+
+  [data-sakuban="prose"] > * + * {
+    margin-top: 0.65em;
+  }
+
+  [data-sakuban="prose"] ul {
+    list-style: disc;
+    padding-inline-start: 1.25rem;
+  }
+
+  [data-sakuban="prose"] ol {
+    list-style: decimal;
+    padding-inline-start: 1.25rem;
+  }
+
+  [data-sakuban="prose"] li + li {
+    margin-top: 0.25em;
+  }
+
+  [data-sakuban="prose"] strong {
+    font-weight: 600;
+  }
+
+  [data-sakuban="prose"] em {
+    font-style: italic;
+  }
+
+  [data-sakuban="prose"] blockquote {
+    border-inline-start: 2px solid color-mix(in oklab, currentColor 24%, transparent);
+    padding-inline-start: 0.75rem;
+  }
+
+  [data-sakuban="prose"] :not(pre) > code {
+    padding: 0.1em 0.32em;
+    border-radius: 0.25rem;
+    background: color-mix(in oklab, currentColor 9%, transparent);
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+  }
+
+  [data-sakuban="prose"] pre {
+    overflow-x: auto;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid color-mix(in oklab, currentColor 13%, transparent);
+    border-radius: 0.375rem;
+    background: color-mix(in oklab, currentColor 5%, transparent);
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+  }
+
+  [data-sakuban="prose"] pre > code {
+    background: transparent;
+    padding: 0;
+    font-size: inherit;
+  }
+
+  [data-sakuban="prose"] [data-sakuban="prose-table"] {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  [data-sakuban="prose"] table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  [data-sakuban="prose"] :is(th, td) {
+    padding-block: 0.4rem;
+    padding-inline: 0 0.75rem;
+    border-bottom: 1px solid color-mix(in oklab, currentColor 12%, transparent);
+    text-align: start;
+    vertical-align: top;
+    /* The "anywhere" around it would let the table squeeze a column to single letters. */
+    overflow-wrap: break-word;
+  }
+
+  [data-sakuban="prose"] th {
+    font-size: 0.86em;
+    font-weight: 600;
+  }
+
+  [data-sakuban="prose"] a[data-sakuban="link"] {
+    color: var(--primary);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  [data-sakuban="wikilink"] {
+    color: var(--primary);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--primary) 45%, transparent);
+    text-underline-offset: 2px;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    text-align: left;
+  }
+
+  [data-sakuban="wikilink"]:hover {
+    text-decoration-color: var(--primary);
+  }
+
+  [data-sakuban="wikilink"][data-broken="true"] {
+    color: var(--muted-foreground);
+    text-decoration-style: dashed;
+    cursor: default;
+  }
+}

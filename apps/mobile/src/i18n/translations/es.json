@@ -5570,6 +5570,8 @@
   "84ec642b2291157b": "Actualizar un proyecto",
   "c275e8272e382a4b": "Eliminar un proyecto",
   "69cb2e4ce24a942c": "Clonar un repositorio",
+  "7375374a43fb2780": "Listar secciones de la spec",
+  "a1743933938450c3": "Compilar el contexto de la spec",
   "fa4dbbe16a2692d1": "Preparar la subida de un adjunto",
   "3b27f87b265de32a": "Descartar un adjunto pendiente",
   "465f0a0a3fb6f95c": "Enviar adjuntos",
