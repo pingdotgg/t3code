@@ -544,6 +544,38 @@ describe("the priority groups against a paginated feed", () => {
     expect(pullRequestInboxFilter(projects, archived.projectId)).toBeUndefined();
   });
 
+  it("keeps a shared repository when an older server listed its archived checkout first", () => {
+    const row = entry({ number: 1 });
+    const archived = {
+      id: row.projectId,
+      environmentId: ENV_1,
+      archivedAt: "2026-08-10T17:00:00Z",
+    };
+    const active = {
+      id: "second" as ProjectId,
+      environmentId: ENV_1,
+      repositoryIdentity: { canonicalKey: "GitHub.com/PingDotGG/T3Code" },
+    };
+    const include = pullRequestInboxFilter([archived, active], undefined)!;
+    expect(include(row)).toBe(true);
+    expect(include({ ...row, host: "git.example.com" })).toBe(false);
+    expect(
+      include(
+        entry({
+          number: 2,
+          repository: "pingdotgg/other",
+          url: "https://github.com/pingdotgg/other/pull/2",
+        }),
+      ),
+    ).toBe(false);
+    expect(include({ environmentId: ENV_1, projectId: row.projectId })).toBe(false);
+    const elsewhere = pullRequestInboxFilter(
+      [archived, { ...active, environmentId: ENV_2 }],
+      undefined,
+    )!;
+    expect(elsewhere(row)).toBe(false);
+  });
+
   it("seeds tab statuses for priority rows the feed page does not hold", () => {
     const newest = authoredRow(6039, "2026-08-11T08:00:00Z");
     const olderAuthored = { ...authoredRow(5499, "2026-08-10T17:00:00Z"), isDraft: true };

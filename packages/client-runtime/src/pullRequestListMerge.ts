@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
+import { pullRequestListEntryRepositoryKey } from "./pullRequestList.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
 
@@ -163,9 +164,30 @@ export function pullRequestInboxFilter(
       archived.add(pullRequestProjectRefKey(project.environmentId, project.id));
   }
   if (archived.size === 0) return undefined;
-  return (row: { readonly environmentId: EnvironmentId; readonly projectId?: ProjectId }) =>
-    row.projectId === undefined ||
-    !archived.has(pullRequestProjectRefKey(row.environmentId, row.projectId));
+
+  // Older servers list a shared repository under its first checkout, even if archived.
+  const active = new Map<EnvironmentId, Set<string>>();
+  for (const project of projects) {
+    if (project.archivedAt != null) continue;
+    const key = pullRequestRepositoryKey(project);
+    if (!key) continue;
+    const repositories = active.get(project.environmentId) ?? new Set<string>();
+    repositories.add(sourceControlClients.canonicalRepositoryKey(key));
+    active.set(project.environmentId, repositories);
+  }
+  return (
+    row:
+      | EnvironmentPullRequestEntry
+      | { readonly environmentId: EnvironmentId; readonly projectId?: ProjectId },
+  ) => {
+    if (
+      row.projectId === undefined ||
+      !archived.has(pullRequestProjectRefKey(row.environmentId, row.projectId))
+    )
+      return true;
+    if (!("repository" in row)) return false;
+    return active.get(row.environmentId)?.has(pullRequestListEntryRepositoryKey(row)) ?? false;
+  };
 }
 
 export interface PullRequestHostRead {

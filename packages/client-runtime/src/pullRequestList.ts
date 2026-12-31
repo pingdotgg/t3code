@@ -275,7 +275,7 @@ export function pullRequestListCoveredRepositories(
   return covered;
 }
 
-function pullRequestListEntryRepositoryKey(
+export function pullRequestListEntryRepositoryKey(
   entry: Pick<PullRequestListEntry, "host" | "repository" | "url">,
 ): string {
   const parsed = sourceControlClients.parseChangeRequestUrl(entry.url);
