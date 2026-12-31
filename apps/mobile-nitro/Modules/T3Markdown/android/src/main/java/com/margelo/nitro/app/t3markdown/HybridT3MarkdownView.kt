@@ -2779,11 +2779,11 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
         return
       }
     }
-    val img = imageAt(layout, tx, ty)
+    val img = imageAt(layout, offset, tx)
     if (img != null) {
       activeImageUrl = img
       return
     }
-    activeLinkUrl = linkAt(layout, tx, ty)
+    activeLinkUrl = linkAt(layout, offset)
   }
 }

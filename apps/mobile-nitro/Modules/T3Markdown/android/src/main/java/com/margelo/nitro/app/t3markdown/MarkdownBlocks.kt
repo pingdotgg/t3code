@@ -348,6 +348,7 @@ internal class MarkdownCallbacks {
   var onTaskClick: ((index: Int, checked: Boolean, text: String) -> Unit)? = null
 }
 
+/** The caret offset nearest a point of `layout`, in the layout's own coordinates, or -1 off its text. */
 private fun offsetAt(layout: Layout, x: Int, y: Int): Int {
   if (y < 0 || y > layout.height) return -1
   val line = layout.getLineForVertical(y)
@@ -355,21 +356,25 @@ private fun offsetAt(layout: Layout, x: Int, y: Int): Int {
   return layout.getOffsetForHorizontal(line, x.toFloat())
 }
 
-/** The image under a point of `layout`, in the layout's own coordinates. */
-internal fun imageAt(layout: Layout, x: Int, y: Int): String? {
+/**
+ * The image drawn at `x`, where `offset` is the caret nearest the touch. That caret also touches
+ * whatever is next to the image, so the image has to be under the point itself.
+ */
+internal fun imageAt(layout: Layout, offset: Int, x: Int): String? {
   val spanned = layout.text as? Spanned ?: return null
-  val offset = offsetAt(layout, x, y)
-  if (offset < 0) return null
-  val image = spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull()
-    ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownImageSpan::class.java).firstOrNull() else null
-  return image?.url
+  return spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull { image ->
+    val start = spanned.getSpanStart(image)
+    if (layout.getLineForOffset(start) != layout.getLineForOffset(offset)) return@firstOrNull false
+    val edge = layout.getPrimaryHorizontal(start)
+    val width = image.getSize(layout.paint, spanned, start, spanned.getSpanEnd(image), null)
+    val left = if (layout.isRtlCharAt(start)) edge - width else edge
+    x >= left && x <= left + width
+  }?.url
 }
 
-/** The link under a point of `layout`, in the layout's own coordinates. */
-internal fun linkAt(layout: Layout, x: Int, y: Int): String? {
+/** The link at the caret `offset` of `layout`. */
+internal fun linkAt(layout: Layout, offset: Int): String? {
   val spanned = layout.text as? Spanned ?: return null
-  val offset = offsetAt(layout, x, y)
-  if (offset < 0) return null
   val pill = spanned.getSpans(offset, offset, MarkdownPillLinkSpan::class.java).firstOrNull()
     ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownPillLinkSpan::class.java).firstOrNull() else null
   if (pill != null) return pill.url
@@ -811,9 +816,10 @@ private class TableGridView(context: Context) : View(context) {
             val cell = shown.cells[row][column] ?: return
             val tx = (x - left - half - shown.padH).toInt()
             val ty = (y - top - half - shown.padV).toInt()
-            activeImageUrl = imageAt(cell, tx, ty)
-            if (activeImageUrl != null) return
-            activeLinkUrl = linkAt(cell, tx, ty)
+            val offset = offsetAt(cell, tx, ty)
+            if (offset < 0) return
+            activeImageUrl = imageAt(cell, offset, tx)
+            if (activeImageUrl == null) activeLinkUrl = linkAt(cell, offset)
             return
           }
           left = right
