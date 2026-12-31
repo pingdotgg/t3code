@@ -648,5 +648,17 @@ it.effect("shows an earlier read only on the issue page, until the tracker answe
     yield* idle;
     expect(reads).toBe(1);
     expect(shown.at(-1)).toEqual(["page", "Success", "Read again"]);
+
+    answer = Effect.never;
+    const other = detail({ environmentId, input: { ...row, key: "2" } });
+    registry.mount(other);
+    yield* idle;
+    yield* SubscriptionRef.set(connection, {
+      ...online,
+      phase: "backoff",
+      lastFailure: new ConnectionTransientError({ reason: "timeout", detail: "No answer." }),
+    });
+    yield* idle;
+    expect(registry.get(other)).toMatchObject({ _tag: "Failure", waiting: false });
   }),
 );

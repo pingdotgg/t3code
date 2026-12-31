@@ -657,11 +657,16 @@ const refreshEveryUntilFinal =
       { initialValueTarget: self },
     );
 
-const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
-  if (result.waiting) return false;
+const lastSuccess = (result: AsyncResult.AsyncResult<unknown, unknown>) => {
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
-  if (success?._tag !== "Success") return result._tag === "Failure";
+  return success?._tag === "Success" ? success : undefined;
+};
+
+const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
+  if (result.waiting) return false;
+  const success = lastSuccess(result);
+  if (success === undefined) return result._tag === "Failure";
   // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
   return Date.now() - success.timestamp >= staleTimeMs;
 };
@@ -892,14 +897,9 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
               // waits; one with nothing to show reports the failure the retry is recovering
               // from, so its reader stops loading, and re-runs when the connection settles.
               return connectionState.lastFailure !== null &&
-                Option.isNone(
-                  Option.flatMap(
-                    get.self<AsyncResult.AsyncResult<A, unknown>>(),
-                    (result): Option.Option<unknown> =>
-                      AsyncResult.isFailure(result)
-                        ? Option.filter(result.previousSuccess, ({ timestamp }) => timestamp > 0)
-                        : AsyncResult.value(result),
-                  ),
+                !Option.exists(
+                  get.self<AsyncResult.AsyncResult<A, unknown>>(),
+                  (result) => (lastSuccess(result)?.timestamp ?? 0) > 0,
                 )
                 ? Effect.fail(connectionState.lastFailure)
                 : Effect.never;

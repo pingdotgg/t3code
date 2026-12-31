@@ -284,6 +284,7 @@ describe("IssueDetailPanel", () => {
       input,
     }) as unknown as Atom.Writable<AsyncResult.AsyncResult<IssueDetail>>;
     const { held: _held, ...fresh } = AsyncResult.getOrThrow(appAtomRegistry.get(heldAtom));
+    appAtomRegistry.set(heldAtom, AsyncResult.success({ ...fresh, held: true }, { waiting: true }));
     const refused = issueTextKey(environmentId, fresh.url, "title");
     appAtomRegistry.set(refusedIssueTextsAtom, new Map([[refused, "Refused before"]]));
     await using _screen = await render(
