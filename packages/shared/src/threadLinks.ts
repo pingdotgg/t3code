@@ -417,8 +417,9 @@ const withScriptPunctuation = (rule: Construct) =>
 const scriptPunctuationExtensions = mapTextConstructs(extensions, withScriptPunctuation);
 const scriptPunctuationWithoutEmail = mapTextConstructs(withoutEmail, withScriptPunctuation);
 // The wrapped rules are slower, so only text where a URL meets such a mark uses them.
+// Looking back from the mark reads each run once, however many schemes it repeats.
 const URL_BEFORE_SCRIPT_PUNCTUATION = new RegExp(
-  `(?:https?://|www\\.)[!-~]+${SCRIPT_PUNCTUATION.source}`,
+  `${SCRIPT_PUNCTUATION.source}(?<=(?:https?://|www\\.)[!-~]+.)`,
   "iu",
 );
 
