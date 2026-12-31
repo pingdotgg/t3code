@@ -66,17 +66,14 @@ export function ComposerCommandMenuLayer(props: {
       const composerOverlap = rootFontSizePx + 1;
       const spaceAbove = rect.top + composerOverlap;
       const bottom = view.innerHeight - spaceAbove;
-      const floorHeight = Math.max(96, spaceAbove - 24 - reservedTop);
-      const maxHeight = canOverflowTop
-        ? floorHeight
-        : Math.min(floorHeight, view.innerHeight - reservedTop);
+      const floorHeight = Math.max(96, spaceAbove - 24);
+      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, view.innerHeight);
       const next = {
         // With too little room above, the menu slides down over the composer instead of past the window top.
-        bottom: canOverflowTop
-          ? bottom
-          : Math.min(bottom, view.innerHeight - reservedTop - maxHeight),
+        bottom: canOverflowTop ? bottom : Math.min(bottom, view.innerHeight - maxHeight),
         left: rect.left + drawerInset,
-        maxHeight,
+        // Shrinks past the 96px floor, because sliding down instead would cover the draft.
+        maxHeight: maxHeight - reservedTop,
         width,
       };
       setPosition((current) =>

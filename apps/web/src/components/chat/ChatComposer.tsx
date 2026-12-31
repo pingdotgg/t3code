@@ -220,6 +220,7 @@ import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
   ComposerSpeechNotice,
+  useQuietNoSpeech,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import {
@@ -2590,6 +2591,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isModelPickerOpen: modelPickerOpen.getState,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
+  // Runs here because the notice remounts when the command menu opens, which would restart the timer.
+  useQuietNoSpeech(speechInput.state, speechInput.cancel);
   const dictationLevelFloats =
     speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;

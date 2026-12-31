@@ -175,7 +175,7 @@ export function ComposerSpeechControls(
   props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
 ) {
   const gt = useGT();
-  // With a floating status, ComposerSpeechNotice shows (and clears) the note instead.
+  // With a floating status, ComposerSpeechNotice shows the note and its owner clears it.
   const heardNothing = useQuietNoSpeech(
     props.floatingStatus ? IDLE_VOICE_STATE : props.state,
     props.onCancel,
@@ -340,7 +340,7 @@ export function ComposerSpeechNotice(props: {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
-  const heardNothing = useQuietNoSpeech(props.state, props.onCancel);
+  const heardNothing = phase === "error" && props.state.errorCode === "no-speech";
 
   const content =
     phase === "idle" && props.download ? (
