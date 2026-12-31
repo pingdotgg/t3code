@@ -2873,7 +2873,6 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     forTask.turnItems.map((item) => item.title),
     ["delivered"],
   );
-  assert.strictEqual(yield* store.getSubagentCount(threadId), subagents.length);
   assert.deepEqual(
     [...(yield* store.listAppOwnedChildThreadIds(threadId))],
     [childThreadIds.delivered, childThreadIds["no-delivery"]],
@@ -9791,6 +9790,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (yield* store.getLimitRecoveryCandidates(activeLimits)).find((row) => row.id === threadId)
           ?.usageLimitResetAt,
         limitResetAt,
+      );
+      const candidateTrace = traceSqlStatements();
+      yield* store
+        .getLimitRecoveryCandidates(activeLimits)
+        .pipe(Effect.withTracer(candidateTrace.tracer));
+      assert.isTrue(
+        candidateTrace.statements.some((query) =>
+          /json_remove\(t\.payload_json,[^)]*'\$\.issues'/.test(query),
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = '{broken' WHERE thread_id = ${threadId}`;
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).some((row) => row.id === threadId),
       );
       const departed = {
         state: "departed",

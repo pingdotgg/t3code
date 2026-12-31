@@ -59,7 +59,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads.ts";
-import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { TABULAR_FONT, useAppearanceTypography } from "../../ui/fonts.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -178,7 +178,7 @@ function LiveElapsed(props: {
   const locale = useFormattingLocale();
   const nowMs = useElapsedClock(props.environmentId, props.startedAtMs);
   return (
-    <Text fontSize={12} color={theme.muted}>
+    <Text font={TABULAR_FONT} fontSize={12} color={theme.muted}>
       {formatLiveDuration(Math.max(0, nowMs - props.startedAtMs), m, locale)}
     </Text>
   );
