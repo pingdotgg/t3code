@@ -225,9 +225,9 @@ describe("deriveThreadTurnSubagents", () => {
     expect(resolveSubagentPillSegment(turn)?.label).toBe("2 agents");
   });
 
-  it("drops finished agents from the pill once a later turn ran without any", () => {
+  it.each(["running", "completed"] as const)("hides past agents on a new %s turn", (status) => {
     const turn = deriveThreadTurnSubagents({
-      runs: [finishedRun, run("run-2", "completed")],
+      runs: [finishedRun, run("run-2", status)],
       subagents: [subagent({ id: "a", status: "completed" })],
     });
 

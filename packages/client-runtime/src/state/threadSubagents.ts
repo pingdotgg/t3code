@@ -152,7 +152,7 @@ export function deriveThreadTurnSubagents(
   }
   return {
     runId,
-    turnActive: activeRun !== null,
+    turnActive: activeRun?.id === runId,
     latestTurn: runId === null || latestStartedRun === null || runId === latestStartedRun.id,
     subagents,
     liveCount,
@@ -170,7 +170,7 @@ export function resolveSubagentPillSegment(
     !turn.turnActive &&
     !turn.latestTurn &&
     turn.liveCount === 0 &&
-    !turn.subagents.some((subagent) => subagent.workflow !== undefined)
+    !turn.subagents.some((agent) => agent.runId === turn.runId && agent.workflow !== undefined)
   ) {
     return null;
   }
