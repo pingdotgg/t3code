@@ -15,6 +15,7 @@ import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
+  createDraftSaveReporter,
   mergeSavedDraftAttachments,
   readSavedDrafts,
   UnreadableSavedDraft,
@@ -29,10 +30,12 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { msg } from "gt-i18n";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
+import { m } from "../i18n/messages.ts";
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import {
@@ -150,6 +153,15 @@ let loading: Promise<void> | undefined;
 let readFailed = false;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let retryNeeded = false;
+const reportDraftSave = createDraftSaveReporter(() => {
+  void import("../ui/uikit.ts").then(({ showAlert }) =>
+    showAlert(
+      m(msg("Draft not saved")),
+      m(msg("Storage may be full. Copy your text before you close T3 Code.")),
+    ),
+  );
+});
 
 function mergeNewChatPicks(
   existing: ComposerDraft["newChatPicks"],
@@ -282,11 +294,14 @@ function save(onlyAnswers = false) {
         }),
       );
       readFailed = false;
+      retryNeeded = false;
+      reportDraftSave(true);
       keepDraftFiles(Object.values(drafts));
     })
-    // A failed write leaves the draft in memory; the next edit writes again.
+    // A failed write leaves the draft in memory; the next edit or flush writes again.
     .catch(() => {
-      userInputDraftsUnsaved = true;
+      retryNeeded = true;
+      reportDraftSave(false);
     });
 }
 
@@ -300,7 +315,7 @@ function scheduleSave() {
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
 export function flushComposerDrafts(): Promise<void> {
-  if (timer !== undefined) {
+  if (timer !== undefined || retryNeeded) {
     clearTimeout(timer);
     timer = undefined;
     save();
