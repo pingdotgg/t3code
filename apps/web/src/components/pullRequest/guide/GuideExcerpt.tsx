@@ -5,7 +5,8 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
-import type { PullRequestReviewGuideExcerpt, PullRequestReviewPosition } from "@t3tools/contracts";
+import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
 import { ArrowUpRightIcon } from "lucide-react";
 import { type M, useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { useState } from "react";
@@ -388,6 +389,7 @@ export function GuideCommentDraft({
         commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
       }
       submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
+      submitTarget={commenting.canComment ? "review" : "draft"}
       {...(commenting.canComment && onAskAgent !== null
         ? {
             secondaryAction: {

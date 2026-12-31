@@ -1,8 +1,11 @@
 import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+  decodeStoredServerConfig,
   decodeStoredThreadSnapshot,
   Persistence,
+  StoredServerConfig,
+  makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -10,17 +13,15 @@ import {
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
-import {
-  type EnvironmentId,
-  ServerConfig,
-  ServerProviders,
-  VcsListRefsResult,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { VcsListRefsResult } from "@t3tools/contracts/git";
+import { ServerProviders } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { compressText } from "../native/textCompression";
 import * as MobileDatabase from "../persistence/mobile-database";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
@@ -33,11 +34,6 @@ const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollId
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
 
-const StoredServerConfig = Schema.Struct({
-  schemaVersion: Schema.Literal(SERVER_CONFIG_CACHE_SCHEMA_VERSION),
-  environmentId: Schema.String,
-  config: ServerConfig,
-});
 const StoredVcsRefs = Schema.Struct({
   schemaVersion: Schema.Literal(VCS_REFS_CACHE_SCHEMA_VERSION),
   environmentId: Schema.String,
@@ -45,9 +41,6 @@ const StoredVcsRefs = Schema.Struct({
   refs: VcsListRefsResult,
 });
 
-const decodeStoredServerConfig = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredServerConfig),
-);
 const encodeProvider = Schema.encodeEffect(ServerProviders);
 type EncodedProviders = typeof ServerProviders.Encoded;
 const encodeServerConfigEnvelope = Schema.encodeEffect(
@@ -137,17 +130,29 @@ function loadDecodedCache<A, B, E>(input: {
   );
 }
 
-export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
+export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
+  compress: (text: string) => Promise<string | Uint8Array> = compressText,
+) {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
     yieldToHost: yieldToScrollIdle,
   });
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
-  const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
+  const serverConfigReuse = makeServerConfigReuse();
+  const encodeThreadText = makeStoredThreadSnapshotEncoder({
     format: "compact",
     yieldToHost: yieldToScrollIdle,
   });
+  const packThread = (text: string) =>
+    Effect.tryPromise({
+      try: () => compress(text),
+      catch: (cause) => persistenceError("save-thread", cause),
+    });
+  const encodeStoredThreadSnapshot = (stored: Parameters<typeof encodeThreadText>[0]) =>
+    encodeThreadText(stored).pipe(
+      Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
+    );
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
@@ -253,10 +258,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
           .loadCache(environmentId, "thread", threadId)
           .pipe(Effect.mapError(mapDatabaseError("save-thread")));
         // This app is the store's only writer, and `wanted` rules out its own readers.
-        if (
-          !wanted() ||
-          !storedThreadIsOlderThan(Option.getOrUndefined(stored), snapshot.snapshotSequence)
-        )
+        if (!wanted() || !storedThreadIsOlderThan(Option.getOrUndefined(stored), snapshot))
           return false;
         yield* database
           .saveCache(
@@ -283,9 +285,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         kind: "server-config",
         cacheKey: "config",
         operation: "load-server-config",
-        decode: decodeStoredServerConfig,
-        select: (stored) =>
-          stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
+        decode: (raw) =>
+          serverConfigReuse.load(environmentId, raw, (text) =>
+            decodeStoredServerConfig(text, environmentId),
+          ),
+        select: (config) => config,
       }),
     ),
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
@@ -306,6 +310,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
             payload,
           )
           .pipe(Effect.mapError(mapDatabaseError("save-server-config")));
+        serverConfigReuse.forget(environmentId);
       },
     ),
     loadVcsRefs: Effect.fn("MobileEnvironmentCache.loadVcsRefs")((environmentId, cwd) =>
@@ -349,6 +354,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
+      serverConfigReuse.forget(environmentId);
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),

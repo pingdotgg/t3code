@@ -24,7 +24,7 @@ export function markAsCompositionReplace(tr: Transaction): Transaction {
   return closeHistory(tr).setMeta(COMPOSITION_REPLACE_META, true);
 }
 
-function changeKindOf(tr: Transaction): ComposerChangeKind | null {
+function changeKindOf(tr: Transaction): ComposerChangeKind | "replace" | null {
   if (!tr.docChanged) return null;
   const uiEvent = tr.getMeta("uiEvent");
   if (uiEvent === "paste" || uiEvent === "drop" || uiEvent === "cut") return "other";
@@ -37,7 +37,12 @@ function changeKindOf(tr: Transaction): ComposerChangeKind | null {
   if (!(step instanceof ReplaceStep)) return "other";
   const inserts = step.slice.size > 0;
   const deletes = step.to > step.from;
-  return inserts && !deletes ? "insert" : deletes && !inserts ? "delete" : "other";
+  if (inserts && deletes) {
+    // Typing replaces a selection with bare text; whole-draft rewrites replace it with blocks.
+    const { content } = step.slice;
+    return content.childCount === 1 && content.firstChild?.isText ? "replace" : "other";
+  }
+  return inserts ? "insert" : deletes ? "delete" : "other";
 }
 
 /** Must run before the transaction is applied. */
@@ -49,5 +54,5 @@ export function groupUndoByChangeKind(
   const kind = changeKindOf(tr);
   if (kind === null) return previous;
   if (previous !== null && (kind !== previous || kind === "other")) closeHistory(tr);
-  return kind;
+  return kind === "replace" ? "insert" : kind;
 }

@@ -11,7 +11,7 @@ import {
   type WorkflowFeedRow,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import type { WorkflowQuestion } from "@t3tools/contracts";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import type { ReactNode } from "react";
@@ -119,7 +119,7 @@ function TimelineRow(props: {
   const verbTone = props.verbTone ?? "working";
   const verbColor =
     verbTone === "working"
-      ? theme.primary
+      ? theme.primaryText
       : verbTone === "input"
         ? theme.warningForeground
         : theme.muted;

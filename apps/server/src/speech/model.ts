@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel } from "@t3tools/contracts";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import catalog from "./catalog.json" with { type: "json" };
 
 export type SpeechModel = {
@@ -17,7 +17,7 @@ export type SpeechModel = {
   readonly supportsStreaming: boolean;
   readonly supportsLanguageDetection: boolean;
   readonly supportsTranslation: boolean;
-  /** Files earlier catalogs installed under this id; they stay usable after a catalog update. */
+  /** Earlier upstream files of this model that stay usable, whoever installed them. */
   readonly superseded?: ReadonlyArray<Pick<SpeechModel, "size" | "sha256">>;
 };
 
@@ -28,6 +28,11 @@ const SUPERSEDED_FILES: Readonly<Partial<Record<string, NonNullable<SpeechModel[
       {
         size: 886381760,
         sha256: "b2e30cc286bc9f3aba4db9099fc7403543497c05ce7100d0d83091ddfd25a183",
+      },
+      // Revision d222c9f6, which Hex installs. Same weights, but its metadata wrongly claims translation.
+      {
+        size: 886381824,
+        sha256: "d5e65f2b0828802ae2c231673d31982cebe3a778c95d9494a9f3efee6bd17448",
       },
     ],
   };
