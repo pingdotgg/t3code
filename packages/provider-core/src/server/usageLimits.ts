@@ -178,6 +178,12 @@ export function resolveUsageLimitsAfterProbe(input: {
   }
   if (!published) return probed;
   const previous = probes.get(published.windows);
+  // An account with no limits stays quiet through a failed read, like good windows do.
+  if (
+    published.unavailable?.reason === "unsupported" &&
+    probed?.unavailable?.reason === "probeFailed"
+  )
+    return published;
   if (
     published.unavailable &&
     (published.unavailable.reason !== "probeFailed" || previous === undefined)

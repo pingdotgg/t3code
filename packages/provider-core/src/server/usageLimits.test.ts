@@ -117,5 +117,22 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
+    const unsupportedPublished = {
+      checkedAt: "2026-12-31T03:00:00.000Z",
+      windows: [],
+      unavailable: { reason: "unsupported" as const },
+    };
+    const failedLater = {
+      checkedAt: "2026-12-31T03:30:00.000Z",
+      windows: [],
+      unavailable: { reason: "probeFailed" as const },
+    };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: unsupportedPublished, probed: failedLater }),
+    ).toBe(unsupportedPublished);
+    const unsupportedLater = { ...failedLater, unavailable: { reason: "unsupported" as const } };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: unsupportedPublished, probed: unsupportedLater }),
+    ).toBe(unsupportedLater);
   });
 });
