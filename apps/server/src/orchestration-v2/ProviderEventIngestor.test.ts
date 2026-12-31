@@ -7,6 +7,8 @@ import {
   PlanId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -19,12 +21,14 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -52,7 +56,9 @@ const plan: OrchestrationV2PlanArtifact = {
   steps: [{ id: "1", text: "Count to three", status: "running" }],
 };
 
-const layer = (() => {
+const makeLayer = (
+  registry: Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry> = ProviderInstanceRegistry.layerEmpty,
+) => {
   const database = SqlitePersistence.layerMemory;
   const stores = Layer.merge(
     EventStore.layer,
@@ -70,11 +76,12 @@ const layer = (() => {
         EventSink.layer.pipe(Layer.provide(Layer.mergeAll(stores, database))),
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
-        ProviderInstanceRegistry.layerEmpty,
+        registry,
       ).pipe(Layer.provideMerge(git)),
     ),
   );
-})();
+};
+const layer = makeLayer();
 
 const reportedBy = (runId: RunId) =>
   Effect.gen(function* () {
@@ -248,4 +255,94 @@ describe("ProviderEventIngestor progress writes", () => {
         assert.deepEqual(replayed, stored);
       }).pipe(Effect.provide(layer)),
   );
+});
+
+describe("ProviderEventIngestor usage limits", () => {
+  it.effect("a limit without a reset takes it from the account's own spent window", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const checkedAt = "2026-12-31T13:00:00.000Z";
+    const sessionResetsAt = "2026-12-31T14:05:12.000Z";
+    const snapshot = {
+      instanceId,
+      driver,
+      auth: { status: "authenticated", type: "oauth-personal" },
+      usageLimits: {
+        checkedAt,
+        // Google still reports about 1% left while it refuses every request.
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · Session",
+            usedPercent: 98.76,
+            resetsAt: sessionResetsAt,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini · Weekly",
+            usedPercent: 59.92,
+            resetsAt: "2027-01-05T18:23:17.000Z",
+          },
+        ],
+      },
+    };
+    const instance = {
+      instanceId,
+      driverKind: driver,
+      snapshot: {
+        getSnapshot: Effect.succeed(snapshot),
+        refresh: Effect.succeed(snapshot),
+        refreshUsage: () => Effect.void,
+      },
+    } as unknown as ProviderInstance;
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(checkedAt)));
+      yield* createThread;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const events = yield* ingestor.normalize({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-limit"),
+        providerInstanceId: instanceId,
+        threadId,
+        event: {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: ProviderThreadId.make("provider-thread:ingest-limit"),
+          providerTurnId: ProviderTurnId.make("provider-turn:ingest-limit"),
+          runOrdinal: 1,
+          failureItemOrdinal: 1,
+          status: "failed",
+          threadDisposition: "reusable",
+          failure: {
+            class: "usage_limit",
+            message: "You have reached your Antigravity quota for this period.",
+            code: "RESOURCE_EXHAUSTED",
+            retryable: true,
+            resetAt: null,
+          },
+        },
+      });
+      const failure = events.flatMap((event) =>
+        event.type === "turn-item.updated" && event.payload.type === "error"
+          ? [event.payload.failure]
+          : [],
+      );
+      assert.deepEqual(
+        failure.map(({ resetAt }) => resetAt),
+        [sessionResetsAt],
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+            getInstance: () => Effect.succeed(instance),
+            listInstances: Effect.succeed([instance]),
+            listUnavailable: Effect.succeed([]),
+            streamChanges: Stream.empty,
+            subscribeChanges: Effect.never,
+          }),
+        ),
+      ),
+    );
+  });
 });
