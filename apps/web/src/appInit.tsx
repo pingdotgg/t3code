@@ -63,6 +63,7 @@ import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
+import { isMacPlatform } from "./lib/utils";
 import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
@@ -116,6 +117,10 @@ function startClientAppearance(): void {
     }
     if (previous?.glassOpacity !== settings.glassOpacity) {
       root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
+      root.classList.toggle(
+        "electron-mac-glass",
+        isElectron && isMacPlatform(navigator.platform) && settings.glassOpacity !== 100,
+      );
       if (settings.glassOpacity === 100) {
         root.style.setProperty("--glass-blur", "0px");
         root.style.setProperty("--glass-backdrop-filter", "none");

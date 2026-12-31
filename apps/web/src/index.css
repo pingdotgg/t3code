@@ -2003,6 +2003,13 @@ body {
   overflow: hidden;
 }
 
+/* On high-refresh Macs, Chromium can drop the dialog and dimming for a frame during scroll
+   (crbug.com/524030512). Keep the blur out of the root render pass only while a dialog is
+   mounted. Body includes both the workspace and its portals and never scrolls. */
+html.electron-mac-glass body:has(> [data-base-ui-portal] > .dialog-backdrop) {
+  will-change: filter;
+}
+
 #root {
   height: 100%;
   width: 100%;
