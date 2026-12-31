@@ -131,6 +131,10 @@ export function isCommandResult<
 const commandCountOf = ({ source }: OrchestrationV2Notification) =>
   source.kind === "command" ? (source.commandCount ?? 1) : 0;
 
+/** The outcome line, with the whole command after it when the line shortens it. */
+const commandOutcome = ({ summary, detail }: OrchestrationV2Notification) =>
+  detail === undefined || summary.includes(detail) ? summary : `${summary}\n${detail}`;
+
 /** Adds a command result to the ones a queued message already carries, so one turn reads them all. */
 export function withCommandResult(
   queued: OrchestrationV2ConversationMessage & {
@@ -143,7 +147,7 @@ export function withCommandResult(
   const outcome = combinedOutcome([earlier.outcome, result.notification.outcome]);
   // A lone command's detail is its command line. From two on, it lists each command's outcome.
   const listed =
-    commandCountOf(earlier) === 1 ? earlier.summary : (earlier.detail ?? earlier.summary);
+    commandCountOf(earlier) === 1 ? commandOutcome(earlier) : (earlier.detail ?? earlier.summary);
   return {
     ...queued,
     text: `${queued.text}\n\n${result.text}`,
@@ -151,7 +155,7 @@ export function withCommandResult(
       source: { kind: "command", commandCount },
       outcome,
       summary: `${commandCount} commands finished${outcome === "failed" ? ", including failures" : ""}`,
-      detail: `${listed}\n${result.notification.summary}`,
+      detail: `${listed}\n${commandOutcome(result.notification)}`,
     },
   };
 }

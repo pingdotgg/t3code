@@ -382,13 +382,14 @@ describe("Spec: Queue and Holds", () => {
     (ending) => {
       const story = Story.make({ name: `queue-command-results-${ending}` });
       const t1 = Thread.ref(`command-results-${ending}`);
+      const build = `build ${"--define KEY=value ".repeat(6)}--release`;
       return story(
         Story.runningTurn(t1, "active"),
         Story.when(
           commandResult(t1, "lint", 0),
-          Thread.queue(t1, "user-follow-up"),
           commandResult(t1, "test", 1),
-          commandResult(t1, "build", 0),
+          commandResult(t1, build, 0),
+          Thread.queue(t1, "user-follow-up"),
         ),
         Story.runs(t1, ["running", "queued", "queued"]),
         ...(ending === "the turn ends"
@@ -401,7 +402,10 @@ describe("Spec: Queue and Holds", () => {
               Story.turnStarts(t1, "new question"),
             ]),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, /\(exit 0\): lint\n\n.*\(exit 1\): test\n\n.*\(exit 0\): build$/),
+        Story.turnStarts(
+          t1,
+          /\(exit 0\): lint\n\n.*\(exit 1\): test\n\n.*\(exit 0\): build .*--release$/,
+        ),
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "user-follow-up"),
         Story.emit(Provider.turnCompleted(t1)),
@@ -413,29 +417,86 @@ describe("Spec: Queue and Holds", () => {
             source: { kind: "command", commandCount: 3 },
             outcome: "failed",
             summary: "3 commands finished, including failures",
-            detail:
-              'Command "lint" finished (exit 0)\nCommand "test" failed (exit 1)\nCommand "build" finished (exit 0)',
+            detail: [
+              'Command "lint" finished (exit 0)',
+              'Command "test" failed (exit 1)',
+              // A summary shortens a long command, so its full line follows.
+              backgroundWorkNotification([
+                { kind: "command", label: build, outcome: "completed", exitCode: 0 },
+              ]).summary,
+              build,
+            ].join("\n"),
           });
         }),
       );
     },
   );
 
-  it.effect("queues a command result apart when it cannot join the one waiting", () => {
-    const story = Story.make({ name: "queue-command-results-apart" });
-    const t1 = Thread.ref("command-results-apart");
+  it.effect("joins a command result only to one it would directly follow", () => {
+    const story = Story.make({
+      name: "queue-command-results-apart",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, codex_alt: { driver: "codex" } },
+    });
+    const long = Thread.ref("command-results-long");
+    const switched = Thread.ref("command-results-switched");
+    const held = Thread.ref("command-results-held");
+    const sameTime = Thread.ref("command-results-same-time");
     const output = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS / 2);
     return story(
-      Story.runningTurn(t1, "active"),
+      // Together these are longer than one provider message may be.
+      Story.runningTurn(long, "active"),
+      Story.when(commandResult(long, "first", 0, output), commandResult(long, "second", 0, output)),
+      Story.runs(long, ["running", "queued", "queued"]),
+
+      // The message between them moves the thread to an instance with no conversation yet.
+      Story.when(Thread.create(switched)),
+      Story.when(Thread.send(switched, "clean slate", { freshContext: true })),
+      Story.turnStarts(switched, "clean slate"),
+      Story.when(commandResult(switched, "first", 0)),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(switched, "switch", { modelSelection: altModel })),
+      Story.advance("1 second"),
+      Story.when(commandResult(switched, "second", 0), commandResult(switched, "third", 0)),
+      Story.runs(switched, ["running", "queued", "queued", "queued"]),
+
+      // The held switch stays behind, and the agent's own message decides where the second one goes.
+      Story.runningTurn(held, "active"),
+      Story.when(Thread.queue(held, "held switch", { modelSelection: altModel })),
+      Story.advance("1 second"),
+      Story.when(commandResult(held, "first", 0)),
+      Story.when(Thread.stop(held)),
+      Story.turnInterrupts(held),
+      Story.when(Thread.send(held, "tick", { createdBy: "agent", creationSource: "server" })),
+      Story.turnStarts(held, "tick"),
+      Story.advance("1 second"),
       Story.when(
-        // Together these two are longer than one provider message may be.
-        commandResult(t1, "first", 0, output),
-        commandResult(t1, "second", 0, output),
-        // The user picked another model for what runs from here on.
-        Thread.queue(t1, "other model", { modelSelection: { ...codexModel, model: "gpt-5.5" } }),
-        commandResult(t1, "third", 0),
+        Thread.queue(held, "agent switch", {
+          createdBy: "agent",
+          creationSource: "server",
+          modelSelection: altModel,
+        }),
       ),
-      Story.runs(t1, ["running", "queued", "queued", "queued", "queued"]),
+      Story.advance("1 second"),
+      Story.when(commandResult(held, "second", 0)),
+      Story.runs(held, [
+        "interrupted",
+        "queued:held",
+        "queued:held",
+        "running",
+        "queued:held",
+        "queued:held",
+      ]),
+
+      // Queued in the same millisecond, a result is delivered before the messages.
+      Story.runningTurn(sameTime, "active"),
+      Story.when(
+        commandResult(sameTime, "first", 0),
+        Thread.queue(sameTime, "away", { modelSelection: altModel }),
+        Thread.queue(sameTime, "back", { modelSelection: codexModel }),
+        commandResult(sameTime, "second", 0),
+      ),
+      Story.runs(sameTime, ["running", "queued", "queued", "queued", "queued"]),
     );
   });
 

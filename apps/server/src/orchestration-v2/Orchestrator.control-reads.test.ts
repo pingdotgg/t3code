@@ -5393,14 +5393,15 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     assert.equal(queuedAfterOriginal.delegatedTaskId, first.delegatedTaskId);
     // The same holds for a follow-up task while it is the only open one.
     assert.isUndefined(yield* send("joins-queued-after-original", "wake"));
-    yield* complete(queuedAfterOriginal);
     const second = yield* send("user-follow-up", "user");
     yield* closeTask((yield* tasks).find((task) => task.id === second.delegatedTaskId)!);
+    yield* complete(second);
     // The latest follow-up is closed, so the older open one is not joined.
     const third = yield* send("after-closed-follow-up", "wake");
     assert.lengthOf(yield* tasks, 4);
     assert.notInclude([first.delegatedTaskId, second.delegatedTaskId], third.delegatedTaskId);
-    assert.equal((yield* send("joins-latest", "wake")).delegatedTaskId, third.delegatedTaskId);
+    yield* complete(queuedAfterOriginal);
+    assert.isUndefined(yield* send("joins-latest", "wake"));
     yield* eventSink.write({
       events: [
         {
