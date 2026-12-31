@@ -2435,6 +2435,7 @@ const make = Effect.gen(function* () {
             providerThread,
             providerTurnId: providerTurn.id,
             requestRuntimeRestart: true,
+            reason: FORCE_STOP_REASON,
           })
           .pipe(
             // The provider refuses the next message until its own end event, which follows the reply.

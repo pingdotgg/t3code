@@ -1050,9 +1050,11 @@ export const layer: Layer.Layer<
         }
         const reason =
           input.terminal.status === "interrupted"
-            ? ((input.loadRunInterruptReason === undefined
+            ? (input.terminal.interruptReason ??
+              (input.loadRunInterruptReason === undefined
                 ? undefined
-                : yield* input.loadRunInterruptReason()) ?? input.terminal.reason)
+                : yield* input.loadRunInterruptReason()) ??
+              input.terminal.reason)
             : undefined;
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
         const hasOpenSubagentProjection =

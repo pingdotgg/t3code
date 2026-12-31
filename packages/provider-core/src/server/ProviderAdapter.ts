@@ -294,6 +294,8 @@ export const ProviderAdapterEvent = Schema.Union([
     status: Schema.Literals(["completed", "interrupted", "cancelled"]),
     failure: Schema.Null,
     reason: Schema.optional(Schema.String),
+    /** The reason given to `interruptTurn`. */
+    interruptReason: Schema.optional(Schema.String),
     /** An answer-only interrupt leaves background agents reporting to this run. */
     childTurnsContinue: Schema.optional(Schema.Literal(true)),
     /** The turn ended on tool calls the provider blocked without asking the user. */
@@ -764,6 +766,8 @@ export interface ProviderAdapterInterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly requestRuntimeRestart?: boolean;
+  /** Shown on the stopped run. Adapters whose threads share a process return it on the terminal. */
+  readonly reason?: string;
 }
 
 export interface ProviderAdapterRuntimeRequestResponseInput {

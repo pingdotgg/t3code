@@ -1586,6 +1586,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
+  interruptReason?: string;
   appliedServiceTier?: string;
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
@@ -8262,6 +8263,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(input.context.hookStopReason !== undefined
                 ? { reason: input.context.hookStopReason }
                 : {}),
+              ...(input.context.interruptReason !== undefined
+                ? { interruptReason: input.context.interruptReason }
+                : {}),
               threadDisposition: "reusable",
             };
           },
@@ -10951,6 +10955,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...outlivingSubagents,
                 ]),
               );
+              if (requestedInput.reason !== undefined) {
+                for (const root of lineageRoots) root.interruptReason = requestedInput.reason;
+              }
               const inLineage = (context: ActiveCodexTurnContext) =>
                 lineageRoots.some(
                   (root) => context === root || isDescendantCodexTurn(context, root),
