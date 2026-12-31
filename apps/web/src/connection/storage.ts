@@ -75,6 +75,7 @@ const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 // lives in the database, so tabs sharing it share one count.
 const QUERY_PRUNE_BATCH_ROWS = 32;
 const QUERY_PRUNE_BATCH_BYTES = 1024 * 1024;
+const CATALOG_LOCK_NAME = "t3code:connection-catalog";
 const CATALOG_KEY = "document";
 const StoredVcsRefs = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -97,12 +98,28 @@ const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schem
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
+const decodeConnectionCatalogDocumentSync = Schema.decodeUnknownSync(ConnectionCatalogDocumentJson);
+const encodeConnectionCatalogDocumentSync = Schema.encodeSync(ConnectionCatalogDocumentJson);
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeStoredShellSnapshot = (raw: string) =>
   decodeJson(raw).pipe(Effect.flatMap(decodeStoredShellRows));
 const encodeStoredServerConfig = Schema.encodeEffect(Schema.fromJsonString(StoredServerConfig));
 const decodeStoredVcsRefs = Schema.decodeUnknownEffect(StoredVcsRefsJson);
 const encodeStoredVcsRefs = Schema.encodeEffect(StoredVcsRefsJson);
+
+function hasCatalogWebLocks(): boolean {
+  return typeof navigator !== "undefined" && navigator.locks !== undefined;
+}
+
+function withCatalogWebLock<A>(use: Effect.Effect<A, ConnectionTransientError>) {
+  if (!hasCatalogWebLocks()) return use;
+  return Effect.tryPromise({
+    try: (signal) =>
+      navigator.locks.request(CATALOG_LOCK_NAME, { signal }, () => Effect.runPromise(use)),
+    catch: (cause) => (isConnectionTransientError(cause) ? cause : catalogError("save", cause)),
+  });
+}
 
 const CATALOG_FAILURE = {
   open: ({ cause }: { cause: string }) =>
@@ -505,6 +522,43 @@ function writeDatabaseValue(
   );
 }
 
+function modifyDatabaseValueOnConnection(
+  database: IDBDatabase,
+  storeName: string,
+  key: IDBValidKey,
+  modify: (stored: unknown) => string,
+) {
+  return Effect.callback<string, ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(storeName, "readwrite");
+      const store = transaction.objectStore(storeName);
+      let next: string | undefined;
+      transaction.addEventListener("abort", () => {
+        resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
+      });
+      transaction.addEventListener("complete", () => {
+        if (next === undefined) {
+          resume(Effect.fail(catalogError("write", "IndexedDB catalog update produced no value")));
+          return;
+        }
+        resume(Effect.succeed(next));
+      });
+      const read = store.get(key);
+      read.addEventListener("success", () => {
+        try {
+          next = modify(read.result);
+          store.put(next, key);
+        } catch (cause) {
+          resume(Effect.fail(catalogError("write", cause)));
+          transaction.abort();
+        }
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.modifyDatabaseValue"));
+}
+
 function removeDatabaseValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
   return withDatabase(database, (opened) =>
     removeDatabaseValueOnConnection(opened, storeName, key),
@@ -581,6 +635,10 @@ export interface CatalogBackend {
     raw: string,
     sshTunnelClaim?: string,
   ) => Effect.Effect<void, ConnectionTransientError>;
+  /** Atomically reads, transforms, and writes one catalog value when the backend supports it. */
+  readonly modify?: (
+    transform: (raw: string | null) => string,
+  ) => Effect.Effect<string, ConnectionTransientError>;
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
 }
 
@@ -615,6 +673,12 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
       Effect.map((value) => (typeof value === "string" ? value : null)),
     ),
     write: (raw) => writeDatabaseValue(database, CATALOG_STORE_NAME, CATALOG_KEY, raw),
+    modify: (transform) =>
+      withDatabase(database, (opened) =>
+        modifyDatabaseValueOnConnection(opened, CATALOG_STORE_NAME, CATALOG_KEY, (value) =>
+          transform(typeof value === "string" ? value : null),
+        ),
+      ),
     quarantine: (raw) =>
       writeDatabaseValue(database, CATALOG_STORE_NAME, `${CATALOG_KEY}:corrupt:${Date.now()}`, raw),
   };
@@ -682,12 +746,32 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   const readStored = lock.withPermits(1)(loadUnlocked(true));
   const update: CatalogStore["update"] = Effect.fn("web.connectionStorage.updateCatalog")(
     function* (transform, sshTunnelClaim) {
+      const updateFromStored = Effect.gen(function* () {
+        const next = transform(yield* loadUnlocked(true));
+        yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
+        yield* Ref.set(state, Option.some(next));
+      });
+      const updateAtomically =
+        backend.modify === undefined
+          ? updateFromStored
+          : Effect.gen(function* () {
+              const raw = yield* backend.modify!((stored) => {
+                let current = EMPTY_CONNECTION_CATALOG_DOCUMENT;
+                if (stored !== null && stored.trim() !== "") {
+                  try {
+                    current = decodeConnectionCatalogDocumentSync(stored);
+                  } catch {
+                    // Keep a malformed document from blocking a user update. The normal read path
+                    // quarantines it when the catalog is next loaded.
+                  }
+                }
+                return encodeConnectionCatalogDocumentSync(transform(current));
+              });
+              const next = yield* decodeCatalog(raw);
+              yield* Ref.set(state, Option.some(next));
+            });
       yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          const next = transform(yield* loadUnlocked(true));
-          yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
-          yield* Ref.set(state, Option.some(next));
-        }),
+        backend.modify === undefined ? withCatalogWebLock(updateAtomically) : updateAtomically,
       );
     },
   );

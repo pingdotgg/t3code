@@ -87,6 +87,82 @@ describe("ConnectionStorage.makeCatalogStore", () => {
       expect((yield* first.readStored).disabledEnvironmentIds).toEqual([removed]);
     }),
   );
+
+  it.effect("serializes concurrent updates from separate store instances", () =>
+    Effect.gen(function* () {
+      let active = false;
+      const pending: Array<() => void> = [];
+      const locks = {
+        request: (_name: string, _options: unknown, use: () => Promise<unknown>) =>
+          new Promise<unknown>((resolve, reject) => {
+            const run = () => {
+              active = true;
+              void use()
+                .then(resolve, reject)
+                .finally(() => {
+                  active = false;
+                  pending.shift()?.();
+                });
+            };
+            if (active) pending.push(run);
+            else run();
+          }),
+      };
+      vi.stubGlobal("navigator", { locks });
+
+      let stored = encodeCatalog(emptyCatalog);
+      let reads = 0;
+      let updating = false;
+      let releaseReads = () => {};
+      const readsReady = new Promise<void>((resolve) => {
+        releaseReads = resolve;
+      });
+      const backend = {
+        read: Effect.tryPromise({
+          try: () => {
+            reads += 1;
+            if (updating && !active) {
+              if (reads === 3) return readsReady.then(() => stored);
+              if (reads === 4) releaseReads();
+            }
+            return Promise.resolve(stored);
+          },
+          catch: (cause) =>
+            new ConnectionTransientError({ reason: "remote-unavailable", detail: String(cause) }),
+        }),
+        write: (raw: string) =>
+          Effect.sync(() => {
+            stored = raw;
+          }),
+      };
+      const first = yield* ConnectionStorage.makeCatalogStore(backend);
+      const second = yield* ConnectionStorage.makeCatalogStore(backend);
+      const firstEnvironment = EnvironmentId.make("first");
+      const secondEnvironment = EnvironmentId.make("second");
+      yield* Effect.all([first.read, second.read], { concurrency: 2 });
+      updating = true;
+
+      yield* Effect.all(
+        [
+          first.update((document) => ({
+            ...document,
+            disabledEnvironmentIds: [firstEnvironment],
+          })),
+          second.update((document) => ({
+            ...document,
+            pinnedEnvironmentIds: [secondEnvironment],
+          })),
+        ],
+        { concurrency: 2 },
+      );
+
+      expect(reads).toBe(4);
+      expect(decodeCatalog(stored)).toMatchObject({
+        disabledEnvironmentIds: [firstEnvironment],
+        pinnedEnvironmentIds: [secondEnvironment],
+      });
+    }),
+  );
 });
 
 describe("IndexedDB connection recovery", () => {
