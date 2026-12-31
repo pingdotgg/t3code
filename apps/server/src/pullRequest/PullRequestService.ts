@@ -1390,7 +1390,8 @@ const make = Effect.gen(function* () {
     };
     if (allProjects) {
       if (filter.host === undefined) {
-        if (topologyStable) {
+        // A turn in an omitted project can still change a sibling checkout's pull requests.
+        if (topologyStable && rawShells.length === shells.length) {
           const observedAt = yield* Clock.currentTimeMillis;
           indexedReposByProjectId = new Map(reposByProjectId);
           fullWorkspaceRepoIndexObservedAt = observedAt;

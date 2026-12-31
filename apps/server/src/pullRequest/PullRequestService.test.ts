@@ -3600,7 +3600,7 @@ it.effect(
           }),
         updateChangeRequest: () => Effect.void,
       });
-      const service = yield* makeService({
+      const { service, projectService } = yield* makePullRequestServiceHarness({
         projects: [
           project({ id: "p1", title: "web-1", workspaceRoot: "/a", repository: "acme/web" }),
           project({ id: "p2", title: "web-2", workspaceRoot: "/b", repository: "acme/web" }),
@@ -3697,6 +3697,19 @@ it.effect(
           reason: "mutation",
         },
       ]);
+
+      // A turn started before p1 was archived can still change p2's repository.
+      yield* projectService.update({
+        commandId: CommandId.make("archive-shared-checkout"),
+        projectId: refP1.projectId,
+        archived: true,
+      });
+      yield* service.list({ state: "open" });
+      const scansAfterArchive = listShellsCalls;
+      title = "After archived turn";
+      yield* service.refreshAfterTurn(refP1.projectId);
+      assert.strictEqual(listShellsCalls, scansAfterArchive);
+      assert.strictEqual((yield* service.summary(refP2))?.title, "After archived turn");
     }),
 );
 
