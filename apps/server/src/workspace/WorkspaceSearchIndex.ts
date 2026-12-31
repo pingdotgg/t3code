@@ -40,7 +40,6 @@ import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
-import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
   type IgnoreDecision,
@@ -65,7 +64,7 @@ const IMAGE_SEARCH_CONSTRAINT = `**/*.{${PROJECT_FAVICON_EXTENSIONS.map((extensi
   extension.slice(1).replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`),
 ).join(",")}}`;
 
-// fff-core (score.rs) disables filename fallback above this match count per base/overflow segment.
+// fff 0.11 disables filename fallback above this match count per base/overflow segment.
 const FFF_FILENAME_FALLBACK_MAX_MATCHES = 15_000;
 
 const WORKSPACE_INDEX_MAX_ENTRIES = 25_000;
@@ -1721,7 +1720,7 @@ function isIgnoredPath(
   hostIsWindows: boolean,
 ): boolean {
   const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
-  // A linked worktree or submodule can have a .git file instead of a directory.
+  // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
   if (/(?:^|\/)\.git(?:\/|$)/.test(posixPath)) return true;
   if (ignoredPaths.size === 0) return false;
   let candidate: string | undefined = posixPath;
@@ -1732,46 +1731,9 @@ function isIgnoredPath(
   return false;
 }
 
-/**
- * Whether fff takes a checkout for a plain folder, where it hides dotfiles. It opens the Git
- * directory a `.git` file names without knowing the checkout, so it believes the files sit next to
- * that directory unless `core.worktree` or a linked worktree's metadata says otherwise.
- */
-const hasGitDirUnknownToFff = Effect.fn("WorkspaceSearchIndex.hasGitDirUnknownToFff")(
-  function* (cwd: string) {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    let root = path.resolve(cwd);
-    let gitFile: string | undefined;
-    while (gitFile === undefined) {
-      // Reading fails on the `.git` folder of an ordinary checkout; only a missing one moves up.
-      const contents = yield* fileSystem.readFileString(path.join(root, ".git")).pipe(
-        Effect.catchTags({
-          PlatformError: (error) =>
-            Effect.succeed(error.reason._tag === "NotFound" ? undefined : null),
-        }),
-      );
-      const parent = path.dirname(root);
-      if (contents === null || (contents === undefined && parent === root)) return false;
-      if (contents === undefined) root = parent;
-      else gitFile = contents;
-    }
-    const target = parseGitfileTarget(gitFile);
-    if (target === undefined) return false;
-    const gitDir = path.resolve(root, target);
-    const assumedRoot = path.relative(path.dirname(gitDir), root);
-    if (!path.isAbsolute(assumedRoot) && assumedRoot.split(path.sep)[0] !== "..") return false;
-    if (yield* fileSystem.exists(path.join(gitDir, "commondir"))) return false;
-    const config = yield* fileSystem.readFileString(path.join(gitDir, "config"));
-    return !/^\s*worktree\s*=/im.test(config);
-  },
-  Effect.orElseSucceed(() => false),
-);
-
 const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
   cwd: string,
   variant: WorkspaceSearchIndexVariant,
-  ignoredFoldersWithoutGit: ReadonlyArray<string> | undefined,
 ) {
   const create = yield* FileFinderCreate;
   const result = yield* Effect.try({
@@ -1782,13 +1744,6 @@ const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
         // Content indexing costs CPU/memory; path-only consumers use the lightweight index.
         disableContentIndexing: variant !== "content",
         aiMode: false,
-        ...(ignoredFoldersWithoutGit && {
-          disableGit: true,
-          // fff joins the rules with line breaks.
-          extraIgnore: ignoredFoldersWithoutGit
-            .filter((folder) => !/[\r\n]/.test(folder))
-            .map((folder) => `/${folder.replace(/[\\*?[\]]/g, "\\$&")}/`),
-        }),
       }),
     catch: (cause) =>
       new WorkspaceSearchIndexCreateFailed({
@@ -1835,6 +1790,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const hostIsWindows = yield* HostProcess.isWindows;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const finder = yield* Effect.acquireRelease(createFinder(cwd, variant), (finder) =>
+    Effect.try({
+      try: () => finder.destroy(),
+      catch: (cause) => new WorkspaceSearchIndexDestroyFailed({ cwd, cause }),
+    }).pipe(Effect.orDie),
+  );
   let initialScanTimedOut = false;
   // The content index reads every file, which takes minutes where antivirus scans each open,
   // so content searches do not wait for it; git grep answers until it is ready.
@@ -1874,65 +1835,27 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   };
 
   let reincludedPaths: ReadonlyArray<string> = [];
-  let ignoredFolders: ReadonlyArray<string> = [];
   const loadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.loadIgnoredPaths")(function* () {
     const decide = makeIgnoreFileDecider();
     const ignored = new Set<string>();
     const reincluded: string[] = [];
-    const folders: string[] = [];
     for (const entry of yield* listGitIgnoredPaths(vcsProcess, cwd, hostIsWindows)) {
       const relativePath = trimDirectorySeparator(entry);
       if ((yield* decide(relativePath, entry.endsWith("/"))) !== "included") {
         ignored.add(relativePath);
-        if (entry.endsWith("/")) folders.push(relativePath);
       } else {
         reincluded.push(relativePath);
       }
     }
     reincludedPaths = reincluded;
-    ignoredFolders = folders;
     return ignored;
   });
-  let ignoredPaths: ReadonlySet<string> = new Set();
-  const gitDirUnknownToFff = yield* hasGitDirUnknownToFff(cwd);
-  if (gitDirUnknownToFff) ignoredPaths = yield* loadIgnoredPaths();
-  let excludedFolders = gitDirUnknownToFff ? ignoredFolders : undefined;
-  let finder: FileFinderType = yield* Effect.acquireRelease(
-    createFinder(cwd, variant, excludedFolders),
-    // The finder can have been replaced since.
-    () =>
-      Effect.try({
-        try: () => finder.destroy(),
-        catch: (cause) => new WorkspaceSearchIndexDestroyFailed({ cwd, cause }),
-      }).pipe(Effect.orDie),
-  );
-  // Git lists the ignored paths while fff scans, except where the scan needs them first.
-  if (!gitDirUnknownToFff) ignoredPaths = yield* loadIgnoredPaths();
+  let ignoredPaths = yield* loadIgnoredPaths();
   // Bumped by the watcher; a load counts as current only for the generation it started under,
   // so a change reported while a load is in flight still triggers the next one.
   let ignoreFilesGeneration = 0;
   let ignoredPathsGeneration = 0;
   const ignoredPathsPermit = yield* Semaphore.make(1);
-  // fff keeps the folders it was told to leave out for as long as a finder lives, so one that Git
-  // no longer ignores needs a new finder.
-  const replaceOutdatedFinder = Effect.fn("WorkspaceSearchIndex.replaceOutdatedFinder")(
-    function* () {
-      const isOutdated = excludedFolders?.some(
-        (folder) =>
-          !isIgnoredPath(ignoredPaths, folder, hostIsWindows) &&
-          NodeFS.existsSync(path.join(cwd, folder)),
-      );
-      if (!isOutdated) return;
-      const replacement = yield* createFinder(cwd, variant, ignoredFolders);
-      finder.destroy();
-      finder = replacement;
-      excludedFolders = ignoredFolders;
-      contentIndexPending = variant === "content";
-      unwatch = undefined;
-      pendingWatch = undefined;
-      invalidateSymlinkScan();
-    },
-  );
   const reloadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.reloadIgnoredPaths")(function* (
     onlyIfStale: boolean,
   ) {
@@ -1943,21 +1866,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         const generation = ignoreFilesGeneration;
         ignoredPaths = yield* loadIgnoredPaths();
         ignoredPathsGeneration = generation;
-        const previous = finder;
-        yield* replaceOutdatedFinder().pipe(Effect.uninterruptible);
-        if (finder !== previous && variant === "paths") {
-          yield* waitForIndexReady(
-            cwd,
-            finder,
-            ({ reason, cause }) => new WorkspaceSearchIndexCreateFailed({ cwd, reason, cause }),
-          );
-        }
-      }).pipe(
-        // The previous finder, or an unfinished new one, still answers.
-        Effect.catch((error) =>
-          Effect.logWarning("Could not rebuild the workspace search index.", { error }),
-        ),
-      ),
+      }),
     );
   });
   if (variant === "paths") {
@@ -2602,15 +2511,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     );
   const onWatchBatch = (events: ReadonlyArray<WatchEvent>) => {
     // fff answers an ignore-file edit by rescanning the folder, reported as one `rescan` event.
-    // Without its Git integration, fff also reports new files that Git ignores.
-    if (
-      events.some(
-        (event) =>
-          event.kind === "rescan" ||
-          IGNORE_FILE_PATH.test(event.path) ||
-          (gitDirUnknownToFff && event.kind !== "modified"),
-      )
-    ) {
+    if (events.some((event) => event.kind === "rescan" || IGNORE_FILE_PATH.test(event.path))) {
       ignoreFilesGeneration += 1;
     }
     // fff reports a link replaced in place as `modified`, so edits to known links count too.

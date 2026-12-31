@@ -383,6 +383,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/sub`, "vendor/sub"]);
         yield* writeTextFile(cwd, ".gitmodules", "");
         yield* writeTextFile(cwd, "vendor/sub/lib.ts", "export {};");
+        yield* writeTextFile(cwd, "vendor/sub/.gitignore", "git-hidden.txt\n");
+        yield* writeTextFile(cwd, "vendor/sub/git-hidden.txt", "");
+        yield* writeTextFile(cwd, "vendor/sub/git-visible.txt", "");
 
         const result = yield* searchWorkspaceEntries({ cwd, query: "git", limit: 100 });
         const paths = result.entries.map((entry) => entry.path);
@@ -390,6 +393,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(paths).toContain(".gitmodules");
         expect(paths).not.toContain(".git");
         expect(paths).not.toContain("vendor/sub/.git");
+        expect(paths).toContain("vendor/sub/git-visible.txt");
+        expect(paths).not.toContain("vendor/sub/git-hidden.txt");
       }),
     );
 
