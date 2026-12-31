@@ -12314,8 +12314,8 @@
   "48f84d1e9a268072": ["不一致 · 已登录 ", ["count"], " / ", ["total"]],
   "e093287cf174e3bb": "无权更改",
   "2b2a670d42a82cb0": "已关闭",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "使用 AI 为新线程命名并重新生成标题。关闭后，新线程将保留根据提示词生成的标题。",
+  "6601721638a9201c": "将线程标题生成重置为默认值",
+  "66a34cc5cd1d795c": "使用 AI 生成线程标题",
+  "1287e39652584448": "关闭 停止 AI 生成 线程 标题 名称 提示词"
 }

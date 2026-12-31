@@ -13027,8 +13027,8 @@
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
   "e093287cf174e3bb": "Ingen behörighet att ändra",
   "2b2a670d42a82cb0": "Avstängd",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "Använd AI för att namnge nya trådar och skapa deras titlar igen. När det är av behåller nya trådar sin promptbaserade titel.",
+  "6601721638a9201c": "Återställ generering av trådtitlar till standard",
+  "66a34cc5cd1d795c": "Skapa trådtitlar med AI",
+  "1287e39652584448": "inaktivera stoppa AI generera trådtitlar namn prompt"
 }

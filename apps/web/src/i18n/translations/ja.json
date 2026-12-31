@@ -13363,8 +13363,8 @@
   "48f84d1e9a268072": ["混在 · サインイン済み ", ["count"], " / ", ["total"]],
   "e093287cf174e3bb": "変更する権限がありません",
   "2b2a670d42a82cb0": "オフ",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "AIで新しいスレッドの名前を付け、タイトルを再生成します。オフにすると、新しいスレッドにはプロンプトから作られたタイトルが使われます。",
+  "6601721638a9201c": "スレッドタイトル生成を既定に戻す",
+  "66a34cc5cd1d795c": "AIでスレッドのタイトルを生成",
+  "1287e39652584448": "AI スレッド タイトル 生成 停止 オフ 名前 プロンプト"
 }

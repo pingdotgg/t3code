@@ -7862,6 +7862,6 @@
   "e16b34af251301d1": "이 이름을 쓰는 다른 테마가 있습니다.",
   "b1735c6043d3add0": ["색상을 입력하세요. 예: ", ["example"]],
   "3bc863e1b606f92e": "JSON 붙여넣기",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "d3a741f228937c85": "For new and regenerated titles"
+  "66a34cc5cd1d795c": "AI로 스레드 제목 생성",
+  "d3a741f228937c85": "새 제목 및 다시 생성한 제목에 적용"
 }

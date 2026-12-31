@@ -83,6 +83,7 @@ export interface SettingsSearchItem {
   /** Listed only while the hidden Labs section shows. */
   readonly hiddenOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
+  readonly threadTitleGenerationOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -102,6 +103,7 @@ export interface SettingsSearchAvailability {
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hiddenSettingsVisible?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
+  readonly hasThreadTitleGenerationEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
@@ -1190,6 +1192,7 @@ const SETTINGS_ROWS = [
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: [msg("disable stop off AI generated thread names inference")],
+    threadTitleGenerationOnly: true,
   },
   {
     id: "prompt-suggestions",
@@ -2147,6 +2150,7 @@ export function getSettingsSearchTargetScope(targetId: string) {
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
         ...(item.agentFeedbackOnly ? { agentFeedbackOnly: true } : {}),
+        ...(item.threadTitleGenerationOnly ? { threadTitleGenerationOnly: true } : {}),
       }
     : null;
 }
@@ -2155,6 +2159,42 @@ interface AutoSettlementSearchEnvironment {
   readonly environmentId: EnvironmentId;
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: object | null;
+}
+
+interface ThreadTitleGenerationSearchEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+  readonly serverConfig: {
+    readonly environment: {
+      readonly capabilities: { readonly threadTitleGenerationSetting?: boolean };
+    };
+  } | null;
+}
+
+export function getThreadTitleGenerationSearchAvailability(
+  environments: readonly ThreadTitleGenerationSearchEnvironment[],
+  scope?: Pick<ResolvedSettingsScope, "kind" | "environmentIds">,
+) {
+  const eligibleEnvironmentIds = environments
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.threadTitleGenerationSetting === true,
+    )
+    .map((environment) => environment.environmentId);
+  const selected = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" &&
+      scope?.environmentIds.includes(environment.environmentId),
+  );
+  return {
+    eligibleEnvironmentIds,
+    isTargetAvailable:
+      scope !== undefined &&
+      scope.kind !== "unavailable" &&
+      selected.length > 0 &&
+      selected.every((environment) => eligibleEnvironmentIds.includes(environment.environmentId)),
+  };
 }
 
 export function getThreadAutoSettlementSearchAvailability(
@@ -2242,6 +2282,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.hiddenOnly || availability.hiddenSettingsVisible === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
+      (!item.threadTitleGenerationOnly ||
+        availability.hasThreadTitleGenerationEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );

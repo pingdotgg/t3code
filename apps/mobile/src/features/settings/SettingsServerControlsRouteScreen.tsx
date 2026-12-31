@@ -361,11 +361,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     });
   };
   const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
-  const supportsThreadTitleGenerationSetting = targets.every(
-    (target) =>
-      target.environment.serverConfig.environment.capabilities.threadTitleGenerationSetting ===
-      true,
-  );
+  const supportsThreadTitleGenerationSetting =
+    targets.length > 0 &&
+    targets.every(
+      (target) =>
+        target.environment.serverConfig.environment.capabilities.threadTitleGenerationSetting ===
+        true,
+    );
   const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
   // A locked row keeps its explanation and says who manages it.
   const managedSubtitle = (key: string, subtitle: string) => {
@@ -509,7 +511,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     targets={displayTargets}
                     disabled={disabledFor("defaultModelSelection")}
                   />
-                  {projectSelected || !supportsThreadTitleGenerationSetting ? null : (
+                  {projectSelected ? null : (
                     <ModelSettingRow
                       icon="arrow.triangle.2.circlepath"
                       setting="fallbackModelSelection"
@@ -582,7 +584,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     targets={displayTargets}
                     disabled={disabledFor("textGenerationModelSelection")}
                   />
-                  {projectSelected ? null : (
+                  {projectSelected || !supportsThreadTitleGenerationSetting ? null : (
                     <ScopedSwitchRow
                       icon="text.bubble"
                       label={gt`Generate thread titles with AI`}

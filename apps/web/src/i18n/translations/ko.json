@@ -12527,8 +12527,8 @@
   "48f84d1e9a268072": ["혼합 · 로그인됨 ", ["count"], " / ", ["total"]],
   "e093287cf174e3bb": "변경 권한 없음",
   "2b2a670d42a82cb0": "꺼짐",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "AI로 새 스레드의 이름을 지정하고 제목을 다시 생성합니다. 끄면 새 스레드는 프롬프트에서 생성된 제목을 유지합니다.",
+  "6601721638a9201c": "스레드 제목 생성을 기본값으로 재설정",
+  "66a34cc5cd1d795c": "AI로 스레드 제목 생성",
+  "1287e39652584448": "AI 스레드 제목 생성 끄기 중지 이름 프롬프트"
 }

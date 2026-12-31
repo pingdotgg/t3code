@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
+  getThreadTitleGenerationSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
   searchSettings,
@@ -175,9 +177,54 @@ describe("searchSettings", () => {
       "days-before-auto-settle",
       "linked-environments",
       "agent-feedback",
+      "generate-thread-titles",
       "fold-background-updates",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
+  });
+
+  it("only offers thread-title generation settings for supporting environments", () => {
+    const available = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+      hasThreadTitleGenerationEnvironment: true,
+    });
+    expect(available.some((item) => item.id === "generate-thread-titles")).toBe(true);
+
+    const oldEnvironmentId = EnvironmentId.make("old-server");
+    const newEnvironmentId = EnvironmentId.make("new-server");
+    const environments = [
+      {
+        environmentId: oldEnvironmentId,
+        connection: { phase: "connected" as const },
+        serverConfig: { environment: { capabilities: {} } },
+      },
+      {
+        environmentId: newEnvironmentId,
+        connection: { phase: "connected" as const },
+        serverConfig: {
+          environment: { capabilities: { threadTitleGenerationSetting: true } },
+        },
+      },
+    ];
+    const mixedSelection = getThreadTitleGenerationSearchAvailability(environments, {
+      kind: "all",
+      environmentIds: [oldEnvironmentId, newEnvironmentId],
+    });
+    expect(mixedSelection).toEqual({
+      eligibleEnvironmentIds: [newEnvironmentId],
+      isTargetAvailable: false,
+    });
+    expect(
+      getThreadTitleGenerationSearchAvailability(environments, {
+        kind: "environment",
+        environmentIds: [newEnvironmentId],
+      }).isTargetAvailable,
+    ).toBe(true);
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {

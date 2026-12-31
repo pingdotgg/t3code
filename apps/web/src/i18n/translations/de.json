@@ -13535,8 +13535,8 @@
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
   "2b2a670d42a82cb0": "Ausgeschaltet",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "KI zum Benennen neuer Threads und zum erneuten Generieren ihrer Titel verwenden. Wenn deaktiviert, behalten neue Threads ihren aus dem Prompt abgeleiteten Titel.",
+  "6601721638a9201c": "Threadtitelgenerierung auf Standard zurücksetzen",
+  "66a34cc5cd1d795c": "Threadtitel mit KI erstellen",
+  "1287e39652584448": "KI Threadtitel generieren deaktivieren ausschalten Namen Prompt"
 }

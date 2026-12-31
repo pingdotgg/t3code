@@ -13241,8 +13241,8 @@
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sem permissão para alterar",
   "2b2a670d42a82cb0": "Desativado",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "Use IA para nomear novas conversas e gerar os títulos novamente. Quando desativada, as novas conversas mantêm o título baseado no prompt.",
+  "6601721638a9201c": "Redefinir a geração de títulos de conversa para o padrão",
+  "66a34cc5cd1d795c": "Gerar títulos de conversa com IA",
+  "1287e39652584448": "desativar parar títulos de conversa IA gerar nomes prompt"
 }

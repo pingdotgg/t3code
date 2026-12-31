@@ -13287,8 +13287,8 @@
   "48f84d1e9a268072": ["Mixto · sesión iniciada en ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sin permiso para cambiarlo",
   "2b2a670d42a82cb0": "Desactivado",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "Usa IA para nombrar hilos nuevos y volver a generar sus títulos. Si se desactiva, los hilos nuevos conservan el título derivado del mensaje.",
+  "6601721638a9201c": "Restablecer la generación de títulos de hilos",
+  "66a34cc5cd1d795c": "Generar títulos de hilos con IA",
+  "1287e39652584448": "desactivar detener IA títulos de hilos nombres generar mensaje"
 }

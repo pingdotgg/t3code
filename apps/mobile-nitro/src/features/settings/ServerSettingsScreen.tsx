@@ -718,7 +718,7 @@ export function ServerSettingsScreen() {
               )}
             >
               {modelRow("defaultModelSelection", "brain", m(msg("Model")))}
-              {projectSelected || !supportsThreadTitleGenerationSetting
+              {projectSelected
                 ? null
                 : modelRow(
                     "fallbackModelSelection",
@@ -897,7 +897,7 @@ export function ServerSettingsScreen() {
               )}
             >
               {modelRow("textGenerationModelSelection", "brain", m(msg("Model")))}
-              {projectSelected
+              {projectSelected || !supportsThreadTitleGenerationSetting
                 ? null
                 : switchRow(
                     "generateThreadTitles",

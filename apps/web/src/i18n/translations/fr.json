@@ -13340,8 +13340,8 @@
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
   "2b2a670d42a82cb0": "Désactivé",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "Utiliser l’IA pour nommer les nouveaux fils et régénérer leurs titres. Si l’option est désactivée, les nouveaux fils gardent le titre issu du message.",
+  "6601721638a9201c": "Rétablir la génération des titres par défaut",
+  "66a34cc5cd1d795c": "Générer les titres des fils avec l’IA",
+  "1287e39652584448": "désactiver arrêter titres fils IA générer noms message"
 }

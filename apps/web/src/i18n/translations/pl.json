@@ -14154,8 +14154,8 @@
   "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
   "e093287cf174e3bb": "Brak uprawnień do zmiany",
   "2b2a670d42a82cb0": "Wyłączone",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "Użyj AI do nadawania nazw nowym wątkom i ponownego generowania ich tytułów. Po wyłączeniu nowe wątki zachowują tytuł utworzony na podstawie promptu.",
+  "6601721638a9201c": "Przywróć domyślne generowanie tytułów wątków",
+  "66a34cc5cd1d795c": "Generuj tytuły wątków za pomocą AI",
+  "1287e39652584448": "wyłącz zatrzymaj generowanie tytułów wątków AI nazwy prompt"
 }

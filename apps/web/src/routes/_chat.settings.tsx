@@ -29,6 +29,7 @@ import {
 import {
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
+  getThreadTitleGenerationSearchAvailability,
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
 
@@ -78,9 +79,11 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     : null;
   const targetAvailability =
     agentFeedbackAvailability ??
-    (searchTarget?.requiresThreadAutoSettlement
-      ? getThreadAutoSettlementSearchAvailability(environments, scope)
-      : null);
+    (searchTarget?.threadTitleGenerationOnly
+      ? getThreadTitleGenerationSearchAvailability(environments, scope)
+      : searchTarget?.requiresThreadAutoSettlement
+        ? getThreadAutoSettlementSearchAvailability(environments, scope)
+        : null);
   if (
     scope.kind !== "unavailable" &&
     !configPending &&

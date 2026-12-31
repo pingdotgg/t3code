@@ -14036,8 +14036,8 @@
   "48f84d1e9a268072": ["Различается · вход выполнен на ", ["count"], " из ", ["total"]],
   "e093287cf174e3bb": "Нет прав на изменение",
   "2b2a670d42a82cb0": "Выключен",
-  "618f59cc0fb2501a": "Use AI to name new threads and regenerate their titles. When off, new threads keep their prompt-derived title.",
-  "6601721638a9201c": "Reset thread title generation to default",
-  "66a34cc5cd1d795c": "Generate thread titles with AI",
-  "1287e39652584448": "disable stop off AI generated thread names inference"
+  "618f59cc0fb2501a": "Использовать ИИ для названия новых веток и повторного создания заголовков. Если функция отключена, новые ветки сохраняют название из запроса.",
+  "6601721638a9201c": "Сбросить создание названий веток к умолчанию",
+  "66a34cc5cd1d795c": "Создавать названия веток с помощью ИИ",
+  "1287e39652584448": "отключить остановить ИИ генерация названий веток запрос"
 }
