@@ -314,7 +314,7 @@ import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
-  subagentThreadTitle,
+  subagentTitleDetail,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
   forkableSourceRunStatusError,
@@ -12616,12 +12616,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
         commandId: command.commandId,
       });
-      const taskTitle = subagentThreadTitle({
-        parentTitle: parentProjection.thread.title,
-        prompt: command.task,
-        ...(command.title === undefined ? {} : { title: command.title }),
-        ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
-      });
+      const taskTitle = subagentTitleDetail(command.task, command.title);
       const childThread: OrchestrationV2AppThread = {
         ...makeSubagentChildThread({
           parentThread: parentProjection.thread,
@@ -13339,12 +13334,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
       commandId: command.commandId,
     });
-    const taskTitle = subagentThreadTitle({
-      parentTitle: parentProjection.thread.title,
-      prompt: command.task,
-      ...(command.title === undefined ? {} : { title: command.title }),
-      ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
-    });
+    const taskTitle = subagentTitleDetail(command.task, command.title);
     const common = {
       threadId: command.parentThreadId,
       runId: parentRun.id,
@@ -15878,11 +15868,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     }
   });
-
-  const subagentCount = (threadId: ThreadId) =>
-    projectionStore
-      .getSubagentCount(threadId)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
   const loadProjectionForCommand = <K extends ProjectionRecordField>(
     command: OrchestrationV2ServerCommand,
