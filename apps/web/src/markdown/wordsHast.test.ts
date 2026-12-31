@@ -327,6 +327,10 @@ describe("wordsHast", () => {
     expect(wordsHtml("About ~4.5L, then (~£500). 2~3 days. ~~gone~~")).toBe(
       '<p dir="ltr">About ~4.5L, then (~£500). 2~3 days. <del>gone</del></p>',
     );
+    // The second range is in bold, which a strikethrough between the two would break.
+    expect(wordsHtml("长度为 1.8~2.0 m，**请复核频率范围（1~600 MHz）**。")).toBe(
+      '<p dir="ltr">长度为 1.8~2.0 m，<strong>请复核频率范围（1~600 MHz）</strong>。</p>',
+    );
   });
 
   it("strikes single-tilde runs in file previews, as GitHub renders a README", () => {
