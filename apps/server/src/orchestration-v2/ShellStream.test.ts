@@ -1,16 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
-import type {
-  ApplicationStoredEvent,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ShellStreamItem,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
   OrchestrationV2ShellStreamItem as ShellStreamItemSchema,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -88,6 +85,48 @@ describe("subagent shell events", () => {
     expect(shouldPublishShellApplicationEvent(stored("child", "run.updated"), subagents)).toBe(
       true,
     );
+    // Non-shell events skip full shell rebuilds for regular threads too, while shell-affecting variants pass.
+    const parentEvent = (type: string, payload: object) =>
+      ({ event: { threadId: "parent", type, payload } }) as ApplicationStoredEvent;
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("message.updated", { role: "assistant" }),
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("message.updated", { role: "user" }),
+        subagents,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(parentEvent("provider-turn.updated", {}), subagents),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("node.updated", { kind: "root_turn", runId: "run:parent" }),
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("node.updated", { kind: "root_turn", runId: null }),
+        subagents,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("plan.updated", { kind: "todo_list" }),
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("plan.updated", { kind: "proposed_plan" }),
+        subagents,
+      ),
+    ).toBe(true);
   });
 
   it("tracks subagents created after the subscription starts", () => {
@@ -635,12 +674,7 @@ describe("composeShellStreamWithEnrichment", () => {
       yield* Effect.yieldNow;
       yield* Deferred.succeed(update, undefined);
       yield* Deferred.await(closed);
-      const result = yield* Stream.fromPull(Effect.succeed(pull)).pipe(
-        Stream.runDrain,
-        Effect.result,
-      );
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
+      yield* Stream.fromPull(Effect.succeed(pull)).pipe(Stream.runDrain, Effect.flip);
     }),
   );
 

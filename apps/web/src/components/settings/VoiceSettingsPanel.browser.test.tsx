@@ -4,11 +4,8 @@ import {
   RelayConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import {
-  EnvironmentId,
-  type EnvironmentSpeechModel,
-  type EnvironmentSpeechStatus,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
 import { useState } from "react";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
@@ -328,7 +325,8 @@ it("tests the selected model after download and preserves its transcript across 
           blocksSubmission: false,
           freezesEditor: false,
           start: async () => {
-            input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
+            const text = input.readDraft().text + transcript;
+            input.commitDraft(text, { start: text.length, end: text.length });
           },
           submitAfterDictation: () => {},
           stop: async () => {},
@@ -398,6 +396,10 @@ it("tests the selected model after download and preserves its transcript across 
               screen.container.querySelector('[aria-label="Test transcript"]')?.textContent,
             ).toBe(transcript),
           );
+          await userEvent.click(screen.getByRole("button", { name: "Close model test" }));
+          await expect.element(result).not.toBeInTheDocument();
+          await userEvent.click(testModel);
+          await vi.waitFor(() => expect(result.element().textContent).toBe(transcript));
         },
       );
     },

@@ -1,6 +1,9 @@
-import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts";
+import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { RegistryContext } from "@effect/atom-react";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,6 +20,7 @@ const harness = vi.hoisted(() => ({
   footer: undefined as string | undefined,
   // Requests this returns true for stay unanswered until the test sets their atom.
   holds: (_input: VcsListRefsInput): boolean => false,
+  failures: (_input: VcsListRefsInput): Error | null => null,
 }));
 
 // Holds a row or button for as long as it is mounted, with its latest props: React skips a child
@@ -78,9 +82,6 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
 vi.mock("../../../state/use-vcs-action-state", () => ({
   useVcsActionState: () => ({ currentLabel: null, hookName: null }),
 }));
-vi.mock("../../../state/sourceControl", () => ({
-  sourceControlEnvironment: { discovery: () => null },
-}));
 vi.mock("../../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
 vi.mock("../../../state/session", () => ({ environmentSession: {} }));
 vi.mock("../../../state/presentation", () => ({ useEnvironmentPresentation: () => ({}) }));
@@ -94,9 +95,16 @@ vi.mock("../../../state/vcs", () => ({
     listRefs: ({ input }: { input: VcsListRefsInput }) => {
       const key = JSON.stringify(input);
       if (!harness.pages.has(key)) {
+        const failure = harness.failures(input);
         harness.pages.set(
           key,
-          Atom.make(harness.holds(input) ? AsyncResult.initial(true) : answer(input)),
+          Atom.make(
+            failure !== null
+              ? AsyncResult.failure<VcsListRefsResult, Error>(Cause.fail(failure))
+              : harness.holds(input)
+                ? AsyncResult.initial(true)
+                : answer(input),
+          ),
         );
       }
       return harness.pages.get(key);
@@ -174,6 +182,7 @@ function setup() {
       act(() => root.unmount());
       registry.dispose();
       harness.holds = () => false;
+      harness.failures = () => null;
     },
   };
 }
@@ -204,4 +213,14 @@ it("reaches local branches past the first page and checks them out", async () =>
   expect(harness.buttons.has("Load more")).toBe(false);
   await act(async () => harness.rows.get("feature/branch-104")!.onPress());
   expect(harness.checkouts).toEqual(["feature/branch-104"]);
+});
+
+it("keeps the loaded branches, shows the error and stops paging when the next page fails", () => {
+  harness.failures = (input) => (input.cursor === 100 ? new Error("Page two failed.") : null);
+  using sheet = setup();
+  act(() => harness.buttons.get("Load more")!.onPress());
+  sheet.render();
+  expect(harness.rows.size).toBe(100);
+  expect(harness.footer).toBe("Page two failed.");
+  expect(harness.buttons.has("Load more")).toBe(false);
 });

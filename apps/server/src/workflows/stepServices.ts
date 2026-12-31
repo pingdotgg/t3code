@@ -1,6 +1,6 @@
 // What a step's own code may use besides plain Effect: state shared between runs, and a way to
 // wake a run that waits. Both touch the world, so they are for inside `step` and `onEnd`.
-import type { WorkflowRunSubject } from "@t3tools/contracts";
+import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { checkOptions } from "./options.ts";
+import { checkOptions, durationOf } from "./options.ts";
 import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
@@ -431,6 +431,7 @@ export const signal = (
       "runId" in address ? ["runId", "wait"] : ["workflow", "channel"],
     );
     checkOptions("signal", options, ["id", "ttl"]);
+    if (options?.ttl !== undefined) durationOf("signal's ttl", options.ttl);
     return signals.send(
       "runId" in address
         ? address

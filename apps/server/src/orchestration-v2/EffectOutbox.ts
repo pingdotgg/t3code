@@ -3,20 +3,22 @@ import {
   CheckpointScopeId,
   CommandId,
   MessageId,
-  ModelSelection,
   NodeId,
   NonNegativeInt,
-  OrchestrationV2ProviderThread,
   ProviderSessionId,
   RunAttemptId,
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+} from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -30,6 +32,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 import { forkParked } from "../serverActivation.ts";
 
@@ -37,6 +40,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
+    /** Queued runs only a restart paused, including those from earlier restarts of the same turn. */
+    unheldQueuedRunIds: Schema.optional(Schema.Array(RunId)),
     processLossCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
     /** Set when the provider process exited under a live server; absent means a server restart. */
     cause: Schema.optional(Schema.Literal("provider_exit")),
@@ -69,6 +74,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     subagent: Schema.optional(Schema.Struct({ id: NodeId, nativeTaskId: Schema.String })),
+    keepDelegatedTasks: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
@@ -91,6 +97,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
         Schema.Struct({
           type: Schema.Literal("replace"),
           replacementProviderSessionId: ProviderSessionId,
+          handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
         }),
         Schema.Struct({ type: Schema.Literal("detach") }),
       ]),
@@ -182,13 +189,13 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-session.apply-model-selection": "control",
   "provider-session.apply-thread-title": "control",
   "delegated-tasks.stop": "control",
+  "provider-thread.rollback": "control",
   "provider-turn.start": "turns",
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
   "checkpoint.capture": "housekeeping",
-  "provider-thread.rollback": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",
   "terminal.cleanup": "housekeeping",
   "preview.cleanup": "housekeeping",
@@ -293,10 +300,17 @@ export interface EffectOutboxV2Shape {
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
   ) => Effect.Effect<void, EffectOutboxError>;
+  /** The statements of `enqueue`, for a caller that sends them with its own. */
+  readonly prepareEnqueue: (
+    effects: ReadonlyArray<PendingOrchestrationEffectV2>,
+  ) => Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>, EffectOutboxError>;
   readonly get: (
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly hasPendingRestartContinuation: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
   /** With a message id, only the steers that deliver that message. */
@@ -438,6 +452,31 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         discard: true,
       });
     };
+    interface SettledRow {
+      readonly effect_id: string;
+      readonly effect_type: string;
+      readonly thread_id: string;
+    }
+    // Settling an effect can free capacity in its lane and unblock its thread's later effects,
+    // nothing else. An idle lane that wakes scans the whole backlog to find that out.
+    const wakeAfterSettling = (settled: SettledRow) =>
+      sql<{ readonly effect_type: string }>`
+        SELECT DISTINCT effect_type FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${settled.thread_id} AND status = 'pending'
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((pending) => [
+          ...new Set(
+            [settled, ...pending].map(({ effect_type }): EffectLane =>
+              Object.hasOwn(EFFECT_LANE_BY_TYPE, effect_type)
+                ? EFFECT_LANE_BY_TYPE[effect_type as OrchestrationEffectRequestV2["type"]]
+                : "housekeeping",
+            ),
+          ),
+        ]),
+        Effect.orElseSucceed(() => EFFECT_LANES),
+        Effect.flatMap((lanes) => notifyAvailable(lanes)),
+      );
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
@@ -552,46 +591,86 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Effect.mapError((cause) => new EffectOutboxError({ operation, cause })),
       );
 
+    let lastClaimMs = 0;
+    // Rows written later than now predate a clock set back. Restart each row's own delay from this
+    // clock, or its thread waits until the old time comes around again.
+    const rescheduleAfterClockSetBack = (nowIso: string) =>
+      sql`
+        UPDATE orchestration_v2_effect_outbox
+        SET
+          available_at = strftime(
+            '%Y-%m-%dT%H:%M:%fZ',
+            ${nowIso},
+            printf(
+              '+%.3f seconds',
+              MAX(0, unixepoch(available_at, 'subsec') - unixepoch(updated_at, 'subsec'))
+            )
+          ),
+          updated_at = ${nowIso}
+        WHERE status = 'pending' AND updated_at > ${nowIso}
+      `;
+
+    const prepareEnqueue = Effect.fnUntraced(
+      function* (effects: ReadonlyArray<PendingOrchestrationEffectV2>) {
+        const now = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(now);
+        const statements: Array<Statement.Statement<unknown>> = effects.map(
+          (effect) => sql`
+            INSERT INTO orchestration_v2_effect_outbox (
+              effect_id,
+              command_id,
+              thread_id,
+              effect_type,
+              payload_json,
+              status,
+              attempt_count,
+              available_at,
+              created_at,
+              updated_at
+            )
+            VALUES (
+              ${effect.id},
+              ${effect.commandId},
+              ${effect.threadId},
+              ${effect.request.type},
+              ${encodeRequest(effect.request)},
+              'pending',
+              0,
+              ${DateTime.formatIso(effect.availableAt ?? now)},
+              ${nowIso},
+              ${nowIso}
+            )
+            ON CONFLICT(effect_id) DO NOTHING
+          `,
+        );
+        // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.
+        for (const purge of effects) {
+          if (purge.request.type !== "thread-content.purge") continue;
+          statements.push(sql`
+            UPDATE orchestration_v2_effect_outbox
+            SET deleted_thread_cleanup = 1
+            WHERE thread_id = ${purge.threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type IN (
+                'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
+                'attachment.cleanup', 'thread-content.purge'
+              )
+          `);
+        }
+        return statements;
+      },
+      Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
+    );
+
     const service: EffectOutboxV2Shape = {
       enqueue: Effect.fn("EffectOutbox.enqueue")(
         function* (effects) {
-          const now = yield* DateTime.now;
-          const nowIso = DateTime.formatIso(now);
-          yield* Effect.forEach(
-            effects,
-            (effect) => sql`
-              INSERT INTO orchestration_v2_effect_outbox (
-                effect_id,
-                command_id,
-                thread_id,
-                effect_type,
-                payload_json,
-                status,
-                attempt_count,
-                available_at,
-                created_at,
-                updated_at
-              )
-              VALUES (
-                ${effect.id},
-                ${effect.commandId},
-                ${effect.threadId},
-                ${effect.request.type},
-                ${encodeRequest(effect.request)},
-                'pending',
-                0,
-                ${DateTime.formatIso(effect.availableAt ?? now)},
-                ${nowIso},
-                ${nowIso}
-              )
-              ON CONFLICT(effect_id) DO NOTHING
-            `,
-            { concurrency: 1, discard: true },
-          );
+          yield* sql.batch(yield* prepareEnqueue(effects));
           // EventSink owns the corresponding post-commit notification.
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
       ),
+      prepareEnqueue,
       get: (effectId) =>
         sql<EffectRow>`
           SELECT *
@@ -623,6 +702,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.mapError(
               (cause) =>
                 new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      hasPendingRestartContinuation: Effect.fn("EffectOutbox.hasPendingRestartContinuation")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "has-pending-restart-continuation", cause }),
             ),
           ),
       ),
@@ -805,25 +904,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* ({ workerId, lane, excludeRestartContinuations = false, delegateFilter }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
+          const nowMs = DateTime.toEpochMillis(now);
+          if (nowMs < lastClaimMs) yield* rescheduleAfterClockSetBack(nowIso);
+          lastClaimMs = nowMs;
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
             WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, delegateFilter)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
-          const demoteDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
-          const deletedThreadCleanup = sql`
-            candidate.effect_type IN (
-              'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
-              'attachment.cleanup', 'thread-content.purge'
-            )
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_effect_outbox AS purge
-              WHERE purge.thread_id = candidate.thread_id
-                AND purge.status IN ('pending', 'running')
-                AND purge.effect_type = 'thread-content.purge'
-            )
-          `;
+          const canClaimDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
           const claimStatement = sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
@@ -833,24 +923,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = ${workerId},
               updated_at = ${nowIso},
               last_error = NULL
-            -- Only look past the first eligible job when this lane can contain deletion cleanup.
-            -- Sorting by this priority would scan the entire backlog on every claim.
-            WHERE effect_id = (
-              ${
-                demoteDeletedThreadCleanup
-                  ? sql`
-                      SELECT COALESCE((
-                        SELECT candidate.effect_id ${eligible}
-                          AND oldest.cleanup AND NOT (${deletedThreadCleanup})
-                        ${first}
-                      ), oldest.effect_id)
-                      FROM (
-                        SELECT candidate.effect_id, (${deletedThreadCleanup}) AS cleanup
-                        ${eligible} ${first}
-                      ) AS oldest
-                    `
-                  : sql`SELECT candidate.effect_id ${eligible} ${first}`
-              }
+            -- Other threads' work goes ahead of deletion cleanup. Two indexed lookups, because
+            -- sorting by that priority would scan the entire backlog on every claim.
+            WHERE effect_id = COALESCE(
+              (SELECT candidate.effect_id ${eligible} AND candidate.deleted_thread_cleanup = 0 ${first}),
+              ${canClaimDeletedThreadCleanup ? sql`(SELECT candidate.effect_id ${eligible} ${first})` : sql`NULL`}
             )
             RETURNING *
           `;
@@ -882,14 +959,24 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       nextClaimableAt: Effect.fnUntraced(
         function* ({ lane, delegateFilter }: ClaimOptions = {}) {
-          const rows = yield* sql<{ readonly available_at: string | null }>`
-            SELECT candidate.available_at AS available_at
+          const readNext = sql<{
+            readonly available_at: string | null;
+            readonly updated_at: string;
+          }>`
+            SELECT candidate.available_at, candidate.updated_at
             FROM orchestration_v2_effect_outbox AS candidate
             WHERE ${claimableCandidatePredicate(undefined, false, lane, delegateFilter)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
-          const availableAt = rows[0]?.available_at;
+          let row = (yield* readNext)[0];
+          const nowIso = DateTime.formatIso(yield* DateTime.now);
+          // Claims cannot see a clock that was set back while the server was down.
+          if (row !== undefined && row.updated_at > nowIso) {
+            yield* rescheduleAfterClockSetBack(nowIso);
+            row = (yield* readNext)[0];
+          }
+          const availableAt = row?.available_at;
           if (availableAt === undefined || availableAt === null) return Option.none();
           const parsed = DateTime.make(availableAt);
           if (Option.isNone(parsed)) {
@@ -929,7 +1016,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       succeed: Effect.fn("EffectOutbox.succeed")(
         function* ({ effectId, workerId }) {
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<SettledRow>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'succeeded',
@@ -940,14 +1027,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id
+            RETURNING effect_id, effect_type, thread_id
           `;
-          if (rows.length === 1) {
+          const settled = rows[0];
+          if (settled !== undefined) {
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
-            yield* notifyAvailable();
+            yield* wakeAfterSettling(settled);
           }
-          return rows.length === 1;
+          return settled !== undefined;
         },
         (effect, { effectId }) =>
           effect.pipe(
@@ -992,7 +1080,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       fail: Effect.fn("EffectOutbox.fail")(
         function* ({ effectId, workerId, error }) {
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<SettledRow>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'failed',
@@ -1003,14 +1091,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id
+            RETURNING effect_id, effect_type, thread_id
           `;
-          if (rows.length === 1) {
+          const settled = rows[0];
+          if (settled !== undefined) {
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
-            yield* notifyAvailable();
+            yield* wakeAfterSettling(settled);
           }
-          return rows.length === 1;
+          return settled !== undefined;
         },
         (effect, { effectId }) =>
           effect.pipe(

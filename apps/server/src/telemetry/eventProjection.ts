@@ -2,7 +2,8 @@
 // device, before the event is queued. Ingest (`/v2/events`) keeps the same lists and drops what it
 // does not know, so a new event or property needs an entry in both before it is stored.
 
-import { DESKTOP_RENDERER_GONE_REASONS, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { DESKTOP_RENDERER_GONE_REASONS } from "@t3tools/contracts/resourceTelemetry";
 import { CLIENT_LABS_SETTING_KEYS } from "@t3tools/contracts/settings";
 
 import { TOOL_NAME_KEYS } from "./toolNames.ts";
@@ -371,12 +372,24 @@ export function projectEvent(
 ): ProjectedEvent | undefined {
   const spec = Object.hasOwn(EVENTS, event) ? EVENTS[event] : undefined;
   if (spec === undefined || (spec.fullOnly && tier !== "full")) return undefined;
+  // Minimal keeps individual failures only. A queued Full count cannot survive a downgrade.
+  const threadRead = event === "mcp.tool.invoked" && properties.tool === "t3_thread_read";
+  if (
+    threadRead &&
+    tier === "minimal" &&
+    (properties.outcome === "ok" || properties.batchSize !== undefined)
+  )
+    return undefined;
   const fields = tier === "full" ? { ...spec.fields, ...spec.full } : spec.fields;
   const kept: Record<string, unknown> = {};
   for (const [key, check] of Object.entries(fields)) {
     if (!Object.hasOwn(properties, key)) continue;
     const value = check(properties[key]);
     if (value !== undefined) kept[key] = value;
+  }
+  if (threadRead && tier === "full" && kept.delivery !== "inbound") {
+    kept.batchSize = 1;
+    delete kept.durationMs;
   }
   // Feedback text and its trace leave only in a report the user approved.
   if (event === "agent.feedback" && kept.userRequested !== true) {

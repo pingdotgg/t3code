@@ -1,8 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { ManagedPolicyDocument, ManagedPolicyRemote } from "@t3tools/contracts";
+import type { ManagedPolicyDocument, ManagedPolicyRemote } from "@t3tools/contracts/managedPolicy";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -13,7 +14,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as HostProcess from "./HostProcess.ts";
 
@@ -344,6 +346,36 @@ describe("readManagedPolicy", () => {
       ] as const) {
         assert.include(yield* document(registry), reason);
       }
+    }),
+  );
+
+  it.effect("waits for an installer to finish writing the registry reader", () =>
+    Effect.gen(function* () {
+      /** Reads a missing key when ffi-rs loads only after `failures` failed attempts. */
+      const read = Effect.fnUntraced(function* (failures: number) {
+        let attempts = 0;
+        const registry = layerWindowsRegistry(async () => {
+          if (attempts++ < failures) throw new Error("The specified module could not be found.");
+          // Every call answers ERROR_FILE_NOT_FOUND.
+          return {
+            DataType: {},
+            open: () => {},
+            load: () => 2,
+          } as unknown as typeof import("ffi-rs");
+        });
+        const fiber = yield* WindowsRegistry.pipe(
+          Effect.flatMap(({ readMachineKey }) => readMachineKey(POLICY_SUBKEY)),
+          Effect.provide(registry),
+          Effect.provideService(HostProcess.Architecture, "x64"),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 minute");
+        return yield* Fiber.join(fiber);
+      });
+
+      assert.isUndefined(yield* read(3));
+      const error = yield* read(Infinity).pipe(Effect.flip);
+      assert.equal(error.message, "the registry API cannot load");
     }),
   );
 

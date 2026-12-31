@@ -2,16 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  nextPullRequestStatsRows,
 } from "@t3tools/client-runtime/pull-request-list";
-import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestActivity,
-  type PullRequestComment,
-  type PullRequestListEntry,
-  type PullRequestListResult,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestActivity,
+  PullRequestComment,
+  PullRequestListEntry,
+  PullRequestListResult,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { mSource } from "gt-i18n";
 
 import {
@@ -197,6 +197,37 @@ describe("pull request list pagination and stats cache", () => {
     const moved = withListedPullRequests(cached, [entry(1, "2026-11-02T00:00:00Z"), pr2]);
     expect(moved.cache.stats.has(pullRequestStatKey(pr1))).toBe(false);
     expect(moved.refresh).toEqual([statsInput]);
+  });
+
+  it("requests counts past rows whose host never supplies them", () => {
+    const azure = [1, 2].map((number) => ({
+      ...entry(number, "2026-11-02T00:00:00Z", "org/repo"),
+      host: "dev.azure.com",
+    }));
+    const github = entry(3, "2026-11-01T00:00:00Z");
+    const rows = [...azure, github];
+    let cache = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, rows).cache;
+    const nextRows = () =>
+      nextPullRequestStatsRows(
+        rows.filter((row) => readPullRequestStat(cache.stats, row) === undefined),
+        (row) => readPullRequestStat(cache.answeredBy, row) !== undefined,
+        2,
+      );
+
+    expect(nextRows()).toEqual(azure);
+    const azureInput = { refs: azure };
+    cache = withAnsweredPullRequestStats(cache, azureInput, []);
+    expect(nextRows()).toEqual([github]);
+    cache = withAnsweredPullRequestStats(cache, { refs: [github] }, [
+      { ...github, additions: 5, deletions: 1 },
+    ]);
+    expect(nextRows()).toEqual(azure);
+    expect(withAnsweredPullRequestStats(cache, azureInput, [])).toBe(cache);
+
+    const moved = withListedPullRequests(cache, [
+      { ...azure[0]!, updatedAt: "2026-11-03T00:00:00Z" },
+    ]);
+    expect(moved.refresh).toEqual([azureInput]);
   });
 
   it("keeps diff stats separate across hosts and falls back to hostless stats", () => {

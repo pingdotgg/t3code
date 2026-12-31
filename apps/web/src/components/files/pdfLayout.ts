@@ -116,6 +116,10 @@ function foldPdfFindCharacters(text: string, dropTurkishDot = true) {
     .replace(/¾/g, "3/4");
 }
 
+// Like pdf.js, keep the hyphen in a lowercase-to-uppercase break (Wi-\nFi).
+// Check before folding case, while the difference from quar-\nterly is visible.
+const COMPOUND_WRAP = /(?<=\p{Ll}\p{M}*[-\u2010\u2011])\n(?=\p{Lu})/gu;
+
 // Chinese and Japanese text has no word spaces, so a line end between ideographs or kana joins
 // them, as pdf.js's own find does. A space the document itself holds still counts. \p{Ideographic}
 // leaves out the iteration marks 々 and 〻, small katakana and halfwidth katakana.
@@ -203,6 +207,10 @@ function foldPdfFindGroup(parts: readonly { text: string; run: number }[]) {
   });
 }
 
+// pdf.js already drops a glyph that is only a soft hyphen, so a word wrapped at one reaches here as
+// two words. This covers the ones it keeps, inside a longer glyph mapping, and those in a pasted query.
+const SOFT_HYPHEN = /\u00ad/g;
+
 /**
  * Lowercased search text with each whitespace run, line ends included, read as one space, except a
  * line end between ideographs or kana, which is dropped, as is a hyphen that ends a line between
@@ -220,6 +228,7 @@ function pdfFindText(runs: readonly string[]) {
   );
   let text = "";
   let last = "";
+  let lastBase = "";
   const owner: (readonly number[])[] = [];
   for (let index = 0; index < chars.length; index++) {
     const { char, runs: owners } = chars[index]!;
@@ -230,18 +239,20 @@ function pdfFindText(runs: readonly string[]) {
       if (!text.endsWith(" ")) {
         text += " ";
         last = " ";
+        lastBase = " ";
         owner.push(owners);
       }
     } else if (
       char === "-" &&
       chars[index + 1]?.char === "\n" &&
-      /\p{L}/u.test(last) &&
+      /\p{L}/u.test(lastBase) &&
       /\p{L}/u.test(chars[index + 2]?.char ?? "")
     ) {
       index++;
     } else {
       text += char;
       last = char;
+      if (!/\p{M}/u.test(char)) lastBase = char;
       for (let unit = 0; unit < char.length; unit++) owner.push(owners);
     }
   }
@@ -251,26 +262,31 @@ function pdfFindText(runs: readonly string[]) {
 /** A page's text folded under the same rules as `pdfFindMatchRuns`, without mapping characters back
  * to runs: the page scan checks every page on each query. */
 export function foldPdfPageText(text: string) {
-  return foldPdfFindCharacters(text)
-    .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
+  return foldPdfFindCharacters(text.replace(SOFT_HYPHEN, "").replace(COMPOUND_WRAP, ""))
     .replace(CJK_WRAP, "$1")
+    .replace(/(?<=\p{L}\p{M}*)-\n(?=\p{L})/gu, "")
     .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
     .replace(/\s+/g, " ");
 }
 
+function foldPdfFindQuery(query: string) {
+  return foldPdfFindCharacters(query.replace(SOFT_HYPHEN, "")).replace(/\s+/g, " ");
+}
+
 /** Whether a page's `foldPdfPageText` holds the query. */
 export function pdfFindIncludes(foldedText: string, query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+  const needle = foldPdfFindQuery(query);
   if (!needle.trim()) return false;
   return foldedText.includes(needle);
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
-export function pdfFindMatchRuns(runs: readonly string[], query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+export function pdfFindMatchRuns(textRuns: readonly string[], query: string) {
+  const runs = textRuns.map((run) => run.replace(SOFT_HYPHEN, ""));
+  const needle = foldPdfFindQuery(query);
   if (!needle.trim()) return runs.map(() => false);
+  const page = runs.join("");
   if (!needle.includes(" ")) {
-    const page = runs.join("");
     // ASCII folding preserves offsets. A single word can't cross collapsed whitespace.
     if (!/[^\x00-\x7f]/.test(page) && !page.includes("-\n")) {
       const lower = page.toLowerCase();
@@ -286,7 +302,18 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
       });
     }
   }
-  const { text, owner } = pdfFindText(runs);
+  // Remove only the line breaks, preserving run indices even for a standalone <br>.
+  const breaks = new Set(Array.from(page.matchAll(COMPOUND_WRAP), (match) => match.index));
+  let offset = 0;
+  const joined =
+    breaks.size === 0
+      ? runs
+      : runs.map((run) => {
+          const start = offset;
+          offset += run.length;
+          return run.replace(/\n/g, (newline, index) => (breaks.has(start + index) ? "" : newline));
+        });
+  const { text, owner } = pdfFindText(joined);
   const hits = runs.map(() => false);
   for (
     let match = text.indexOf(needle);

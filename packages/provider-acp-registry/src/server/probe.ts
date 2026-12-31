@@ -4,15 +4,14 @@ import {
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
-  type AcpRegistryListSessionsResult,
   AcpRegistryProbeResult,
+  type AcpRegistryListSessionsResult,
   type AcpRegistryProbeAuthMethod,
   type AcpRegistryProbeModel,
   type AcpRegistryUrlAuthAction,
-  type ProviderInstanceId,
-  type ServerProviderSkill,
-  type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/acpRegistry";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -423,7 +422,7 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
   function* (
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
     originalModelId: string | null,
-    result: AcpRegistryConfigurationProbeResult,
+    readResult: Effect.Effect<AcpRegistryConfigurationProbeResult>,
     discovery: AcpRegistryModelDiscovery,
   ) {
     const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
@@ -434,7 +433,7 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
       // Each answer is a bounded batch; asking again after it publishes progress and
       // continues, and every model is tried at most once per probe.
       while (true) {
-        const modelIds = (yield* discovery.onProbed(result))
+        const modelIds = (yield* discovery.onProbed(yield* readResult))
           .filter((modelId) => !attempted.has(modelId) && offered.has(modelId))
           .slice(0, MODEL_DISCOVERY_BATCH_SIZE);
         if (modelIds.length === 0) return;
@@ -525,6 +524,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
+    const launchExitCode = yield* Ref.make<number | undefined>(undefined);
     const openSession = Effect.gen(function* () {
       const spawn = yield* isolateDeepSeekProbeHistory(
         input.settings.commandPath,
@@ -541,12 +541,14 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
       const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
+      const initializedRef = yield* Ref.make(false);
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
-          spawn,
+          // Kilo persists session/new immediately and does not advertise session/delete.
+          spawn: { ...spawn, env: { ...(spawn.env ?? input.environment), KILO_DB: ":memory:" } },
           cwd: input.cwd,
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
@@ -563,7 +565,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
                 command: resolved.spawn.command,
                 args: resolved.spawn.args,
               }),
-            ),
+            ).pipe(Effect.andThen(Ref.set(initializedRef, true))),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
           Layer.provide(
@@ -633,11 +635,22 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       });
       const startResult = yield* Effect.result(runtime.start());
       if (Result.isFailure(startResult)) {
-        return yield* acpRegistryProbeFailure(
-          startResult.failure,
+        const error = startResult.failure;
+        const failure = acpRegistryProbeFailure(
+          error,
           yield* Ref.get(authMethodsRef),
           yield* Ref.get(authActionRef),
         );
+        if (
+          failure.reason === "probe_failed" &&
+          error._tag === "AcpProcessExitedError" &&
+          error.code !== undefined &&
+          error.code !== 0 &&
+          !(yield* Ref.get(initializedRef))
+        ) {
+          yield* Ref.set(launchExitCode, error.code);
+        }
+        return yield* failure;
       }
       const started = startResult.success;
       // Agents that persist sessions (OpenCode) would otherwise keep one empty session per probe.
@@ -676,7 +689,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       return {
         resolved,
         started,
-        commands: yield* Ref.get(commandsRef),
+        commandsRef,
         liveConfiguration,
         runtime,
       };
@@ -693,8 +706,44 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       }),
     );
     return yield* Effect.gen(function* () {
-      const session = yield* openSession;
-      const result: AcpRegistryConfigurationProbeResult = {
+      const session = yield* openSession.pipe(
+        Effect.catchTags({
+          AcpRegistryOperationError: Effect.fnUntraced(function* (error) {
+            const { repairInstall } = resolved;
+            const exitCode = yield* Ref.get(launchExitCode);
+            if (repairInstall === undefined || exitCode === undefined) {
+              return yield* error;
+            }
+            yield* Effect.logWarning("Reinstalling an ACP Registry agent that failed to start.", {
+              agentId: input.settings.agentId,
+              reason: error.reason,
+              exitCode,
+            });
+            yield* repairInstall.pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Could not reinstall the ACP Registry agent.", {
+                  agentId: input.settings.agentId,
+                  reason: cause.reason,
+                  exitCode,
+                }),
+              ),
+              Effect.mapError(
+                (repairError) =>
+                  new AcpRegistryOperationError({
+                    ...error,
+                    message: error.message,
+                    cause: new AggregateError(
+                      [error, repairError],
+                      "ACP startup and repair failed",
+                    ),
+                  }),
+              ),
+            );
+            return yield* openSession;
+          }),
+        }),
+      );
+      const result = {
         probe: acpRegistryProbeResult(
           input.instanceId,
           session.started,
@@ -705,22 +754,23 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           },
           session.liveConfiguration,
         ),
-        slashCommands: session.commands.slashCommands,
-        skills: session.commands.skills,
         supportsAudioInput:
           session.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
         modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
       };
+      const readResult = Ref.get(session.commandsRef).pipe(
+        Effect.map((commands) => ({ ...result, ...commands })),
+      );
       // Runs in the probe session before it is deleted, outside the setup deadline.
       if (input.modelDiscovery !== undefined) {
         yield* discoverAcpRegistryModelOptions(
           session.runtime,
           session.liveConfiguration.currentModelId,
-          result,
+          readResult,
           input.modelDiscovery,
         );
       }
-      return result;
+      return yield* readResult;
     }).pipe(
       Effect.mapError((error) =>
         error._tag === "AcpRegistryOperationError" ? error : acpRegistryProbeFailure(error),

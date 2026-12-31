@@ -52,12 +52,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - id: record
         name: Check build record
         run: |
-          if git fetch --quiet origin "refs/tags/$BUILD_TAG:refs/tags/$BUILD_TAG" 2>/dev/null; then
+          # Without --depth the tag's commit brings the full history into this shallow checkout.
+          if git fetch --quiet --depth=1 origin "refs/tags/$BUILD_TAG:refs/tags/$BUILD_TAG" 2>/dev/null; then
             echo "built=true" >> "$GITHUB_OUTPUT"
             echo "link=$(git tag -l --format='%(contents:subject)' "$BUILD_TAG")" >> "$GITHUB_OUTPUT"
           fi
@@ -114,7 +115,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -124,7 +125,7 @@ jobs:
       - id: record
         name: Check build record
         run: |
-          if git fetch --quiet origin "refs/tags/$BUILD_TAG:refs/tags/$BUILD_TAG" 2>/dev/null; then
+          if git fetch --quiet --depth=1 origin "refs/tags/$BUILD_TAG:refs/tags/$BUILD_TAG" 2>/dev/null; then
             link="$(git tag -l --format='%(contents)' "$BUILD_TAG" | node .github/scripts/mobile-ios-preview-record.cjs read)"
             if [ -n "$link" ]; then
               echo "built=true" >> "$GITHUB_OUTPUT"
@@ -190,7 +191,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          # HEAD is a merge commit GitHub does not offer as a push base. Without its
+          # parents, pushing the tag uploads the whole tree.
+          fetch-depth: 2
 
       - name: Record build
         uses: ./.github/actions/record-build-tag

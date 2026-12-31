@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -173,6 +173,19 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
       expect(yield* stream.finish).toBe("hello");
     }).pipe(Effect.scoped);
     native.supportsStreaming = false;
+    // An older model file can claim translation that the catalog knows it cannot do.
+    yield* speech
+      .startStream({
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "fr",
+        speechTranslateToEnglish: true,
+      })
+      .pipe(Effect.scoped);
+    expect(native.begin).toHaveBeenLastCalledWith(
+      { timestamps: "none", language: "fr-FR" },
+      true,
+      "test.gguf",
+    );
     expect(
       yield* speech.transcribe(pcm(), {
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -621,6 +634,12 @@ it.effect.each([
     language: "de",
     text: "Hm, Dr. " + "Böhm".normalize("NFD"),
     expected: "Dr. " + "Böhm".normalize("NFD"),
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Um, mail hmm@example.com the x-uh header, um-um, from src/hmm -um now. Uh-uh.",
+    expected: "mail hmm@example.com the x-uh header, from src/hmm - now. Uh-uh.",
   },
   { cue: "um", remove: true, text: "Make it red, um, blue.", expected: "Make it red, um, blue." },
   {

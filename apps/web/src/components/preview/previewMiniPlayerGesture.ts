@@ -4,6 +4,7 @@ import type { PreviewMiniPlayerPosition, PreviewMiniPlayerSize } from "~/preview
 import {
   clampPreviewMiniPlayerPosition,
   type PreviewMiniPlayerFrame,
+  type PreviewMiniPlayerSourceSize,
   resizePreviewMiniPlayer,
 } from "./previewMiniPlayerLayout";
 import { isPressMove } from "~/lib/pressPointer";
@@ -19,7 +20,7 @@ export interface PreviewMiniPlayerGesture {
   /** Null drags the player; a direction resizes it from that handle. */
   readonly direction: BrowserViewportResizeDirection | null;
   /** The source size a resize keeps the frame's shape to until it ends. */
-  readonly source: PreviewMiniPlayerSize;
+  readonly source: PreviewMiniPlayerSourceSize;
   readonly moved: boolean;
 }
 
@@ -80,12 +81,17 @@ export function stepPreviewMiniPlayerGesture(
 export function settlePreviewMiniPlayerResize(input: {
   readonly frame: PreviewMiniPlayerFrame;
   readonly direction: BrowserViewportResizeDirection;
-  readonly held: PreviewMiniPlayerSize;
-  readonly source: PreviewMiniPlayerSize;
+  readonly held: PreviewMiniPlayerSourceSize;
+  readonly source: PreviewMiniPlayerSourceSize;
   readonly container: PreviewMiniPlayerSize;
 }): PreviewMiniPlayerFrame | null {
   const { frame, direction, held, source, container } = input;
-  if (held.width * source.height === source.width * held.height) return null;
+  if (
+    held.width * source.height === source.width * held.height &&
+    (held.barHeight ?? 0) === (source.barHeight ?? 0)
+  ) {
+    return null;
+  }
   return resizePreviewMiniPlayer({
     start: frame,
     direction,

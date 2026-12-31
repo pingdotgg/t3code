@@ -7,7 +7,6 @@
     "./server/driver": "./src/server/driver.ts"
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir .",
     "generate": "graphqlgen"
   },
   "dependencies": {
