@@ -393,6 +393,18 @@ export function pullRequestViewFilterKey(
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
   const filters = combinePullRequestFilters(menuFilters, parsed.filters);
+  const labels = [...(menuFilters.labels ?? []), ...(parsed.filters.labels ?? [])];
+  const excludedLabels = [
+    ...(menuFilters.excludedLabels ?? []),
+    ...(parsed.filters.excludedLabels ?? []),
+  ];
+  const normalizedLabels = labels
+    .map((group) => [...new Set(group.map((label) => label.trim()))].sort())
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    .filter(
+      (group, index, sorted) =>
+        index === 0 || JSON.stringify(group) !== JSON.stringify(sorted[index - 1]),
+    );
   const author = filters.author?.trim();
   return JSON.stringify([
     normalizeCaseOnly(parsed.text),
@@ -400,10 +412,10 @@ export function pullRequestViewFilterKey(
     filters.review,
     filters.checks,
     author === undefined ? undefined : /^@?me$/i.test(author) ? "me" : normalize(author),
-    filters.labels
-      ?.map((group) => [...group].sort())
-      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-    filters.excludedLabels ? [...filters.excludedLabels].sort() : undefined,
+    normalizedLabels.length > 0 ? normalizedLabels : undefined,
+    excludedLabels.length > 0
+      ? [...new Set(excludedLabels.map((label) => label.trim()))].sort()
+      : undefined,
   ]);
 }
 

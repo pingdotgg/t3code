@@ -116,6 +116,22 @@ describe("pullRequestViewMatches", () => {
     ).toBe(false);
   });
 
+  it("preserves typed label spelling alongside menu filters", () => {
+    const menuFilters = { labels: [["Bug"]] };
+    expect(
+      pullRequestViewMatches(scope("label:Bug", menuFilters), scope("label:bug", menuFilters)),
+    ).toBe(false);
+    expect(pullRequestViewMatches(scope("label:Bug", menuFilters), scope("", menuFilters))).toBe(
+      true,
+    );
+    expect(
+      pullRequestViewMatches(
+        scope("-label:Bug", { excludedLabels: ["Bug"] }),
+        scope("-label:bug", { excludedLabels: ["Bug"] }),
+      ),
+    ).toBe(false);
+  });
+
   it("keeps accent changes in the query modified", () => {
     expect(pullRequestViewMatches(scope("espanol"), scope("español"))).toBe(false);
   });
