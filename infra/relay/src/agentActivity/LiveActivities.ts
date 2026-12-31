@@ -14,9 +14,11 @@ import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { and, eq, gte, isNotNull, lt, or, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import { PLAN_SEPARATELY } from "../persistence/planSeparately.ts";
 import {
   relayEnvironmentLinks,
   relayLiveActivities,
@@ -221,6 +223,21 @@ const liveActivityJoin = and(
   eq(relayLiveActivities.deviceId, relayMobileDevices.deviceId),
 );
 
+// These subqueries take their tables' names, so `targetColumns` reads from them too.
+const devicesOfLinkedUser = new QueryBuilder()
+  .select()
+  .from(relayMobileDevices)
+  .where(eq(relayMobileDevices.userId, relayEnvironmentLinks.userId))
+  .offset(PLAN_SEPARATELY)
+  .as("relay_mobile_devices");
+
+const liveActivityOfDevice = new QueryBuilder()
+  .select()
+  .from(relayLiveActivities)
+  .where(liveActivityJoin)
+  .offset(PLAN_SEPARATELY)
+  .as("relay_live_activities");
+
 const normalizeTargetRows = <
   Row extends { preferences_json: unknown; last_aggregate_json: unknown },
 >(
@@ -403,8 +420,8 @@ const make = Effect.gen(function* () {
           live_activities_enabled: relayEnvironmentLinks.liveActivitiesEnabled,
         })
         .from(relayEnvironmentLinks)
-        .innerJoin(relayMobileDevices, eq(relayMobileDevices.userId, relayEnvironmentLinks.userId))
-        .leftJoin(relayLiveActivities, liveActivityJoin)
+        .crossJoinLateral(devicesOfLinkedUser)
+        .leftJoinLateral(liveActivityOfDevice, sql`true`)
         .where(EnvironmentLinks.agentAwarenessDeliveryUserKeyCondition(input))
         .pipe(
           Effect.flatMap(normalizeTargetRows),

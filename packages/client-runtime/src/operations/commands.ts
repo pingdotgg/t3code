@@ -10,6 +10,7 @@ import {
   type NodeId,
   type PlanId,
   type ProjectId,
+  type RunAttemptId,
   type RunId,
   type RuntimeRequestId,
   type ThreadId,
@@ -50,6 +51,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { setBackgroundUse } from "../connection/backgroundUse.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   currentSession,
@@ -60,6 +62,7 @@ import {
   requestInSession,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { EnvironmentThreads } from "../state/environmentThreads.ts";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
 
 interface CommandMetadata {
@@ -303,6 +306,7 @@ export interface ResumeThreadQueueInput extends ThreadCommandInput {
 }
 
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
+  readonly restartForSkillAttemptId?: RunAttemptId;
   readonly queuedRunId: RunId;
   readonly targetRunId: RunId;
 }
@@ -416,7 +420,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
   A,
   E,
   R,
->(attempt: Effect.Effect<A, E, R>) {
+>(attempt: Effect.Effect<A, E, R>, kind: "command" | "read" = "command") {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
@@ -424,11 +428,21 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
     if (Exit.isSuccess(exit)) return exit.value;
     if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
       return yield* exit;
-    const replacement = yield* nextSession(supervisor, attemptSession);
+    // Leaving a phone app must not hold back a message that was lost with its socket.
+    const resend = Symbol("resend");
+    const usedBy = kind === "command" ? [supervisor.target.environmentId] : [];
+    const replacement = yield* Effect.acquireUseRelease(
+      Effect.sync(() => setBackgroundUse(resend, usedBy)),
+      () => nextSession(supervisor, attemptSession),
+      () => Effect.sync(() => setBackgroundUse(resend, [])),
+    );
     if (Option.isNone(replacement)) return yield* exit;
   }
 });
 export { resendAfterSocketLoss };
+
+// Checking a thread's items on every update costs too much for a send whose reply is on time.
+const LATE_REPLY_DELAY = "1 second";
 
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
@@ -450,7 +464,40 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
         ),
     }),
   );
-  return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
+  const send = resend ? resendAfterSocketLoss(attempt) : attempt;
+  if (command.deliveryIntent !== "steer" && command.deliveryIntent !== "auto") return yield* send;
+
+  // The host commits a native steer before the provider reads it. The run keeps
+  // its original message ID. A restart has no provider turn on its steering item.
+  const threads = yield* Effect.serviceOption(EnvironmentThreads);
+  if (Option.isNone(threads)) return yield* send;
+  const ref = { environmentId: supervisor.target.environmentId, threadId: command.threadId };
+  const recorded = threads.value.changes(ref, { onlyIfOpen: true }).pipe(
+    Stream.filter(
+      (state) =>
+        state.status === "live" &&
+        Option.exists(state.data, (thread) =>
+          thread.turnItems.some(
+            (item) =>
+              item.type === "user_message" &&
+              item.threadId === command.threadId &&
+              item.messageId === command.messageId &&
+              item.inputIntent === "steer" &&
+              item.providerTurnId !== null &&
+              (item.status === "pending" || item.status === "completed"),
+          ),
+        ),
+    ),
+    Stream.runHead,
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.never,
+        onSome: ({ sequence }) => Effect.succeed({ sequence }),
+      }),
+    ),
+    Effect.delay(LATE_REPLY_DELAY),
+  );
+  return yield* Effect.raceFirst(send, recorded);
 });
 
 const getProjection = (
@@ -1318,6 +1365,9 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
       threadId: input.threadId,
       queuedRunId: input.queuedRunId,
       targetRunId: input.targetRunId,
+      ...(input.restartForSkillAttemptId === undefined
+        ? {}
+        : { restartForSkillAttemptId: input.restartForSkillAttemptId }),
     }),
   );
 });
