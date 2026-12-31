@@ -113,6 +113,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     task?: { xml: string; enabled: boolean };
     /** A task whose record is damaged reads as missing, yet fails `/Create /F` until `/Delete`. */
     taskUnloadable?: boolean;
+    /** Registered task name when Task Scheduler differs from the session name in case. */
+    registeredTaskName?: string;
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
   } = {
@@ -148,8 +150,17 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       if (command === control.interruptCommand) return yield* Effect.interrupt;
       invocations.push(input);
       timeouts.set(command, input.timeout);
+      const tnIndex = input.args.indexOf("/TN");
+      const targetTaskName = tnIndex >= 0 ? input.args[tnIndex + 1] : undefined;
+      const caseMismatch =
+        control.registeredTaskName !== undefined &&
+        input.command === SCHTASKS &&
+        input.args[0] !== "/Query" &&
+        targetTaskName !== undefined &&
+        targetTaskName !== control.registeredTaskName;
       const failed =
         command === control.failCommand ||
+        caseMismatch ||
         (control.taskUnloadable === true &&
           input.command === SCHTASKS &&
           input.args[0] === "/Create");
@@ -233,7 +244,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                       launcherProtocol: Number(input.args[4]),
                     }),
                   )
-                : input.command === SCHTASKS && input.args.includes("/XML")
+                : input.command === SCHTASKS && input.args.includes("/CSV")
+                  ? control.registeredTaskName !== undefined
+                    ? `"\\\\${control.registeredTaskName}","N/A","Ready"\r\n`
+                    : ""
+                  : input.command === SCHTASKS && input.args.includes("/XML")
                   ? control.task?.enabled === false
                     ? disabledServiceTask(control.task.xml)
                     : (control.task?.xml ?? "")
@@ -1564,5 +1579,21 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       yield* service.install();
       expect((yield* service.status).current).toBe(true);
     }),
+  );
+
+  it.effect(
+    "falls back to the exact registered Windows task name when non-ASCII case differs",
+    () =>
+      Effect.gen(function* () {
+        const { service, commands, control } = yield* makeHarness("win32");
+        yield* service.install();
+        control.registeredTaskName = "t3code-côte-theo";
+        commands.length = 0;
+
+        expect(yield* service.restart).toBe("restarted");
+        expect(commands).toContain(`${SCHTASKS} /Change /TN t3code-côte-theo /DISABLE`);
+        expect(commands).toContain(`${SCHTASKS} /End /TN t3code-côte-theo`);
+        expect(commands).toContain(`${SCHTASKS} /Run /TN t3code-côte-theo`);
+      }),
   );
 });
