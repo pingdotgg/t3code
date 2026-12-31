@@ -107,7 +107,7 @@ AdapterContract.suite("PiAdapter", {
         adapter,
         phase: "ensureThread" as const,
         awaitHanging: Deferred.await(hanging),
-        timeoutAdvance: "16 seconds",
+        timeoutAdvance: "61 seconds",
       };
     }),
   steerTurn: () =>

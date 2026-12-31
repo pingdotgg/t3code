@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentWriteOutcome,
   environmentWriteFailure,
+  matrixEnvironmentIds,
 } from "@t3tools/client-runtime/environment-matrix";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { McpServerCommands } from "@t3tools/client-runtime/tools-settings";
@@ -9,7 +10,6 @@ import {
   buildToolRows,
   createToolsEnvironmentsAtom,
   type ToolsEnvironment,
-  toolsEnvironmentIds,
   toolsEnvironmentsInScope,
   type ToolsProjectGroup,
 } from "@t3tools/client-runtime/tools-matrix";
@@ -37,7 +37,7 @@ const toolsEnvironmentsAtom = createToolsEnvironmentsAtom({
 export function useAllToolsEnvironments() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   return useAtomValue(
-    toolsEnvironmentsAtom(JSON.stringify(toolsEnvironmentIds(presentations, null))),
+    toolsEnvironmentsAtom(JSON.stringify(matrixEnvironmentIds(presentations, null))),
   );
 }
 
@@ -45,7 +45,7 @@ export const readToolsEnvironments = () =>
   appAtomRegistry.get(
     toolsEnvironmentsAtom(
       JSON.stringify(
-        toolsEnvironmentIds(appAtomRegistry.get(environmentPresentations.presentationsAtom), null),
+        matrixEnvironmentIds(appAtomRegistry.get(environmentPresentations.presentationsAtom), null),
       ),
     ),
   );
@@ -67,7 +67,7 @@ export function useTools(everywhere = false) {
   const selectedProjectKey = everywhere ? null : filter.selectedProjectKey;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const all = useAtomValue(
-    toolsEnvironmentsAtom(JSON.stringify(toolsEnvironmentIds(presentations, selectedIds))),
+    toolsEnvironmentsAtom(JSON.stringify(matrixEnvironmentIds(presentations, selectedIds))),
   );
   const groups: ToolsProjectGroup[] = projectGroups.map((group) => ({
     key: group.key,

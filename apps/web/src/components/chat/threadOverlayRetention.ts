@@ -27,8 +27,12 @@ export function registerChatOverlay(retain: Retainer) {
   chatRetainers.push(retain);
 }
 
+export const retainChatOverlays: Retainer = (shown) => {
+  for (const retain of chatRetainers) retain(shown);
+};
+
 export function dismissChatOverlays(threadKey: string) {
-  for (const retain of chatRetainers) retain((key) => key !== threadKey);
+  retainChatOverlays((key) => key !== threadKey);
 }
 
 /**
