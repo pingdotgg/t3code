@@ -3570,6 +3570,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70081] adds no tool row for an answered question after a reconnect", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({}, "succeeded", {
+          content: [
+            {
+              type: "tool",
+              id: "call_question",
+              name: "question",
+              executed: false,
+              state: {
+                status: "completed",
+                input: { questions: [{ question: "Which color?", header: "Color", options: [] }] },
+                content: [{ type: "text", text: "User has answered your questions: Red" }],
+                metadata: {},
+              },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
+            { type: "text", text: "Red it is." },
+          ],
+        }),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness), ["Red it is."]);
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .filter((item) => item.nativeItemRef?.nativeId?.endsWith(":call_question"))
+          .map((item) => item.type),
+        [],
+      );
+    }),
+  );
+
   it.effect(
     "reports a background subagent lost with the OpenCode server after its parent's turn",
     () =>
