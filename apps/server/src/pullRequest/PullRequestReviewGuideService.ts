@@ -34,6 +34,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import * as ServerConfig from "../config.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -86,6 +87,7 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const guides = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository;
   const projects = yield* ProjectService.ProjectService;
+  const repositoryIdentityResolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const textGeneration = yield* TextGeneration.TextGeneration;
@@ -105,8 +107,41 @@ const make = Effect.gen(function* () {
     const project = Option.getOrUndefined(
       yield* projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
     );
-    const key = pullRequestSyncKey(input, project?.repositoryIdentity ?? undefined);
-    if (key === null || project === undefined) {
+    if (project === undefined) {
+      return yield* new PullRequestOperationError({
+        operation: "reviewGuide",
+        detail: "Could not identify this pull request's host.",
+      });
+    }
+    const key = pullRequestSyncKey(input, project.repositoryIdentity ?? undefined);
+    const shells = yield* projects.listShells().pipe(Effect.orElseSucceed(() => []));
+    for (const candidate of [
+      project,
+      ...shells.filter((shell) => shell.id !== project.id && shell.archivedAt == null),
+    ]) {
+      for (const workspaceRoot of [
+        candidate.workspaceRoot,
+        ...(candidate.trackedFolders ?? []).map((folder) => folder.path),
+      ]) {
+        const identity =
+          workspaceRoot === candidate.workspaceRoot && candidate.repositoryIdentity !== undefined
+            ? candidate.repositoryIdentity
+            : yield* repositoryIdentityResolver
+                .resolve(workspaceRoot)
+                .pipe(Effect.orElseSucceed(() => null));
+        const candidateKey = pullRequestSyncKey(input, identity);
+        if (
+          candidateKey !== null &&
+          ownPullRequestRepositories(identity).some(
+            (own) =>
+              own.key.host === candidateKey.host && own.key.repository === candidateKey.repository,
+          )
+        ) {
+          return { key: candidateKey, workspaceRoot, identity };
+        }
+      }
+    }
+    if (key === null) {
       return yield* new PullRequestOperationError({
         operation: "reviewGuide",
         detail: "Could not identify this pull request's host.",

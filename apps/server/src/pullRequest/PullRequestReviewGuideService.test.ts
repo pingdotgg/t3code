@@ -25,6 +25,7 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -184,6 +185,8 @@ const makeService = (input: {
   readonly detail?: Partial<ProviderChangeRequestDetail>;
   readonly identity?: RepositoryIdentity;
   readonly locator?: RepositoryIdentity["locator"];
+  readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+  readonly repositoryIdentities?: ReadonlyMap<string, RepositoryIdentity>;
   readonly worktreesDirectory?: string;
   readonly gitDriver?: GitVcsDriver.GitVcsDriver["Service"];
 }) =>
@@ -196,6 +199,7 @@ const makeService = (input: {
           workspaceRoot: input.workspace,
           defaultModelSelection: null,
           scripts: [],
+          trackedFolders: input.trackedFolders,
           repositoryIdentity: {
             ...(input.identity ?? ACME_APP),
             locator: input.locator ?? { ...ACME_APP.locator, remoteUrl: input.remote },
@@ -242,6 +246,11 @@ const makeService = (input: {
       ),
       Layer.provide(prHarness.layer),
       Layer.provide(Layer.succeed(ProjectService.ProjectService, prHarness.projectService)),
+      Layer.provide(
+        Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+          resolve: (cwd) => Effect.succeed(input.repositoryIdentities?.get(cwd) ?? null),
+        }),
+      ),
       Layer.provide(ProviderRegistry.layerEmpty),
       Layer.provide(Layer.succeed(TextGeneration.TextGeneration, textGeneration)),
       Layer.provide(
@@ -499,6 +508,35 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const result = yield* runs.settled(service, reference);
       assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
       assert.strictEqual(result.guide?.headSha, repositories.headSha);
+    }),
+  );
+
+  it.effect("writes a guide from a tracked repository checkout", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const tracked = `${repositories.root}/tracked`;
+      yield* git(repositories.root, ["clone", "--quiet", repositories.remote, tracked]);
+      const trackedIdentity: RepositoryIdentity = {
+        ...ACME_APP,
+        canonicalKey: "github.com/acme/tracked",
+        displayName: "acme/tracked",
+        name: "tracked",
+        locator: { ...ACME_APP.locator, remoteUrl: repositories.remote },
+      };
+      const stored = yield* Deferred.make<void>();
+      const checkout = yield* Deferred.make<string>();
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        trackedFolders: [{ path: tracked, name: "Tracked" }],
+        repositoryIdentities: new Map([[tracked, trackedIdentity]]),
+        generate: (input) =>
+          Deferred.succeed(checkout, input.projectCwd).pipe(Effect.as({ stops: [] })),
+      });
+      const trackedReference = { ...reference, repository: "acme/tracked" };
+      yield* service.generate(trackedReference);
+      yield* Deferred.await(stored);
+      assert.strictEqual(yield* Deferred.await(checkout), tracked);
     }),
   );
 
