@@ -884,7 +884,6 @@ export function IssueDetailPanel({
         </div>
 
         <PullRequestSection
-          key={`description:${detail.url}`}
           openKey={`${scrollKey}:description`}
           title={gt`Description`}
           keepMounted

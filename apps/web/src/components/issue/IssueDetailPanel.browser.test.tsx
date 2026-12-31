@@ -1,7 +1,9 @@
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -141,6 +143,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     },
   };
 });
+import { issueEnvironment } from "~/state/issues";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -220,9 +223,25 @@ describe("IssueDetailPanel", () => {
 
   it("keeps a typed description while the title is edited and saved", async () => {
     setComments([]);
-    state.update.mockClear();
+    const registry = AtomRegistry.make();
+    // Linear puts the title in the issue's URL, so the refresh after a save changes both.
+    state.update.mockClear().mockImplementationOnce(async () => {
+      const refreshed = {
+        ...detail,
+        title: "Something is broken again",
+        url: `${detail.url}/again`,
+      };
+      const detailAtom = issueEnvironment.detail({
+        environmentId: EnvironmentId.make("env-1"),
+        input: reference,
+      });
+      registry.set(detailAtom as never, AsyncResult.success(refreshed) as never);
+      return AsyncResult.success(undefined);
+    });
     await using _screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      <RegistryContext value={registry}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </RegistryContext>,
     );
     const title = page.getByRole("textbox", { name: "Issue title" });
     const description = page.getByRole("textbox", { name: "Description" });
@@ -234,13 +253,16 @@ describe("IssueDetailPanel", () => {
 
     await userEvent.type(title, " again{Enter}");
     await expect.element(title).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("heading", { name: "Something is broken again" }))
+      .toBeVisible();
     await expect.element(description).toHaveValue("Steps to reproduce");
 
     await userEvent.click(page.getByRole("button", { name: "Edit title" }));
     await userEvent.type(title, " today");
     await userEvent.click(page.getByRole("button", { name: "Save" }).last());
     await expect.element(description).not.toBeInTheDocument();
-    await expect.element(title).toHaveValue("Something is broken today");
+    await expect.element(title).toHaveValue("Something is broken again today");
     expect(state.update.mock.calls).toEqual([
       [expect.objectContaining({ input: { ...reference, title: "Something is broken again" } })],
       [expect.objectContaining({ input: { ...reference, body: "Steps to reproduce" } })],
