@@ -699,21 +699,6 @@ const make = Effect.gen(function* () {
     },
     beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
   ) {
-    const mimeType =
-      packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
-    const prepared = yield* forwarding
-      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
-        upload: {
-          type: "file",
-          name:
-            packed.snapshot === undefined
-              ? "scratch.tar"
-              : `${packed.snapshot.slice(0, 12)}.bundle`,
-          mimeType,
-          sizeBytes: packed.bundleBytes,
-        },
-      })
-      .pipe(Effect.mapError(fromRemote));
     const resolved = yield* links
       .resolve(environmentId)
       .pipe(
@@ -721,7 +706,7 @@ const make = Effect.gen(function* () {
           (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
         ),
       );
-    const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
+    const bundle = yield* fileSystem.readFile(packed.bundlePath).pipe(
       Effect.mapError(
         (cause) =>
           new ThreadHandoffError({
@@ -731,6 +716,25 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    if (bundle.byteLength !== packed.bundleBytes) {
+      return yield* new ThreadHandoffError({
+        reason: "failed",
+        message: "The bundle changed before it could be uploaded.",
+      });
+    }
+    const { bytes, name, mimeType } =
+      packed.snapshot === undefined
+        ? yield* HandoffScratch.forUpload(bundle, resolved.capabilities.scratchHandoffGzip === true)
+        : {
+            bytes: bundle,
+            name: `${packed.snapshot.slice(0, 12)}.bundle`,
+            mimeType: "application/x-git-bundle",
+          };
+    const prepared = yield* forwarding
+      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
+        upload: { type: "file", name, mimeType, sizeBytes: bytes.byteLength },
+      })
+      .pipe(Effect.mapError(fromRemote));
     if (beforeSend) yield* beforeSend(prepared.attachmentId);
     const response = yield* httpClient
       .execute(
