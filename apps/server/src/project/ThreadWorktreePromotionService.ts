@@ -489,7 +489,7 @@ const make = Effect.gen(function* () {
       }
       baseRef = GitRefName.make(currentBranch);
     } else if (!projectIsRepository && taskPlan !== null && !taskPlan.laysOutFolder) {
-      const wanted = baseRef.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+      const wanted = baseRef.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
       if (wanted !== "" && wanted !== "HEAD") {
         const missingRepos: Array<string> = [];
         for (const repository of taskPlan.repositories) {
