@@ -1358,6 +1358,11 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         yield* o.push(
           ev.user(o.promptIds[0]!),
           ev.status("busy"),
+          // OpenCode reports a skipped skill without a session.
+          {
+            type: "session.error",
+            properties: { error: { name: "UnknownError", data: { message: "Bad SKILL.md" } } },
+          },
           ev.error("ContextOverflowError", { message: "maximum context length exceeded" }),
           ev.compacted(),
           ev.status("busy"),
@@ -1389,6 +1394,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
                 ev.asst("assistant", "root", pid),
                 ev.step("one"),
                 ev.step("two"),
+                ev.step("empty", "assistant", {
+                  input: 0,
+                  output: 0,
+                  reasoning: 0,
+                  cache: { read: 0, write: 0 },
+                }),
                 {
                   type: "message.part.removed",
                   properties: { sessionID: "root", messageID: "assistant", partID: "one" },
@@ -1489,6 +1500,11 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           errSt("sleep 60", "Interrupted", 5, { interrupted: true }),
           errSt("sleep 90", "Tool execution aborted", 6),
         ];
+        const endNotes = [
+          "<bash_metadata>\nbash tool terminated command after exceeding timeout 500 ms. If this command is expected to take longer, retry.\n</bash_metadata>",
+          "<shell_metadata>\nshell tool terminated command after exceeding timeout 500 ms. If this command is expected to take longer, retry.\n</shell_metadata>",
+          "<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+        ];
         yield* push(
           ...states.map((s) =>
             ev.tool(
@@ -1529,6 +1545,23 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             "late-asst",
             "part-exit",
           ),
+          ...endNotes.map((note, index) =>
+            ev.tool(
+              `call-note-${index}`,
+              "bash",
+              {
+                status: "completed",
+                input: { command: "sleep 5" },
+                output: `(no output)\n\n${note}`,
+                title: "Sleep",
+                metadata: { output: "", exit: null, truncated: false },
+                time: { start: 5, end: 6 },
+              },
+              "root",
+              "late-asst",
+              `part-note-${index}`,
+            ),
+          ),
           ev.tool(
             "call-read",
             "read",
@@ -1549,11 +1582,31 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         const cmds = items.filter((i) => i.type === "command_execution");
         assert.deepEqual(
           cmds.map((i) => i.status),
-          ["pending", "running", "completed", "failed", "interrupted", "interrupted", "failed"],
+          [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "interrupted",
+            "interrupted",
+            "failed",
+            "failed",
+            "failed",
+            "interrupted",
+          ],
         );
         assert.deepEqual(
           cmds.map((i) => i.input),
-          ["pwd", "pwd", "pwd", "pwd", "sleep 60", "sleep 90", "vp test"],
+          [
+            "pwd",
+            "pwd",
+            "pwd",
+            "pwd",
+            "sleep 60",
+            "sleep 90",
+            "vp test",
+            ...endNotes.map(() => "sleep 5"),
+          ],
         );
         assert.equal(cmds[2]?.output, "/repo\n");
         assert.equal(cmds[3]?.output, "Command failed");
@@ -1577,6 +1630,37 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           status: "completed",
         });
       }),
+  );
+
+  it.effect("settles a running command when an abort ends the session first", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push } = yield* openHarness({ suffix: "abort-running-tool" });
+      const turn = yield* thread.startTurn("hello");
+      const command = (state: ToolPart["state"]) =>
+        ev.tool("call-sleep", "bash", state, "root", "asst", "part-sleep");
+      const input = { command: "sleep 60" };
+      yield* push(
+        command({ status: "running", input, time: { start: 1 } }),
+        ev.error("MessageAbortedError", { message: "Aborted" }),
+        ev.status("idle"),
+        ev.idle(),
+        command({
+          status: "completed",
+          input,
+          output: "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+          title: "sleep 60",
+          metadata: { exit: null },
+          time: { start: 1, end: 2 },
+        }),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      const item = harness.turnItems().findLast((i) => i.type === "command_execution");
+      assert.equal(item?.status, "interrupted");
+      assert.equal(
+        harness.eventsOf("node.updated").findLast((e) => e.node.id === item?.nodeId)?.node.status,
+        "interrupted",
+      );
+    }),
   );
 
   describe("root background wake routing (OpenCode 1.19.5)", () => {

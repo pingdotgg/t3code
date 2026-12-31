@@ -15,6 +15,7 @@ import {
 import {
   isKnownOrchestrationV2EventType,
   OrchestrationV2DomainEventJson,
+  OrchestrationV2DynamicToolInput,
   OrchestrationV2StoredEvent,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
@@ -235,10 +236,10 @@ const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-// Trimming is idempotent and a UTC DateTime's toJSON writes the codec's ISO string, so these
-// encodings leave a freshly decoded value's JSON unchanged.
+// Trimming is idempotent, a UTC DateTime's toJSON writes the codec's ISO string, and a tool input's
+// default only applies on decode, so these encodings leave a freshly decoded value's JSON unchanged.
 const decodedJsonTransformations = new Set(
-  [TrimmedString, Schema.DateTimeUtcFromString].flatMap(
+  [TrimmedString, Schema.DateTimeUtcFromString, OrchestrationV2DynamicToolInput].flatMap(
     ({ ast }) => ast.encoding?.map(({ transformation }) => transformation) ?? [],
   ),
 );

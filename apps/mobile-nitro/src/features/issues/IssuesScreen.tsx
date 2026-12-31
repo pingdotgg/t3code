@@ -52,7 +52,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { appReturningAtom, environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
-import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { filterGroup, NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -297,7 +297,8 @@ export function IssuesScreen() {
   const [project, setProject] = useState<IssueProjectFilter | null>(null);
   const [sort, setSort] = useState<IssueListSort>("updated");
   const [query, setQuery] = useState("");
-  const [pulled, setPulled] = useState(false);
+  const searchField = useSearchField();
+  const [pulledKey, setPulledKey] = useState<string | null>(null);
 
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
@@ -321,15 +322,15 @@ export function IssuesScreen() {
     .map((environment) => ({ environmentId: environment.environmentId, input }));
   const list = useAtomValue(mergedIssueLists.atom(targets));
   const returning = useAtomValue(appReturningAtom);
-  // The pull-to-refresh spinner follows the reads it started.
-  if (pulled && !list.isPending) setPulled(false);
+  const listKey = JSON.stringify(targets);
+  // The pull-to-refresh spinner follows the reads it started, on the list it started on.
+  if (pulledKey !== null && (pulledKey !== listKey || !list.isPending)) setPulledKey(null);
 
   const [pagesState, setPagesState] = useState<{
     readonly generation: number;
     readonly map: ReadonlyMap<EnvironmentId, HeldIssuePage>;
     readonly loadingMore: boolean;
   }>({ generation: 0, map: new Map(), loadingMore: false });
-  const listKey = JSON.stringify(targets);
   // The label and assignee filters change on their picker screen; pages past the head go with them.
   const filtersKey = JSON.stringify([labels, assignee?.login ?? null]);
   const [pagesScope, setPagesScope] = useState({ filtersKey, listKey });
@@ -524,8 +525,9 @@ export function IssuesScreen() {
           );
           setSort(view.sort);
           setFilters({ labels: view.labels, assignee: view.assignee });
-          // The native search field keeps its text; the list follows the view's query.
-          setQuery(view.query.trim());
+          const viewQuery = view.query.trim();
+          searchField.setText(viewQuery);
+          setQuery(viewQuery);
           resetPages();
         }}
       />
@@ -648,8 +650,8 @@ export function IssuesScreen() {
   });
 
   const refresh = () => {
-    if (pulled || targets.length === 0) return;
-    setPulled(true);
+    if (pulledKey !== null || targets.length === 0) return;
+    setPulledKey(listKey);
     resetPages();
     mergedIssueLists.refresh(appAtomRegistry, targets, "manual");
   };
@@ -666,6 +668,7 @@ export function IssuesScreen() {
           search={{
             debounceMs: 300,
             placeholder: m(msg("Search issues")),
+            field: searchField,
             onChange: (text) => {
               setQuery(text.trim());
               resetPages();
@@ -682,7 +685,7 @@ export function IssuesScreen() {
             top: 0,
             bottom: listBottomPadding,
           }}
-          refreshControl={{ refreshing: pulled, onRefresh: refresh }}
+          refreshControl={{ refreshing: pulledKey !== null, onRefresh: refresh }}
           layout={{ flex: 1 }}
         />
       </View>

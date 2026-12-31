@@ -241,7 +241,9 @@ function accumulateOpenCodeStepUsage(
   accumulator.cacheCreationTokens += part.tokens.cache.write;
   accumulator.outputTokens += part.tokens.output + part.tokens.reasoning;
   accumulator.reasoningTokens += part.tokens.reasoning;
-  accumulator.lastStep = part;
+  const { input, output, reasoning, cache } = part.tokens;
+  // A step without a model request reports zeros, which are not the context's size.
+  if (input + output + reasoning + cache.read + cache.write > 0) accumulator.lastStep = part;
 }
 
 // The last step's prompt plus output is the context the next request starts from.
@@ -461,6 +463,7 @@ interface ActiveOpenCodeTurn {
   readonly parts: Map<string, Exclude<OpenCodePart, ToolPart>>;
   readonly partIdsByMessage: Map<string, Set<string>>;
   readonly toolNamesByCallId: Map<string, string>;
+  readonly openTools: Map<string, ToolPart>;
   mcpServerNames?: ReadonlyArray<string>;
   providerTurn: OrchestrationV2ProviderTurn;
   // The last running text or reasoning node sent; deltas repeat it until the part completes.
@@ -1007,6 +1010,11 @@ export function openCodeBoundaryAfterProviderTurn(
     .find((nativeId): nativeId is string => nativeId !== null && nativeId !== undefined);
 }
 
+// OpenCode 1 completes a timed-out or aborted command with a null exit and says why only in this
+// closing note. The tag and tool name changed from "bash" to "shell" during 1.14.
+const OPENCODE_BASH_END_NOTE =
+  /\n\n<(bash|shell)_metadata>\n(?:\1 tool terminated command after exceeding timeout \d+ ms[^\n]*|(?<aborted>User aborted the command))\n<\/\1_metadata>$/;
+
 function toolStatus(part: ToolPart): {
   readonly node: OrchestrationV2ExecutionNode["status"];
   readonly item: OrchestrationV2TurnItem["status"];
@@ -1017,6 +1025,11 @@ function toolStatus(part: ToolPart): {
     case "running":
       return { node: "running", item: "running" };
     case "completed":
+      if (part.tool === "bash" && part.state.metadata["exit"] === null) {
+        const note = OPENCODE_BASH_END_NOTE.exec(part.state.output.slice(-1_000));
+        if (note?.groups?.["aborted"]) return { node: "interrupted", item: "interrupted" };
+        if (note) return { node: "failed", item: "failed" };
+      }
       return openCodeCommandFailed(part.tool, part.state.metadata)
         ? { node: "failed", item: "failed" }
         : { node: "completed", item: "completed" };
@@ -2244,17 +2257,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
         });
 
-        const emitToolPart = Effect.fnUntraced(function* (
+        const emitToolCall = Effect.fnUntraced(function* (
           state: OpenCodeThreadState,
           turn: ActiveOpenCodeTurn,
           part: ToolPart,
         ) {
-          const normalizedTool = part.tool.toLowerCase();
-          if (normalizedTool === "task") {
-            yield* emitSubagent(state, turn, part);
-            return;
-          }
-          if (normalizedTool === "question") return;
+          if (part.state.status === "pending" || part.state.status === "running")
+            turn.openTools.set(part.id, part);
+          else turn.openTools.delete(part.id);
           const now = yield* DateTime.now;
           const status = toolStatus(part);
           const startedAt = toolStartedAt(part, now);
@@ -2303,7 +2313,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           const input = toolInput(part);
           const output = toolOutput(part);
           const isNativeTool = part.tool === "code_search" || part.tool === "apply_patch";
-          if (!isNativeTool && part.tool.includes("_") && turn.mcpServerNames === undefined) {
+          // Ending a turn must not wait on OpenCode; its open tools keep the kind they were sent with.
+          if (
+            !isNativeTool &&
+            part.tool.includes("_") &&
+            turn.mcpServerNames === undefined &&
+            !turn.finalized
+          ) {
             const serverNames = yield* OpenCodeRuntime.runOpenCodeSdk("mcp.status", (signal) =>
               client.mcp.status(undefined, { signal, throwOnError: true }),
             ).pipe(
@@ -2375,6 +2391,20 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             driver: OPENCODE_PROVIDER,
             turnItem,
           });
+        });
+
+        const emitToolPart = Effect.fnUntraced(function* (
+          state: OpenCodeThreadState,
+          turn: ActiveOpenCodeTurn,
+          part: ToolPart,
+        ) {
+          const normalizedTool = part.tool.toLowerCase();
+          if (normalizedTool === "task") {
+            yield* emitSubagent(state, turn, part);
+            return;
+          }
+          if (normalizedTool === "question") return;
+          yield* emitToolCall(state, turn, part);
         });
 
         const emitTodo = Effect.fnUntraced(function* (
@@ -2793,6 +2823,22 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   yield* emitTextPart(state, turn, part, true);
                 }
               }
+              // OpenCode 1 ends an aborted session before it reports how the running tool ended.
+              for (const part of turn.openTools.values()) {
+                const end = DateTime.toEpochMillis(completedAt);
+                yield* emitToolCall(state, turn, {
+                  ...part,
+                  state: {
+                    status: "error",
+                    input: part.state.input,
+                    error: "Tool execution aborted",
+                    time: {
+                      start: part.state.status === "running" ? part.state.time.start : end,
+                      end,
+                    },
+                  },
+                });
+              }
               for (const pending of Array.from(pendingRequests.values())) {
                 if (
                   pending.turn.providerTurnId === turn.providerTurnId ||
@@ -3038,6 +3084,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             parts: new Map(),
             partIdsByMessage: new Map(),
             toolNamesByCallId: new Map(),
+            openTools: new Map(),
             providerTurn,
             lastRunningTextNode: null,
             nextItemOrdinal: 1,
@@ -3733,10 +3780,25 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             }
             case "session.error": {
+              const sessionId = event.properties.sessionID;
+              // OpenCode names no session when it could not load a skill, agent, command or plugin.
+              // It goes on without it, and so does every turn.
+              if (sessionId === undefined) {
+                yield* Effect.logWarning(
+                  "OpenCode reported an error outside of any session.",
+                  Cause.fail(openCodeErrorMessage(event)),
+                ).pipe(
+                  Effect.annotateLogs({
+                    provider: OPENCODE_PROVIDER,
+                    errorTag: event.properties.error?.name,
+                  }),
+                );
+                return;
+              }
+              const state = threads.get(sessionId);
               const overflowTurn =
-                event.properties.error?.name === "ContextOverflowError" &&
-                event.properties.sessionID !== undefined
-                  ? threads.get(event.properties.sessionID)?.activeTurn
+                event.properties.error?.name === "ContextOverflowError"
+                  ? state?.activeTurn
                   : undefined;
               if (overflowTurn !== undefined && overflowTurn !== null) {
                 // OpenCode stays busy and auto-compacts; the turn fails only if it idles uncompacted.
@@ -3747,18 +3809,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 });
                 return;
               }
-              if (event.properties.sessionID !== undefined) {
-                sessionErrorOutcomes.set(
-                  event.properties.sessionID,
-                  isMessageAbortedError(event) ? "interrupted" : "failed",
-                );
-              }
-              const states =
-                event.properties.sessionID === undefined
-                  ? Array.from(threads.values()).filter((state) => state.activeTurn !== null)
-                  : [threads.get(event.properties.sessionID)].filter(
-                      (state): state is OpenCodeThreadState => state !== undefined,
-                    );
+              sessionErrorOutcomes.set(
+                sessionId,
+                isMessageAbortedError(event) ? "interrupted" : "failed",
+              );
               const error = event.properties.error;
               const message = openCodeErrorMessage(event);
               const usageLimit =
@@ -3772,26 +3826,17 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 code: error?.name ?? null,
                 class: usageLimit ? "usage_limit" : "provider_error",
               });
-              if (
-                !isMessageAbortedError(event) &&
-                (event.properties.sessionID === undefined ||
-                  states.some((state) => state.parentSubagent === null))
-              ) {
+              if (state === undefined) return;
+              if (!isMessageAbortedError(event) && state.parentSubagent === null) {
                 yield* updateProviderSession("error", failure.message);
               }
-              for (const state of states) {
-                if (state.activeTurn !== null) {
-                  yield* finalizeTurn(
-                    state,
-                    state.activeTurn,
-                    terminalStatusForError(event, state.activeTurn),
-                    {
-                      failure,
-                      threadDisposition:
-                        event.properties.sessionID === undefined ? "broken" : "reusable",
-                    },
-                  );
-                }
+              if (state.activeTurn !== null) {
+                yield* finalizeTurn(
+                  state,
+                  state.activeTurn,
+                  terminalStatusForError(event, state.activeTurn),
+                  { failure, threadDisposition: "reusable" },
+                );
               }
               return;
             }
@@ -5064,6 +5109,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 parts: new Map(),
                 partIdsByMessage: new Map(),
                 toolNamesByCallId: new Map(),
+                openTools: new Map(),
                 providerTurn,
                 lastRunningTextNode: null,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
