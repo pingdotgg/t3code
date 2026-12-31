@@ -21,6 +21,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import * as BitbucketSourceControlProvider from "./BitbucketSourceControlProvider.ts";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -1123,3 +1124,47 @@ it.effect("pauses background reads after an authenticated 429 until retry-after 
     yield* lookup;
   }).pipe(Effect.provide(layer));
 });
+
+it.effect.each([
+  {
+    status: 403,
+    reason: "forbidden",
+    detail: "Your Bitbucket token can't access this repository or action.",
+  },
+  {
+    status: 429,
+    reason: "rate-limited",
+    detail: "Bitbucket's rate limit was reached. Try again later.",
+  },
+  { status: 500, reason: undefined, detail: "Bitbucket returned HTTP 500." },
+])(
+  "the source control provider says why Bitbucket refused, HTTP $status",
+  ({ status, reason, detail }) => {
+    const { layer } = makeLayer({ response: () => new Response("", { status }) });
+
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fileSystem.makeTempFileScoped({ prefix: "bitbucket-pr-body-" });
+      yield* fileSystem.writeFileString(bodyFile, "PR body");
+      const provider = yield* BitbucketSourceControlProvider.make;
+
+      const listed = yield* Effect.flip(
+        provider.listChangeRequests({ cwd: "/repo", headSelector: "feature/a", state: "open" }),
+      );
+      const created = yield* Effect.flip(
+        provider.createChangeRequest({
+          cwd: "/repo",
+          baseRefName: "main",
+          headSelector: "feature/a",
+          title: "Provider PR",
+          bodyFile,
+        }),
+      );
+      for (const failed of [listed, created]) {
+        assert.equal(failed._tag, "SourceControlProviderError");
+        assert.equal(failed.reason, reason);
+        assert.equal(failed.detail, detail);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);

@@ -2,6 +2,7 @@ import {
   SourceControlProviderKind,
   SourceControlProviderError,
   type ChangeRequest,
+  type SourceControlFailureReason,
 } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -17,6 +18,39 @@ const isRepositoryLocatorError = Schema.is(BitbucketApi.BitbucketRepositoryLocat
 /** A repository named some other way than `workspace/repository` is the user's to fix. */
 const repositoryDetail = (error: BitbucketApi.BitbucketApiError, fallback: string) =>
   isRepositoryLocatorError(error) ? error.detail : fallback;
+
+/**
+ * What the user can do about a Bitbucket failure: the status Bitbucket sent, as the pull request
+ * provider already reports it. Errors with no status keep the operation's own detail.
+ */
+function failure(
+  error: BitbucketApi.BitbucketApiError,
+  fallback: string,
+): { readonly detail: string; readonly reason?: SourceControlFailureReason } {
+  switch (error._tag) {
+    case "BitbucketAuthenticationError":
+      return {
+        detail: error.detail,
+        reason: error.credentialed && error.status === 403 ? "forbidden" : "unauthenticated",
+      };
+    case "SettingsSecretUnresolvedError":
+      return { detail: error.message, reason: "unauthenticated" };
+    case "SourceControlRateLimitPausedError":
+      return { detail: error.detail, reason: "rate-limited" };
+    case "BitbucketResponseError":
+    case "BitbucketResponseBodyReadError":
+      return {
+        detail: error.detail,
+        ...(error.status === 429
+          ? { reason: "rate-limited" }
+          : error.status === 404
+            ? { reason: "not-found" }
+            : {}),
+      };
+    default:
+      return { detail: repositoryDetail(error, fallback) };
+  }
+}
 
 function toChangeRequest(summary: NormalizedBitbucketPullRequestRecord): ChangeRequest {
   return {
@@ -70,7 +104,7 @@ export const make = Effect.gen(function* () {
                   reference: SourceControlProvider.transportSafeSourceControlErrorValue(
                     input.headSelector,
                   ),
-                  detail: "Failed to list change requests.",
+                  ...failure(error, "Failed to list change requests."),
                   cause: error,
                 }),
             ),
@@ -90,7 +124,7 @@ export const make = Effect.gen(function* () {
                 reference: SourceControlProvider.transportSafeSourceControlErrorValue(
                   input.reference,
                 ),
-                detail: "Failed to get change request.",
+                ...failure(error, "Failed to get change request."),
                 cause: error,
               }),
           ),
@@ -121,7 +155,7 @@ export const make = Effect.gen(function* () {
                   reference: SourceControlProvider.transportSafeSourceControlErrorValue(
                     input.headSelector,
                   ),
-                  detail: "Failed to create change request.",
+                  ...failure(error, "Failed to create change request."),
                   cause: error,
                 }),
             ),
@@ -140,7 +174,7 @@ export const make = Effect.gen(function* () {
                 repository: SourceControlProvider.transportSafeSourceControlErrorValue(
                   input.repository,
                 ),
-                detail: repositoryDetail(error, "Failed to get repository clone URLs."),
+                ...failure(error, "Failed to get repository clone URLs."),
                 cause: error,
               }),
           ),
@@ -159,7 +193,7 @@ export const make = Effect.gen(function* () {
                 repository: SourceControlProvider.transportSafeSourceControlErrorValue(
                   input.repository,
                 ),
-                detail: repositoryDetail(error, "Failed to create repository."),
+                ...failure(error, "Failed to create repository."),
                 cause: error,
               }),
           ),
@@ -180,7 +214,7 @@ export const make = Effect.gen(function* () {
                   provider: SourceControlProviderKind.make("bitbucket"),
                   operation: "getDefaultBranch",
                   cwd: input.cwd,
-                  detail: "Failed to get default branch.",
+                  ...failure(error, "Failed to get default branch."),
                   cause: error,
                 }),
             ),
@@ -206,7 +240,7 @@ export const make = Effect.gen(function* () {
                   reference: SourceControlProvider.transportSafeSourceControlErrorValue(
                     input.reference,
                   ),
-                  detail: "Failed to check out change request.",
+                  ...failure(error, "Failed to check out change request."),
                   cause: error,
                 }),
             ),
