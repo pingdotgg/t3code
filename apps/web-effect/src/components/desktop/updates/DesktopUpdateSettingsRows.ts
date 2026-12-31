@@ -492,6 +492,7 @@ export const DesktopUpdateSettingsRows = Html.component({
                 m,
                 version,
                 DesktopUpdateSettingsRowsMessage.PressedCopyVersion({ version }),
+                DesktopUpdateSettingsRowsMessage.CompletedCopyVersion({ failure: "failed" }),
               )
             : h.span.children(m(msg("Version"))),
           description,
