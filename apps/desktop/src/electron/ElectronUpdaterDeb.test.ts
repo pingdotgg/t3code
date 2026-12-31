@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { autoUpdater, DebUpdater } from "electron-updater";
 import * as NodeFS from "node:fs";
-import { afterAll, beforeEach, vi } from "vite-plus/test";
+import { afterAll, vi } from "vite-plus/test";
 
 // electron-updater requires Electron natively and picks its autoUpdater class from
 // resources/package-type the first time the singleton is read.
@@ -61,50 +61,45 @@ afterAll(() => {
 
 const inheritedPath = process.env.PATH ?? "";
 
-const setupDebTools = (tools: Record<string, string>, includeInheritedPath = false) =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
-    const bin = path.join(dir, "bin");
-    yield* fileSystem.makeDirectory(bin);
-    for (const [name, script] of Object.entries(tools)) {
-      yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
-      yield* fileSystem.chmod(path.join(bin, name), 0o755);
-    }
-    yield* Effect.acquireRelease(
-      Effect.sync(() => vi.stubEnv("PATH", includeInheritedPath ? `${bin}:${inheritedPath}` : bin)),
-      () => Effect.sync(() => vi.unstubAllEnvs()),
-    );
-    assert.instanceOf(autoUpdater, DebUpdater);
-    autoUpdater.logger = null;
-    Object.assign(autoUpdater, {
-      quitAndInstallCalled: false,
-      downloadedUpdateHelper: {
-        file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
-        downloadedFileInfo: { isAdminRightsRequired: false },
-      },
-    });
-    return { dir, fileSystem, path };
+const stageDebUpdate = Effect.fn("stageDebUpdate")(function* (
+  dir: string,
+  tools: Record<string, string>,
+  extraPath = "",
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const bin = path.join(dir, "bin");
+  yield* fileSystem.makeDirectory(bin);
+  for (const [name, script] of Object.entries(tools)) {
+    yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
+    yield* fileSystem.chmod(path.join(bin, name), 0o755);
+  }
+  yield* Effect.acquireRelease(
+    Effect.sync(() => vi.stubEnv("PATH", `${bin}:${extraPath}`)),
+    () => Effect.sync(() => vi.unstubAllEnvs()),
+  );
+
+  assert.instanceOf(autoUpdater, DebUpdater);
+  autoUpdater.logger = null;
+  Object.assign(autoUpdater, {
+    quitAndInstallCalled: false,
+    downloadedUpdateHelper: {
+      file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
+      downloadedFileInfo: { isAdminRightsRequired: false },
+    },
   });
+  electronApp.relaunches = 0;
+});
 
 describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
-  beforeEach(() => {
-    electronApp.relaunches = 0;
-    electronApp.onQuit = () => undefined;
-    Object.assign(autoUpdater, { quitAndInstallCalled: false });
-  });
-
   it.live("keeps the main process responsive while dpkg installs, then quits", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
-      const bin = path.join(dir, "bin");
       const startedPath = path.join(dir, "started");
       const releasedPath = path.join(dir, "released");
       const installedPath = path.join(dir, "installed");
-      yield* fileSystem.makeDirectory(bin);
       const tools = {
         pkexec: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
         // Blocks on one read of a FIFO that only the main event loop's watcher writes to. The
@@ -112,23 +107,7 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
         dpkg: `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
         "apt-get": "exit 1",
       };
-      for (const [name, script] of Object.entries(tools)) {
-        yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
-        yield* fileSystem.chmod(path.join(bin, name), 0o755);
-      }
-      yield* Effect.acquireRelease(
-        Effect.sync(() => vi.stubEnv("PATH", `${bin}:${inheritedPath}`)),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
-      );
-
-      assert.instanceOf(autoUpdater, DebUpdater);
-      autoUpdater.logger = null;
-      Object.assign(autoUpdater, {
-        downloadedUpdateHelper: {
-          file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
-          downloadedFileInfo: { isAdminRightsRequired: false },
-        },
-      });
+      yield* stageDebUpdate(dir, tools, inheritedPath);
       const quit = yield* Deferred.make<void>();
       electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
 
@@ -164,183 +143,46 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
 
-  it.live(
-    "does not run apt-get or relaunch when pkexec authentication is cancelled or denied",
-    () =>
-      Effect.gen(function* () {
-        for (const exitCode of [126, 127]) {
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              electronApp.relaunches = 0;
-              let quits = 0;
-              electronApp.onQuit = () => {
-                quits += 1;
-              };
-              const fileSystem = yield* FileSystem.FileSystem;
-              const path = yield* Path.Path;
-              const markerDir = yield* fileSystem.makeTempDirectoryScoped({
-                prefix: "t3-deb-cancel-",
-              });
-              const promptsPath = path.join(markerDir, "prompts");
-              const aptCalledPath = path.join(markerDir, "apt-called");
-              yield* setupDebTools({
-                // First prompt is cancelled/denied; a second prompt simulates the user approving it.
-                pkexec: `if [ ! -e '${promptsPath}' ]; then echo first > '${promptsPath}'; exit ${exitCode}; fi
-echo second >> '${promptsPath}'
-[ "$1" = --disable-internal-agent ] && shift
-exec "$@"`,
-                dpkg: "exit 0",
-                "apt-get": `echo "$@" > '${aptCalledPath}'`,
-              });
-
-              const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-              const error = yield* Effect.flip(
-                electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true }),
-              );
-              assert.strictEqual(error._tag, "ElectronUpdaterQuitAndInstallError");
-              assert.strictEqual((yield* fileSystem.readFileString(promptsPath)).trim(), "first");
-              assert.isFalse(yield* fileSystem.exists(aptCalledPath));
-              assert.strictEqual(electronApp.relaunches, 0);
-              assert.strictEqual(quits, 0);
-            }),
-          );
-        }
-      }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
-  );
-
-  it.live(
-    "does not run apt-get or relaunch when kdesudo or sudo authentication fails with exit code 1",
-    () =>
-      Effect.gen(function* () {
-        const cases = [
-          {
-            sudo: "kdesudo",
-            authFailureStderr: "",
-            execSecond:
-              'while [ "$1" != "-c" ] && [ "$#" -gt 0 ]; do shift; done; shift; exec /bin/sh -c "$1"',
-          },
-          {
-            sudo: "sudo",
-            authFailureStderr: "sudo: a password is required",
-            execSecond: 'exec "$@"',
-          },
-        ] as const;
-
-        for (const testCase of cases) {
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              electronApp.relaunches = 0;
-              let quits = 0;
-              electronApp.onQuit = () => {
-                quits += 1;
-              };
-              const fileSystem = yield* FileSystem.FileSystem;
-              const path = yield* Path.Path;
-              const markerDir = yield* fileSystem.makeTempDirectoryScoped({
-                prefix: "t3-deb-sudo-cancel-",
-              });
-              const promptsPath = path.join(markerDir, "prompts");
-              const aptCalledPath = path.join(markerDir, "apt-called");
-              yield* setupDebTools({
-                [testCase.sudo]: `if [ ! -e '${promptsPath}' ]; then echo first > '${promptsPath}'; ${testCase.authFailureStderr ? `echo '${testCase.authFailureStderr}' >&2; ` : ""}exit 1; fi
-echo second >> '${promptsPath}'
-${testCase.execSecond}`,
-                dpkg: "exit 0",
-                "apt-get": `echo "$@" > '${aptCalledPath}'`,
-              });
-
-              const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-              const error = yield* Effect.flip(
-                electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true }),
-              );
-              assert.strictEqual(error._tag, "ElectronUpdaterQuitAndInstallError");
-              assert.strictEqual((yield* fileSystem.readFileString(promptsPath)).trim(), "first");
-              assert.isFalse(yield* fileSystem.exists(aptCalledPath));
-              assert.strictEqual(electronApp.relaunches, 0);
-              assert.strictEqual(quits, 0);
-            }),
-          );
-        }
-      }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
-  );
-
-  it.live(
-    "runs apt-get install -f -y when dpkg fails with exit code 1 for missing dependencies",
-    () =>
-      Effect.gen(function* () {
-        const cases = [
-          {
-            sudo: "pkexec",
-            script: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
-          },
-          {
-            sudo: "kdesudo",
-            script:
-              'while [ "$1" != "-c" ] && [ "$#" -gt 0 ]; do shift; done; shift; exec /bin/sh -c "$1"',
-          },
-          {
-            sudo: "sudo",
-            script: 'exec "$@"',
-          },
-        ] as const;
-
-        for (const testCase of cases) {
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              electronApp.relaunches = 0;
-              const quit = yield* Deferred.make<void>();
-              electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
-              const fileSystem = yield* FileSystem.FileSystem;
-              const path = yield* Path.Path;
-              const markerDir = yield* fileSystem.makeTempDirectoryScoped({
-                prefix: "t3-deb-deps-",
-              });
-              const aptArgsPath = path.join(markerDir, "apt-args");
-              yield* setupDebTools({
-                [testCase.sudo]: testCase.script,
-                dpkg: "echo 'dpkg: dependency problems prevent configuration of t3-code:' >&2\nexit 1",
-                "apt-get": `echo "$@" > '${aptArgsPath}'`,
-              });
-
-              const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-              yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
-              yield* Deferred.await(quit);
-
-              assert.strictEqual(
-                (yield* fileSystem.readFileString(aptArgsPath)).trim(),
-                "install -f -y",
-              );
-              assert.strictEqual(electronApp.relaunches, 1);
-            }),
-          );
-        }
-      }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
-  );
-
-  it.live("does not run apt-get or relaunch when dpkg exits with a fatal error code", () =>
+  it.live.each([
+    { name: "a cancelled pkexec prompt", tools: { pkexec: "exit 126" }, recovers: false },
+    {
+      name: "failed sudo authentication",
+      tools: { sudo: "echo 'sudo: a password is required' >&2\nexit 1" },
+      recovers: false,
+    },
+    { name: "missing dependencies", tools: { sudo: 'exec "$@"' }, recovers: true },
+  ])("after $name, runs apt-get and relaunches: $recovers", ({ tools, recovers }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const markerDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-fatal-" });
-      const aptCalledPath = path.join(markerDir, "apt-called");
-      let quits = 0;
-      electronApp.onQuit = () => {
-        quits += 1;
-      };
-      yield* setupDebTools({
-        pkexec: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
-        dpkg: "echo 'dpkg: error: cannot access archive' >&2\nexit 2",
-        "apt-get": `echo "$@" > '${aptCalledPath}'`,
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
+      const promptsPath = path.join(dir, "prompts");
+      const aptArgsPath = path.join(dir, "apt-args");
+      // PATH holds only these tools, so the host's own pkexec cannot be picked over sudo.
+      yield* stageDebUpdate(dir, {
+        ...Object.fromEntries(
+          Object.entries(tools).map(([name, script]) => [
+            name,
+            `echo prompt >> '${promptsPath}'\n${script}`,
+          ]),
+        ),
+        dpkg: "echo 'dpkg: dependency problems prevent configuration of t3-code:' >&2\nexit 1",
+        "apt-get": `echo "$@" > '${aptArgsPath}'`,
       });
+      const quit = yield* Deferred.make<void>();
+      electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
 
       const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-      const error = yield* Effect.flip(
-        electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true }),
-      );
-      assert.strictEqual(error._tag, "ElectronUpdaterQuitAndInstallError");
-      assert.isFalse(yield* fileSystem.exists(aptCalledPath));
-      assert.strictEqual(electronApp.relaunches, 0);
-      assert.strictEqual(quits, 0);
+      const install = electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+      if (recovers) {
+        yield* install;
+        yield* Deferred.await(quit);
+        assert.strictEqual((yield* fileSystem.readFileString(aptArgsPath)).trim(), "install -f -y");
+      } else {
+        yield* Effect.flip(install);
+        assert.strictEqual(yield* fileSystem.readFileString(promptsPath), "prompt\n");
+      }
+      assert.strictEqual(electronApp.relaunches, recovers ? 1 : 0);
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
 });

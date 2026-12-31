@@ -52,9 +52,17 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
-// pkexec exits 126/127 on cancelled/denied auth, so status 1 came from dpkg; other sudo wrappers also exit 1 on auth failure.
-const canRecoverWithAptGet = (cmd: string, status: number | null, stderr: string) =>
-  status === 1 && (cmd === "dpkg" || /pkexec/i.test(cmd) || /^dpkg:/m.test(stderr));
+interface CommandResult {
+  readonly cmd: string;
+  readonly status: number | null;
+  readonly stderr: string;
+}
+
+// dpkg exits 1 when it could not configure the package and 2 on fatal errors. pkexec reports a
+// cancelled or denied prompt as 126/127, but sudo and the other wrappers also exit 1 for it, so
+// there only dpkg's own output shows that it ran.
+const canRecoverWithAptGet = ({ cmd, status, stderr }: CommandResult) =>
+  status === 1 && (cmd === "dpkg" || cmd === "pkexec" || /^dpkg:/m.test(stderr));
 
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
@@ -73,7 +81,7 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<{ cmd: string; status: number | null; stderr: string }>((resolve, reject) => {
+  return new Promise<CommandResult>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
       env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
       shell: true,
@@ -117,11 +125,7 @@ const installDebInBackground = async (
   updater.quitAndInstallCalled = true;
   try {
     let result = await runWithSudoInBackground(updater, install!);
-    if (
-      result.status !== 0 &&
-      install![0] === "dpkg" &&
-      canRecoverWithAptGet(result.cmd, result.status, result.stderr)
-    ) {
+    if (install![0] === "dpkg" && canRecoverWithAptGet(result)) {
       updater._logger.warn(`Command ${result.cmd} exited with code ${result.status}`);
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
