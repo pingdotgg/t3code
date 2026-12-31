@@ -785,12 +785,6 @@ function readingPosition(
 }
 
 interface FileRevealState {
-  resolved?: {
-    contents: string;
-    line: number;
-    complete: boolean | undefined;
-    target: number | null;
-  };
   frameId: number | null;
   cancelGuard: (() => void) | null;
   handledRequestId: number | null;
@@ -803,6 +797,13 @@ interface FileRevealState {
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
   savedBeforeClose: boolean;
+  /** The last resolved line, kept because every scroll that mounts rows asks for it again. */
+  resolved: {
+    readonly contents: string;
+    readonly line: number;
+    readonly complete: boolean | undefined;
+    readonly target: number | null;
+  } | null;
 }
 
 const codeScrollPositions = createPositionMemory<{
@@ -838,6 +839,7 @@ function useFileLineReveal(
       cancelRestore: null,
       revealedScrollTop: null,
       savedBeforeClose: false,
+      resolved: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
 
@@ -854,7 +856,7 @@ function useFileLineReveal(
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
-      delete state.resolved;
+      state.resolved = null;
       if (savePosition) savePosition.current = null;
       // A view torn down before its restore finished never showed the saved position, so keep it.
       const restorePending = state.cancelRestore !== null;
@@ -884,9 +886,8 @@ function useFileLineReveal(
     }
 
     const contents = instance.file?.contents;
-    // Scrolling remounts rows. Reapply the highlight without recounting lines from the start.
     if (revealLine === null || contents === undefined) {
-      delete state.resolved;
+      state.resolved = null;
     } else if (
       state.resolved?.line !== revealLine ||
       state.resolved.complete !== complete ||
