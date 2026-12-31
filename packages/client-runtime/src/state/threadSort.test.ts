@@ -208,17 +208,19 @@ describe("sortActiveThreadsByOrderKey", () => {
     const group = { id: "g" };
     const lead = { id: "lead", createdAt: at(8), group };
     const child = { id: "child", createdAt: at(14), group };
-    const older = { id: "older", createdAt: at(12) };
-    const newer = { id: "newer", createdAt: at(15) };
+    const older = { id: "older", createdAt: at(10) };
+    const between = { id: "between", createdAt: at(12) };
     const order = (sentAt: string) =>
       sortActiveThreadsByOrderKey([
         older,
-        newer,
+        between,
         child,
         { ...lead, latestUserAuthoredMessageAt: sentAt },
       ]).map((thread) => thread.id);
-    expect(order(at(13))).toEqual(["newer", "lead", "child", "older"]);
-    expect(order(at(16))).toEqual(["newer", "lead", "child", "older"]);
+    // Without the earlier message, the group stays at its creation place.
+    expect(order(at(16))).toEqual(["between", "older", "lead", "child"]);
+    expect(order(at(11))).toEqual(["between", "lead", "child", "older"]);
+    expect(order(at(16))).toEqual(["between", "lead", "child", "older"]);
   });
 
   it("places an arranged thread between unarranged ones without arranging them", () => {

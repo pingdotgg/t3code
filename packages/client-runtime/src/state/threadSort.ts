@@ -467,6 +467,9 @@ function groupMemberKeys<T extends GroupedOrderRow>(
 const IMPLIED_KEY_WIDTH = 10;
 const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
 
+// Shells are immutable, so an unchanged row keeps its key while others stream updates.
+const impliedKeys = new WeakMap<object, string>();
+
 /**
  * Sort key for the Active section. A thread nobody arranged takes an implied key from its
  * anchor time or the user's last message, newest first, in a tier ahead of every arranged key.
@@ -480,9 +483,13 @@ export function activeThreadSortKey(
   },
 ): string {
   if (thread.activeOrderKey != null) return thread.activeOrderKey;
-  return activeOrderKeyAt(
+  const cached = impliedKeys.get(thread);
+  if (cached !== undefined) return cached;
+  const key = activeOrderKeyAt(
     Math.max(activeThreadAnchorTimestampMs(thread), threadSentTimestampMs(thread)),
   );
+  impliedKeys.set(thread, key);
+  return key;
 }
 
 export function activeOrderKeyAt(timestamp: number): string {
@@ -527,11 +534,33 @@ export interface ActiveOrder<T> {
   readonly originAt?: (thread: T, formedAt: number) => number;
 }
 
+/**
+ * When a group's first thread last moved before the group formed. The shell keeps only the latest
+ * time, so one after `formedAt` hides the earlier one: this returns what `seen` recorded before,
+ * or undefined. `seen` holds one entry per group seen, so it stays small.
+ */
+export function heldOriginAt(
+  seen: Map<string, number>,
+  thread: { readonly id: string; readonly environmentId?: string | undefined },
+  formedAt: number,
+  movedAt: number,
+): number | undefined {
+  // A group of one has not formed yet.
+  if (formedAt === Number.POSITIVE_INFINITY) return movedAt;
+  const key = `${thread.environmentId}:${thread.id}:${formedAt}`;
+  if (movedAt > formedAt) return seen.get(key);
+  seen.set(key, movedAt);
+  return movedAt;
+}
+
+const originSends = new Map<string, number>();
+
 const ACTIVE_ORDER: ActiveOrder<ActiveOrderRow> = {
   key: activeThreadSortKey,
   arrangedKey: (thread) => thread.activeOrderKey ?? null,
-  // Only the last message is known, so a later one counts as sent when the group formed.
-  originAt: (thread, formedAt) => Math.min(threadSentTimestampMs(thread), formedAt),
+  // A client that never saw the earlier message leaves the group at its creation or reopen place.
+  originAt: (thread, formedAt) =>
+    heldOriginAt(originSends, thread, formedAt, threadSentTimestampMs(thread)) ?? 0,
 };
 
 /**
