@@ -46,6 +46,7 @@ describe("resolveLinkPullRequestInput", () => {
     ["https://bitbucket.org/acme/web/pull-requests/42", "bitbucket.org"],
     ["https://github.acme.test/acme/web/pull/42", "github.acme.test"],
     ["https://git.acme.test/acme/web/-/merge_requests/42", "git.acme.test"],
+    ["http://git.acme.test:3000/acme/web/pulls/42", "git.acme.test:3000"],
   ])("links supported host URL %s without a thread project", (url, host) => {
     expect(
       resolveLinkPullRequestInput({
@@ -85,6 +86,19 @@ describe("resolveLinkPullRequestInput", () => {
         number: 42,
         url: "https://github.com/acme/web/pull/42",
       },
+    });
+  });
+
+  it("keeps a self-hosted forge's port when resolving a bare number", () => {
+    const url = "http://git.acme.test:3000/acme/web/pulls/42";
+    expect(
+      resolveLinkPullRequestInput({
+        reference: "#42",
+        project: { ...project, webUrl: () => url },
+        hasProject: () => true,
+      }),
+    ).toEqual({
+      link: { host: "git.acme.test:3000", repository: "acme/web", number: 42, url },
     });
   });
 
