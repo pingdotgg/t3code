@@ -1802,7 +1802,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
    * be read fails this rather than counting as no hook.
    */
   const readPushHooks = Effect.fn("readPushHooks")(function* (cwd: string) {
-    // Without --path-format, which Git before 2.31 echoes: the path is absolute or from `cwd`.
+    // Without --path-format, which Git before 2.31 echoes: the path is absolute or from physical cwd.
     const args = ["rev-parse", "--git-path", "hooks"];
     const command = { operation: "GitVcsDriver.pushHooks", cwd, args };
     const context = gitCommandContext(command);
@@ -1816,7 +1816,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Could not find the repository's hooks directory.",
       });
     }
-    const hooksDir = path.resolve(cwd, answer);
+    const physicalCwd = yield* fileSystem.realPath(cwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new GitCommandError({
+            ...context,
+            detail: "Could not find the repository's hooks directory.",
+            cause,
+          }),
+      ),
+    );
+    const hooksDir = path.resolve(physicalCwd, answer);
     const unreadable = (file: string) => (cause: PlatformError.PlatformError) =>
       new GitCommandError({ ...context, detail: `Could not read the hook ${file}.`, cause });
     /** The file's contents; null when there is no such file, or `runnable` and Git would skip it. */
