@@ -808,6 +808,8 @@ export const make = Effect.gen(function* () {
           const search = input.query?.trim() ?? "";
           // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
           const predicates = [
+            // In `q`, because Bitbucket ignores the `state` parameter once `q` is set.
+            BitbucketApi.bitbucketStateFilter(stateParams(input.state)),
             ...(viewerAs === undefined ? [] : [viewerFilter(viewerAs, yield* viewerAccount)]),
             ...(search.length === 0 ? [] : [searchFilter(search)]),
             ...(input.draft === undefined ? [] : [`draft = ${input.draft}`]),
@@ -818,11 +820,9 @@ export const make = Effect.gen(function* () {
           ];
           return yield* listPage({
             // Listings omit reviewers needed by `viewerReviewRequested`.
-            url: `${path}/pullrequests?${stateParams(input.state)
-              .map((state) => `state=${state}`)
-              .join("&")}&pagelen=${MAX_PAGE_SIZE}&sort=-updated_on&fields=%2Bvalues.reviewers${
-              predicates.length === 0 ? "" : `&q=${encodeURIComponent(predicates.join(" AND "))}`
-            }`,
+            url: `${path}/pullrequests?pagelen=${MAX_PAGE_SIZE}&sort=-updated_on&fields=%2Bvalues.reviewers&q=${encodeURIComponent(
+              predicates.join(" AND "),
+            )}`,
             limit: input.limit,
             page: 1,
             collected: [],
