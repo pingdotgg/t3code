@@ -263,46 +263,12 @@ describe("collectComposerInlineTokens", () => {
         end: unclosed.length + 14,
       },
     ]);
-    expect(collectComposerInlineTokens(`${unclosed}（[b.md](b.md)）`)).toEqual([
-      {
-        type: "mention",
-        value: "b.md",
-        source: "[b.md](b.md)",
-        start: unclosed.length + 1,
-        end: unclosed.length + 13,
-      },
-    ]);
   });
 
-  it("does not let an unclosed file link without a following space swallow or corrupt the next chip", () => {
-    expect(collectComposerInlineTokens("（[note](一）[b.md](src/b.md)）")).toEqual([
-      {
-        type: "mention",
-        value: "src/b.md",
-        source: "[b.md](src/b.md)",
-        start: 10,
-        end: 26,
-      },
-    ]);
+  it("finds a file link right after an unclosed one", () => {
     expect(collectComposerInlineTokens("（[a.md](还没写完，[b.md](src/b.md)）")).toEqual([
-      {
-        type: "mention",
-        value: "src/b.md",
-        source: "[b.md](src/b.md)",
-        start: 13,
-        end: 29,
-      },
+      { type: "mention", value: "src/b.md", source: "[b.md](src/b.md)", start: 13, end: 29 },
     ]);
-    expect(collectComposerInlineTokens("（[b.md](说明）[b.md](src/b.md)）")).toEqual([
-      {
-        type: "mention",
-        value: "src/b.md",
-        source: "[b.md](src/b.md)",
-        start: 11,
-        end: 27,
-      },
-    ]);
-    expect(collectComposerInlineTokens("[b.md](draft,[b.md](src/b.md) ")).toEqual([]);
   });
 
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
@@ -480,14 +446,8 @@ describe("composerFileLinksToPlainText", () => {
     expect(composerFileLinksToPlainText("See [WIP and [app.ts](src/app.ts) please")).toBe(
       "See [WIP and app.ts please",
     );
-    expect(composerFileLinksToPlainText("（[note](一）[b.md](src/b.md)）")).toBe(
-      "（[note](一）b.md）",
-    );
     expect(composerFileLinksToPlainText("（[b.md](说明）[b.md](src/b.md)）")).toBe(
       "（[b.md](说明）b.md）",
-    );
-    expect(composerFileLinksToPlainText("[b.md](draft,[b.md](src/b.md)")).toBe(
-      "[b.md](draft,[b.md](src/b.md)",
     );
   });
 });

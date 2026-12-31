@@ -152,8 +152,8 @@ function stripTrailingMentionPunctuation(path: string): string {
   return path.slice(0, end);
 }
 
-// File link destinations percent-encode parentheses, so stopping at `(` keeps an unclosed link
-// from spanning into a later `[label](path)` and keeps each destination scan disjoint.
+// Composer links percent-encode parentheses, so a raw `(` means the link is unclosed. Stopping there
+// keeps it from consuming a later link, and no text is scanned as a destination twice.
 function* fileLinkMatches(text: string) {
   if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
