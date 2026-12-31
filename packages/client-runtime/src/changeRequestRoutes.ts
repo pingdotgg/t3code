@@ -45,6 +45,7 @@ export function isIssueParams(params: object | undefined): params is OpenedIssue
 }
 
 export interface OpenedIssue extends IssueRouteIdentity {
+  readonly tracker?: string;
   readonly url?: string;
   readonly initialSummary?: { readonly url: string };
 }

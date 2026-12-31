@@ -317,6 +317,8 @@ describe("isOpenedIssueRow", () => {
     expect(isOpenedIssueRow({ ...otherProject, host: "github.com" }, row)).toBe(true);
     expect(isOpenedIssueRow(otherProject, row)).toBe(true);
     expect(isOpenedIssueRow(otherProject, enterprise)).toBe(false);
+    const gitlab = { ...row, tracker: "gitlab" as IssueTrackerKind, host: "gitlab.com" };
+    expect(isOpenedIssueRow({ ...otherProject, tracker: "github" }, gitlab)).toBe(false);
   });
 
   it("needs the URL to match another project's row on a standalone tracker", () => {

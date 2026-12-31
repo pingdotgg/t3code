@@ -457,6 +457,7 @@ export function isOpenedIssueRow(opened: OpenedIssue, row: EnvironmentIssueEntry
   if (
     row.key !== opened.issueKey ||
     row.environmentId !== opened.environmentId ||
+    (opened.tracker && row.tracker !== opened.tracker) ||
     row.scope.toLowerCase() !== opened.scope.toLowerCase() ||
     (opened.host && row.host.toLowerCase() !== opened.host.toLowerCase())
   )
