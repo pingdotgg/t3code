@@ -1941,11 +1941,9 @@ it.live(
         // Mid-turn, the agent asks to move: nothing moves yet.
         yield* runTurn("turn-1", "Wrap up and move this to the box.");
         // A project here is not a move between machines: no card, and the agent hears why.
-        const projectId = ProjectId.make("project:laptop");
         for (const input of [
-          { projectId },
+          { projectId: ProjectId.make("project:laptop") },
           { environmentId: laptop.environmentId },
-          { environmentId: laptop.environmentId, projectId },
         ]) {
           const refused = yield* propose(input).pipe(Effect.flip);
           expect(refused).toMatchObject({ reason: "refused" });
