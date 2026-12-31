@@ -4,6 +4,8 @@ import * as Head from "effect/ui/Head";
 import * as Router from "effect/ui/Router";
 import * as Subscription from "effect/ui/Subscription";
 import { RAW_AUDIO_HINT_TOAST_ID } from "./composer/voiceRawAudio.ts";
+import { VOICE_DESTINATION_DISCONNECTED_TOAST_ID } from "./desktop/speech/dictation.ts";
+import { parseQueuedSkillRestartToastId } from "./thread/queuedSkillRestart.ts";
 import { projectScriptIdFromCommand } from "./thread/lastInvokedScripts.ts";
 import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
 import { pagePanelShortcutId, watchShortcutContext } from "./threadShortcutContext.ts";
@@ -2004,6 +2006,26 @@ export const AppNoDeps = Html.component({
             PageAsk.Thread({ threadKey, ask: ThreadAsk.ReplaceDraftWithLinkedPrompt() }),
           ),
         ),
+      PressedQueuedSkillRestart: ($, { toastId, send }) => {
+        // The toast shows only in its thread, which closes it and acts.
+        const restart = parseQueuedSkillRestartToastId(toastId);
+        return restart === null
+          ? $
+          : $.evolve(
+              ask(
+                $.model,
+                PageAsk.Thread({
+                  threadKey: restart.threadKey,
+                  ask: ThreadAsk.RestartForQueuedSkill({
+                    runId: restart.runId,
+                    targetRunId: restart.targetRunId,
+                    attemptId: restart.attemptId,
+                    send,
+                  }),
+                }),
+              ),
+            );
+      },
       PressedGitHubStarPrompt: ($, { choice }) => $.run(ChooseStarPromptAction.make({ choice })),
       PressedPermissionNotice: ($, { environmentId, choice }) =>
         $.run(ChoosePermissionNoticeAction.make({ environmentId, choice })),
@@ -2653,6 +2675,36 @@ export const AppNoDeps = Html.component({
                         targetId: "voice-raw-audio",
                       }),
                     };
+                  }
+                  // apps/web's disconnected-destination toast opens Voice settings at "Transcribe with".
+                  if (toast.id === VOICE_DESTINATION_DISCONNECTED_TOAST_ID) {
+                    return {
+                      label: messagesFor(model.locale)(msg("Voice settings")),
+                      onPress: AppMessage.RequestedSettingsSection({
+                        section: "voice",
+                        targetId: "voice-transcription-destination",
+                      }),
+                    };
+                  }
+                  // apps/web's queued-skill toast: keep it queued, or stop the turn to send it.
+                  if (parseQueuedSkillRestartToastId(toast.id) !== null) {
+                    const m = messagesFor(model.locale);
+                    return [
+                      {
+                        label: m(msg("Keep queued")),
+                        onPress: AppMessage.PressedQueuedSkillRestart({
+                          toastId: toast.id,
+                          send: false,
+                        }),
+                      },
+                      {
+                        label: m(msg("Stop turn and send")),
+                        onPress: AppMessage.PressedQueuedSkillRestart({
+                          toastId: toast.id,
+                          send: true,
+                        }),
+                      },
+                    ];
                   }
                   // apps/web's linkedPrompt toast offers to replace the thread's draft.
                   const linkedThreadKey = parseLinkedPromptReadyToastId(toast.id);

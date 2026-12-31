@@ -242,7 +242,11 @@ it("a dictation's start that fails after Cancel shows nothing", () => {
   settle();
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [] })).send(
-    ComposerMessage.ChangedVoiceDestination({ available: true, noDestination: false }),
+    ComposerMessage.ChangedVoiceDestination({
+      available: true,
+      noDestination: false,
+      disconnected: null,
+    }),
   );
   settle();
   s.send(ComposerMessage.PressedVoice());

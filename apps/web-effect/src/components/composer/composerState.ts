@@ -793,6 +793,11 @@ export const ComposerModel = Schema.Struct({
   voice: VoiceState,
   /** No voice destination is chosen yet: the prompt's mic opens Settings, text fields hide theirs. */
   voiceNoDestination: Schema.Boolean,
+  /**
+   * apps/web's disconnectedLabel: the chosen environment's name while it is out of reach. The mic
+   * stays, and a press says so instead of recording.
+   */
+  voiceDisconnected: Schema.NullOr(Schema.String),
   /** Set while `voice` is "failed". */
   voiceError: Schema.NullOr(VoiceError),
   /** Where the transcript goes: the prompt, or the open citation comment. */
@@ -1476,7 +1481,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** No destination is chosen yet, so the mic opened Voice settings instead of recording. */
   NeededVoiceDestination: {},
   /** This device's voice choice changed (in Settings, or another tab): what the mic offers now. */
-  ChangedVoiceDestination: { available: Schema.Boolean, noDestination: Schema.Boolean },
+  ChangedVoiceDestination: {
+    available: Schema.Boolean,
+    noDestination: Schema.Boolean,
+    disconnected: Schema.NullOr(Schema.String),
+  },
   ChangedVoiceBusyElsewhere: { busy: Schema.Boolean },
   /** Whether the draft holds attachments, uploaded or on their way, as its host is told. */
   ReportedAttachments: { present: Schema.Boolean },

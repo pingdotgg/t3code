@@ -447,6 +447,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   /** The "Linked prompt ready" toast's Replace draft, for the thread the toast names. */
   PressedReplaceLinkedDraft: { threadKey: Schema.String },
+  /** The queued-skill toast's Keep queued, or Stop turn and send (`send`). */
+  PressedQueuedSkillRestart: { toastId: Schema.String, send: Schema.Boolean },
   /** apps/web's "Open link" on a commit-not-in-workspace toast. */
   PressedToastLink: { toastId: Schema.String },
   /** A failed Sharing & access save's Try again. */

@@ -101,6 +101,46 @@ describe("App shortcuts", () => {
       assert.isNull(inPalette(false));
     }),
   );
+
+  it.effect(
+    "the find shortcut leaves the pull request search alone behind a menu, as apps/web (#69401)",
+    () =>
+      Effect.gen(function* () {
+        const keybindings = compileResolvedKeybindingsConfig([
+          { key: "mod+f", command: "chat.find" },
+        ]);
+        const list = yield* appStory(AppRoute.PullRequests());
+        const pressFind = () =>
+          onMac(() =>
+            shortcutOf(
+              stateOf(list.model, {
+                shells: noShells,
+                clientSettings: AsyncResult.initial(),
+                config: AsyncResult.initial(),
+                environmentConfigs: noShells,
+              }),
+              keybindings,
+              press("f", { meta: true }),
+              "bubble",
+              { rightPanel: emptyStore("rightPanel"), terminal: emptyStore("terminal") },
+            ),
+          );
+        assert.deepStrictEqual(pressFind(), AppMessage.PressedShortcut({ command: "chat.find" }));
+        // An open menu on screen keeps focus: the search behind it must not take it.
+        const menu = { closest: () => null };
+        const document = Object.getOwnPropertyDescriptor(globalThis, "document");
+        Object.defineProperty(globalThis, "document", {
+          value: { querySelectorAll: () => [menu], activeElement: null },
+          configurable: true,
+        });
+        try {
+          assert.isUndefined(pressFind());
+        } finally {
+          if (document) Object.defineProperty(globalThis, "document", document);
+          else Reflect.deleteProperty(globalThis, "document");
+        }
+      }),
+  );
 });
 
 describe("homeEnvironmentOf", () => {

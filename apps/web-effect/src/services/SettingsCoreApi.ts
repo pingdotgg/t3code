@@ -61,6 +61,7 @@ import {
   pendingAudioGrant,
   speechModelDownloadErrorDetail,
   voiceAudioGrantSavedKey,
+  voiceDestinationDisconnected,
 } from "@t3tools/client-runtime/voice-input";
 import {
   localStorageReadable,
@@ -278,6 +279,8 @@ export const CoreVoiceEnvironment = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
   connected: Schema.Boolean,
+  /** client-runtime's voiceDestinationDisconnected: known out of reach, not first connecting. */
+  disconnected: Schema.Boolean,
   voiceTranscription: Schema.NullOr(Schema.Boolean),
   /**
    * apps/web's localDefaultEnvironmentId: the primary runs on this machine and transcribes, so a
@@ -1413,6 +1416,7 @@ const make = Effect.gen(function* () {
                     environmentId: entry.environmentId,
                     label: Environments.environmentDisplayLabel(entry, entries),
                     connected: entry.phase === "connected",
+                    disconnected: voiceDestinationDisconnected(entry.connectionPhase),
                     voiceTranscription:
                       config === null
                         ? null

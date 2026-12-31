@@ -1120,7 +1120,10 @@ const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
 
 export function queuedSkillRestart(
   error: unknown,
-  activeRun: OrchestrationV2ThreadProjection["runs"][number] | null | undefined,
+  activeRun:
+    | Pick<OrchestrationV2ThreadProjection["runs"][number], "id" | "activeAttemptId">
+    | null
+    | undefined,
   resolve: M,
 ) {
   if (

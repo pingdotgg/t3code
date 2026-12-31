@@ -132,6 +132,24 @@ export const composerVoiceAvailable = (
     ? environments.some((entry) => entry.localDefault)
     : availableFrom(readiness);
 
+/** apps/web's disconnected-destination toast, whose action opens "Transcribe with". */
+export const VOICE_DESTINATION_DISCONNECTED_TOAST_ID = "voice-destination-disconnected";
+
+/**
+ * apps/web's disconnectedLabel: the chosen environment's name while it is known to be out of
+ * reach, for a choice that sends audio there (itself or its cloud provider).
+ */
+export const disconnectedVoiceLabel = (
+  readiness: SettingsCoreApi.CoreVoiceReadiness,
+  environments: ReadonlyArray<SettingsCoreApi.CoreVoiceEnvironment>,
+) => {
+  if (readiness.destination !== "environment" && readiness.destination !== "cloud") return null;
+  const entry = environments.find(
+    (candidate) => candidate.environmentId === readiness.environmentId,
+  );
+  return entry?.disconnected === true ? entry.label : null;
+};
+
 /** The chosen destination's settled readiness, shared with every other reader. */
 export const settledReadiness = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
   core.voiceReadiness.pipe(Stream.filter((readiness) => !readiness.pending));

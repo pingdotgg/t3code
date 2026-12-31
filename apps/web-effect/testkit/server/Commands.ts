@@ -507,6 +507,10 @@ export const install = (
             },
           ]);
         }
+        // apps/server hands a steer or a consented restart to the provider turn, which this server
+        // never runs; the queued run waits as it was.
+        case "queued-message.promote-to-steer":
+          return;
         case "thread.guest-share.close":
         case "thread.guest-message.dismiss": {
           const projection = threads.projection(command.threadId);

@@ -4,6 +4,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   RunId,
+  RunAttemptId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
@@ -64,6 +65,16 @@ export const ThreadAsk = UiSchema.TaggedEnum({
   LinkedPromptFailed: { message: Schema.String },
   /** The "Linked prompt ready" toast's Replace draft: the waiting linked prompt replaces the draft. */
   ReplaceDraftWithLinkedPrompt: {},
+  /**
+   * The queued-skill toast's choice: Keep queued closes it; Stop turn and send (`send`) stops that
+   * attempt and starts the skill.
+   */
+  RestartForQueuedSkill: {
+    runId: RunId,
+    targetRunId: RunId,
+    attemptId: RunAttemptId,
+    send: Schema.Boolean,
+  },
   /** Open the terminal drawer on this terminal. */
   RevealTerminal: { terminalId: Schema.String },
   /** A `script.<id>.run` shortcut: run the project's script, as apps/web's chat route does. */
@@ -388,6 +399,14 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedToggleTerminal: {},
   PressedToggleDiff: {},
   FailedAction: { message: Schema.String },
+  /** The provider can't steer a queued skill into the turn: apps/web offers to stop it instead. */
+  RefusedQueuedSkill: {
+    runId: RunId,
+    targetRunId: RunId,
+    attemptId: RunAttemptId,
+    title: Schema.String,
+    description: Schema.String,
+  },
   /** `editor.openFavorite` (⌘O): the details card's Open-in button acts, as apps/web's does. */
   /** The details card opened a server's preview: the right panel shows it. */
   RequestedShowPreview: { tabId: Schema.String },

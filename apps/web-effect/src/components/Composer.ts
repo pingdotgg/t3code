@@ -229,6 +229,7 @@ import {
   cleansUp,
   cleanUpTranscript,
   composerVoiceAvailable,
+  disconnectedVoiceLabel,
   localVoiceEnvironment,
   finishDictation,
   interruptedVoiceError,
@@ -237,6 +238,7 @@ import {
   retryDictation,
   startDictation,
   startRawRecording,
+  VOICE_DESTINATION_DISCONNECTED_TOAST_ID,
   voiceErrorOf,
 } from "./desktop/speech/dictation.ts";
 import type { AppleSpeechError } from "./desktop/speech/appleSpeech.ts";
@@ -3389,6 +3391,7 @@ const FOOTER_FIELDS = [
   "voiceRawChoice",
   "voiceError",
   "voiceBusyElsewhere",
+  "voiceDisconnected",
   "voiceSetup",
 ] as const satisfies ReadonlyArray<keyof ComposerView>;
 
@@ -3842,8 +3845,9 @@ function ComposerFooter(
     model.catalog?.keybindings === undefined
       ? DICTATION_SHORTCUT
       : shortcutLabelForCommand("composer.dictation", { keybindings: model.catalog.keybindings });
-  // apps/web's dictationDisabled: a choice-only or answered question takes no dictation.
-  const voiceBlocked = asking && !questionTyping;
+  // apps/web's micDisabled: a choice-only or answered question takes no dictation, but a mic
+  // whose machine is out of reach still explains on a press.
+  const voiceBlocked = asking && !questionTyping && model.voiceDisconnected === null;
   const compactsBeforeSend = compactTokens !== null && !model.keepFullHistory;
   const sendBusy = props.isSending || held;
   // apps/web paints the send button with the stage's artwork when the sidebar shows one.
@@ -4899,12 +4903,14 @@ const stashMessages = Stream.unwrap(
 const voiceDestinationChanges = Stream.unwrap(
   Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
     Stream.zipLatest(core.voiceReadiness, core.voiceEnvironments).pipe(
-      Stream.map(([readiness, environments]) =>
-        ComposerMessage.ChangedVoiceDestination({
-          available: composerVoiceAvailable(readiness, environments),
+      Stream.map(([readiness, environments]) => {
+        const disconnected = disconnectedVoiceLabel(readiness, environments);
+        return ComposerMessage.ChangedVoiceDestination({
+          available: disconnected !== null || composerVoiceAvailable(readiness, environments),
           noDestination: readiness.destination === "unset",
-        }),
-      ),
+          disconnected,
+        });
+      }),
     ),
   ),
 );
@@ -9248,6 +9254,9 @@ const draftContextOf = (
       };
 
 const startVoice = ($: ComposerStep) => {
+  if ($.model.voiceDisconnected !== null) {
+    return explainVoiceDisconnected($, $.model.voiceDisconnected);
+  }
   // apps/web: a model still downloading reopens its setup instead of starting over; one
   // downloading beside the mic already reports there.
   const setup = $.model.voiceSetup;
@@ -9276,6 +9285,23 @@ const startVoice = ($: ComposerStep) => {
               : { requestId: question.pending.requestId, questionId: question.question.id },
         }),
   }).run(StartVoice.make({}));
+};
+
+/**
+ * apps/web's press on a mic whose chosen environment is out of reach: it explains instead of
+ * recording, and never falls back to another machine the person did not choose.
+ */
+const explainVoiceDisconnected = ($: ComposerStep, environment: string) => {
+  const m = messagesFor($.reads.i18n.locale);
+  return $.send(
+    Toast.Owner,
+    Toast.add({
+      id: VOICE_DESTINATION_DISCONNECTED_TOAST_ID,
+      variant: "error",
+      title: m(msg`${{ environment }} is not connected.`),
+      description: m(msg("Reconnect it, or choose another place to transcribe in Voice settings.")),
+    }),
+  );
 };
 
 /**
@@ -9331,7 +9357,9 @@ const startPromptVoice = ($: ComposerStep) => {
       uploadError: null,
     }).run(StartRawVoice.make({}));
   }
-  if (!accepts || $.model.voiceRawChoice !== null) return startVoice($);
+  if (!accepts || $.model.voiceRawChoice !== null || $.model.voiceDisconnected !== null) {
+    return startVoice($);
+  }
   const m = messagesFor($.reads.i18n.locale);
   return startVoice($)
     .evolve({ voiceRawChoice: false })
@@ -9859,6 +9887,7 @@ export const ComposerNoDeps = ComposerDef.make({
       suggestion: null,
       voice: "unavailable",
       voiceNoDestination: false,
+      voiceDisconnected: null,
       voiceError: null,
       voiceTranscript: null,
       voiceStopQueued: false,
@@ -11817,7 +11846,8 @@ export const ComposerNoDeps = ComposerDef.make({
         ...(entries.length === 0 && $.model.panel === "stash" ? { panel: "none" as const } : {}),
       }),
     PressedVoice: ($) =>
-      $.model.voice === "idle" && (questionBlocksVoice($) || $.model.voiceBusyElsewhere)
+      $.model.voice === "idle" &&
+      ((questionBlocksVoice($) && $.model.voiceDisconnected === null) || $.model.voiceBusyElsewhere)
         ? $.model
         : toggleVoice($),
     ReachedVoiceMic: ($) => $.run(PrewarmDictation.make({})),
@@ -11825,11 +11855,13 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.voice === "idle"
         ? $.model.voiceBusyElsewhere
           ? $.model
-          : startVoice($).evolve({
-              voiceTarget: "comment",
-              voiceQuestion: null,
-              voiceDraftHadText: ($.model.citationComment?.draft.trim().length ?? 0) > 0,
-            })
+          : $.model.voiceDisconnected !== null
+            ? explainVoiceDisconnected($, $.model.voiceDisconnected)
+            : startVoice($).evolve({
+                voiceTarget: "comment",
+                voiceQuestion: null,
+                voiceDraftHadText: ($.model.citationComment?.draft.trim().length ?? 0) > 0,
+              })
         : toggleVoice($),
     PressedFinishVoice: ($) => toggleVoice($),
     CancelledVoice: ($) => cancelVoice($),
@@ -11898,9 +11930,10 @@ export const ComposerNoDeps = ComposerDef.make({
     ReportedSavedKeys: ($, { present }) => $.emit(ComposerEvents.ChangedSavedKeys({ present })),
     ChangedVoiceBusyElsewhere: ($, { busy }) =>
       $.model.voiceBusyElsewhere === busy ? $.model : $.evolve({ voiceBusyElsewhere: busy }),
-    ChangedVoiceDestination: ($, { available, noDestination }) =>
+    ChangedVoiceDestination: ($, { available, noDestination, disconnected }) =>
       $.evolve({
         voiceNoDestination: noDestination,
+        voiceDisconnected: disconnected,
         // A dictation under way keeps going; the mic it returns to follows the new choice.
         ...($.model.voice === "idle" || $.model.voice === "unavailable"
           ? { voice: available ? "idle" : "unavailable" }
@@ -11996,9 +12029,11 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedDictationKey: ($, { code, modifiers, at }) => {
       if ($.model.voice === "recording") return finishVoice($);
       if ($.model.voice === "failed") return retryVoice($);
-      if ($.model.voice !== "idle" || questionBlocksVoice($) || $.model.voiceBusyElsewhere) {
-        return $.model;
+      if ($.model.voice !== "idle" || $.model.voiceBusyElsewhere) return $.model;
+      if ($.model.voiceDisconnected !== null) {
+        return explainVoiceDisconnected($, $.model.voiceDisconnected);
       }
+      if (questionBlocksVoice($)) return $.model;
       return startVoice($).evolve({ voicePress: { code, modifiers, at } });
     },
     // apps/web's useDictationShortcut: hold mode, or auto held past 300 ms, finishes on release.

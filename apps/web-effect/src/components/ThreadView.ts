@@ -10,6 +10,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   GuestMessageId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -92,12 +93,13 @@ import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   formatProviderSubagentStatus,
   presentProviderStarting,
+  queuedSkillRestart,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { M } from "gt-i18n";
 
 import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
 import { I18n } from "../i18n/I18n.ts";
-import { asText, localeOf, messagesFor } from "../i18n/messages.ts";
+import { asText, currentLocale, localeOf, messagesFor } from "../i18n/messages.ts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { AttachmentImage } from "./thread/AttachmentImage.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
@@ -192,6 +194,7 @@ import {
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { Icons } from "./Icons.ts";
 import { ThreadAsk, ThreadRequest, ThreadViewMessage } from "./thread/messages.ts";
+import { queuedSkillRestartToastId } from "./thread/queuedSkillRestart.ts";
 import { PoppedOutThreadAction } from "./thread/PoppedOutThreadState.ts";
 import {
   CiteSelectionToolbar,
@@ -1516,6 +1519,10 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueue
     text: Schema.String,
     /** For "start": the active turn to steer it into, else it starts its own turn. */
     targetRunId: Schema.optional(RunId),
+    /** For "start" into a turn: its running attempt, which a refused skill may stop. */
+    targetAttemptId: Schema.optional(RunAttemptId),
+    /** For "start": the user agreed to stop `targetAttemptId` so the queued skill starts. */
+    restart: Schema.optional(Schema.Boolean),
     /** For "reorder": the run it moves before, or null for the end. */
     beforeRunId: Schema.optional(Schema.NullOr(RunId)),
     /** For "edit": the message's kept and added attachments and its context, saved together. */
@@ -1535,7 +1542,17 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueue
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, runId, action, text, targetRunId, beforeRunId, edit }) =>
+      return ({
+        threadId,
+        runId,
+        action,
+        text,
+        targetRunId,
+        targetAttemptId,
+        restart,
+        beforeRunId,
+        edit,
+      }) =>
         (runId === null || action === "resume"
           ? api.resumeQueue(threadId)
           : action === "cancel"
@@ -1543,15 +1560,46 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueue
             : action === "reorder"
               ? api.reorderQueuedRun({ threadId, runId, beforeRunId: beforeRunId ?? null })
               : action === "start"
-                ? api.startQueuedRun({ threadId, runId, targetRunId })
+                ? api.startQueuedRun({
+                    threadId,
+                    runId,
+                    targetRunId,
+                    ...(restart === true ? { restartForSkillAttemptId: targetAttemptId } : {}),
+                  })
                 : edit === undefined
                   ? api.editQueuedRun({ threadId, runId, text })
                   : saveQueuedEdit(api, { threadId, runId, text, ...edit })
         ).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
-            onFailure: (error) =>
-              ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+            onFailure: (error) => {
+              // apps/web's useSendQueuedRun: a skill the provider can't steer in offers to stop
+              // the turn's attempt instead.
+              const skill =
+                action === "start" &&
+                restart !== true &&
+                runId !== null &&
+                targetRunId !== undefined &&
+                targetAttemptId !== undefined
+                  ? queuedSkillRestart(
+                      error._tag === "ThreadApiRequestError" ? error.cause : error,
+                      { id: targetRunId, activeAttemptId: targetAttemptId },
+                      messagesFor(currentLocale()),
+                    )
+                  : null;
+              return skill !== null &&
+                runId !== null &&
+                targetRunId !== undefined &&
+                targetAttemptId !== undefined
+                ? ThreadViewMessage.RefusedQueuedSkill({
+                    runId,
+                    targetRunId,
+                    attemptId: targetAttemptId,
+                    title: skill.title,
+                    description: skill.message,
+                  })
+                : ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) });
+            },
           }),
         );
     }),
@@ -2760,6 +2808,29 @@ const ThreadViewBase = Html.component({
           },
           LinkedPromptFailed: ({ message }) =>
             askComposer($, ComposerAsk.LinkedPromptFailed({ message })),
+          // apps/web: a message being edited meanwhile keeps its place in the queue.
+          RestartForQueuedSkill: ({ runId, targetRunId, attemptId, send }) => {
+            const threadKey = threadKeyOf($.props);
+            const closed = $.send(
+              Toast.ScopedOwner,
+              Toast.closeScoped(
+                queuedSkillRestartToastId({ threadKey, runId, targetRunId, attemptId }),
+              ),
+            );
+            return !send || $.model.editingQueuedRunId === runId
+              ? closed
+              : closed.run(
+                  UpdateQueuedRun.make({
+                    threadId: $.props.threadId,
+                    runId,
+                    action: "start",
+                    text: "",
+                    targetRunId,
+                    targetAttemptId: attemptId,
+                    restart: true,
+                  }),
+                );
+          },
           RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId),
           Reentered: () => $.evolve({ reentries: $.model.reentries + 1 }),
           // apps/web's runProjectScript from a shortcut, which the scripts row then leads with.
@@ -3830,6 +3901,7 @@ const ThreadViewBase = Html.component({
             action: "start",
             text: "",
             ...(queued.targetRunId === null ? {} : { targetRunId: queued.targetRunId }),
+            ...(queued.targetAttemptId === null ? {} : { targetAttemptId: queued.targetAttemptId }),
           }),
         );
       },
@@ -3847,6 +3919,7 @@ const ThreadViewBase = Html.component({
             action: "start",
             text: "",
             ...(first.targetRunId === null ? {} : { targetRunId: first.targetRunId }),
+            ...(first.targetAttemptId === null ? {} : { targetAttemptId: first.targetAttemptId }),
           }),
         );
       },
@@ -4079,6 +4152,20 @@ const ThreadViewBase = Html.component({
       PressedToggleTerminal: ($) =>
         $.evolve({ revealTerminalId: null }).emit(ThreadViewEvents.RequestedToggleTerminal()),
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
+      // apps/web's stacked thread toast: shown in this thread, whose owner gives it the actions.
+      RefusedQueuedSkill: ($, { runId, targetRunId, attemptId, title, description }) => {
+        const threadKey = threadKeyOf($.props);
+        return $.send(
+          Toast.ScopedOwner,
+          Toast.addScoped(threadKey, {
+            id: queuedSkillRestartToastId({ threadKey, runId, targetRunId, attemptId }),
+            variant: "info",
+            title,
+            description,
+            timeout: 12_000,
+          }),
+        );
+      },
     },
     subscriptions: ({ props, model, queries }) => {
       const snapshot = snapshotOf(queries.thread);

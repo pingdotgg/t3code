@@ -121,6 +121,7 @@ it.effect("loads a queued message into its composer to edit, as the main thread 
               editable: true,
               send: "steer",
               targetRunId: null,
+              targetAttemptId: null,
             },
           ],
         },

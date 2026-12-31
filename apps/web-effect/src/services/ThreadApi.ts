@@ -38,6 +38,7 @@ import {
   type GuestShareId,
   type MessageId,
   type EnvironmentId,
+  type RunAttemptId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -437,6 +438,8 @@ export class ThreadApi extends Context.Service<
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly targetRunId?: RunId | undefined;
+      /** Consent to stop only this attempt of the active turn, for a skill it cannot steer in. */
+      readonly restartForSkillAttemptId?: RunAttemptId | undefined;
     }) => Effect.Effect<void, RequestError>;
     readonly editQueuedRun: (input: {
       readonly threadId: ThreadId;
@@ -1535,14 +1538,19 @@ const make = Effect.gen(function* () {
         "reorderQueuedRun",
         threadId,
       )(Operations.reorderQueuedRun({ threadId, runId, beforeRunId })),
-    startQueuedRun: ({ threadId, runId, targetRunId }) =>
+    startQueuedRun: ({ threadId, runId, targetRunId, restartForSkillAttemptId }) =>
       command(
         "startQueuedRun",
         threadId,
       )(
         targetRunId === undefined
           ? Operations.resumeThreadQueue({ threadId, runId })
-          : Operations.promoteQueuedRun({ threadId, queuedRunId: runId, targetRunId }),
+          : Operations.promoteQueuedRun({
+              threadId,
+              queuedRunId: runId,
+              targetRunId,
+              ...(restartForSkillAttemptId === undefined ? {} : { restartForSkillAttemptId }),
+            }),
       ),
     editQueuedRun: ({ threadId, runId, text, edit }) =>
       command(

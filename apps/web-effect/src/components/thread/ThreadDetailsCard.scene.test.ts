@@ -426,6 +426,58 @@ it.effect("breaks the Changes row down by kind of file, lock files as generated 
   }),
 );
 
+it.effect(
+  "the Changes row keeps the comparison branch visible and four-digit totals exact, as apps/web (#69651)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+      s.shared(StoredLastInvokedScripts, {})
+        .shared(ThreadDetailsPullRequestsExpanded, false)
+        .shared(ThreadDetailsIssuesExpanded, false)
+        .shared(FailedCommits, null)
+        .expectMount(FitDetailsDensity({ density: "full" }));
+      s.shared(I18n, { locale: "en" })
+        .keepPending("access")
+        .keepPending("config")
+        .keepPending("remoteOpen")
+        .keepPending("remoteEditors")
+        .keepPending("settings")
+        .keepPending("relations")
+        .keepPending("facts")
+        .loaded("vcs", {
+          isRepo: true,
+          hasPrimaryRemote: true,
+          hasOnlyOriginRemote: true,
+          isDefaultRef: false,
+          refName: "t3/feature",
+          hasWorkingTreeChanges: false,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+          hasUpstream: false,
+          aheadCount: 0,
+          behindCount: 0,
+          pr: null,
+        })
+        .resolve(
+          LoadBranchChanges,
+          ThreadDetailsCardMessage.LoadedBranchChanges({
+            changes: {
+              insertions: 9_999,
+              deletions: 10_000,
+              baseRef: "origin/main",
+              breakdown: null,
+            },
+          }),
+        )
+        // With only origin, its name takes room from the branch; the tooltip keeps the full ref.
+        .expect(Locator.text("vs main", { exact: true }))
+        .toHaveAttribute("title", "vs origin/main")
+        .expect(Locator.text("+9,999", { exact: true }))
+        .toExist()
+        .expect(Locator.text("-10k", { exact: true }))
+        .toExist();
+    }),
+);
+
 const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
 const encodeShell = Schema.encodeSync(OrchestrationV2ThreadShell);
 

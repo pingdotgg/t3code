@@ -1,4 +1,8 @@
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
+  SKILL_REQUIRES_NEW_TURN_CODE,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -265,6 +269,95 @@ it.effect(
     }).pipe(
       Effect.provide(
         appWith([Turns.run("run-1", 1, "running", "msg-user", { completedAt: null })]),
+      ),
+    ),
+);
+
+it.effect(
+  "a queued skill the provider can't steer in offers to stop the turn and send it, as apps/web (#69653)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const promotions = () =>
+        server.commands.log.flatMap((command) =>
+          command.type === "queued-message.promote-to-steer" ? [command] : [],
+        );
+      const sendNow = HtmlLocator.role("button", { name: /^Send now/ });
+      yield* play.expect(sendNow).toExist();
+      yield* play.click(sendNow);
+      yield* play
+        .expect(Locator.text("Skill cannot be steered without a new turn", { exact: false }))
+        .toExist();
+      // The refused steer started nothing; the turn stops only on the user's word.
+      assert.deepStrictEqual(
+        promotions().map((command) => command.restartForSkillAttemptId),
+        [undefined],
+      );
+      yield* play.click(button("Stop turn and send"));
+      // The toast leaves as it closes.
+      yield* play
+        .expect(
+          Locator.and(
+            Locator.attr("data-slot", "toast"),
+            Locator.not(Locator.attr("data-ending-style", "")),
+          ),
+        )
+        .toBeAbsent();
+      assert.deepStrictEqual(
+        promotions().map((command) => [command.queuedRunId, command.restartForSkillAttemptId]),
+        [
+          ["run-3", undefined],
+          ["run-3", "attempt-2"],
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            commands: {
+              decide: (command) =>
+                command.type === "queued-message.promote-to-steer" &&
+                command.restartForSkillAttemptId === undefined
+                  ? Effect.fail(
+                      new OrchestrationV2DispatchCommandError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                        message: "Skills need a new turn.",
+                        code: SKILL_REQUIRES_NEW_TURN_CODE,
+                      }),
+                    )
+                  : Effect.void,
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...clampTurn,
+                    runs: [
+                      Turns.run("run-1", 1, "completed", "msg-user"),
+                      // Still starting, so a queued message may steer into it.
+                      Turns.run("run-2", 2, "starting", "msg-user", {
+                        completedAt: null,
+                        activeAttemptId: "attempt-2",
+                      }),
+                      Timeline.run(THREAD, "run-3", 3, "queued", "msg-skill"),
+                    ],
+                    messages: [
+                      ...clampTurn.messages,
+                      Timeline.userMessage(THREAD, "msg-skill", "run-3", "$deploy the release"),
+                    ],
+                    turnItems: clampTurn.visibleTurnItems.map((row) => row.item),
+                  },
+                },
+              },
+            },
+          },
+        }),
       ),
     ),
 );
