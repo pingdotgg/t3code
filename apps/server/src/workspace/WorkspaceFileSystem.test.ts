@@ -715,64 +715,70 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect("keeps the old text until the new text is complete, and changes made meanwhile", () =>
+    it.effect("puts the old text back at the next start when the server died during a save", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
         const cwd = yield* makeTempDir;
-        const file = path.join(cwd, "notes.md");
-        yield* writeTextFile(cwd, "notes.md", "original");
-        yield* fileSystem.chmod(file, 0o751);
-        const { mode } = yield* fileSystem.stat(file);
-        const save = (contents: string, ifRevisions?: ReadonlyArray<string>) =>
-          workspaceFileSystem.writeFile({
-            cwd,
-            relativePath: "notes.md",
-            contents,
-            ...(ifRevisions && { ifRevisions }),
-          });
+        const names = ["longer.md", "shorter.md", "changed.md"];
+        const inodes = new Map<string, unknown>();
+        for (const name of names) {
+          yield* writeTextFile(cwd, name, "original");
+          inodes.set(name, (yield* fileSystem.stat(path.join(cwd, name))).ino);
+        }
 
         const fsPromises: {
           writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
-          readFile: (target: string, encoding: "utf8") => Promise<string>;
+          unlink: (target: string) => Promise<void>;
         } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
-        const { writeFile, readFile } = fsPromises;
-        let onDisk = "";
+        const { writeFile, unlink } = fsPromises;
+        const cutOff = Promise.withResolvers<void>();
+        const recovered = Promise.withResolvers<void>();
+        const never = Promise.withResolvers<void>();
+        let writes = 0;
+        let removed = 0;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
+            // Each save stops where a kill can stop it: partway, or before the file is shortened.
             fsPromises.writeFile = async (target, contents, ...rest) => {
-              await writeFile(target, contents, ...rest);
-              onDisk = await readFile(file, "utf8");
-              if (contents !== "replacement") await writeFile(file, "from an agent");
-              if (contents === "no space") throw new Error("ENOSPC");
+              await writeFile(target, contents.slice(0, 4), ...rest);
+              if (++writes === names.length) cutOff.resolve();
+              await never.promise;
+            };
+            fsPromises.unlink = async (target) => {
+              await unlink(target);
+              if (target.startsWith(stateDir) && ++removed === names.length) recovered.resolve();
             };
             NodeModule.syncBuiltinESMExports();
           }),
           () =>
             Effect.sync(() => {
               fsPromises.writeFile = writeFile;
+              fsPromises.unlink = unlink;
               NodeModule.syncBuiltinESMExports();
             }),
         );
-
-        // A server killed at this point leaves what is on disk.
-        yield* save("replacement");
-        expect(onDisk).toBe("original");
-        expect(yield* fileSystem.readFileString(file)).toBe("replacement");
-        expect((yield* fileSystem.stat(file)).mode).toBe(mode);
-
-        for (const contents of ["mine", "no space"]) {
-          yield* writeTextFile(cwd, "notes.md", "replacement");
-          const refused = yield* Effect.flip(save(contents, [fileContentRevision("replacement")]));
-          expect(refused._tag).toBe("WorkspaceFileChangedError");
-          expect(yield* fileSystem.readFileString(file)).toBe("from an agent");
+        for (const relativePath of names) {
+          const contents = relativePath === "shorter.md" ? "new!" : "replacement";
+          yield* Effect.forkChild(workspaceFileSystem.writeFile({ cwd, relativePath, contents }));
         }
+        yield* Effect.promise(() => cutOff.promise);
+        const read = (name: string) => fileSystem.readFileString(path.join(cwd, name));
+        expect(yield* read("longer.md")).toBe("replinal");
+        expect(yield* read("shorter.md")).toBe("new!inal");
+        yield* writeTextFile(cwd, "changed.md", "from an agent");
 
-        // Without `ifRevisions` a save replaces whatever is there.
-        yield* save("mine");
-        expect(yield* fileSystem.readFileString(file)).toBe("mine");
-        expect(yield* fileSystem.readDirectory(cwd)).toEqual(["notes.md"]);
+        yield* WorkspaceFileSystem.make.pipe(Effect.provide(layerKnownWorkspacesTest));
+        yield* Effect.promise(() => recovered.promise);
+        expect(yield* read("longer.md")).toBe("original");
+        expect(yield* read("shorter.md")).toBe("original");
+        expect(yield* read("changed.md")).toBe("from an agent");
+        // A new inode would drop the file's ACL and leave containers that mount it with the old one.
+        for (const name of names) {
+          expect((yield* fileSystem.stat(path.join(cwd, name))).ino).toEqual(inodes.get(name));
+        }
       }),
     );
 
