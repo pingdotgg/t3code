@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/providerSetup";
 import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { supportsFxInstall } from "@t3tools/provider-fx/server";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 import { vendorCliBinary, type VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -126,7 +127,22 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const vendorRoute = (driver: VendorCliInstallDriver, env: NodeJS.ProcessEnv): InstallRoute => ({
     start: vendorInstallation.start({ driver, env }),
     cancel: (operationId) => vendorInstallation.cancel(driver, operationId),
-    changes: vendorInstallation.changes(driver),
+    // One state per CLI, but an instance with its own folders may not find what another installed.
+    changes: vendorInstallation.changes(driver).pipe(
+      Stream.mapEffect((state) =>
+        state.phase !== "succeeded"
+          ? Effect.succeed(state)
+          : resolveCommandPath(vendorCliBinary(driver), { env }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.map((found) =>
+                found === state.executablePath
+                  ? state
+                  : { ...state, phase: "idle" as const, installedVersion: null },
+              ),
+            ),
+      ),
+    ),
     checkForUpdate: Effect.void,
     remove: undefined,
   });
