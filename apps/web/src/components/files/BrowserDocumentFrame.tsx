@@ -60,6 +60,8 @@ import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
 
+import { useMessages } from "gt-react";
+import { openInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
@@ -70,7 +72,6 @@ import { normalizeModifierKey } from "~/shortcutModifierState";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 
@@ -500,11 +501,12 @@ export function HtmlRenderDocument(props: {
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
+  const messages = useMessages();
   const open = useEffectEvent((url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
     if (modifiers.metaKey || modifiers.ctrlKey) {
-      void readLocalApi()
-        ?.shell.openExternal(url)
-        .catch((cause: unknown) => console.error(cause));
+      void openInSystemBrowser(props.threadRef?.environmentId ?? null, url, messages).catch(
+        (cause: unknown) => console.error(cause),
+      );
       return;
     }
     const event = {

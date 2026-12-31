@@ -5,6 +5,7 @@ import {
   readFilePreviewSize,
 } from "@t3tools/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
   ARCHIVE_MAX_BYTES,
@@ -40,6 +41,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useListBottomPadding, useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl } from "../../ui/uikit.ts";
+import { useOpenDocumentLink } from "../browser/openLocalPreview.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -144,6 +146,7 @@ async function openArchive(
 
 /** apps/mobile's ZipArchiveView: downloads, unlocks, searches, and previews entries inside a ZIP archive. */
 export function ZipArchiveView(props: {
+  readonly environmentId: EnvironmentId;
   readonly name: string;
   readonly url: string | null;
   readonly sizeBytes?: number;
@@ -154,6 +157,7 @@ export function ZipArchiveView(props: {
   return (
     <ZipArchiveSession
       key={`${file.url ?? ""}:${revision}:${loadAnyway}`}
+      environmentId={props.environmentId}
       name={props.name}
       url={file.url}
       onLoad={() => file.setLoaded(true)}
@@ -166,6 +170,7 @@ export function ZipArchiveView(props: {
 }
 
 function ZipArchiveSession(props: {
+  readonly environmentId: EnvironmentId;
   readonly name: string;
   readonly url: string | null;
   readonly sizeBytes?: number;
@@ -290,6 +295,7 @@ function ZipArchiveSession(props: {
   if (selectedEntry !== null) {
     return (
       <ZipEntryPreview
+        environmentId={props.environmentId}
         archiveName={props.name}
         entry={selectedEntry}
         onBack={() => setSelectedEntry(null)}
@@ -535,11 +541,13 @@ function ZipArchiveSession(props: {
 }
 
 function ZipEntryPreview(props: {
+  readonly environmentId: EnvironmentId;
   readonly archiveName: string;
   readonly entry: ZipEntry;
   readonly onBack: () => void;
 }) {
   const { entry } = props;
+  const openLink = useOpenDocumentLink(props.environmentId);
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -645,7 +653,7 @@ function ZipEntryPreview(props: {
                 paddingRight: 16,
               }}
             >
-              <Markdown text={decoded.text} />
+              <Markdown text={decoded.text} onLinkPress={openLink} />
             </ScrollViewContent>
           </ScrollView>
         ) : (

@@ -472,6 +472,7 @@ export function AttachmentFilePreview(props: {
             <ChatMarkdown
               text={maskMarkdownFrontmatter(content.text)}
               cwd={undefined}
+              environmentId={props.asset?.environmentId}
               className="mx-auto max-w-4xl px-6 py-5"
             />
           </div>

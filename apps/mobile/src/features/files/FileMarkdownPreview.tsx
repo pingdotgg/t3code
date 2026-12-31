@@ -1,3 +1,4 @@
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
@@ -14,6 +15,8 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { loopbackUrlForDevice } from "../browser/browserTabs";
+import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
@@ -130,6 +133,7 @@ export function FileMarkdownPreview(props: {
   readonly onRefresh?: () => Promise<void> | void;
 }) {
   const navigation = useNavigation();
+  const openLocalPreview = useOpenLocalPreview();
   const gt = useGT();
   const bottomInset = useUnadjustedBottomInset();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
@@ -272,7 +276,21 @@ export function FileMarkdownPreview(props: {
     openMedia(href, true);
   };
   const onLinkPress = (href: string) => {
-    if (!openMedia(href)) void tryOpenWebLink(href, "markdown-link");
+    if (openMedia(href)) return;
+    // Safari would open the phone's own localhost, so these open through the environment's tunnel.
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId));
+    const tunnelOff = config !== null && !allowsPreviewTunnel(config);
+    const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(href);
+    if (deviceUrl === null) {
+      void tryOpenWebLink(href, "markdown-link");
+      return;
+    }
+    const environmentId = String(props.environmentId);
+    if (props.threadId === null) {
+      navigation.navigate("ThreadLocalPreview", { environmentId, url: deviceUrl });
+    } else {
+      openLocalPreview({ environmentId, threadId: String(props.threadId) }, deviceUrl);
+    }
   };
 
   const refreshControl = props.onRefresh ? (

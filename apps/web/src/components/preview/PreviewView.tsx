@@ -9,6 +9,7 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
 } from "@t3tools/contracts/browserProfile";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
@@ -33,7 +34,7 @@ import {
   previewPdfAssetUrl,
   resolveSearchUrlTemplate,
 } from "@t3tools/shared/preview";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
@@ -45,7 +46,6 @@ import {
 import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerDraftStore";
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
-import { ensureLocalApi } from "~/localApi";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getClientSettings } from "~/hooks/useSettings";
 import { textDirection } from "~/textDirection";
@@ -55,10 +55,8 @@ import {
   updatePreviewServerSnapshot,
   useThreadPreviewState,
 } from "~/previewStateStore";
-import {
-  resolveDiscoveredServerUrl,
-  resolveExternalServerUrl,
-} from "~/browser/browserTargetResolver";
+import { resolveDiscoveredServerUrl } from "~/browser/browserTargetResolver";
+import { openInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
@@ -161,8 +159,6 @@ function previewProfileName(
   );
 }
 
-const localApi = typeof window === "undefined" ? null : ensureLocalApi();
-
 function ServerTabFileNotShown(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
@@ -170,6 +166,7 @@ function ServerTabFileNotShown(props: {
   readonly download: { readonly id: string; readonly fileName: string };
 }) {
   const access = usePreviewStreamAccess(props.threadRef.environmentId);
+  const messages = useMessages();
   return (
     <PreviewFileNotShown
       url={props.url}
@@ -182,9 +179,20 @@ function ServerTabFileNotShown(props: {
             )
           : null
       }
-      onOpen={() => void localApi?.shell.openExternal(props.url).catch(() => undefined)}
+      onOpen={() => openTabInSystemBrowser(props.threadRef.environmentId, props.url, messages)}
     />
   );
+}
+
+/** A tab's localhost is the environment's; the system browser needs its own route there. */
+function openTabInSystemBrowser(environmentId: EnvironmentId, url: string, m: M) {
+  void openInSystemBrowser(environmentId, url, m).catch((error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title: m(msg("Unable to open in browser")),
+      description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+    });
+  });
 }
 
 function focusPreviewWebview(runtimeTabId: string) {
@@ -528,10 +536,7 @@ export function PreviewView({
   };
 
   const handleOpenInBrowser = () => {
-    if (!localApi || !url) return;
-    // A desktop tab's localhost is the environment's; the system browser needs its own route there.
-    const externalUrl = isServerTab ? url : resolveExternalServerUrl(threadRef.environmentId, url);
-    void localApi.shell.openExternal(externalUrl).catch(() => undefined);
+    if (url) openTabInSystemBrowser(threadRef.environmentId, url, messages);
   };
 
   const moveTarget = alternatePreviewRuntime(

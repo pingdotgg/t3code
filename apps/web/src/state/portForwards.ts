@@ -148,14 +148,21 @@ export const findPortForward = (
     (forward) => forward.environmentId === environmentId && forward.remotePort === remotePort,
   );
 
+const ipcErrorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const isSameMachineText = (raw: string) => raw.includes("LoopbackTunnelSameMachineError");
+
+/** Whether `forwardPort` refused because the environment's localhost is already this computer's. */
+export const isSameMachineForwardError = (error: unknown): boolean =>
+  error instanceof Error && isSameMachineText(ipcErrorText(error.cause));
+
 export function forwardPort(environmentId: EnvironmentId, remotePort: number, m: M) {
   const bridge = previewBridge();
   if (!bridge)
     return Promise.reject(translatableError(msg("Port forwarding needs the desktop app.")));
   return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
-    const raw = error instanceof Error ? error.message : String(error);
+    const raw = ipcErrorText(error);
     throw new Error(
-      raw.includes("LoopbackTunnelSameMachineError")
+      isSameMachineText(raw)
         ? m(
             msg`This environment runs on this computer, so localhost:${{ port: remotePort }} already reaches it.`,
           )

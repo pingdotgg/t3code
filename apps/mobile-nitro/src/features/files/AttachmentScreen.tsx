@@ -55,6 +55,7 @@ import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { ZipArchiveView } from "./ZipArchiveView.tsx";
+import { useOpenDocumentLink } from "../browser/openLocalPreview.ts";
 
 class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("AttachmentTextError", {
   message: Schema.String,
@@ -246,6 +247,7 @@ function AttachmentContent(props: {
             subtitle={subtitle}
             kind={viewer}
             ranged={attachment.sizeBytes > 0}
+            environmentId={props.environmentId}
           />
         )
       ) : (
@@ -269,7 +271,12 @@ function AttachmentContent(props: {
             }}
           />
           {viewer === "zip" ? (
-            <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />
+            <ZipArchiveView
+              environmentId={props.environmentId}
+              name={attachment.name}
+              url={url}
+              sizeBytes={attachment.sizeBytes}
+            />
           ) : viewer === "image" ? (
             <FittedImage url={url} />
           ) : viewer === "pdf" ? (
@@ -302,9 +309,11 @@ function AttachmentText(props: {
   readonly subtitle: string;
   readonly kind: "text" | "markdown" | "svg";
   readonly ranged: boolean;
+  readonly environmentId: AttachmentParams["environmentId"];
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const openLink = useOpenDocumentLink(props.environmentId);
   const insets = useSafeArea("left", "right");
   const markdownBottomPadding = useListBottomPadding(32);
   const [rendered, setRendered] = useState(true);
@@ -408,7 +417,7 @@ function AttachmentText(props: {
               paddingRight: insets.right + 16,
             }}
           >
-            <Markdown text={content.text} />
+            <Markdown text={content.text} onLinkPress={openLink} />
           </ScrollViewContent>
         </ScrollView>
       ) : (
