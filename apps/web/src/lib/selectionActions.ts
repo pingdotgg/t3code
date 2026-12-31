@@ -1,3 +1,5 @@
+import { isElectron } from "~/env";
+
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
@@ -161,8 +163,9 @@ export function observeSelectionActions({
     cancel();
     onDismiss("interaction");
     if (event.pointerType !== "touch" || !canHandleTouchSelection?.(event.target)) return;
-    // Keep Chromium's selection handles without opening Electron's edit menu over them.
-    event.preventDefault();
+    // The desktop app's edit menu opens over the selection handles. In a browser this event also
+    // brings up the native Copy bar, which has to stay.
+    if (isElectron) event.preventDefault();
     touchSelection = true;
     dismissed = false;
     schedule(0);

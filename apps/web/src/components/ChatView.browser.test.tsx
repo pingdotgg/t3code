@@ -1986,7 +1986,8 @@ it("offers Cite after a touch long press and follows selection handle changes", 
   const menu = new PointerEvent("contextmenu", touch);
   reply.dispatchEvent(menu);
   reply.dispatchEvent(new PointerEvent("pointercancel", touch));
-  expect(menu.defaultPrevented).toBe(true);
+  // Android Chrome shows its Copy bar only when the page leaves this event alone.
+  expect(menu.defaultPrevented).toBe(false);
   const cite = page.getByRole("button", { name: "Cite selection in composer" });
   await expect.element(cite).toBeVisible();
 
