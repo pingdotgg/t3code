@@ -18,6 +18,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import type {
   BridgeCompleteFastInput,
   BridgeEvent,
@@ -510,12 +511,15 @@ export function translateT3ProjectEvent(event: ApplicationProjectEvent): BridgeE
 function dispatchProjectStoredEvent(
   stored: ApplicationStoredEvent,
   emit: (event: BridgeEvent) => void,
+  isScratchProject: (project: { readonly workspaceRoot: string }) => boolean,
 ): void {
   // Thread domain events arrive through `eventSink.stream()`; only project events come from here.
   if ("event" in stored) return;
   if (stored.aggregateKind !== "project") return;
   const translated = translateT3ProjectEvent(stored);
-  if (translated !== null) emit(translated);
+  if (translated === null) return;
+  if (translated.type === "project.created" && isScratchProject(translated.project)) return;
+  emit(translated);
 }
 
 export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
@@ -792,16 +796,27 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
     return false;
   };
 
+  const scratchRoot =
+    typeof config.baseDir === "string" && config.baseDir.length > 0
+      ? normalizeProjectPathForComparison(`${config.baseDir.replace(/[/\\]+$/, "")}/scratch`)
+      : null;
+  const isScratchProject = (project: { readonly workspaceRoot: string }): boolean =>
+    scratchRoot !== null &&
+    normalizeProjectPathForComparison(project.workspaceRoot) === scratchRoot;
+
   const bridge: T3Bridge = {
     dataDir: config.stateDir,
     mcpBaseUrl,
     listProjects: async () => {
       const shells = await runOr(projectService.listShells(), []);
-      return shells.map((shell) => bridgeProjectOf(shell));
+      return shells
+        .filter((shell) => !isScratchProject(shell))
+        .map((shell) => bridgeProjectOf(shell));
     },
     getProject: async (projectId) => {
       const shell = await runOr(projectService.getShell(ProjectId.make(projectId)), null);
-      return shell !== null && Option.isSome(shell) ? bridgeProjectOf(shell.value) : null;
+      if (shell === null || Option.isNone(shell) || isScratchProject(shell.value)) return null;
+      return bridgeProjectOf(shell.value);
     },
     listThreads: async () => {
       const decode = await runOr(projectionStore.readShellSnapshot({ location: "active" }), null);
@@ -1003,7 +1018,7 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
           eventStore.streamApplicationEvents({ afterSequence: latestSequence }).pipe(
             Stream.runForEach((stored: ApplicationStoredEvent) =>
               Effect.sync(() => {
-                dispatchProjectStoredEvent(stored, emit);
+                dispatchProjectStoredEvent(stored, emit, isScratchProject);
               }),
             ),
           ),

@@ -88,9 +88,7 @@ export const layer = Layer.effect(
       const pending = (async () => {
         try {
           if (options?.allowFresh !== true && engine.registry.findMaster() === null) {
-            const projects = await runWithContext(
-              projectService.listShells().pipe(Effect.orElseSucceed(() => [])),
-            );
+            const projects = await runtime.bridge.listProjects();
             if (projects.length === 0) {
               await engine.start({ bootstrapMaster: false });
               return;

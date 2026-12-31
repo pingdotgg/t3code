@@ -417,6 +417,12 @@ export class SocietyRegistry {
 
   async syncProjects(): Promise<void> {
     const projects = await this.#bridge.listProjects();
+    const activeIds = new Set(projects.map((project) => project.id));
+    for (const existing of this.listProjects()) {
+      if (!activeIds.has(existing.t3_project_id)) {
+        this.onProjectDeleted(existing.t3_project_id);
+      }
+    }
     for (const project of projects) await this.ensureProject(project);
   }
 
