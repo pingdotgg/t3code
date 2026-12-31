@@ -549,6 +549,23 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
   );
 
+  it.effect("keeps an added Codex instance's login apart from the default instance's", () =>
+    Effect.gen(function* () {
+      const create = (id: string) =>
+        CodexDriver.create({
+          instanceId: ProviderInstanceId.make(id),
+          displayName: id,
+          enabled: false,
+          environment: [],
+          // What Settings > Providers > Add provider > Codex saves.
+          config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+        });
+      const original = yield* create("codex");
+      const added = yield* create("codex_second");
+      expect(added.auth?.credentialBinding?.key).not.toBe(original.auth?.credentialBinding?.key);
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
+  );
+
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
