@@ -1400,7 +1400,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   discovery === "exited" ? 17 : 8,
                   { id, cursor: "8" },
                 ),
-                ...(discovery === "exited" ? [] : req("shell.remove", { id })),
+                ...(discovery === "exited"
+                  ? reqData(
+                      "session.get",
+                      { sessionID: SESSION },
+                      sessionInfo({ permissions: externalT3Rules }),
+                    )
+                  : req("shell.remove", { id })),
               ],
           {
             version: discovery === "shell" ? "2.2.1" : "2.2.6",
@@ -1459,6 +1465,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           cmds.at(-1)?.status,
           discovery === "settled" || discovery === "exited" ? "completed" : "interrupted",
         );
+        if (discovery === "exited") {
+          // A model change resumes the live session, maybe before the server stored that end.
+          assert.lengthOf(pt.pendingBackgroundTasks ?? [], 1);
+          const resumed = yield* session.resumeThread({ providerThread: pt });
+          assert.deepEqual(resumed.pendingBackgroundTasks, []);
+        }
         assert.equal(
           cmds.at(-1)?.output,
           discovery === "exited" ? "retained finished" : "retained",
@@ -2953,6 +2965,30 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         }
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }),
+  );
+
+  it.effect("stops waiting for a background script the agent cancelled itself", () =>
+    Effect.gen(function* () {
+      const jobID = "cm_script";
+      const { thread, session } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...toolOk(
+          "call-script",
+          "execute",
+          { code: "work()" },
+          [{ type: "text", text: "Running" }],
+          { jobID },
+        ),
+        ...toolOk("call-cancel", "cancel", { ids: [jobID] }, [
+          { type: "text", text: `Cancelled ${jobID}.` },
+        ]),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
   );
 
   it.effect("retains a thread across failed script discovery on resume and reconnect", () =>
@@ -4631,7 +4667,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect(
-    "projects native todos, surfaces Code Mode outputs, and marks non-zero shell exit failed",
+    "projects native todos, surfaces Code Mode outputs, and marks failed and timed-out shells failed",
     () =>
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
@@ -4749,6 +4785,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             [{ type: "text", text: "1 failed\n" }],
             { status: "completed", truncated: false, exit: 1 },
           ),
+          ...toolOk(
+            "call-timeout",
+            "shell",
+            { command: "sleep 30" },
+            [{ type: "text", text: "Command timed out" }],
+            {
+              status: "timeout",
+              truncated: false,
+              signal: "SIGTERM",
+              timeout: true,
+              shellID: "sh_t",
+            },
+          ),
           textEnded("msg_answer", "The screenshot is at shots/home.png"),
           ev("session.inbox.enqueued", {
             inboxID: "msg_shell_report",
@@ -4832,12 +4881,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ]);
         assert.include(JSON.stringify(execSend?.output), "keep");
         const items = harness.turnItems();
-        const cmd = items.find((i) => i.nativeItemRef?.nativeId?.endsWith("call-exit"));
-        assert.deepInclude(cmd, { type: "command_execution", status: "failed", exitCode: 1 });
-        assert.equal(
-          harness.eventsOf("node.updated").findLast((e) => e.node.id === cmd?.nodeId)?.node.status,
-          "failed",
-        );
+        for (const [call, result] of [
+          ["call-exit", { status: "failed", exitCode: 1 }],
+          ["call-timeout", { status: "failed" }],
+        ] as const) {
+          const cmd = items.find((i) => i.nativeItemRef?.nativeId?.endsWith(call));
+          assert.deepInclude(cmd, { type: "command_execution", ...result });
+          assert.equal(
+            harness.eventsOf("node.updated").findLast((e) => e.node.id === cmd?.nodeId)?.node
+              .status,
+            "failed",
+          );
+        }
         assert.isTrue(items.some((i) => i.type === "notification"));
         const answer = items.find(
           (i) => i.type === "assistant_message" && i.text === "The screenshot is at shots/home.png",

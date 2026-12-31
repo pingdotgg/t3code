@@ -43,6 +43,7 @@ import {
   isRuntimeModeAbove,
 } from "@t3tools/contracts/providerPolicy";
 import type { ThreadTokenUsageSnapshot, TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import { neutralizeAssistantCitationSlashCommands } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
@@ -550,6 +551,8 @@ export interface AcpAdapterFlavor {
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
+  /** Neutralize quoted slash commands in `<assistant_citations>` for agents that scan mid-prompt. */
+  readonly neutralizeCitationSlashCommands?: ReadonlyArray<string>;
   readonly clientCapabilitiesMeta?: NonNullable<
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
@@ -12089,8 +12092,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* quarantineNativeTransportAtGeneration(generation);
               yield* advanceRuntimeCallbackGeneration;
               yield* requireRuntimeRestart;
-              yield* cancelPendingRuntimeRequests();
               yield* terminalizeOpenForegroundTools(context, "failed");
+              yield* clearTerminatedBackgroundWork();
               // Bounded: it runs under the transition permit that Stop and the next turn wait on.
               const checkPromptOutcome = context.inactivityOutcomeCheck;
               const recorded =
@@ -12287,6 +12290,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
         });
 
+        const neutralizePromptCitationSlashCommands = Effect.fnUntraced(function* (
+          text: string,
+          sessionId: string | null,
+        ) {
+          if (flavor.neutralizeCitationSlashCommands === undefined) return text;
+          const advertised =
+            sessionId === null
+              ? undefined
+              : (yield* SubscriptionRef.get(advertisedCommandNames)).get(sessionId);
+          const commandNames = [
+            ...flavor.neutralizeCitationSlashCommands,
+            ...[...(advertised ?? [])].map((name) => name.replace(/^\/+/, "")),
+          ];
+          return neutralizeAssistantCitationSlashCommands(text, commandNames);
+        });
+
         const resolvePromptParts = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           sessionId: string,
@@ -12300,7 +12319,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
-          const userText =
+          const rewrittenUserText =
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
               : yield* flavor
@@ -12311,6 +12330,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       childProcessSpawner,
                     ),
                   );
+          const userText = yield* neutralizePromptCitationSlashCommands(
+            rewrittenUserText,
+            sessionId,
+          );
           const messageText = yield* providerMessageTextWithAttachmentPaths({
             text: userText,
             attachments: turnInput.message.attachments,
@@ -12440,6 +12463,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(snapshot, emptySnapshotState());
           return true;
         });
+
+        // The caller's roster can list work whose end is still queued behind the last run's events.
+        const knownBackgroundTasks = (
+          sessionId: string,
+          stored: OrchestrationV2ProviderThread,
+        ): Effect.Effect<OrchestrationV2ProviderThread["pendingBackgroundTasks"]> =>
+          Ref.get(providerThreadByNativeSessionId).pipe(
+            Effect.map((threads) => {
+              const own = threads.get(sessionId);
+              if (own === undefined) return stored.pendingBackgroundTasks;
+              return own.pendingBackgroundTasks ?? (stored.pendingBackgroundTasks && []);
+            }),
+          );
 
         const commitAcpAppContext = Effect.fnUntraced(function* (input: {
           readonly context: ActiveAcpTurn;
@@ -13205,10 +13241,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const runningAwaitedTaskIds = new Set(
               (yield* pendingDetachedAwaitedTasks(requestedSessionId)).map((task) => task.taskId),
             );
-            const knownPendingBackgroundTasks = (
-              turnInput.providerThread.pendingBackgroundTasks ??
-              previousProviderThread?.pendingBackgroundTasks
-            )?.filter((task) => task.awaited !== true || runningAwaitedTaskIds.has(task.taskId));
+            const knownPendingBackgroundTasks = (yield* knownBackgroundTasks(
+              requestedSessionId,
+              turnInput.providerThread,
+            ))?.filter((task) => task.awaited !== true || runningAwaitedTaskIds.has(task.taskId));
             // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
             const goal =
               goalCommand?.type === "set"
@@ -13457,11 +13493,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
         ) {
-          const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(
-            turnInput.message.text.trimStart(),
+          const steerText = yield* neutralizePromptCitationSlashCommands(
+            turnInput.message.text,
+            yield* Ref.get(activeSessionId),
           );
+          const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(steerText.trimStart());
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: turnInput.message.text,
+            text: steerText,
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
             resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -14055,9 +14093,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   yield* restoreDeliveredInstructions(sessionId, threadInput.providerThread);
                   const now = yield* DateTime.now;
+                  const pendingBackgroundTasks = yield* knownBackgroundTasks(
+                    sessionId,
+                    threadInput.providerThread,
+                  );
                   // The load itself can report a compaction, so the record may already be lost.
                   resumedProviderThread = withDeliveredInstructions({
                     ...threadInput.providerThread,
+                    ...(pendingBackgroundTasks === undefined ? {} : { pendingBackgroundTasks }),
                     providerSessionId: input.providerSessionId,
                     status: "idle" as const,
                     updatedAt: now,

@@ -187,8 +187,10 @@ describe("GitHub repository page URLs", () => {
       "upload/main",
       "delete/main/README.md",
       "insights",
+      "pkgs/container/app",
+      "queue/main",
     ]) {
-      expect(repositoryUrl(`https://github.com/o/r/${page}`)).toBe("https://github.com/o/r");
+      expect(repositoryUrl(`https://github.com/o/r/${page}`), page).toBe("https://github.com/o/r");
     }
     expect(repositoryUrl("https://github.com/o/r/security/advisories")).toBe(
       "https://github.com/o/r",
