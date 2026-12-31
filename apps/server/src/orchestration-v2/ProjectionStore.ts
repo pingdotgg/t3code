@@ -14458,7 +14458,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         let terminalFailureItem =
           row.terminal_failure_payload_json === null
             ? null
-            : yield* decodeTurnItemPayload(row.terminal_failure_payload_json);
+            : yield* decodeTurnItemPayload(row.terminal_failure_payload_json).pipe(
+                Effect.orElseSucceed(() => null),
+              );
         let latestRunId = row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
         let latestRunStatus = shellStatusFromStoredRunStatus(row.latest_run_status);
         let latestRunRequestedAt =
