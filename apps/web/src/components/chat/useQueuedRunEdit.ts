@@ -399,6 +399,7 @@ export function useQueuedRunEdit(input: {
       if (originalModelSelection && !followsThreadSelection)
         store.setModelSelection(target, originalModelSelection, {
           explicit: !followsThreadSelectionOnUsageLimit,
+          forQueuedEditDisplay: followsThreadSelectionOnUsageLimit,
           replaceOptions: true,
         });
       store.setThreadContexts(target, hydrated.threadContexts);

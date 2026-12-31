@@ -65,6 +65,7 @@ import {
   getOrCreateComposerDraftPayloads,
 } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import { createMemoryStorage } from "./lib/storage";
+import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
@@ -1768,6 +1769,23 @@ describe("composerDraftStore modelSelection", () => {
 
   beforeEach(() => {
     resetComposerDraftStore();
+  });
+
+  it("applies the queued edit display selection without marking a user pick", () => {
+    const store = useComposerDraftStore.getState();
+    store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"), {
+      forQueuedEditDisplay: true,
+    });
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
+
+    expect(draftModelSelectionApplies(draft, true)).toBe(true);
+    expect(draft.modelSelectionExplicit).toBeUndefined();
+    expect(draft.modelSelectionForQueuedEditDisplay).toBe(true);
+    expect(
+      partializeComposerDraftStoreState(useComposerDraftStore.getState()).draftsByThreadKey[
+        composerTargetKey(threadRef)
+      ]?.modelSelectionForQueuedEditDisplay,
+    ).toBe(true);
   });
 
   it("retains a pick matching cached state until the live shell confirms it", () => {

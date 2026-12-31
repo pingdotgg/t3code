@@ -110,6 +110,19 @@ describe("thread settings sheet state", () => {
     expect(pending?.selection).toEqual(withRememberedModelOptions(pressed.selection));
   });
 
+  it("records an applied model tap only when conditional queued edits allow reselection", () => {
+    const pressed = modelOption("gpt-current");
+    expect(pendingModelAfterPress({ pressed, pressedIsApplied: true })).toBeNull();
+    expect(
+      pendingModelAfterPress({
+        pressed,
+        pressedIsApplied: true,
+        allowAppliedReselection: true,
+        restoreSelection: () => modelOption("gpt-current").selection,
+      }),
+    ).toEqual(pressed);
+  });
+
   it("cannot select a model after sign-out removes it from the catalog", () => {
     const pending = modelOption("gemini-native");
     const group = { providerKey: "codex", providerLabel: "Codex", models: [pending] };

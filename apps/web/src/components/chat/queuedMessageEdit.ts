@@ -21,6 +21,7 @@ import type {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import {
   collectInlineContextIds,
@@ -141,8 +142,10 @@ export function observeQueuedEditUsageLimit(
     : undefined;
   if (
     edit.usageLimitObserved &&
-    Equal.equals(edit.originalModelSelection, threadModelSelection) &&
-    Equal.equals(displayedSelection, threadModelSelection)
+    edit.originalModelSelection !== undefined &&
+    modelSelectionsEqual(edit.originalModelSelection, threadModelSelection) &&
+    displayedSelection !== undefined &&
+    modelSelectionsEqual(displayedSelection, threadModelSelection)
   )
     return;
   useComposerDraftStore

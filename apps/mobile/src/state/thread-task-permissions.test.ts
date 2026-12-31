@@ -139,7 +139,8 @@ vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
     };
   },
 }));
-vi.mock("./queued-run-edit", async () => ({
+vi.mock("./queued-run-edit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./queued-run-edit")>()),
   ...(await import("./queued-edit-draft-key")),
   useQueuedRunEdit: () => null,
   getQueuedRunEdit: () => state.queuedEdit,

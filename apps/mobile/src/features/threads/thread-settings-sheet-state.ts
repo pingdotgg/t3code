@@ -54,11 +54,13 @@ export function favoriteCatalogModels(
 export function pendingModelAfterPress(input: {
   readonly pressed: ModelOption;
   readonly pressedIsApplied: boolean;
+  readonly allowAppliedReselection?: boolean;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
 }): ModelOption | null {
-  if (input.pressedIsApplied) {
+  if (input.pressedIsApplied && !input.allowAppliedReselection) {
     return null;
   }
+  if (input.pressedIsApplied) return input.pressed;
   return input.restoreSelection
     ? { ...input.pressed, selection: input.restoreSelection(input.pressed.selection) }
     : input.pressed;

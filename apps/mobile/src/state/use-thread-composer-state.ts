@@ -388,7 +388,9 @@ export function useThreadComposerState(input: {
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
   const liveThreadModelSelection =
-    selectedThreadProjection?.projection.thread.modelSelection ?? threadModelSelection;
+    queuedRunEdit !== null
+      ? (selectedThreadProjection?.projection.thread.modelSelection ?? threadModelSelection)
+      : threadModelSelection;
   const queuedEditLimitObserved =
     queuedRunEdit !== null &&
     (queuedRunEdit.usageLimitObserved === true ||

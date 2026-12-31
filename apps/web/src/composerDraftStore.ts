@@ -455,6 +455,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
+  modelSelectionForQueuedEditDisplay: Schema.optionalKey(Schema.Boolean),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
@@ -583,6 +584,7 @@ export interface ComposerThreadDraftState {
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
+  modelSelectionForQueuedEditDisplay?: boolean;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -778,6 +780,7 @@ interface ComposerDraftStoreState {
     modelSelection: ModelSelection | null | undefined,
     opts?: {
       explicit?: boolean;
+      forQueuedEditDisplay?: boolean;
       /** Replace existing options even when the incoming selection has none. */
       replaceOptions?: boolean;
     },
@@ -1427,7 +1430,10 @@ export function deriveEffectiveComposerModelState(input: {
   draft:
     | Pick<
         ComposerThreadDraftState,
-        "modelSelectionByProvider" | "activeProvider" | "modelSelectionExplicit"
+        | "modelSelectionByProvider"
+        | "activeProvider"
+        | "modelSelectionExplicit"
+        | "modelSelectionForQueuedEditDisplay"
       >
     | null
     | undefined;
@@ -2420,6 +2426,7 @@ function normalizePersistedDraftsByThreadId(
     let modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>> = {};
     let activeProvider: ProviderInstanceId | null = null;
     let modelSelectionExplicit: true | undefined = undefined;
+    let modelSelectionForQueuedEditDisplay: true | undefined = undefined;
 
     if (
       draftCandidate.modelSelectionByProvider &&
@@ -2430,6 +2437,8 @@ function normalizePersistedDraftsByThreadId(
       );
       activeProvider = normalizeProviderInstanceId(draftCandidate.activeProvider);
       modelSelectionExplicit = draftCandidate.modelSelectionExplicit === true ? true : undefined;
+      modelSelectionForQueuedEditDisplay =
+        draftCandidate.modelSelectionForQueuedEditDisplay === true ? true : undefined;
     } else {
       const normalizedModelOptions =
         normalizeProviderModelOptions(
@@ -2506,6 +2515,9 @@ function normalizePersistedDraftsByThreadId(
             modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
             activeProvider,
             ...(modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+            ...(modelSelectionForQueuedEditDisplay
+              ? { modelSelectionForQueuedEditDisplay: true }
+              : {}),
           }
         : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
@@ -2709,6 +2721,9 @@ export function partializeComposerDraftStoreState(
             ),
             activeProvider: draft.activeProvider,
             ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+            ...(draft.modelSelectionForQueuedEditDisplay
+              ? { modelSelectionForQueuedEditDisplay: true }
+              : {}),
           }
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
@@ -3017,6 +3032,9 @@ function toHydratedThreadDraft(
     modelSelectionByProvider,
     activeProvider,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+    ...(persistedDraft.modelSelectionForQueuedEditDisplay
+      ? { modelSelectionForQueuedEditDisplay: true }
+      : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
   };
@@ -3671,16 +3689,25 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               opts?.explicit !== true &&
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
               base.activeProvider === nextActiveProvider &&
-              !base.modelSelectionExplicit
+              !base.modelSelectionExplicit &&
+              (base.modelSelectionForQueuedEditDisplay === true) ===
+                (opts?.forQueuedEditDisplay === true)
             ) {
               return state;
             }
-            const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
+            const {
+              modelSelectionExplicit: _previousExplicit,
+              modelSelectionForQueuedEditDisplay: _previousQueuedEditDisplay,
+              ...restBase
+            } = base;
             const nextDraft: ComposerThreadDraftState = {
               ...restBase,
               modelSelectionByProvider: nextMap,
               activeProvider: nextActiveProvider,
               ...(opts?.explicit === true ? { modelSelectionExplicit: true as const } : {}),
+              ...(opts?.forQueuedEditDisplay === true
+                ? { modelSelectionForQueuedEditDisplay: true as const }
+                : {}),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

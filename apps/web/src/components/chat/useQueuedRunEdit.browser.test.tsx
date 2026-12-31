@@ -960,6 +960,7 @@ it.each([false, true])(
       usageLimitObserved ? "current-model" : "gpt-5.4",
     );
     expect(draft?.modelSelectionExplicit).toBeUndefined();
+    expect(draft?.modelSelectionForQueuedEditDisplay).toBe(true);
 
     const displayedSelection =
       draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")] ??
@@ -1109,6 +1110,7 @@ it("does not pin a text-only queued edit resumed after the usage-limit model cha
     "gpt-5.4",
   );
   expect(beforeReload?.modelSelectionExplicit).toBeUndefined();
+  expect(beforeReload?.modelSelectionForQueuedEditDisplay).toBe(true);
 
   queuedRunEdits.end(scopedThreadKey(THREAD_A));
   await screen.rerender(

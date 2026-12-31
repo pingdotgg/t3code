@@ -309,6 +309,7 @@ type ThreadSettingsSessionProps = {
   /** Leaves out providers the model can't come from, as `providerGroups` already does. */
   readonly offersProvider?: (provider: ServerProvider) => boolean;
   readonly selectedModel: ModelSelection | null;
+  readonly allowAppliedModelReselection?: boolean;
   readonly prompt: string;
   readonly onPromptChange: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
@@ -584,6 +585,7 @@ function ThreadSettingsSessionProvider(
     const selection = pendingModelAfterPress({
       pressed: option,
       pressedIsApplied: isApplied(option),
+      allowAppliedReselection: props.allowAppliedModelReselection,
       restoreSelection: props.restoreSelection,
     });
     if (selection && !canCommitPendingModel(selection, props.providerGroups)) {
@@ -1445,6 +1447,7 @@ export function ExistingThreadSettingsRouteScreen({
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
+      allowAppliedModelReselection={queuedRunEdit?.followsThreadSelectionOnUsageLimit === true}
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
