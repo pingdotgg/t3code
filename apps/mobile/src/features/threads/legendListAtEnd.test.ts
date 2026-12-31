@@ -16,14 +16,14 @@ const require = NodeModule.createRequire(import.meta.url);
 
 interface ListInternals {
   readonly checkAtBottom: (ctx: unknown) => void;
-  readonly createImperativeHandle: (ctx: unknown) => LegendListRef;
+  readonly settleUserScroll: (ctx: unknown) => void;
 }
 
-// The end checks are internal to the patched bundle; expose them from the native build.
-function loadPatchedListInternals(platform: "android" | "ios"): ListInternals {
+// The end checks are internal to the patched bundle; expose them from the native build as seen on iOS.
+function loadPatchedListInternals(): ListInternals {
   const webBundlePath = require.resolve("@legendapp/list/react-native");
   const bundlePath = NodePath.join(NodePath.dirname(webBundlePath), "react-native.js");
-  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, createImperativeHandle };`;
+  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll };`;
   const inert: object = new Proxy(function () {}, {
     get: (_target, key) => (key === Symbol.toPrimitive ? () => "" : inert),
     apply: () => inert,
@@ -33,7 +33,7 @@ function loadPatchedListInternals(platform: "android" | "ios"): ListInternals {
     new Proxy(target, {
       get: (object, key) => (key in object ? Reflect.get(object, key) : inert),
     });
-  const reactNative = withInertFallback({ Platform: withInertFallback({ OS: platform }) });
+  const reactNative = withInertFallback({ Platform: withInertFallback({ OS: "ios" }) });
   const module = { exports: {} as { internals?: ListInternals } };
   NodeVM.compileFunction(source, ["exports", "require", "module"], { filename: bundlePath })(
     module.exports,
@@ -45,7 +45,7 @@ function loadPatchedListInternals(platform: "android" | "ios"): ListInternals {
   return internals;
 }
 
-const { checkAtBottom } = loadPatchedListInternals("ios");
+const { checkAtBottom } = loadPatchedListInternals();
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.
@@ -85,34 +85,6 @@ function isAtEnd(scroll: number, rowsLength?: number) {
 }
 
 describe("patched LegendList end detection in the thread feed", () => {
-  it("retries a clamped Android scroll only until the native view lands or the user takes over", () => {
-    const { createImperativeHandle } = loadPatchedListInternals("android");
-    const { ctx } = createFeedList(1200, scrollLength + 1200 - insetBottom);
-    const scrollToEnd = vi.fn();
-    const list = createImperativeHandle({
-      ...ctx,
-      state: { ...ctx.state, scrollHistory: [], refScroller: { current: { scrollToEnd } } },
-    });
-    vi.spyOn(list, "cancelScroll").mockImplementation(() => {});
-    const scroll = createAndroidThreadEndScroll();
-
-    // The list has recorded its target, but Android is still at the top.
-    expect(list.getState().distanceFromEnd).toBe(0);
-    scroll.request(list, false);
-    scroll.onContentSizeChange(list);
-    scroll.onScroll(1200);
-    scroll.onContentSizeChange(list);
-    scroll.request(list, false);
-    expect(scrollToEnd).toHaveBeenCalledTimes(2);
-
-    scroll.onScroll(300);
-    scroll.request(list, true);
-    expect(scrollToEnd).toHaveBeenLastCalledWith({ animated: true });
-    scroll.cancel();
-    scroll.onContentSizeChange(list);
-    expect(scrollToEnd).toHaveBeenCalledTimes(3);
-  });
-
   it("does not report the start edge as the end when content overflows below the header inset", () => {
     expect(isAtEnd(contentSize - scrollLength)).toBe(true);
     expect(isAtEnd(-insetTop, 758 - insetBottom), "content that exactly fits").toBe(true);
@@ -122,5 +94,37 @@ describe("patched LegendList end detection in the thread feed", () => {
       "a feed pulled to its start edge (scroll -116) is 77.8pt from its end",
     ).toBe(false);
     expect(isAtEnd(-114), "a feed just below its start edge is 75.8pt from its end").toBe(false);
+  });
+});
+
+describe("Android thread end scroll", () => {
+  it("retries a clamped scroll until the native view reaches the current end or the reader takes over", () => {
+    let contentLength = 2000;
+    const scrollToEnd = vi.fn();
+    const list = {
+      cancelScroll: () => {},
+      getNativeScrollRef: () => ({ scrollToEnd }),
+      getState: () => ({ contentLength, scrollLength: 800 }),
+    } as unknown as LegendListRef;
+    const scroll = createAndroidThreadEndScroll();
+
+    scroll.request(list, false);
+    scroll.onContentSizeChange(list);
+    expect(scrollToEnd).toHaveBeenCalledTimes(2);
+
+    contentLength = 2300;
+    scroll.onScroll(list, 1200);
+    scroll.onContentSizeChange(list);
+    expect(scrollToEnd, "content grew before the old end was reached").toHaveBeenCalledTimes(3);
+
+    scroll.onScroll(list, 1500);
+    scroll.onContentSizeChange(list);
+    expect(scrollToEnd, "landed").toHaveBeenCalledTimes(3);
+
+    scroll.onScroll(list, 300);
+    scroll.request(list, true);
+    scroll.cancel();
+    scroll.onContentSizeChange(list);
+    expect(scrollToEnd, "reader took over").toHaveBeenCalledTimes(4);
   });
 });

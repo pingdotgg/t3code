@@ -4824,14 +4824,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         offset: () => listRef.current?.getState().scroll ?? 0,
         scrollBy: (delta) => {
           const list = listRef.current;
-          if (list)
-            void list.scrollToOffset({
-              offset: Math.max(0, list.getState().scroll + delta),
-              animated: true,
-            });
+          if (!list) return;
+          androidEndScroll?.cancel();
+          void list.scrollToOffset({
+            offset: Math.max(0, list.getState().scroll + delta),
+            animated: true,
+          });
         },
       }),
-    [listRef],
+    [listRef, androidEndScroll],
   );
 
   const handleViewportLayout = (event: LayoutChangeEvent) => {
@@ -4933,7 +4934,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { nativeEvent } = event;
-    androidEndScroll?.onScroll(nativeEvent.contentOffset.y);
+    androidEndScroll?.onScroll(listRef.current, nativeEvent.contentOffset.y);
     reportHeaderMaterialVisibility(
       nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
@@ -5624,6 +5625,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
+            {...(androidEndScroll ? { onUserScroll: () => androidEndScroll.cancel() } : {})}
             onScrollBeginDrag={(event) => {
               androidEndScroll?.cancel();
               isDraggingRef.current = true;
