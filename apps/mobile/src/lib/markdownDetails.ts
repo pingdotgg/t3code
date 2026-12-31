@@ -6,6 +6,7 @@ import type { MessageResolver } from "../i18n/messages";
 
 import {
   decodeHtmlEntities,
+  markdownHtmlContent,
   markdownHtmlTags,
   splitLeadingBom,
 } from "@t3tools/client-runtime/markdown-html";
@@ -99,7 +100,9 @@ export function splitMarkdownDetails(
     const summary = SUMMARY.exec(body);
     if (summary) body = body.slice(summary[0].length);
     const label = summary
-      ? decodeHtmlEntities(summary[1]!.replace(SUMMARY_INNER_TAG, "")).trim()
+      ? decodeHtmlEntities(
+          markdownHtmlContent(summary[1]!, { scriptsOnly: true }).replace(SUMMARY_INNER_TAG, ""),
+        ).trim()
       : "";
     segments.push({
       kind: "details",

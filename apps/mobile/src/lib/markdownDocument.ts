@@ -6,17 +6,18 @@ import {
   applyMarkdownEdits,
   decodeHtmlEntities,
   hasParsedMarkdownSource,
+  type MarkdownEdit,
+  type MarkdownNode,
   markdownParser as parser,
   markdownWithHtml,
   parseMarkdownSource as parse,
   splitLeadingBom,
-  type MarkdownEdit,
-  type MarkdownNode,
 } from "@t3tools/client-runtime/markdown-html";
 import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  mayHaveProseFilePath,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -28,7 +29,38 @@ import {
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
+
+/** Number of native-toggleable GFM task items in `markdown`, matching `markdownTaskMarkerOffset`. */
+export function markdownTaskItemCount(markdown: string): number {
+  if (!/\[[ xX]\]/.test(markdown)) return 0;
+  const [, source] = splitLeadingBom(markdown);
+  let count = 0;
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "listItem") {
+      const first = node.children[0];
+      const emptyTask =
+        first?.type === "paragraph" &&
+        /^\[[ xX]\][ \t]*$/.test(
+          source.slice(first.position?.start.offset, first.position?.end.offset),
+        );
+      const start = node.position?.start.offset;
+      const offset = start === undefined ? null : taskListMarkerOffset(source, start);
+      if (
+        (typeof node.checked === "boolean" || emptyTask) &&
+        start !== undefined &&
+        offset !== null &&
+        !/[\r\n]/.test(source.slice(start, offset))
+      ) {
+        count += 1;
+      }
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(markdown));
+  return count;
+}
 
 /** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
 export function markdownReferenceDefinitions(markdown: string): string[] {
@@ -93,7 +125,7 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
-  return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths, true).length > 0 };
+  return { inlineCode, prose: mayHaveProseFilePath(markdown, drivePaths) };
 }
 
 /** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
