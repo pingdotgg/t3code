@@ -831,52 +831,60 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
-  // Playwright drops the answer to a request it was told had ended, and a failed document
-  // puts an error page over the guest.
-  it.effect("tells the client nothing about a request left open when recording stops", () =>
+  // Chromium does not repeat an answer it gave while Network was disabled.
+  it.effect("records a hidden guest until the requests already sent are answered", () =>
     Effect.gen(function* () {
       const { host, debuggee, network, requests, turn } = yield* hiddenNetworkGuest;
+      const request = (requestId: string, sessionId?: string) =>
+        debuggee.emit("Network.requestWillBeSent", { requestId }, sessionId);
       yield* turn(true);
-      debuggee.emit("Network.requestWillBeSent", { requestId: "fetch", type: "Fetch" });
+      network.length = 0;
+      request("failing");
+      request("worker", "WORKER");
+      request("stream");
+      debuggee.emit("Network.responseReceived", { requestId: "stream" });
       yield* turn(false);
       yield* TestClock.adjust("30 seconds");
+      // The page polls on, which must not keep recording on.
+      request("poll");
+      debuggee.emit("Network.responseReceived", { requestId: "failing" });
+      expect(network).toEqual([]);
+      debuggee.emit("Target.detachedFromTarget", { sessionId: "WORKER" });
+      expect(network.splice(0)).toEqual(["page Network.disable"]);
       yield* settle;
-      expect(network).toContain("page Network.disable");
-      expect(requests).toEqual([]);
+      expect(requests).toEqual([
+        "stream Network.responseReceived",
+        "failing Network.responseReceived",
+      ]);
 
       host.setShown(key, true);
-      debuggee.emit("Network.responseReceived", { requestId: "fetch", type: "Fetch" });
-      yield* settle;
-      expect(requests).toEqual(["fetch Network.responseReceived"]);
+      host.setShown(key, false);
+      yield* TestClock.adjust("30 seconds");
+      expect(network).toEqual(["page Network.enable", "page Network.disable"]);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records a hidden guest's navigation until it commits or fails", () =>
+  it.effect("records a navigation a hidden guest makes by itself", () =>
     Effect.gen(function* () {
       const { debuggee, network, turn } = yield* hiddenNetworkGuest;
-      const document = (requestId: string) =>
-        debuggee.emit("Network.requestWillBeSent", { requestId, type: "Document" });
       yield* turn(true);
-      debuggee.startNavigation();
-      document("slow");
-      network.length = 0;
       yield* turn(false);
-      yield* TestClock.adjust("1 minute");
-      expect(network).toEqual([]);
-      debuggee.navigate();
       yield* TestClock.adjust("30 seconds");
-      expect(network.splice(0)).toContain("page Network.disable");
+      network.length = 0;
 
-      // The page navigates by itself, and the navigation it replaces fails after the next starts.
       debuggee.startNavigation();
       expect(network.splice(0)).toContain("page Network.enable");
-      document("replaced");
-      debuggee.startNavigation();
-      debuggee.emit("Network.loadingFailed", { requestId: "replaced" });
-      document("refused");
+      debuggee.emit("Network.requestWillBeSent", { requestId: "refused" });
       yield* TestClock.adjust("1 minute");
       expect(network).toEqual([]);
       debuggee.emit("Network.loadingFailed", { requestId: "refused" });
+      expect(network.splice(0)).toContain("page Network.disable");
+
+      // The renderer this replaces takes its unanswered request with it.
+      debuggee.startNavigation();
+      debuggee.emit("Network.requestWillBeSent", { requestId: "gone" });
+      debuggee.navigate();
+      network.length = 0;
       yield* TestClock.adjust("30 seconds");
       expect(network).toContain("page Network.disable");
     }).pipe(Effect.scoped),

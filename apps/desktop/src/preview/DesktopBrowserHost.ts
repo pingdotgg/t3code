@@ -223,8 +223,10 @@ interface AttachedTab {
   networkRecording: boolean;
   /** Waits out NETWORK_IDLE before recording stops. */
   networkIdle: Fiber.Fiber<void> | null;
-  /** The main frame's navigation until it commits or fails, with its request once Chromium sends it. */
-  pendingDocument: { requestId: string | null } | null;
+  /** Requests recorded without an answer yet, by id, with the session that sent each. */
+  readonly unansweredRequests: Map<string, string>;
+  /** Those left once NETWORK_IDLE is over; recording stops with the last of them. */
+  awaitedRequests: Set<string> | null;
   /** The sessions sharing the guest's one Chromium screencast; it stops with the last of them. */
   readonly screencasts: Map<string | undefined, { started: boolean; pending: number }>;
   readonly onMessage: (
@@ -605,23 +607,19 @@ export const make = Effect.gen(function* () {
 
   /**
    * Chromium keeps a record of every request while Network is enabled, so a polling page would
-   * grow for as long as it is open. Only record while someone can use the events. A navigation
-   * counts, since the server learns from its request whether the page loaded.
+   * grow for as long as it is open. Only record while someone can use the events.
    */
   const wantsNetwork = (tab: AttachedTab) =>
     agentTurns.has(tab.key.threadId) ||
     shownTabs.get(keyOf(tab.key)) !== false ||
     recordingTabs.has(keyOf(tab.key)) ||
-    tab.screencasts.size > 0 ||
-    tab.pendingDocument !== null;
+    tab.screencasts.size > 0;
 
-  /**
-   * Sent straight to the debugger, which keeps each session's commands in order. A request still
-   * unanswered when recording stops stays open in Playwright, so an answer that comes once
-   * recording is back counts as usual.
-   */
+  /** Sent straight to the debugger, which keeps each session's commands in order. */
   const setNetworkRecording = (tab: AttachedTab, recording: boolean) => {
     tab.networkRecording = recording;
+    tab.awaitedRequests = null;
+    tab.unansweredRequests.clear();
     for (const [sessionId, params] of tab.networkSessions) {
       // Refused only by a session or debugger that has gone, which records nothing.
       void tab.debuggee.debugger
@@ -634,24 +632,47 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const stopNetworkIdle = (tab: AttachedTab) => {
+    if (tab.networkIdle) runFork(Fiber.interrupt(tab.networkIdle));
+    tab.networkIdle = null;
+    tab.awaitedRequests = null;
+  };
+
+  /**
+   * Chromium never repeats an answer it gave while Network was disabled, so a request someone may
+   * have watched start keeps recording on until it has one. Requests sent after that do not.
+   */
   const syncNetwork = (tab: AttachedTab) => {
     if (wantsNetwork(tab)) {
-      if (tab.networkIdle) runFork(Fiber.interrupt(tab.networkIdle));
-      tab.networkIdle = null;
+      stopNetworkIdle(tab);
       if (!tab.networkRecording) setNetworkRecording(tab, true);
-    } else if (tab.networkRecording) {
+    } else if (tab.networkRecording && tab.awaitedRequests === null) {
       tab.networkIdle ??= runFork(
         Effect.sleep(NETWORK_IDLE).pipe(
           Effect.andThen(
             Effect.sync(() => {
               tab.networkIdle = null;
-              if (tabs.get(keyOf(tab.key)) === tab && !wantsNetwork(tab)) {
-                setNetworkRecording(tab, false);
-              }
+              if (tab.unansweredRequests.size === 0) setNetworkRecording(tab, false);
+              else tab.awaitedRequests = new Set(tab.unansweredRequests.keys());
             }),
           ),
         ),
       );
+    }
+  };
+
+  /** The server learns from a navigation's own request whether the page loaded. */
+  const recordNavigation = (tab: AttachedTab) => {
+    if (!tab.networkSessions.has(undefined)) return;
+    stopNetworkIdle(tab);
+    if (!tab.networkRecording) setNetworkRecording(tab, true);
+    syncNetwork(tab);
+  };
+
+  const requestAnswered = (tab: AttachedTab, requestId: string) => {
+    tab.unansweredRequests.delete(requestId);
+    if (tab.awaitedRequests?.delete(requestId) && tab.awaitedRequests.size === 0) {
+      setNetworkRecording(tab, false);
     }
   };
 
@@ -670,17 +691,22 @@ export const make = Effect.gen(function* () {
       : Promise.resolve({});
   };
 
-  const trackDocumentRequest = (tab: AttachedTab, method: string, params: unknown) => {
-    const pending = tab.pendingDocument;
-    if (pending === null) return;
+  const trackNetworkRequest = (
+    tab: AttachedTab,
+    sessionId: string,
+    method: string,
+    params: unknown,
+  ) => {
+    if (!tab.networkRecording) return;
     if (method === "Network.requestWillBeSent") {
-      const { requestId, type } = params as { readonly requestId: string; readonly type?: string };
-      if (type === "Document") pending.requestId ??= requestId;
-    } else if (method === "Network.loadingFailed") {
-      // A download, an empty reply or a refused connection commits no page.
-      if ((params as { readonly requestId: string }).requestId !== pending.requestId) return;
-      tab.pendingDocument = null;
-      syncNetwork(tab);
+      tab.unansweredRequests.set((params as { readonly requestId: string }).requestId, sessionId);
+    } else if (
+      // A stream's body may never end, so its headers are the answer.
+      method === "Network.responseReceived" ||
+      method === "Network.loadingFinished" ||
+      method === "Network.loadingFailed"
+    ) {
+      requestAnswered(tab, (params as { readonly requestId: string }).requestId);
     }
   };
 
@@ -714,6 +740,9 @@ export const make = Effect.gen(function* () {
   /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
   const dropTargetHolds = (tab: AttachedTab, sessionId: string) => {
     tab.networkSessions.delete(sessionId);
+    for (const [requestId, sender] of tab.unansweredRequests) {
+      if (sender === sessionId) requestAnswered(tab, requestId);
+    }
     for (const [pending, holder] of tab.focusPending) {
       if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
     }
@@ -1020,7 +1049,7 @@ export const make = Effect.gen(function* () {
     const siblings = threadTabs.get(key.threadId);
     siblings?.delete(tab);
     if (siblings?.size === 0) threadTabs.delete(key.threadId);
-    if (tab.networkIdle) runFork(Fiber.interrupt(tab.networkIdle));
+    stopNetworkIdle(tab);
     const announced = tab.stopWaiting === null;
     tab.stopWaiting?.();
     tab.relay = null;
@@ -1082,7 +1111,8 @@ export const make = Effect.gen(function* () {
       networkSessions: new Map(),
       networkRecording: false,
       networkIdle: null,
-      pendingDocument: null,
+      unansweredRequests: new Map(),
+      awaitedRequests: null,
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
@@ -1119,7 +1149,7 @@ export const make = Effect.gen(function* () {
           if (typeof detached === "string") dropTargetHolds(tab, detached);
         }
         tab.relay?.event(method, params, sessionId);
-        if (sessionId === "") trackDocumentRequest(tab, method, params);
+        trackNetworkRequest(tab, sessionId, method, params);
       },
       leave: null,
       onPreventUnload: (event) => {
@@ -1132,11 +1162,7 @@ export const make = Effect.gen(function* () {
         if (!event.isMainFrame) return;
         if (!event.isSameDocument) {
           tab.navigation++;
-          // Without a client there are no events to tell when a navigation fails.
-          if (tab.networkSessions.has(undefined)) {
-            tab.pendingDocument = { requestId: null };
-            syncNetwork(tab);
-          }
+          recordNavigation(tab);
         }
         if (tab.leave === null) return;
         if (tab.leave.state === "blocked") {
@@ -1155,8 +1181,9 @@ export const make = Effect.gen(function* () {
         // A press taken after the navigation started still aimed at the document it replaced.
         tab.navigation++;
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
-        tab.pendingDocument = null;
-        syncNetwork(tab);
+        // A renderer the navigation replaced never answers for its requests.
+        tab.unansweredRequests.clear();
+        recordNavigation(tab);
       },
       stopWaiting: null,
     };
