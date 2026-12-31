@@ -592,6 +592,8 @@ export const ComposerModel = Schema.Struct({
   cursor: Schema.NullOr(Schema.Number),
   /** The selection the editor last reported, which a path inserted from the caret replaces. */
   selection: Schema.optional(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
+  /** The editor last reported the whole draft selected, as Select All does. */
+  promptSelectsAll: Schema.optional(Schema.Boolean),
   /** Edits typed since the draft was last saved; each one restarts the autosave's wait. */
   unsavedEdits: Schema.Number,
   /** The number of the last prompt editor report the composer took, applied or refused. */
@@ -1027,6 +1029,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     textChanged: Schema.Boolean,
     /** Where the selection from `cursor` ends, when text is selected. */
     selectionEnd: Schema.optional(Schema.Number),
+    /** The whole draft is selected, which the offsets can understate (a heading's `# `). */
+    selectsAll: Schema.optional(Schema.Boolean),
   },
   /** No edit for the autosave's wait since the last one. */
   PausedTyping: {},

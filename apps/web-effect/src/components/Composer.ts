@@ -41,7 +41,10 @@ import {
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { codeLanguageEntry } from "@t3tools/client-runtime/composer-editor/code-languages";
-import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import {
+  endsWithDividerOrClosedCodeBlock,
+  richTextAppendBoundary,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -2183,6 +2186,7 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
         ...(event.selectionEnd !== undefined && event.selectionEnd > event.cursor
           ? { selectionEnd: event.selectionEnd }
           : {}),
+        ...(event.selectsAll === true ? { selectsAll: true } : {}),
       });
     case "PastedFiles":
       // A pasted folder becomes an `@path` mention, as a dropped one does.
@@ -9584,12 +9588,19 @@ const insertTranscript = ($: ComposerStep, text: string) => {
   }
   // apps/web's resolveTranscriptCommit: the selection the dictation began over is replaced,
   // unless it covers the whole draft or the draft changed meanwhile.
-  const current = { ownerKey: "prompt", text: $.model.draft, selection: promptSelection($.model) };
+  // apps/web: rich text keeps a heading, list marker or mark the draft ends with apart.
+  const appendBoundary = viewOf($).settings.richText ? richTextAppendBoundary : undefined;
+  const current = {
+    ownerKey: "prompt",
+    text: $.model.draft,
+    selection: promptSelection($.model),
+    appendBoundary,
+  };
   const captured = $.model.voiceCaptured;
   const result = resolveTranscriptCommit(
     captured === undefined
       ? current
-      : { ownerKey: "prompt", text: captured.text, selection: captured },
+      : { ownerKey: "prompt", text: captured.text, selection: captured, appendBoundary },
     current,
     text,
     "auto",
@@ -9604,6 +9615,10 @@ const insertTranscript = ($: ComposerStep, text: string) => {
 
 /** The prompt's selection, or its caret as an empty one. */
 const promptSelection = (model: ComposerModel) => {
+  // apps/web reads a Select All as the whole draft, so dictating keeps a draft led by a heading.
+  if (model.promptSelectsAll === true && model.selection !== undefined) {
+    return { start: 0, end: model.draft.length };
+  }
   const caret = Math.min(model.cursor ?? model.draft.length, model.draft.length);
   const { start, end } = model.selection ?? { start: caret, end: caret };
   return { start: Math.min(start, end), end: Math.max(start, end) };
@@ -10189,7 +10204,11 @@ export const ComposerNoDeps = ComposerDef.make({
     EditedPrompt: ($, edit) =>
       // Even a refused report is taken, so the editor then shows the draft it was refused for.
       $.combine(
-        ($) => $.evolve({ promptEditSeq: edit.seq }),
+        ($) =>
+          $.evolve({
+            promptEditSeq: edit.seq,
+            promptSelectsAll: edit.selectsAll === true ? true : undefined,
+          }),
         ($) => takePromptEdit($, edit),
       ),
     TypedAwayFromPrompt: ($, { key }) => {

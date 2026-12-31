@@ -185,6 +185,11 @@ export type PromptEditorEvent =
       readonly cursor: number;
       /** Where a selection running on from the caret ends; the caret when nothing is selected. */
       readonly selectionEnd?: number;
+      /**
+       * The whole draft is selected. Native Select All spans editable text, so the offsets skip a
+       * leading Markdown prefix such as a heading's `# `.
+       */
+      readonly selectsAll?: boolean;
       readonly textChanged: boolean;
     }
   /** Files to attach; pasted alone, their chips take the place of `selection`. */
@@ -774,6 +779,15 @@ const codeBlockView =
     };
   };
 
+/** apps/web: Select All, or a text selection over all of the editable text. */
+const selectsWholeDoc = (state: EditorState) => {
+  const { doc, selection } = state;
+  if (selection instanceof AllSelection) return true;
+  if (!(selection instanceof TextSelection) || selection.empty) return false;
+  const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
+  return selection.from === range.from && selection.to === range.to;
+};
+
 function createExtensions(richText: boolean, context: ChipContext, codeBlocks: CodeBlockContext) {
   return [
     StarterKit.configure({
@@ -965,7 +979,12 @@ export function createPromptEditor(
   let appliedCodeLanguage = initial.codeLanguage?.seq ?? 0;
 
   let latestReport = 0;
-  let snapshot = {
+  let snapshot: {
+    value: string;
+    cursor: number;
+    selectionEnd: number;
+    selectsAll?: boolean;
+  } = {
     value: initial.value,
     cursor: initial.cursor ?? initial.value.length,
     selectionEnd: initial.cursor ?? initial.value.length,
@@ -1017,15 +1036,17 @@ export function createPromptEditor(
       Math.max(0, Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, position))));
     const cursor = offset(current.state.selection.from);
     const selectionEnd = Math.max(cursor, offset(current.state.selection.to));
+    const selectsAll = richText && selectsWholeDoc(current.state);
     if (
       map.value === snapshot.value &&
       cursor === snapshot.cursor &&
-      selectionEnd === snapshot.selectionEnd
+      selectionEnd === snapshot.selectionEnd &&
+      selectsAll === (snapshot.selectsAll === true)
     ) {
       return;
     }
     const textChanged = map.value !== snapshot.value;
-    snapshot = { value: map.value, cursor, selectionEnd };
+    snapshot = { value: map.value, cursor, selectionEnd, ...(selectsAll ? { selectsAll } : {}) };
     emitEdited(textChanged);
   };
 
