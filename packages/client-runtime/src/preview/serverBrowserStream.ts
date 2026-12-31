@@ -321,9 +321,11 @@ function createDesktopOptionKeys(): {
       const composes =
         (input.modifiers & CTRL_OR_META) === 0 &&
         (input.key === "Dead" || /^[\x21-\x7e]$/.test(input.key));
-      if (!composes) return [...press(), input];
-      const out = release();
-      return [...out, withoutAlt(input)];
+      if (composes) return [...release(), withoutAlt(input)];
+      // The character is Option's and not the key's own, and a host's layout may have it on
+      // another key: a US layout's Option+S is a German key of its own. The host goes by position.
+      const optionWrote = input.code !== "" && /^[^\0-\x7f]$/u.test(input.key);
+      return [...press(), optionWrote ? { ...input, key: "Unidentified" } : input];
     },
   };
 }

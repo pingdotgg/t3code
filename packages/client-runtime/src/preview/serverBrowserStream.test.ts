@@ -412,7 +412,8 @@ describe("desktop stream", () => {
       const heard = () =>
         socket.sent.splice(0).map((sent) => {
           const message = JSON.parse(sent);
-          return [message.action, message.key ?? message.type, message.modifiers]
+          const key = message.key === "Unidentified" ? `Unidentified ${message.code}` : message.key;
+          return [message.action, key ?? message.type, message.modifiers]
             .filter((part) => part !== undefined)
             .join(" ");
         });
@@ -436,18 +437,19 @@ describe("desktop stream", () => {
     key("up", "Alt", "AltLeft", 0);
     expect(heard()).toEqual(["down Shift 8", "down \\ 8", "up \\ 8", "up Shift 0"]);
 
-    // A US layout's Option+F is a character no one types, so it stays Alt+F, and so does a
-    // named key. A bracket typed in the same hold has Alt let go of first, and for good.
+    // A US layout's Option+S is a character no one types, so it stays Alt+S, and so does a
+    // named key. The host hears of the key without the ß, which is a key of its own on a German
+    // host. A bracket typed in the same hold has Alt let go of first, and for good.
     key("down", "Alt", "AltRight", 1);
-    key("down", "ƒ", "KeyF", 1);
-    key("up", "ƒ", "KeyF", 1);
+    key("down", "ß", "KeyS", 1);
+    key("up", "ß", "KeyS", 1);
     key("down", "Tab", "Tab", 1);
     key("down", "Tab", "Tab", 1);
     key("up", "Tab", "Tab", 1);
     expect(heard()).toEqual([
       "down Alt 1",
-      "down ƒ 1",
-      "up ƒ 1",
+      "down Unidentified KeyS 1",
+      "up ß 1",
       "down Tab 1",
       "down Tab 1",
       "up Tab 1",
