@@ -136,8 +136,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
+  const openQuestionCount = pendingRequests?.userInputs.length ?? 0;
   const editBlockedReason = queuedRunEditBlockedReason(
-    { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
+    {
+      openQuestionCount,
+      otherEditOpen: editing !== null && queuedRuns.some(({ run }) => run.id !== editing.runId),
+    },
     m,
   );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
@@ -155,7 +159,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
+      // The row already being edited still leads back to the composer.
+      const blocked = editing?.runId === runId ? openQuestionCount > 0 : editBlockedReason !== null;
+      if (blocked || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
