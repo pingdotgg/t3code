@@ -1252,6 +1252,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
         });
 
+      // Some models number their tool calls from zero again in every turn or thread.
+      const toolItemId = (turn: ActivePiTurn, toolCallId: string) =>
+        `${turn.providerTurn.id}:tool:${toolCallId}`;
+
       const baseItemFields = (
         turn: ActivePiTurn,
         nativeItemId: string,
@@ -1549,7 +1553,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             threadId: turn.turnInput.threadId,
             itemId: idAllocator.derive.turnItemFromProviderItem({
               driver: PI_PROVIDER,
-              nativeItemId: toolCallId,
+              nativeItemId: toolItemId(turn, toolCallId),
             }),
             chunk,
           });
@@ -1601,15 +1605,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               : "failed"
             : "completed"
           : "running";
-        const base = baseItemFields(turn, toolCallId, startedAt, emittedAt, parentToolCallId);
+        const nativeItemId = toolItemId(turn, toolCallId);
+        const parentNativeItemId =
+          parentToolCallId === undefined ? undefined : toolItemId(turn, parentToolCallId);
+        const base = baseItemFields(turn, nativeItemId, startedAt, emittedAt, parentNativeItemId);
         yield* emitItemNode(
           turn,
-          toolCallId,
+          nativeItemId,
           "tool_call",
           status,
           startedAt,
           completed ? emittedAt : null,
-          parentToolCallId,
+          parentNativeItemId,
         );
         const shared = {
           ...base,
@@ -1801,11 +1808,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         },
       ) {
         const emittedAt = yield* DateTime.now;
+        const parentItemId = toolItemId(turn, toolCallId);
         const parentNodeId = idAllocator.derive.nodeFromProviderItem({
           driver: PI_PROVIDER,
-          nativeItemId: toolCallId,
+          nativeItemId: parentItemId,
         });
-        const nativeTaskId = `${toolCallId}:subagent:${taskKey}`;
+        const nativeTaskId = `${parentItemId}:subagent:${taskKey}`;
         const subagentId = idAllocator.derive.nodeFromProviderItem({
           driver: PI_PROVIDER,
           nativeItemId: nativeTaskId,
