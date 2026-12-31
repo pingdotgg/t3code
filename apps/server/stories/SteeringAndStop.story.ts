@@ -524,7 +524,7 @@ describe("Spec: Steering & Completion Races", () => {
     })(
       Story.runningTurn(t1, "first"),
       Story.when(Thread.queue(t1, "$review changes")),
-      Story.when(Thread.queue(t1, "then test")),
+      Story.when(Thread.queue(t1, "$review tests")),
       Story.when(Thread.promoteQueued(t1)),
       Story.rejected("OrchestratorDispatchError", /Skills can't join/),
       Story.when(Thread.promoteQueued(t1, 0, { restartForSkill: RunAttemptId.make("stale") })),
@@ -538,7 +538,7 @@ describe("Spec: Steering & Completion Races", () => {
       Story.emit(Provider.turnInterrupted(t1)),
       Story.turnStarts(t1, "$review changes"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "then test"),
+      Story.turnStarts(t1, "$review tests"),
       Story.runs(t1, ["interrupted", "completed", "running"]),
     );
   });

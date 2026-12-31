@@ -7,6 +7,7 @@ import {
   type NodeId,
   type ProviderSessionId,
   type ProviderThreadId,
+  type RunAttemptId,
   CommandId,
   MessageId,
   RunId,
@@ -15259,7 +15260,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       restartAttempt !== undefined &&
       (command.unattended === true ||
-        target?.activeAttemptId !== restartAttempt ||
+        target === undefined ||
         !isLiveRun(target) ||
         queuedRun.queueHeld === true ||
         (targetMessage !== undefined && isCompactionCommandMessage(targetMessage)))
@@ -15383,6 +15384,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
           events,
           effects,
+          { attemptId: restartAttempt, stale: staleRestart },
         );
       }
       const goal = projection.providerThreads.find(
@@ -17465,6 +17467,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: RunInterruptCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    skillRestart?: {
+      readonly attemptId: RunAttemptId;
+      readonly stale: () => OrchestratorDispatchError;
+    },
   ) {
     const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
       turnItemTypes: [
@@ -17490,6 +17496,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const projection = { ...records, turnItems };
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    // Validate the same snapshot that selects the provider turn to interrupt.
+    if (
+      skillRestart !== undefined &&
+      (run?.activeAttemptId !== skillRestart.attemptId || !isLiveRun(run))
+    ) {
+      return yield* skillRestart.stale();
+    }
     const {
       nodes: [rootNode],
     } = yield* loadProjectionForCommand(command, ["nodes"], {
@@ -17535,7 +17548,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate) =>
           candidate.runAttemptId === run.activeAttemptId &&
           (run.status === "running" || candidate.status === "running" || hasBackgroundWork),
-      ) ?? (hasBackgroundWork ? yield* latestProviderTurn(providerThread.id) : undefined);
+      ) ??
+      (hasBackgroundWork && skillRestart === undefined
+        ? yield* latestProviderTurn(providerThread.id)
+        : undefined);
     const now = yield* DateTime.now;
     const {
       messages: [completionMessage],
