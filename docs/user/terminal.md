@@ -37,7 +37,7 @@ Each terminal retains up to **5,000 lines** and **8 MiB** of scrollback on the s
 | Paste                      | `Cmd+V`                            | `Ctrl+V` on Windows, `Ctrl+Shift+V` on Linux |
 | Next / previous terminal   | `Cmd+Shift+]` / `Cmd+Shift+[`      | `Ctrl+Alt+]` / `Ctrl+Alt+[`                  |
 
-On iOS/iPadOS, long-press the terminal to paste or choose **Select Text**.
+On iOS/iPadOS, long-press or right-click the terminal to paste or choose **Select Text**.
 
 ## fish shell
 
