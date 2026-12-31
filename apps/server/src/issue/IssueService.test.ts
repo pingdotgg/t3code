@@ -632,9 +632,10 @@ describe("IssueService", () => {
       yield* badge;
       hidden = false;
       expect(yield* opened).toEqual(["bob 16", false]);
-
       yield* later;
+      expect(yield* opened).toEqual(["bob 16", true]);
       changed = "2026-07-08T00:00:00Z";
+      yield* service.list({ state: "open" });
       expect(yield* opened).toEqual(["bob 17", false]);
       yield* later;
       changed = "2026-07-09T00:00:00Z";

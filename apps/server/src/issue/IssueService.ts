@@ -820,7 +820,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.mapError(toIssueError("summaries")));
     endOutdated(project, items);
     const found = new Set(items.map((item) => item.key));
-    for (const key of input.keys) if (!found.has(key)) endHeld(subjectOf(project, key));
+    for (const key of input.keys) if (!found.has(key)) endCopy(subjectOf(project, key));
     return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
