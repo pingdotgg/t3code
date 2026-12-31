@@ -296,6 +296,22 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("finds a file link whose label has a space after a comma in an unfinished one", () => {
+    for (const before of ["[a.md](wip,", "[a.md](wip,x,", "（[a.md](一,[b.md](二,("]) {
+      const text = `${before}${serializeComposerFileLink("src/my file.md")} `;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        {
+          type: "mention",
+          value: "src/my file.md",
+          source: "[my file.md](src/my%20file.md)",
+          start: before.length,
+          end: text.length - 1,
+        },
+      ]);
+      expect(composerFileLinksToPlainText(text)).toBe(`${before}my file.md `);
+    }
+  });
+
   it("keeps a pasted path that holds a literal `](` as one file link", () => {
     for (const [source, value] of [
       ["[b.md](src/reports[2026](draft%29/b.md)", "src/reports[2026](draft)/b.md"],

@@ -110,7 +110,8 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
-const FILE_LINK_OPEN_SOURCE = `[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`;
+const FILE_LINK_WRAPPERS = `[(*~"'“‘«»„‚‹›]*`;
+const FILE_LINK_OPEN_SOURCE = `${FILE_LINK_WRAPPERS})\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
   `((?:^|\\s|${SCRIPT_PUNCTUATION.source})${FILE_LINK_OPEN_SOURCE}`,
   "gu",
@@ -125,7 +126,9 @@ const FILE_LINK_DESTINATION_REGEX = new RegExp(
   `(?=[^)\\s])((?:[^)\\s\\]]|\\](?!\\())*)(\\]\\([^)\\s]*)?\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "uy",
 );
-const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
+// Stops at the end of an unfinished destination, or before a comma in it that may open a link.
+const UNFINISHED_DESTINATION_REGEX = new RegExp(`(?:[^)\\s,]|,(?!${FILE_LINK_WRAPPERS}\\[))*`, "y");
+const COMMA_FILE_LINK_OPEN_REGEX = new RegExp(`(,${FILE_LINK_OPEN_SOURCE}`, "uy");
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
   `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
@@ -175,18 +178,33 @@ function* fileLinkMatches(text: string) {
   if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
   let failedThrough = -1;
-  for (let match = open.exec(text); match; match = open.exec(text)) {
+  let match = open.exec(text);
+  while (match) {
     const destinationStart = match.index + match[0].length;
     FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
     const destination =
       destinationStart > failedThrough ? FILE_LINK_DESTINATION_REGEX.exec(text) : null;
     if (!destination) {
+      // After a comma in the unfinished destination, a link whose label runs past its end (it has a
+      // space or `)`) is still open. Every other link in there fails where this one did.
+      let afterComma: RegExpExecArray | null = null;
       if (destinationStart > failedThrough) {
-        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
-        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
-        failedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
+        failedThrough = destinationStart;
+        for (;;) {
+          UNFINISHED_DESTINATION_REGEX.lastIndex = failedThrough;
+          UNFINISHED_DESTINATION_REGEX.exec(text);
+          failedThrough = UNFINISHED_DESTINATION_REGEX.lastIndex;
+          if (text[failedThrough] !== ",") break;
+          COMMA_FILE_LINK_OPEN_REGEX.lastIndex = failedThrough;
+          afterComma = COMMA_FILE_LINK_OPEN_REGEX.exec(text) ?? afterComma;
+          failedThrough += 1;
+        }
+        if (afterComma && afterComma.index + afterComma[0].length <= failedThrough) {
+          afterComma = null;
+        }
       }
       open.lastIndex = match.index + 1;
+      match = afterComma ?? open.exec(text);
       continue;
     }
     open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
@@ -198,6 +216,7 @@ function* fileLinkMatches(text: string) {
       end: open.lastIndex,
     };
     yield { link, nested: destination[2] ? innermostFileLink(link, destinationStart) : null };
+    match = open.exec(text);
   }
 }
 
