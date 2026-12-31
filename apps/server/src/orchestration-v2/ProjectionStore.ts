@@ -305,6 +305,8 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunStartedAt"
   | "latestRunCompletedAt"
   | "latestRunQuiet"
+  | "lastResultAt"
+  | "lastVisitedAt"
   | "latestUserMessageAt"
   | "status"
   | "activityRunStartedAt"
@@ -318,6 +320,10 @@ export type ProjectionSettlementCandidate = Pick<
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
     readonly hasUnseenPermissionDenial?: boolean;
+    /** The user's latest own message to a delegated thread. Null on other threads. */
+    readonly delegateUserMessageAt?: DateTime.Utc | null;
+    /** When the run that message belongs to ended, unless it was stopped. */
+    readonly delegateUserRunCompletedAt?: DateTime.Utc | null;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -2005,6 +2011,8 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly unseen_permission_denial: number | null;
+  readonly delegate_user_message_at: string | null;
+  readonly delegate_user_run_completed_at: string | null;
   readonly latest_resuming_message_at: string | null;
 };
 
@@ -2173,6 +2181,8 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   snoozedAt: fields.snoozedAt,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
   settleOnMerge: fields.settleOnMerge,
+  lastResultAt: fields.lastResultAt,
+  lastVisitedAt: fields.lastVisitedAt,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 
@@ -13628,8 +13638,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND n.kind = 'root_turn' AND n.run_id IS NULL
     `;
 
-    const latestUserMessage = (authored: boolean) => sql`(
-      SELECT message.updated_at
+    const latestUserMessage = (
+      authored: boolean,
+      column: "updated_at" | "run_id" = "updated_at",
+    ) => sql`(
+      SELECT ${sql.literal(`message.${column}`)}
       FROM orchestration_v2_projection_messages message
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
@@ -14127,6 +14140,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         1
       )
     )`;
+    // Mirrors isDelegatedAppThread.
+    const delegatedThread = sql`(
+      ${indexedField("$.lineage.relationshipToParent")} IS 'subagent'
+      OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
+    )`;
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
@@ -14152,6 +14170,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
               ) AS unseen_permission_denial,
+              CASE WHEN ${delegatedThread} THEN ${latestUserAuthoredMessageAt} END
+                AS delegate_user_message_at,
+              CASE WHEN ${delegatedThread} THEN (
+                SELECT answer.completed_at FROM orchestration_v2_projection_runs answer
+                WHERE answer.run_id = ${latestUserMessage(true, "run_id")}
+                  AND answer.status NOT IN ('interrupted', 'cancelled')
+              ) END AS delegate_user_run_completed_at,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -14304,6 +14329,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
                   hasUnseenPermissionDenial: row.unseen_permission_denial === 1,
+                  delegateUserMessageAt:
+                    row.delegate_user_message_at === null
+                      ? null
+                      : DateTime.makeUnsafe(row.delegate_user_message_at),
+                  delegateUserRunCompletedAt:
+                    row.delegate_user_run_completed_at === null
+                      ? null
+                      : DateTime.makeUnsafe(row.delegate_user_run_completed_at),
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null

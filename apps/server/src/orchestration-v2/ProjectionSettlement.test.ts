@@ -940,36 +940,61 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
       } satisfies Partial<OrchestrationV2AppThread>;
       const untouched = yield* createThread("delegated-untouched", delegated);
       yield* createRun(untouched);
+      const ask = Effect.fn(function* (
+        threadId: ThreadId,
+        ordinal: number,
+        createdBy: "user" | "agent",
+        askedMinutesAgo: number,
+      ) {
+        const askedAt = DateTime.subtract(now, { minutes: askedMinutesAgo });
+        const runId = yield* createRun(threadId, "completed", ordinal, {
+          requestedAt: askedAt,
+          startedAt: askedAt,
+          completedAt: DateTime.add(askedAt, { minutes: 2 }),
+        });
+        yield* store.apply({
+          id: EventId.make(`event:settlement:follow-up:${runId}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: old,
+          payload: {
+            createdBy,
+            creationSource: createdBy === "user" ? "web" : "mcp",
+            id: MessageId.make(`message:${runId}`),
+            threadId,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: "One more question",
+            attachments: [],
+            streaming: false,
+            createdAt: askedAt,
+            updatedAt: askedAt,
+          },
+        });
+      });
       const answered = yield* createThread("delegated-answered", {
         ...delegated,
         lastVisitedAt: DateTime.subtract(now, { minutes: 2 }),
       });
       yield* createRun(answered);
-      const followUp = yield* createRun(answered, "completed", 2, {
-        requestedAt: DateTime.subtract(now, { minutes: 3 }),
-        startedAt: DateTime.subtract(now, { minutes: 3 }),
-        completedAt: DateTime.subtract(now, { minutes: 1 }),
-      });
-      yield* store.apply({
-        id: EventId.make("event:settlement:follow-up"),
-        type: "message.updated",
-        threadId: answered,
-        occurredAt: old,
-        payload: {
-          createdBy: "user",
-          creationSource: "web",
-          id: MessageId.make(`message:${followUp}`),
-          threadId: answered,
-          runId: followUp,
-          nodeId: null,
-          role: "user",
-          text: "One more question",
-          attachments: [],
-          streaming: false,
-          createdAt: DateTime.subtract(now, { minutes: 3 }),
-          updatedAt: DateTime.subtract(now, { minutes: 3 }),
-        },
-      });
+      yield* ask(answered, 2, "user", 3);
+      // The parent's agent wrote again: before the user read their answer, and after.
+      const [overtaken, read] = yield* Effect.forEach(
+        [
+          ["delegated-overtaken", 9],
+          ["delegated-read", 7],
+        ] as const,
+        Effect.fnUntraced(function* ([name, visitedMinutesAgo]) {
+          const threadId = yield* createThread(name, {
+            ...delegated,
+            lastVisitedAt: DateTime.subtract(now, { minutes: visitedMinutesAgo }),
+          });
+          yield* ask(threadId, 1, "user", 10);
+          yield* ask(threadId, 2, "agent", 5);
+          return threadId;
+        }),
+      );
       const service = yield* ThreadSettlementService.make;
       yield* service.start();
       // The first sweep settles the finished task nobody wrote to, so it has run by then.
@@ -979,6 +1004,8 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
       );
       assert.isNotNull((yield* store.getThread(untouched)).settledAt);
       assert.isNull((yield* store.getThread(answered)).settledAt);
+      assert.isNull((yield* store.getThread(overtaken!)).settledAt);
+      assert.isNotNull((yield* store.getThread(read!)).settledAt);
     }).pipe(Effect.provide(dependencies));
   }),
 );
