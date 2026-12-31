@@ -2580,11 +2580,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
+  const micDisabled = dictationDisabled && !speechInput.destinationDisconnected;
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
     menuOpen: composerSuggestionsVisible,
-    disabled: dictationDisabled,
+    disabled: micDisabled,
     terminalOpen,
     isModelPickerOpen: modelPickerOpen.getState,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
@@ -2653,7 +2654,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       state={speechInput.state}
       shortcutLabel={dictationShortcutLabel}
       rawAudio={speechInput.rawAudio}
-      disabled={dictationDisabled || speechInput.busyElsewhere}
+      disabled={micDisabled || speechInput.busyElsewhere}
       onStart={() => void speechInput.start()}
       onPrewarm={speechInput.prewarm}
       onStop={() => void speechInput.stop()}

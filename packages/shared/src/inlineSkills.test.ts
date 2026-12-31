@@ -24,4 +24,8 @@ describe("matchInlineSkills", () => {
     expect(matches[2]?.skill).toBe(namespaced);
     expect(matches[3]?.skill).toBe(first);
   });
+
+  it("reads backticks in rendered text as literal, not as code", () => {
+    expect([...matchInlineSkills("`use $design now`", [{ name: "design" }])]).toHaveLength(1);
+  });
 });

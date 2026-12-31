@@ -302,7 +302,7 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
      guard fontSize.isFinite && fontSize > 0 else {
        throw RuntimeError("fontSize must be a positive, finite number.")
      }
-@@ -116,12 +287,6 @@ final class HybridLabel: HybridLabelSpec {
+@@ -116,12 +287,8 @@ final class HybridLabel: HybridLabelSpec {
          throw RuntimeError("lineHeight must be a positive, finite number.")
        }
      }
@@ -313,9 +313,12 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 -    }
 -
      let resolvedFont: UIFont
-     if let font {
+-    if let font {
++    if font == "system:tabular" {
++      resolvedFont = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: fontWeight.toUIFontWeight())
++    } else if let font {
        resolvedFont = try AssetFonts.load(name: font, size: fontSize)
-@@ -129,30 +294,16 @@ final class HybridLabel: HybridLabelSpec {
+@@ -129,30 +296,16 @@ final class HybridLabel: HybridLabelSpec {
        let weight = fontWeight.toUIFontWeight()
        resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: weight)
      }
@@ -354,7 +357,7 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
        let style = TextLine.Style(font: resolvedFont,
                                   color: textColor.cgColor,
                                   alignment: view.paragraphAlignment,
-@@ -160,13 +311,70 @@ final class HybridLabel: HybridLabelSpec {
+@@ -160,13 +313,70 @@ final class HybridLabel: HybridLabelSpec {
                                   lineHeight: lineHeight.map { CGFloat($0) })
        lineStyle = style
        showLine(style: style)
@@ -2890,7 +2893,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
        nativeState.layoutNode.markDirty()
      }
  
-@@ -113,10 +149,23 @@ private constructor(
+@@ -113,10 +149,24 @@ private constructor(
      if (needsFontUpdate) {
        applyFont()
        needsFontUpdate = false
@@ -2913,8 +2916,10 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
 +
    private fun applyFont() {
      val asset = font
-     if (asset != null) {
-@@ -127,19 +176,14 @@ private constructor(
+-    if (asset != null) {
++    label.fontFeatureSettings = if (asset == "system:tabular") "tnum" else null
++    if (asset != null && asset != "system:tabular") {
+@@ -127,19 +177,14 @@ private constructor(
        label.typeface = Typeface.DEFAULT
        return
      }
@@ -2937,7 +2942,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
  
    private fun updateLineHeight() {
      val height = lineHeight
-@@ -150,7 +194,8 @@ private constructor(
+@@ -150,7 +195,8 @@ private constructor(
      }
      if (heightSpan?.pixels == pixels) return
      heightSpan = pixels?.let(::TextLineHeightSpan)
@@ -2947,7 +2952,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
      nativeState.layoutNode.markDirty()
    }
  
-@@ -166,23 +211,185 @@ private constructor(
+@@ -166,23 +212,185 @@ private constructor(
    }
  
    override var text: String?
