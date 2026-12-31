@@ -124,6 +124,7 @@ function makeFakeBrowserWindow() {
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
@@ -1186,6 +1187,44 @@ describe("DesktopWindow", () => {
           [SNAP_SHOT_EVENT_CHANNEL, { type: "ready", id: captureOne }],
           [SNAP_SHOT_EVENT_CHANNEL, { type: "failed", id: captureTwo }],
         ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("brings the window last worked in forward for a capture", () =>
+    Effect.gen(function* () {
+      const main = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
+      const revealed: Array<string> = [];
+      const layer = layerTest({
+        window: main.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        onReveal: (window) => revealed.push(window === popout.window ? "popout" : "main"),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        main.windowListeners.get("ready-to-show")?.();
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        main.webContentsListeners.get("did-create-window")?.(popout.window, {
+          frameName: "t3-thread-popout:1",
+        });
+        const capture = Effect.gen(function* () {
+          revealed.length = 0;
+          yield* desktopWindow.dispatchSnapShotEvent({ type: "started", id: captureOne });
+          yield* desktopWindow.activateForCapture;
+          return [...revealed];
+        });
+
+        popout.windowListeners.get("focus")?.();
+        assert.deepEqual(yield* capture, ["popout", "popout"]);
+        main.windowListeners.get("focus")?.();
+        assert.deepEqual(yield* capture, ["main", "main"]);
+        popout.windowListeners.get("focus")?.();
+        popout.windowListeners.get("closed")?.();
+        assert.deepEqual(yield* capture, ["main", "main"]);
       }).pipe(Effect.provide(layer));
     }),
   );

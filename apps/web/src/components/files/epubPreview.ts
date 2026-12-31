@@ -75,6 +75,10 @@ const commonAttrs = [
   "aria-hidden",
   "epub:type",
   "hidden",
+  // Book styles read these: Mermaid 12 for box colours, Pandoc 2.0 to 2.3 for code line numbers.
+  "data-look",
+  "data-color-id",
+  "data-line-number",
 ];
 const commonAttrSet = new Set(commonAttrs);
 const htmlAttrs = [
