@@ -282,11 +282,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import {
-  makeFindRemovedWorktree,
-  makePrepareTerminalLaunch,
-} from "./workspace/restoreMissingWorktree.ts";
-import { makeIsManagedWorktreePath } from "./worktreesDirectory.ts";
+import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -3570,27 +3566,6 @@ const layerWsRpc = (
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
-        const findRemovedWorktree = yield* makeFindRemovedWorktree();
-        // Clients refuse to send while this check finds a thread's folder missing. The next message
-        // brings a branchless worktree back while Git holds its commit, so that folder counts as there.
-        const getFilesystemMetadata = Effect.fnUntraced(function* (
-          input: Parameters<typeof workspaceFileSystem.getMetadata>[0],
-        ) {
-          const result = yield* workspaceFileSystem.getMetadata(input);
-          const [worktreePath, ...others] = input.paths;
-          if (worktreePath === undefined || others.length > 0 || result.entries[0] !== null)
-            return result;
-          if (!(yield* isManagedWorktreePath(worktreePath))) return result;
-          const restorable = yield* threadManagement.getShellSnapshot({ worktreePath }).pipe(
-            Effect.map(({ threads }) => threads.find((thread) => thread.branch === null)),
-            Effect.flatMap((thread) =>
-              thread === undefined ? Effect.succeedNone : findRemovedWorktree(thread),
-            ),
-            Effect.orElseSucceed(() => Option.none<string>()),
-          );
-          return Option.isSome(restorable) ? { entries: [{ kind: "directory" as const }] } : result;
-        });
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
@@ -4836,7 +4811,7 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
-          [WS_METHODS.filesystemGetMetadata]: (input) => getFilesystemMetadata(input),
+          [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(
               Effect.mapError(
