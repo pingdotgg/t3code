@@ -36,6 +36,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
@@ -111,6 +112,7 @@ const GATEWAY_STATUS_WAIT = "10 seconds";
 const isSignInError = Schema.is(ProviderMcpSignInError);
 
 const make = Effect.gen(function* () {
+  const scope = yield* Scope.Scope;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
@@ -225,7 +227,16 @@ const make = Effect.gen(function* () {
     const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
     return server?.transport.type === "http" &&
       parseCredentialDestination(server.transport.url) !== undefined
-      ? { server, oauth: oauth.value }
+      ? {
+          server,
+          oauth: oauth.value,
+          definedIn:
+            thread !== null &&
+            current.projectSettingsOverrides[thread.projectId]?.mcpServers?.[input.server]
+              ?.transport !== undefined
+              ? { server: input.server, projectId: thread.projectId }
+              : { server: input.server },
+        }
       : undefined;
   });
 
@@ -411,6 +422,50 @@ const make = Effect.gen(function* () {
     yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
   });
 
+  /**
+   * Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
+   * best effort: one that can't still picks the sign-in up when it next opens.
+   */
+  const connectOthersSignedIn = Effect.fn("McpSignIn.connectOthersSignedIn")(function* (
+    server: McpServerName,
+    client: McpClientOAuth.McpClientOAuth["Service"],
+    connected?: ProviderMcpSignInStartInput,
+  ) {
+    if (Option.isNone(gateway)) return;
+    const threads = yield* gateway.value.threadsOffering(server);
+    yield* Effect.forEach(
+      threads,
+      (threadId) =>
+        threadManagement.getThreadRecords(threadId, ["providerThreads"]).pipe(
+          Effect.flatMap((records) =>
+            Effect.forEach(
+              records.providerThreads.filter(
+                (thread) =>
+                  thread.providerSessionId != null && thread.id !== connected?.providerThreadId,
+              ),
+              // One at a time: a session that fails to reconnect doesn't stop the rest, but one
+              // that never answers holds up those after it.
+              (thread) =>
+                Effect.gen(function* () {
+                  // Only a session whose server this grant serves: a project's same-named
+                  // server at another address or client is left alone.
+                  const candidate = yield* gateway.value.signInTarget(
+                    threadId,
+                    thread.providerInstanceId,
+                    server,
+                  );
+                  if (candidate === undefined || !(yield* client.holdsToken(candidate))) return;
+                  yield* connectSignedIn({ threadId, providerThreadId: thread.id, server });
+                }).pipe(Effect.ignoreCause),
+              { discard: true },
+            ),
+          ),
+          Effect.ignoreCause,
+        ),
+      { discard: true },
+    );
+  });
+
   const complete = Effect.fn("McpSignIn.complete")(
     function* (input: ProviderMcpSignInCompleteInput) {
       const key = ownerKey(input);
@@ -433,7 +488,14 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
         yield* signedIn(input.server, input);
-        yield* connectSignedIn(input);
+        // T3 holds the grant for every thread, so the others waiting on it are signed in too.
+        yield* signedIn(input.server, target.definedIn);
+        // They connect after this thread, even if it can't, and the sign-in doesn't wait for them.
+        yield* connectSignedIn(input).pipe(
+          Effect.ensuring(
+            connectOthersSignedIn(input.server, target.oauth, input).pipe(Effect.forkIn(scope)),
+          ),
+        );
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
@@ -643,42 +705,7 @@ const make = Effect.gen(function* () {
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
     yield* signedIn(input.server, input);
-    // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
-    // best effort: one that can't still picks the sign-in up when it next opens.
-    if (Option.isSome(gateway)) {
-      const threads = yield* gateway.value.threadsOffering(input.server);
-      yield* Effect.forEach(
-        threads,
-        (threadId) =>
-          threadManagement.getThreadRecords(threadId, ["providerThreads"]).pipe(
-            Effect.flatMap((records) =>
-              Effect.forEach(
-                records.providerThreads.filter((thread) => thread.providerSessionId != null),
-                // Each on its own: one session that can't reconnect doesn't hold the rest back.
-                (thread) =>
-                  Effect.gen(function* () {
-                    // Only a session whose server this grant serves: a project's same-named
-                    // server at another address or client is left alone.
-                    const candidate = yield* gateway.value.signInTarget(
-                      threadId,
-                      thread.providerInstanceId,
-                      input.server,
-                    );
-                    if (candidate === undefined || !(yield* client.holdsToken(candidate))) return;
-                    yield* connectSignedIn({
-                      threadId,
-                      providerThreadId: thread.id,
-                      server: input.server,
-                    });
-                  }).pipe(Effect.ignoreCause),
-                { discard: true },
-              ),
-            ),
-            Effect.ignoreCause,
-          ),
-        { discard: true },
-      );
-    }
+    yield* connectOthersSignedIn(input.server, client);
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 
