@@ -718,6 +718,26 @@ describe("withMessageSenderNote", () => {
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
   });
+
+  it("does not tell the receiver that a one-way sender's environment is linked", () => {
+    const note = withMessageSenderNote(
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        linkedSender: {
+          environmentId: EnvironmentId.make("e"),
+          threadId: ThreadId.make("r"),
+          title: "x",
+          receiverLabel: "Box",
+        },
+      },
+      "Hi",
+    );
+    expect(note).toContain('"r"');
+    expect(note).toContain('"e"');
+    expect(note).toContain('"Box"');
+    expect(note).not.toContain("on linked environment");
+  });
 });
 
 describe("thread stream text-delta contract", () => {
