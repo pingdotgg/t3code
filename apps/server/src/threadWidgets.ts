@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -171,8 +172,10 @@ const make = Effect.gen(function* () {
       const stored = yield* Effect.forEach(
         names.filter((name) => name.endsWith(".json")),
         (name) =>
-          // A file that is only locked for now fails the load, which the next call tries again.
           fileSystem.readFileString(path.join(directory, name)).pipe(
+            // Windows can lock a file for a moment, and a header that is told of a failure stays
+            // empty. After that the load fails without being kept, so the next call tries again.
+            Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 20 }),
             Effect.flatMap((json) =>
               decodeStored(json).pipe(
                 Effect.filterOrFail(
