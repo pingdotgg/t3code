@@ -1029,7 +1029,8 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
             Effect.orElseSucceed(() => false),
             Effect.flatMap((stored) =>
               stored
-                ? launch.pipe(Effect.orElseSucceed(() => ({ sequence: 0 })))
+                ? // The commit sequence is unknown; a made-up one would tell clients they caught up.
+                  launch.pipe(Effect.orElseSucceed(() => ({ sequence: undefined })))
                 : Effect.fail(error),
             ),
           ),
