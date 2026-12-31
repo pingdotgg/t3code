@@ -5420,7 +5420,12 @@ const ThreadViewBase = Html.component({
                                     { provider: detail.provider, model: detail.model },
                                   )
                                 : h.props.modelOptions,
-                            lockedProviderInstance: meta?.lockedProvider ?? null,
+                            // apps/web: a queued message hands off when its own turn starts, so
+                            // the running turn never locks its edit.
+                            lockedProviderInstance:
+                              model.editingQueuedRunId === null
+                                ? (meta?.lockedProvider ?? null)
+                                : null,
                             // A held pick has the traits picked with it; without them, another
                             // model starts without the thread's.
                             modelSelectionOptions:

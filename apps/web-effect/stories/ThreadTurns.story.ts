@@ -30,7 +30,7 @@ import { OrchestrationV2ContextTransfer } from "@t3tools/contracts/orchestration
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
-import { thread } from "../testkit/FakeServer.ts";
+import { codex, provider, replay, thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { showWholeLists } from "../testkit/Viewport.ts";
@@ -998,6 +998,59 @@ it.effect(
                             completedAt: null,
                           })
                         : entry,
+                    ),
+                  },
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a queued message edited while a turn runs can still pick another agent, as apps/web [#69900]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(
+        Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Edit queued message" })),
+      );
+      yield* play.expect(Locator.text("Editing in the composer", { exact: false })).toExist();
+      yield* play.click(Locator.attr("data-chat-provider-model-picker", "true"));
+      yield* play.type(HtmlLocator.label("Search models"), "haiku");
+      yield* play.expect(HtmlLocator.role("option", { name: "Claude Haiku, Claude" })).toExist();
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            serverConfig: {
+              providers: [
+                replay,
+                codex,
+                provider({
+                  instanceId: "claude",
+                  displayName: "Claude",
+                  models: [
+                    {
+                      slug: "claude-haiku",
+                      name: "Claude Haiku",
+                      isCustom: false,
+                      capabilities: null,
+                    },
+                  ],
+                }),
+              ],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...twoQueued,
+                    runs: twoQueued.runs.map((run) =>
+                      run.id === "run-1" ? { ...run, status: "running" as const } : run,
                     ),
                   },
                 },
