@@ -534,7 +534,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       width: 0,
       edge: "right",
       bounds: { min: 0, max: options.maxWidth },
-      cancelOnInterrupt: true,
+      cancelOnInterrupt: () => true,
       resize(nextWidth) {
         const shouldRestore = nextWidth >= 48;
         if (shouldRestore !== restorePending) {
@@ -691,10 +691,9 @@ function SidebarRail({
       finish(finalWidth, moved) {
         suppressClickRef.current = moved;
         suppressDoubleClickRef.current = moved;
-        if (moved) {
-          commitSidebarWidth(wrapper, options, finalWidth);
-          if (collapsePending) setOpen(false);
-        }
+        if (!moved) return;
+        commitSidebarWidth(wrapper, options, finalWidth);
+        if (collapsePending) setOpen(false);
       },
       cleanup() {
         if (canCollapse) {
@@ -739,12 +738,8 @@ function SidebarRail({
   };
 
   const handleDoubleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
-    if (suppressDoubleClickRef.current) {
-      suppressDoubleClickRef.current = false;
-      event.preventDefault();
-      return;
-    }
-    onDoubleClick?.(event);
+    // A drag begun on the second press of a double-click still ends in a dblclick.
+    if (!suppressDoubleClickRef.current) onDoubleClick?.(event);
   };
 
   const rail = (
