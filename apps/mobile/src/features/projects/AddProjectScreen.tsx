@@ -118,6 +118,7 @@ import { chooserDraftKey } from "./AddProjectScreen.logic";
 import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,
+  newTaskDraftMovesTriage,
   retargetSavedNewTaskDraft,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
@@ -823,6 +824,7 @@ function useOpenNewTaskDraft() {
         : null;
     const carried =
       chooserDraft !== null &&
+      !newTaskDraftMovesTriage(chooserDraft, params.environmentId) &&
       (await retargetSavedNewTaskDraft(chooserDraft, {
         environmentId: params.environmentId,
         projectId: params.projectId,

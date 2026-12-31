@@ -221,6 +221,7 @@ import {
   resetComposerDraftsLoadState,
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
+  retargetSavedNewTaskDraft,
   setComposerDraftText,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
@@ -1394,7 +1395,7 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(second).text).toBe("second idea");
   });
 
-  it("retargets a new-task draft to another project, keeping only a pull request workspace", () => {
+  it("retargets a new-task draft to another project, keeping only a pull request workspace", async () => {
     const from = {
       environmentId: EnvironmentId.make("environment-1"),
       projectId: ProjectId.make("project-1"),
@@ -1439,7 +1440,16 @@ describe("mobile composer drafts", () => {
       ...pullRequestSelection,
       worktreePath: null,
     });
-    retargetNewTaskDraft(key, to);
+    const original = "[triage-playbook.md](/source/playbook)";
+    const prepared = "[triage-playbook.md](/destination/playbook)";
+    setComposerDraftText(key, original);
+    const request = new AbortController();
+    const switching = retargetSavedNewTaskDraft(key, to, request.signal, prepared);
+    request.abort();
+    expect(await switching).toBe(false);
+    expect(getComposerDraftSnapshot(key)).toMatchObject({ project: from, text: original });
+    expect(await retargetSavedNewTaskDraft(key, to, undefined, prepared)).toBe(true);
+    expect(getComposerDraftSnapshot(key)).toMatchObject({ project: to, text: prepared });
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
   });
 

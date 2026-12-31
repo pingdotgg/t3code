@@ -74,6 +74,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { videoMimeType } from "@t3tools/shared/video";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import {
@@ -2364,7 +2365,11 @@ export function newWorktreeBase(selection: ComposerDraftWorkspaceSelection | und
 export function retargetNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
-  options?: { readonly keepPullRequestWorkspace?: boolean; readonly keepWorktreeBase?: boolean },
+  options?: {
+    readonly keepPullRequestWorkspace?: boolean;
+    readonly keepWorktreeBase?: boolean;
+    readonly triagePrompt?: string | null;
+  },
 ): void {
   updateComposerDrafts((current) => {
     const existing = current[draftKey];
@@ -2404,6 +2409,9 @@ export function retargetNewTaskDraft(
       ...current,
       [draftKey]: {
         ...retained,
+        text: options?.triagePrompt
+          ? replaceTriagePlaybookLink(retained.text, options.triagePrompt)
+          : retained.text,
         ...(keptWorkspaceSelection ? { workspaceSelection: keptWorkspaceSelection } : {}),
         attachments,
         project: {
@@ -2416,16 +2424,26 @@ export function retargetNewTaskDraft(
   });
 }
 
+/**
+ * Whether a move to `environmentId` takes a triage draft off the machine that holds the playbook it
+ * links.
+ */
+export function newTaskDraftMovesTriage(draftKey: string, environmentId: EnvironmentId): boolean {
+  const { project, text } = getComposerDraftSnapshot(draftKey);
+  return project !== undefined && project.environmentId !== environmentId && isTriagePrompt(text);
+}
+
 /** Retargets a saved draft after loading. Returns false if absent or cancelled before the write. */
 export async function retargetSavedNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
   signal?: AbortSignal,
+  triagePrompt: string | null = null,
 ): Promise<boolean> {
   await waitForComposerDraftsLoaded();
   if (signal?.aborted || appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined)
     return false;
-  retargetNewTaskDraft(draftKey, project);
+  retargetNewTaskDraft(draftKey, project, { triagePrompt });
   return true;
 }
 

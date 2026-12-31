@@ -23,6 +23,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   addPastedImages,
   addPastedTextAttachment,
+  addSharedAttachmentFiles,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
@@ -44,6 +45,7 @@ const {
   configAtoms,
   runAttachmentUploadCycle,
   uploadCacheFile,
+  writeCacheFile,
   importAttachmentFiles,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
@@ -51,6 +53,7 @@ const {
   configAtoms: new Map<string, unknown>(),
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
+  writeCacheFile: vi.fn(async () => {}),
   importAttachmentFiles: vi.fn(),
 }));
 
@@ -69,7 +72,7 @@ vi.mock("../platform/native.ts", () => ({
     readDocumentFile: async () => undefined,
     readCacheFile: async () => undefined,
     writeDocumentFile: async () => {},
-    writeCacheFile: async () => {},
+    writeCacheFile,
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
@@ -393,6 +396,56 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
     runtimeMode: "approval-required",
     attachments,
   });
+
+  // An in-flight paste redirected across a machine switch lands on the destination draft.
+  const { environmentId: otherEnv } = environment("new-chat-moved", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const writeGate = Promise.withResolvers<void>();
+  writeCacheFile.mockImplementationOnce(() => writeGate.promise);
+  const fromKey = `${environmentId}:moving`;
+  const toKey = `${otherEnv}:moving`;
+  const pasting = addPastedTextAttachment({
+    key: fromKey,
+    environmentId,
+    text: "still copying",
+  });
+  expect(draftImportsPending(fromKey)).toBe(true);
+  moveDraftAttachments(fromKey, toKey, otherEnv);
+  expect(draftImportsPending(fromKey)).toBe(false);
+  expect(draftImportsPending(toKey)).toBe(true);
+  writeGate.resolve();
+  await pasting;
+  expect(draftImportsPending(toKey)).toBe(false);
+  expect(readDraftAttachments(fromKey)).toHaveLength(0);
+  expect(readDraftAttachments(toKey)).toHaveLength(1);
+
+  // A share still copying during the switch is held to the destination's limits, not the source's.
+  const { environmentId: noFiles } = environment("no-files", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const rejectedPaste = addPastedTextAttachment({ key: fromKey, environmentId, text: "late" });
+  moveDraftAttachments(fromKey, "no-files:moving", noFiles);
+  await rejectedPaste;
+  expect(readDraftAttachments("no-files:moving")).toHaveLength(0);
+
+  const shareDuringMove = async (from: EnvironmentId, to: EnvironmentId) => {
+    const copied = Promise.withResolvers<object>();
+    importAttachmentFiles.mockReturnValueOnce(copied.promise);
+    const sharing = addSharedAttachmentFiles({
+      key: `${from}:share`,
+      environmentId: from,
+      fileURLs: ["file:///notes.txt"],
+    });
+    moveDraftAttachments(`${from}:share`, `${to}:share`, to);
+    copied.resolve({
+      attachments: [{ kind: "file", name: "notes.txt", path: "notes.txt", sizeBytes: 10 }],
+      failedNames: [],
+    });
+    return sharing;
+  };
+  expect(await shareDuringMove(noFiles, otherEnv)).toEqual({ addedCount: 1, warnings: [] });
+  expect(await shareDuringMove(otherEnv, noFiles)).toMatchObject({ addedCount: 0 });
 });
 
 it("attaches a document pasted on iOS under its original name, within the server's file cap", async () => {

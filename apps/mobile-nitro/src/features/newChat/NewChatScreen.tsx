@@ -221,8 +221,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (submitting || !draftReady) return;
     // An emptied draft leaves Unsent, so removed attachments do not return on relaunch.
     if (!hasContent) forgetNewChatTarget(draftKey);
-    else if (environmentId !== null && projectId !== undefined) {
-      setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
+    else if (environmentId !== null) {
+      setNewChatTarget(
+        {
+          ...draft,
+          environmentId,
+          projectId: projectId ?? (draft.environmentId === environmentId ? draft.projectId : null),
+        },
+        { ...settings, attachments },
+      );
     }
   }, [
     draft,
@@ -314,13 +321,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       }
       return;
     }
-    updateNewChat({
-      environmentId: result.value.environmentId,
-      projectId: result.value.id,
-      workspaceMode: "local",
-      baseBranch: null,
-      repositories: null,
-    });
+    updateNewChat(
+      {
+        environmentId: result.value.environmentId,
+        projectId: result.value.id,
+        workspaceMode: "local",
+        baseBranch: null,
+        repositories: null,
+      },
+      { fromEnvironmentId: environmentId },
+    );
   };
   const openPicker = (
     screen: "NewChatBranch" | "NewChatEnvironment" | "NewChatProject" | "NewChatRepositories",

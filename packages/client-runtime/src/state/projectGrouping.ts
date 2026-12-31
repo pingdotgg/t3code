@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/environment";
 import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
 import {
+  fileBasename,
   isUncPath,
   isWindowsAbsolutePath,
   normalizeProjectPathForDispatch,
@@ -317,7 +318,7 @@ export function resolveGroupDefaultProject<TProject extends EnvironmentProject>(
 /**
  * `project`'s group on each machine that has a member of it: `project` on its own machine and the
  * machine's first member elsewhere. With `sameFolder`, for an unsent chat that may move there, an
- * open member at `project`'s folder of the repository comes before that first member.
+ * open member at `project`'s folder of the repository comes first, preferring the same title.
  */
 export function selectGroupProjectPerEnvironment<TProject extends EnvironmentProject>(
   project: TProject,
@@ -330,19 +331,22 @@ export function selectGroupProjectPerEnvironment<TProject extends EnvironmentPro
   const picked = new Map<EnvironmentId, { readonly project: TProject; readonly rank: number }>([
     [project.environmentId, { project, rank: 2 }],
   ]);
-  // A settled machine costs one lookup per further project, so only a machine with no member at
-  // exactly this folder so far is searched to the end.
+  // Once both the folder and title match, no other checkout on that machine can do better.
   const settled = new Set<EnvironmentId>([project.environmentId]);
   for (const candidate of projects) {
     if (settled.has(candidate.environmentId)) continue;
     if (deriveLogicalProjectKeyFromSettings(candidate, settings) !== groupKey) continue;
-    const rank =
-      rankFolder === null ? 2 : isPickableProjectMember(candidate) ? rankFolder(candidate) : 0;
+    const rank = isPickableProjectMember(candidate) ? (rankFolder?.(candidate) ?? 0) : -1;
     const current = picked.get(candidate.environmentId);
-    if (current === undefined || rank > current.rank) {
+    const sameTitle = candidate.title === project.title;
+    if (
+      current === undefined ||
+      rank > current.rank ||
+      (rank === current.rank && sameTitle && current.project.title !== project.title)
+    ) {
       picked.set(candidate.environmentId, { project: candidate, rank });
     }
-    if (rank === 2) settled.add(candidate.environmentId);
+    if (!options.sameFolder || (rank === 2 && sameTitle)) settled.add(candidate.environmentId);
   }
   return Array.from(picked.values(), (entry) => entry.project);
 }
@@ -786,4 +790,63 @@ export function resolveProjectDisplayTitle(
     return project.title;
   }
   return singleGroupRenameTitle(target.logicalKey, groupMembers) ?? project.title;
+}
+
+/** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
+export function workspaceFolderName(workspaceRoot: string): string | null {
+  return /^(?:[a-zA-Z]:)?[/\\]*$/.test(workspaceRoot) ? null : fileBasename(workspaceRoot);
+}
+
+/**
+ * Finds the matching checkout of `selectedProject` on another environment: same repository
+ * (preferring matching title, then repository root), then workspace folder name, then title.
+ * Archived checkouts are skipped so switching machines never routes a draft into an archived project.
+ */
+export function matchEnvironmentProject<TProject extends EnvironmentProject>(
+  projectsOnTarget: ReadonlyArray<TProject>,
+  selectedProject: EnvironmentProject | null,
+): TProject | null {
+  if (selectedProject === null) return null;
+  const candidates = projectsOnTarget.filter(isPickableProjectMember);
+  const repositoryKey = selectedProject.repositoryIdentity
+    ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
+    : null;
+  const workspaceBasename = workspaceFolderName(selectedProject.workspaceRoot);
+  // Use weaker signals only when identity is unknown; different known repositories never match by basename or title.
+  const isKnownMismatch = (project: EnvironmentProject) => {
+    const projectKey = project.repositoryIdentity
+      ? repositoryGroupingKeyOf(project.repositoryIdentity)
+      : null;
+    return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
+  };
+  if (repositoryKey !== null) {
+    const sameRepo = candidates.filter(
+      (project) =>
+        (project.repositoryIdentity
+          ? repositoryGroupingKeyOf(project.repositoryIdentity)
+          : null) === repositoryKey,
+    );
+    const sameRepoAndTitle = sameRepo.filter((project) => project.title === selectedProject.title);
+    const sameFolder = findSameRepositoryFolderProject(selectedProject, [
+      ...sameRepoAndTitle,
+      ...sameRepo.filter((project) => project.title !== selectedProject.title),
+    ]);
+    if (sameFolder !== undefined) return sameFolder;
+    const matched =
+      selectGroupDefaultProject(sameRepoAndTitle) ?? selectGroupDefaultProject(sameRepo);
+    if (matched !== undefined) return matched;
+  }
+  return (
+    (workspaceBasename !== null
+      ? candidates.find(
+          (project) =>
+            !isKnownMismatch(project) &&
+            workspaceFolderName(project.workspaceRoot) === workspaceBasename,
+        )
+      : undefined) ??
+    candidates.find(
+      (project) => !isKnownMismatch(project) && project.title === selectedProject.title,
+    ) ??
+    null
+  );
 }

@@ -12,6 +12,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts/server";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -126,9 +127,11 @@ describe("moveDraftToProject", () => {
     }
   });
 
-  it("keeps a saved key on its machine while allowing another local project", () => {
+  it.each([
+    ["a saved key", pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`)],
+    ["a triage playbook", `Triage [${TRIAGE_PROMPT_FILE_NAME}](/state/${TRIAGE_PROMPT_FILE_NAME})`],
+  ])("keeps %s on its machine while allowing another local project", (_name, prompt) => {
     const store = useComposerDraftStore.getState();
-    const prompt = pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`);
     store.setPrompt(draftId, prompt);
     const remote = { ...added, environmentId: EnvironmentId.make("environment-remote") };
 
