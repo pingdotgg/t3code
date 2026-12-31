@@ -3778,7 +3778,7 @@ const make = Effect.gen(function* () {
       const home =
         otherProject === undefined
           ? parent.thread
-          : { projectId: otherProject.id, branch: null, worktreePath: null };
+          : { projectId: otherProject.id, worktreePath: null };
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3852,24 +3852,26 @@ const make = Effect.gen(function* () {
       } else if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(home.projectId))
+        otherProject !== undefined
+      ) {
+        workspaceStrategy = {
+          ...(yield* scheduledTaskWorkspaceStrategy(false, otherProject.id)),
+          // In a plain folder, `HEAD` starts each repository from its own default branch.
+          ...((yield* threadLaunch.isNonGitProject(otherProject.id)) ? { baseRef: "HEAD" } : {}),
+          ...(yield* childRepositories()),
+        };
+      } else if (
+        input.isolation === "worktree" &&
+        !isRetryOfAcceptedDelegation &&
+        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
       ) {
         const repositories = yield* childRepositories();
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
         workspaceStrategy = {
           type: "worktree",
-          baseRef: home.branch ?? "HEAD",
+          baseRef: parent.thread.branch ?? "HEAD",
           ...repositories,
-        };
-      } else if (
-        input.isolation === "worktree" &&
-        !isRetryOfAcceptedDelegation &&
-        otherProject !== undefined
-      ) {
-        workspaceStrategy = {
-          ...(yield* scheduledTaskWorkspaceStrategy(false, otherProject.id)),
-          ...(yield* childRepositories()),
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);

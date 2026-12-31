@@ -2840,6 +2840,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             baseRef: "feature/parent",
             repositories: [{ path: `${workspaceRoot}/a` }],
           });
+          // Another project's repositories start fresh from their own default branches.
+          yield* service.delegateTask(scope, {
+            task: "Add a line to a/README.md.",
+            target: { projectId: ProjectId.make("project:other") },
+            isolation: "worktree",
+            mode: "async",
+            clientRequestId: "worktree-several-repos-other-project",
+          });
+          assert.deepInclude((commands[1] as { workspaceStrategy?: object }).workspaceStrategy, {
+            baseRef: "HEAD",
+            startFromOrigin: true,
+            repositories: [{ path: `${workspaceRoot}/a` }],
+          });
         }).pipe(
           Effect.provide(
             layerOrchestratorMcp({
@@ -3110,10 +3123,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 wrapProjects: (real) =>
                   ProjectService.ProjectService.of({
                     ...real,
-                    getById: () =>
-                      Effect.succeedSome(
-                        makeProject({ id: projectId, title: "parent", workspaceRoot }),
-                      ),
+                    getById: (id) =>
+                      Effect.succeedSome(makeProject({ id, title: "parent", workspaceRoot })),
                   }),
                 wrapThreadLaunch: (real) =>
                   ThreadLaunchService.ThreadLaunchService.of({
