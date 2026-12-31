@@ -13,6 +13,38 @@ import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientP
 
 let cachedApi: LocalApi | undefined;
 
+export interface PendingWebExternalOpen {
+  readonly navigate: (url: string) => void;
+  readonly cancel: () => void;
+}
+
+export function beginWebExternalOpen(failureMessage: string): PendingWebExternalOpen {
+  // `noopener` makes open() return null even on success, so open a blank tab to detect a
+  // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.
+  const opened = window.open("", "_blank");
+  if (!opened) throw new Error(failureMessage);
+  opened.opener = null;
+  return {
+    navigate: (url) => {
+      if (opened.closed) return;
+      if (!isWebUrl(url)) {
+        opened.close();
+        throw new Error(failureMessage);
+      }
+      const link = opened.document.createElement("a");
+      link.href = url;
+      link.rel = "noreferrer";
+      opened.document.body.append(link);
+      link.click();
+    },
+    cancel: () => {
+      if (!opened.closed) {
+        opened.close();
+      }
+    },
+  };
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {
@@ -27,25 +59,17 @@ export function createLocalApi(): LocalApi {
     shell: {
       openExternal: async (url) => {
         const m = await getMessages();
+        const failureMessage = m(msg("Unable to open link."));
         if (window.desktopBridge) {
           const opened = await window.desktopBridge.openExternal(url);
           if (!opened) {
-            throw new Error(m(msg("Unable to open link.")));
+            throw new Error(failureMessage);
           }
           return;
         }
 
-        if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
-        // `noopener` makes open() return null even on success, so open a blank tab to detect a
-        // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.
-        const opened = window.open("", "_blank");
-        if (!opened) throw new Error(m(msg("Unable to open link.")));
-        opened.opener = null;
-        const link = opened.document.createElement("a");
-        link.href = url;
-        link.rel = "noreferrer";
-        opened.document.body.append(link);
-        link.click();
+        if (!isWebUrl(url)) throw new Error(failureMessage);
+        beginWebExternalOpen(failureMessage).navigate(url);
       },
       openSystemSettings: async (pane) => {
         const m = await getMessages();

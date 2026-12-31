@@ -157,7 +157,7 @@ import {
   resolveMarkdownFileHostPath,
 } from "../markdownFileHostPath";
 import { isElectron } from "../env";
-import { readLocalApi } from "../localApi";
+import { beginWebExternalOpen, type PendingWebExternalOpen, readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
@@ -1113,7 +1113,7 @@ function useChatMarkdownState(
     });
   };
   const openMarkdownFileInSystemBrowser = async (
-    path: string,
+    resolvePath: () => Promise<string>,
   ): Promise<AtomCommandResult<void, unknown>> => {
     const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
     if (!threadRef || preparedConnection === null) {
@@ -1125,20 +1125,46 @@ function useChatMarkdownState(
         ),
       );
     }
-    const assetResult = await resolvePreviewAssetUrl({
-      threadRef,
-      filePath: path,
-      workspaceRoot: cwd,
-      httpBaseUrl: preparedConnection.httpBaseUrl,
-      createAssetUrl,
-    });
-    if (assetResult._tag === "Failure") {
-      return AsyncResult.failure(assetResult.cause);
+    const api = readLocalApi();
+    if (!api) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new BrowserPreviewUnavailableError({
+            message: gt`Link opening is unavailable.`,
+          }),
+        ),
+      );
+    }
+    const isDesktop = isElectron || window.desktopBridge !== undefined;
+    let pendingWebOpen: PendingWebExternalOpen | null = null;
+    if (!isDesktop) {
+      try {
+        pendingWebOpen = beginWebExternalOpen(gt`Unable to open link.`);
+      } catch (cause) {
+        return AsyncResult.failure(Cause.fail(cause));
+      }
     }
     try {
-      await openInSystemBrowser(assetResult.value);
+      const path = await resolvePath();
+      const assetResult = await resolvePreviewAssetUrl({
+        threadRef,
+        filePath: path,
+        workspaceRoot: cwd,
+        httpBaseUrl: preparedConnection.httpBaseUrl,
+        createAssetUrl,
+      });
+      if (assetResult._tag === "Failure") {
+        pendingWebOpen?.cancel();
+        return AsyncResult.failure(assetResult.cause);
+      }
+      if (pendingWebOpen) {
+        pendingWebOpen.navigate(assetResult.value);
+      } else {
+        await api.shell.openExternal(assetResult.value);
+      }
       return AsyncResult.success(undefined);
     } catch (cause) {
+      pendingWebOpen?.cancel();
       return AsyncResult.failure(Cause.fail(cause));
     }
   };
@@ -1406,7 +1432,10 @@ function useChatMarkdownState(
         }
         onOpenInSystemBrowser={
           threadRef !== undefined && isBrowserPreviewFile(fileLinkMeta.filePath)
-            ? () => openMarkdownFileInSystemBrowser(fileLinkMeta.filePath)
+            ? () =>
+                openMarkdownFileInSystemBrowser(() =>
+                  resolveHostPath().then(({ absolutePath }) => absolutePath),
+                )
             : undefined
         }
       >
