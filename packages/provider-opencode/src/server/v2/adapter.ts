@@ -7766,6 +7766,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             selected === undefined
               ? null
               : yield* boundaryAfter(sourceId, sourceTurns, source.id, selected, "fork");
+          // A report can reach OpenCode ahead of the running turn's prompt while that lookup waits.
+          if (
+            active !== undefined &&
+            before === active.promptId &&
+            (active.awaitingFirstMessage || promptOf(active.providerTurn) !== before)
+          ) {
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: OPENCODE_PROVIDER,
+              detail: "The OpenCode source changed during the fork.",
+            });
+          }
           if (before === null) {
             yield* quiet;
             if (forkInput.sourceAdvanced && (yield* forkInput.sourceAdvanced)) {
