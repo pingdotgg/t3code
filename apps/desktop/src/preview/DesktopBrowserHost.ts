@@ -35,10 +35,8 @@ const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|cal
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
-const LOCAL_PRESS = new Set<string>(["mouseDown", "keyDown", "touchStart"]);
-const LOCAL_RELEASE = new Set<string>(["mouseUp", "keyUp", "touchEnd"]);
-/** The relayed input Electron reports as one of those. */
-const RELAYED_PRESS = new Set<unknown>(["mousePressed", "keyDown", "rawKeyDown", "touchStart"]);
+/** As Electron and as CDP name them. Releases count: pages open file pickers on them. */
+const PRESS_OR_RELEASE = /^(?:mouse|key|rawKey|touch)(?:Down|Up|Pressed|Released|Start|End)$/;
 /**
  * Commands that can leave work running in the page. The server's own reads run in a world of
  * their own or fetch a plain value, and Playwright's calls look the same whoever they are for.
@@ -174,12 +172,12 @@ interface AttachedTab {
   /** The agent drove the page and no person has since, so what it still does is the agent's. */
   agentOwnsPage: boolean;
   /**
-   * Relayed presses sent and not answered. Electron reports each as a press before its answer,
+   * Relayed presses and releases sent and not answered. Electron reports each before its answer,
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
-  /** A person's press at this window whose release has not come yet. */
-  localPress: boolean;
+  /** Soon after a person's input here, a picker may be theirs and is kept from the agent. */
+  personPickerUntil: number;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
@@ -689,7 +687,12 @@ export const make = Effect.gen(function* () {
       const beforeDispatch = () => {
         checkInput();
         if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
-        if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
+        if (
+          pressSent ||
+          !method.startsWith("Input.") ||
+          !PRESS_OR_RELEASE.test(String(params["type"]))
+        )
+          return;
         pressSent = true;
         tab.relayedPresses += 1;
       };
@@ -956,15 +959,12 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
-      localPress: false,
+      personPickerUntil: 0,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) {
-          tab.agentOwnsPage = false;
-          tab.localPress = true;
-        } else if (tab.localPress && LOCAL_RELEASE.has(input.type)) tab.localPress = false;
-        else return;
-        // Pages open file pickers on the release, and an agent's action can start in between.
-        tab.relay?.event("T3.localInput", {}, "");
+        if (!PRESS_OR_RELEASE.test(input.type) || tab.relayedPresses > 0) return;
+        tab.personPickerUntil = performance.now() + 1_000;
+        if (tab.agentOwnsPage) tab.relay?.event("T3.localInput", {}, "");
+        tab.agentOwnsPage = false;
       },
       focusEmulated: false,
       focusChange: null,
@@ -983,6 +983,8 @@ export const make = Effect.gen(function* () {
       focusReleasing: false,
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
+        if (method === "Page.fileChooserOpened" && performance.now() < tab.personPickerUntil)
+          return;
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
           tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
