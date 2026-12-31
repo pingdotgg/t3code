@@ -13,7 +13,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
-  isInsideMarkdownLink,
+  linkedBackticks,
   linkNeedsEscapeBefore,
   markdownLinkDestinationScanner,
   maskMultilineCodeSpans,
@@ -209,6 +209,7 @@ function multilineFileLinks(
   const inFence = (index: number) =>
     fencedRanges.some(([start, end]) => index >= start && index < end);
 
+  let linked: ReadonlySet<number> | undefined;
   let out = "";
   let cursor = 0;
   let pos = 0;
@@ -236,7 +237,7 @@ function multilineFileLinks(
         isInlineCodeFileLink(code, fileLink) &&
         parseMarkdownFileLink(code) !== null &&
         !/[<>]/.test(code) &&
-        !isInsideMarkdownLink(markdown, tickStart)
+        !(linked ??= linkedBackticks(markdown)).has(tickStart)
       ) {
         const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
         // Android's renderer would also start the label at a `[` before the link.

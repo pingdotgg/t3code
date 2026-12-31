@@ -1315,15 +1315,14 @@ export function maskMultilineCodeSpans(text: string, skipComments = false): stri
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
-/** Whether `index` is inside a link or image that has its own destination. */
-export function isInsideMarkdownLink(text: string, index: number): boolean {
-  let inside = false;
-  if (text.includes("](", index)) {
-    visitLinkTails(normalizeLoneCarriageReturns(text), (_href, _from, end, start) => {
-      inside ||= start <= index && index < end;
-    });
-  }
-  return inside;
+/** Every backtick inside a link or image that has its own destination. */
+export function linkedBackticks(text: string): ReadonlySet<number> {
+  const backticks = new Set<number>();
+  if (!text.includes("](")) return backticks;
+  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, _from, end, start) => {
+    for (const { index } of text.slice(start, end).matchAll(/`/g)) backticks.add(start + index);
+  });
+  return backticks;
 }
 
 /** Where each inline code span starts and ends, including spans that run over line breaks. */
