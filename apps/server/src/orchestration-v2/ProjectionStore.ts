@@ -1156,11 +1156,13 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
-  /** Open threads whose stored row does not say which worktree they use. Any of them may use any worktree. */
-  readonly getThreadIdsWithUnknownWorktree: () => Effect.Effect<
-    ReadonlyArray<ThreadId>,
-    ProjectionStoreV2Error
-  >;
+  /**
+   * Open threads whose damaged row does not say which worktree they use. Any of them may use any
+   * worktree of the project. A thread whose project is unknown too counts for every project.
+   */
+  readonly getThreadIdsWithUnknownWorktree: (
+    projectId: ProjectId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly getThreadWorktreePaths: (options?: {
     readonly includeArchived?: boolean;
   }) => Effect.Effect<
@@ -14445,11 +14447,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
 
     const getThreadIdsWithUnknownWorktree: ProjectionStoreV2Shape["getThreadIdsWithUnknownWorktree"] =
-      () =>
+      (projectId) =>
         sql<{ readonly thread_id: string }>`
           SELECT thread_id
           FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL AND archived_at IS NULL
+            AND (
+              project_id = ${projectId}
+              OR project_id NOT IN (SELECT project_id FROM projection_projects)
+            )
             AND COALESCE(
               CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.worktreePath') END,
               'missing'

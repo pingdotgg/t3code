@@ -989,7 +989,7 @@ export const make = Effect.gen(function* () {
       }
       const worktree = yield* projections.getShellSnapshot({ worktreePath });
       // The snapshot leaves out a thread whose damaged row hides its worktree. It may work in this one.
-      const unknown = yield* projections.getThreadIdsWithUnknownWorktree();
+      const unknown = yield* projections.getThreadIdsWithUnknownWorktree(thread.projectId);
       if (unknown.length > 0 && heldIn === undefined) {
         yield* Effect.logWarning(
           "settle script waits: a damaged thread may still use the worktree",
