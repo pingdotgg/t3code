@@ -67,6 +67,16 @@ export function cutOffRun(
       );
 }
 
+/**
+ * Settled runs their agent cancelled. Unlike a Stop, that leaves no row at the end of the run, so
+ * loaded rows cannot tell how long it took. Run identity is stable, so sets compare by content.
+ */
+export function cancelledRuns(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): ReadonlySet<OrchestrationV2Run> {
+  return new Set(runs.filter((run) => run.status === "cancelled" && run.completedAt !== null));
+}
+
 /** Whether `cursor` still loads rows the timeline lacks: its top, or one of its gaps. */
 export function holdsHistoryCursor(history: ThreadHistoryMeta, cursor: string): boolean {
   return (

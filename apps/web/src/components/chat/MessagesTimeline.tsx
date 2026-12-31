@@ -41,6 +41,7 @@ import type {
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { cancelledRuns } from "@t3tools/client-runtime/state/thread-history-merge";
 import {
   expandRunFold,
   INITIAL_RUN_FOLDS,
@@ -785,6 +786,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingApprovalRequestIds,
     latestRun,
     cutOffRun,
+    cancelledRuns: cancelledRuns(runsProp),
     runningRunId,
     expandedRunIds,
     subagentRequests,

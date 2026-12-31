@@ -27,6 +27,7 @@ import {
   IDLE_COMPACTION_TITLES,
 } from "@t3tools/client-runtime/user-message";
 import type { CutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import {
@@ -1483,6 +1484,7 @@ function deriveTurnFolds(input: {
   terminalAssistantMessageIds: ReadonlySet<string>;
   latestRun: TimelineLatestRun | null;
   cutOffRun?: CutOffRun | undefined;
+  cancelledRuns?: ReadonlySet<OrchestrationV2Run> | undefined;
   unfoldedRunIds: ReadonlySet<RunId>;
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
@@ -1520,6 +1522,7 @@ function deriveTurnFolds(input: {
       input.replies.foldTargets,
     );
 
+  const cancelledRunById = new Map([...(input.cancelledRuns ?? [])].map((run) => [run.id, run]));
   const foldsByAnchorEntryId = new Map<string, TurnFold>();
   for (const [runId, group] of groupsByRunId) {
     if (
@@ -1613,13 +1616,9 @@ function deriveTurnFolds(input: {
     );
     const lastTurnEntry =
       group.entries.findLast((entry) => !lateSubagentIds.has(entry.id)) ?? lastEntry;
-    // An agent can cancel its own turn long after its last output, and leaves no stop event.
-    const lastAttempt = lastTurnEntry.attempt;
-    const cancelledAt =
-      lastAttempt?.status === "cancelled" && lastAttempt.completedAt !== null
-        ? DateTime.formatIso(lastAttempt.completedAt)
-        : null;
-    const stoppedAt = stoppedAtByRunId.get(runId) ?? cancelledAt;
+    const cancelledAt = cancelledRunById.get(runId)?.completedAt;
+    const stoppedAt =
+      stoppedAtByRunId.get(runId) ?? (cancelledAt ? DateTime.formatIso(cancelledAt) : null);
     const lastWorkEnd = timelineEntryEnd(lastTurnEntry);
     const lastEntryEnd = maxIsoTimestamp(lastWorkEnd, stoppedAt) ?? lastWorkEnd;
     const turnEnd =
@@ -1637,19 +1636,23 @@ function deriveTurnFolds(input: {
     const elapsedMs = runSpans.reduce<number | null>((total, span, index) => {
       const latestRun = input.latestRun;
       const nextStartIndex = runSpans[index + 1]?.startIndex;
+      const cancelledRun = cancelledRunById.get(span.runId);
       const spanMs =
-        latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
-          ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-          : computeElapsedMs(
-              span.start,
-              nextStartIndex === undefined
-                ? turnEnd
-                : (group.entries
-                    .slice(span.startIndex, nextStartIndex)
-                    .filter((entry) => !lateSubagentIds.has(entry.id))
-                    .map(timelineEntryEnd)
-                    .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
-            );
+        cancelledRun?.startedAt && cancelledRun.completedAt
+          ? DateTime.toEpochMillis(cancelledRun.completedAt) -
+            DateTime.toEpochMillis(cancelledRun.startedAt)
+          : latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
+            ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
+            : computeElapsedMs(
+                span.start,
+                nextStartIndex === undefined
+                  ? turnEnd
+                  : (group.entries
+                      .slice(span.startIndex, nextStartIndex)
+                      .filter((entry) => !lateSubagentIds.has(entry.id))
+                      .map(timelineEntryEnd)
+                      .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
+              );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const { resolve } = input;
@@ -2041,6 +2044,7 @@ export function deriveMessagesTimelineRows(
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
     latestRun?: TimelineLatestRun | null;
     cutOffRun?: CutOffRun | undefined;
+    cancelledRuns?: ReadonlySet<OrchestrationV2Run> | undefined;
     runningRunId?: RunId | null;
     expandedRunIds?: ReadonlySet<RunId>;
     subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
@@ -2157,6 +2161,7 @@ export function deriveMessagesTimelineRows(
           terminalAssistantMessageIds,
           latestRun: input.latestRun ?? null,
           cutOffRun: input.cutOffRun,
+          cancelledRuns: input.cancelledRuns,
           unfoldedRunIds: activeVisualResponseRunIds,
           runlessWorkActive,
           liveSubagentEntryIds,
@@ -3259,6 +3264,7 @@ function updateTimelineRows(
     expandedWorkGroupIds: previousExpandedGroups,
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
+    cancelledRuns: previousCancelledRuns,
     ...previousContext
   } = previous.input;
   const {
@@ -3270,6 +3276,7 @@ function updateTimelineRows(
     expandedWorkGroupIds,
     pendingApprovalRequestIds,
     availableRevertTurnCounts,
+    cancelledRuns,
     ...context
   } = input;
   // Shell/checkpoint selectors rebuild summaries per event; compare contents.
@@ -3281,6 +3288,7 @@ function updateTimelineRows(
     !shallow(previousExpandedGroups, expandedWorkGroupIds) ||
     !shallow(previousPendingApprovalRequestIds, pendingApprovalRequestIds) ||
     !shallow(previousAvailableRevertTurnCounts, availableRevertTurnCounts) ||
+    !shallow(previousCancelledRuns, cancelledRuns) ||
     !sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
   ) {
     return null;

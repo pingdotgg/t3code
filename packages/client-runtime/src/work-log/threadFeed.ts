@@ -1,6 +1,7 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -122,8 +123,6 @@ export interface ThreadFeedActivity {
   readonly createdAt: string;
   readonly runId: RunId | null;
   readonly attemptId: RunAttemptId | null;
-  /** When the agent cancelled the attempt this belongs to. */
-  readonly cancelledAt?: string | undefined;
   readonly summary: string;
   readonly detail: string | null;
   readonly canExpand: boolean;
@@ -174,8 +173,6 @@ export interface ThreadFeedMessage {
     | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
     | undefined;
   readonly runId: RunId | null;
-  /** When the agent cancelled the attempt this belongs to. */
-  readonly cancelledAt?: string | undefined;
   readonly streaming: boolean;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
   readonly createdBy?: OrchestrationV2Actor;
@@ -455,7 +452,6 @@ const projectedEntriesCache = new WeakMap<
   OrchestrationV2ProjectedTurnItem,
   {
     readonly attemptId: RunAttemptId | null;
-    readonly cancelledAt: string | undefined;
     readonly locale: string | undefined;
     readonly entries: ReadonlyArray<RawThreadFeedEntry>;
   }
@@ -1193,7 +1189,6 @@ export function createWorkRowCopyCoordinator(
 function toFeedActivity(
   row: OrchestrationV2ProjectedTurnItem,
   attemptId: RunAttemptId | null,
-  cancelledAt: string | undefined,
   resolve: M,
   locale: string | undefined,
 ): ThreadFeedActivity {
@@ -1229,7 +1224,6 @@ function toFeedActivity(
     createdAt,
     runId: item.runId,
     attemptId,
-    ...(cancelledAt === undefined ? {} : { cancelledAt }),
     summary,
     detail,
     canExpand:
@@ -1418,11 +1412,6 @@ function feedEntryEnd(entry: ThreadFeedEntry): string {
         : createdAt;
     return maxIsoTimestamp(end, activityEnd) ?? end;
   }, entry.createdAt);
-}
-
-function feedEntryCancelledAt(entry: ThreadFeedEntry): string | null {
-  if (entry.type === "message") return entry.message.cancelledAt ?? null;
-  return entry.type === "activity-group" ? (entry.activities.at(-1)?.cancelledAt ?? null) : null;
 }
 
 function unsettledRunId(latestRun: ThreadFeedLatestRun | null): RunId | null {
@@ -1864,6 +1853,7 @@ function deriveThreadFeedRunFolds(
   foldTargets: ReadonlyMap<RunId, RunId>,
   foldAgents: boolean,
   cutOffRun: CutOffRun | undefined,
+  cancelledRuns: ReadonlySet<OrchestrationV2Run> | undefined,
   foldBackgroundUpdates: boolean,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
@@ -1873,6 +1863,7 @@ function deriveThreadFeedRunFolds(
     foldTargets,
   );
   const activeRunId = unsettledRunId(latestRun);
+  const cancelledRunById = new Map([...(cancelledRuns ?? [])].map((run) => [run.id, run]));
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
     const hasItem = (matches: (item: OrchestrationV2TurnItem) => boolean) =>
@@ -1940,10 +1931,7 @@ function deriveThreadFeedRunFolds(
       );
     if (!hidesNonCompactionWork(group.entries)) continue;
     const latestRunMatches = latestRun?.runId === runId;
-    // An agent can cancel its own turn long after its last output.
-    const cancelledAt = feedEntryCancelledAt(lastEntry);
-    const lastEntryEnd =
-      maxIsoTimestamp(feedEntryEnd(lastEntry), cancelledAt) ?? feedEntryEnd(lastEntry);
+    const lastEntryEnd = feedEntryEnd(lastEntry);
     const runEnd =
       maxIsoTimestamp(
         terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
@@ -1962,18 +1950,22 @@ function deriveThreadFeedRunFolds(
     ];
     const elapsedMs = runSpans.reduce<number | null>((total, span, index) => {
       const nextStartIndex = runSpans[index + 1]?.startIndex;
+      const cancelledRun = cancelledRunById.get(span.runId);
       const spanMs =
-        latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
-          ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-          : computeElapsedMs(
-              span.start,
-              nextStartIndex === undefined
-                ? runEnd
-                : (group.entries
-                    .slice(span.startIndex, nextStartIndex)
-                    .map(feedEntryEnd)
-                    .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
-            );
+        cancelledRun?.startedAt && cancelledRun.completedAt
+          ? DateTime.toEpochMillis(cancelledRun.completedAt) -
+            DateTime.toEpochMillis(cancelledRun.startedAt)
+          : latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
+            ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
+            : computeElapsedMs(
+                span.start,
+                nextStartIndex === undefined
+                  ? runEnd
+                  : (group.entries
+                      .slice(span.startIndex, nextStartIndex)
+                      .map(feedEntryEnd)
+                      .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
+              );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const duration = elapsedMs === null ? null : formatWholeSecondsDuration(elapsedMs, resolve);
@@ -1988,6 +1980,7 @@ function deriveThreadFeedRunFolds(
       : duration
         ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
+    const cancelledAt = cancelledRunById.get(runId)?.completedAt;
     // The top row keeps the whole turn's time. Work after a steer folds under
     // its own row below that steer, keyed apart so each segment opens alone.
     const segments = [
@@ -2004,7 +1997,9 @@ function deriveThreadFeedRunFolds(
             .map(feedEntryEnd)
             .reduce<string | null>(
               maxIsoTimestamp,
-              index === group.steerSegments.length - 1 ? cancelledAt : null,
+              index === group.steerSegments.length - 1 && cancelledAt
+                ? DateTime.formatIso(cancelledAt)
+                : null,
             ) ?? steer.createdAt,
         );
         return {
@@ -2197,6 +2192,7 @@ function presentationRestart(
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
+    !setsEqual(previous.display.cancelledRuns ?? new Set(), display.cancelledRuns ?? new Set()) ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
@@ -2470,6 +2466,7 @@ export interface ThreadFeedDisplay {
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
   readonly cutOffRun?: CutOffRun | undefined;
+  readonly cancelledRuns?: ReadonlySet<OrchestrationV2Run> | undefined;
 }
 
 /** What decides which fold a message lands in. */
@@ -2719,6 +2716,7 @@ export function deriveThreadFeedPresentation(
         feedWakeFoldTargets(groupsByRunId, foldRetainedAssistantIds),
         display.hasSubagents === true,
         display.cutOffRun,
+        display.cancelledRuns,
         foldBackgroundUpdates,
       );
   const collapsedEntryIds = new Set<string>();
@@ -3627,7 +3625,7 @@ export function buildThreadFeed(
     | Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt>
     | undefined;
   let nodeById: Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode> | undefined;
-  const resolveAttempt = (item: OrchestrationV2TurnItem): OrchestrationV2RunAttempt | null => {
+  const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
     if (!hasAttempts || item.nodeId === null || item.runId === null) return null;
     if (attemptByRootNodeId === undefined) {
       attemptByRootNodeId = new Map();
@@ -3640,22 +3638,22 @@ export function buildThreadFeed(
       }
     }
     const firstAttempt = attemptByRootNodeId.get(item.nodeId);
-    if (firstAttempt?.runId === item.runId) return firstAttempt;
+    if (firstAttempt?.runId === item.runId) return firstAttempt.id;
     let node = nodeById!.get(item.nodeId);
     if (node === undefined) return null;
     const firstRootAttempt = attemptByRootNodeId.get(node.rootNodeId);
-    if (firstRootAttempt?.runId === item.runId) return firstRootAttempt;
+    if (firstRootAttempt?.runId === item.runId) return firstRootAttempt.id;
     let nodeId = node.parentNodeId;
     if (nodeId === null) return null;
     const visited = new Set<OrchestrationV2ExecutionNode["id"]>([item.nodeId]);
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);
-      if (directAttempt?.runId === item.runId) return directAttempt;
+      if (directAttempt?.runId === item.runId) return directAttempt.id;
       node = nodeById!.get(nodeId);
       if (node === undefined) return null;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
-      if (rootAttempt?.runId === item.runId) return rootAttempt;
+      if (rootAttempt?.runId === item.runId) return rootAttempt.id;
       nodeId = node.parentNodeId;
     }
     return null;
@@ -3744,18 +3742,9 @@ export function buildThreadFeed(
     ) {
       continue;
     }
-    const attempt = resolveAttempt(item);
-    const attemptId = attempt?.id ?? null;
-    const cancelledAt =
-      attempt?.status === "cancelled" && attempt.completedAt !== null
-        ? DateTime.formatIso(attempt.completedAt)
-        : undefined;
+    const attemptId = resolveAttemptId(item);
     const cached = projectedEntriesCache.get(row);
-    if (
-      cached?.attemptId === attemptId &&
-      cached.cancelledAt === cancelledAt &&
-      cached.locale === locale
-    ) {
+    if (cached?.attemptId === attemptId && cached.locale === locale) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3777,7 +3766,7 @@ export function buildThreadFeed(
         runId: item.runId,
         render,
       };
-      projectedEntriesCache.set(row, { attemptId, cancelledAt, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3795,7 +3784,7 @@ export function buildThreadFeed(
         runId: item.runId,
         widgetId: homeWidgetId,
       };
-      projectedEntriesCache.set(row, { attemptId, cancelledAt, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3814,7 +3803,7 @@ export function buildThreadFeed(
         itemId: item.id,
         text: sentMessage,
       };
-      projectedEntriesCache.set(row, { attemptId, cancelledAt, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3835,7 +3824,6 @@ export function buildThreadFeed(
             ? { mediaSizes: item.mediaSizes }
             : {}),
           runId: item.runId,
-          ...(cancelledAt === undefined ? {} : { cancelledAt }),
           streaming: item.type === "assistant_message" && item.streaming,
           ...(item.type === "user_message"
             ? {
@@ -3855,12 +3843,12 @@ export function buildThreadFeed(
           projectedItem: row,
         },
       };
-      projectedEntriesCache.set(row, { attemptId, cancelledAt, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
     }
-    const activity = toFeedActivity(row, attemptId, cancelledAt, resolve, locale);
+    const activity = toFeedActivity(row, attemptId, resolve, locale);
     const rowEntries: RawThreadFeedEntry[] = [
       { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
     ];
@@ -3879,7 +3867,7 @@ export function buildThreadFeed(
         app,
       });
     }
-    projectedEntriesCache.set(row, { attemptId, cancelledAt, locale, entries: rowEntries });
+    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);
