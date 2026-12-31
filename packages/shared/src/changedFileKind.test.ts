@@ -8,6 +8,7 @@ describe("classifyChangedFile", () => {
     ["go.work.sum", "generated"],
     ["MODULE.bazel.lock", "generated"],
     ["pixi.lock", "generated"],
+    ["Packages/packages-lock.json", "generated"],
     ["gen/user_pb.d.ts", "generated"],
     ["lib/google/cloud/speech/v1/cloud_speech_pb.rb", "generated"],
     ["proto/user_pb2_grpc.pyi", "generated"],
