@@ -12,7 +12,8 @@ import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { Paths } from "expo-file-system";
-import { Image, Pressable, ScrollView, View } from "react-native";
+import { useRef } from "react";
+import { Image, Pressable, ScrollView, type ScrollViewInstance, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -327,6 +328,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const removeButtonPlacement = props.removeButtonPlacement ?? "overlay";
   const removeButtonGutter = removeButtonPlacement === "gutter" ? 10 : 0;
 
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
   const pendingImageCount = props.pendingImageCount ?? 0;
   if (props.attachments.length === 0 && pendingImageCount === 0) {
     return null;
@@ -335,10 +337,14 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   return (
     <FilePreviewGallery value={gallery}>
       <ScrollView
+        ref={scrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
         className="grow-0"
+        onContentSizeChange={() => {
+          if (pendingImageCount > 0) scrollRef.current?.scrollToEnd();
+        }}
       >
         <View className="flex-row gap-2.5">
           {props.attachments.map((attachment) => (

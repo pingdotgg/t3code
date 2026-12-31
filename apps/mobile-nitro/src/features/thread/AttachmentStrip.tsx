@@ -377,35 +377,47 @@ export function AttachmentStrip(props: {
       ? VOICE_HEIGHT
       : TILE;
   return (
-    <ScrollView layout={{ flex: undefined, flexDirection: "row", height }}>
-      <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
-        {props.queued.map((attachment) => (
-          <View key={attachment.id} layout={tileLayout(attachment)}>
-            <Pressable onPress={() => props.onPreviewQueued(attachment)}>
-              <QueuedTile environmentId={props.environmentId} attachment={attachment} />
-            </Pressable>
-            {props.enabled ? (
-              <RemoveButton
-                name={attachment.name}
-                onPress={() => props.onRemoveQueued(attachment.id)}
-              />
-            ) : null}
-          </View>
-        ))}
-        {props.attachments.map((attachment) => (
-          <View key={attachment.id} layout={tileLayout(attachment)}>
-            <Pressable onPress={() => props.onPreview(attachment.id)}>
-              <DraftTile environmentId={props.environmentId} attachment={attachment} />
-            </Pressable>
-            <UploadBadge environmentId={props.environmentId} attachment={attachment} />
-            {props.enabled ? (
-              <RemoveButton name={attachment.name} onPress={() => props.onRemove(attachment.id)} />
-            ) : null}
-          </View>
-        ))}
-        {props.pending ? <PendingTile size={TILE} radius={RADIUS} /> : null}
-      </ScrollViewContent>
-    </ScrollView>
+    <View
+      layout={{
+        flexDirection: "row",
+        gap: props.attachments.length + props.queued.length > 0 ? 10 : 0,
+        height,
+      }}
+    >
+      <ScrollView layout={{ flex: undefined, flexShrink: 1, flexDirection: "row", height }}>
+        <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
+          {props.queued.map((attachment) => (
+            <View key={attachment.id} layout={tileLayout(attachment)}>
+              <Pressable onPress={() => props.onPreviewQueued(attachment)}>
+                <QueuedTile environmentId={props.environmentId} attachment={attachment} />
+              </Pressable>
+              {props.enabled ? (
+                <RemoveButton
+                  name={attachment.name}
+                  onPress={() => props.onRemoveQueued(attachment.id)}
+                />
+              ) : null}
+            </View>
+          ))}
+          {props.attachments.map((attachment) => (
+            <View key={attachment.id} layout={tileLayout(attachment)}>
+              <Pressable onPress={() => props.onPreview(attachment.id)}>
+                <DraftTile environmentId={props.environmentId} attachment={attachment} />
+              </Pressable>
+              <UploadBadge environmentId={props.environmentId} attachment={attachment} />
+              {props.enabled ? (
+                <RemoveButton
+                  name={attachment.name}
+                  onPress={() => props.onRemove(attachment.id)}
+                />
+              ) : null}
+            </View>
+          ))}
+        </ScrollViewContent>
+      </ScrollView>
+      {/* Outside the scroller, so a full row cannot push it out of view. */}
+      {props.pending ? <PendingTile size={TILE} radius={RADIUS} /> : null}
+    </View>
   );
 }
 
@@ -455,7 +467,7 @@ export function CompactAttachments(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const limit = props.limit - (props.pending ? 1 : 0);
+  const limit = Math.max(1, props.limit - (props.pending ? 1 : 0));
   const rest = props.attachments.length - limit;
   return (
     <View

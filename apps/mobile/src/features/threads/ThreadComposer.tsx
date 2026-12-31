@@ -709,8 +709,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
     nativePasteSubmit;
-  const compactAttachmentLimit =
-    (compactRowWidth >= 500 ? 3 : 1) - (pendingNativeImageCount > 0 ? 1 : 0);
+  const compactAttachmentLimit = compactRowWidth >= 500 ? (pendingNativeImageCount > 0 ? 2 : 3) : 1;
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
