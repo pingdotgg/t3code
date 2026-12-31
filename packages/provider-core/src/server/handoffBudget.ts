@@ -472,34 +472,36 @@ export function selectHistory(input: {
   };
   // Only a failure that fit can stand in for earlier copies from the same provider thread.
   const selectedErrors = new Set<string>();
-  const repeatedErrors: Array<number> = [];
+  const repeatedErrors = new Set<number>();
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
-    if (!isTurn(message) || message.text.length > remaining) continue;
+    if (!isTurn(message)) continue;
+    tryAdd(index);
     if (
       message.providerThreadId === null ||
       !input.deferErrorCopies?.(message) ||
       !isFailure(message)
-    ) {
-      tryAdd(index);
+    )
       continue;
-    }
     const key = JSON.stringify([
       message.threadId,
       message.providerThreadId,
       message.kind,
       message.text,
     ]);
-    if (selectedErrors.has(key)) {
-      repeatedErrors.push(index);
-      continue;
-    }
-    tryAdd(index);
-    if (selected.has(index)) selectedErrors.add(key);
+    if (selectedErrors.has(key)) repeatedErrors.add(index);
+    else if (selected.has(index)) selectedErrors.add(key);
   }
-  addAttached();
-  for (let index = messages.length - 1; index >= 0; index--) {
-    if (!isTurn(messages[index]!)) tryAdd(index);
+  // Freeing this room any earlier would let a longer message take it and push out one that fit.
+  for (const index of repeatedErrors) {
+    if (selected.delete(index)) remaining += costOf(messages[index]!);
+  }
+  const isUser = (message: OrchestrationV2HistoricalMessage) => message.kind === "user_message";
+  for (const wanted of [isUser, isTurn, () => true]) {
+    addAttached();
+    for (let index = messages.length - 1; index >= 0; index--) {
+      if (!repeatedErrors.has(index) && wanted(messages[index]!)) tryAdd(index);
+    }
   }
   for (const index of repeatedErrors) tryAdd(index);
   const omittedItemIds = messages

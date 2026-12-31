@@ -830,6 +830,11 @@ describe("handoff delivery", () => {
         message("start", "user", "Prepare the export."),
         message("format", "user", "Use CSV only."),
         message("rows", "user", "Skip empty rows."),
+        {
+          ...message("outage", "assistant", "x".repeat(800)),
+          kind: "error" as const,
+          status: "failed" as const,
+        },
         ...Array.from({ length: 5 }, (_, i) => {
           const reply = {
             ...message(`reply-${i}`, "assistant", "Connection failed. ".repeat(40)),
@@ -860,7 +865,7 @@ describe("handoff delivery", () => {
       assert.include(result.context, "Use CSV only.");
       assert.include(result.context, "Partial work:");
       assert.include(result.context, "item=error-4");
-      assert.include(result.context, "omitted 8 items");
+      assert.include(result.context, "omitted 9 items");
     }),
   );
 
