@@ -463,6 +463,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         SELECT DISTINCT effect_type FROM orchestration_v2_effect_outbox
         WHERE thread_id = ${settled.thread_id} AND status = 'pending'
       `.pipe(
+        NodeSqliteClient.readOnly,
         Effect.map((pending) => [
           ...new Set(
             [settled, ...pending].map(({ effect_type }): EffectLane =>

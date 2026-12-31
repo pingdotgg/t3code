@@ -12,6 +12,7 @@ export interface ToolCallFailure {
   code?: string | undefined;
   linked?: boolean;
   stage?: OrchestrationStage;
+  missingThread?: "environment_id" | "context_id" | "missing_prefix" | "delegated_encoding";
 }
 export const ToolCallFailure = Context.Reference<ToolCallFailure | undefined>(
   "t3/mcp/ToolCallFailure",
