@@ -10,6 +10,7 @@ import { useRef, useState } from "react";
 
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { textDirection } from "~/textDirection";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -30,6 +31,8 @@ export function HtmlRenderDialog(props: {
   const gt = useGT();
   const { title } = props.htmlRender;
   const [zoom, setZoom] = useState(1);
+  const { document } = useOwnerWindow();
+  const [opener] = useState(() => document.activeElement);
   const popupRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
@@ -83,12 +86,11 @@ export function HtmlRenderDialog(props: {
                     setContentHeight(height);
                     // Focus given to a frame before its page arrives stays with the blank document
                     // the page replaces, so the popup holds it until the first height. A fast page
-                    // sends that before the popup has taken focus.
-                    const popup = popupRef.current;
-                    const active = popup?.ownerDocument.activeElement ?? null;
+                    // sends that while focus is still where it was before the popup opened.
+                    const active = document.activeElement;
                     if (
                       contentHeight === undefined &&
-                      (active === popup || !popup?.contains(active))
+                      (active === popupRef.current || active === opener || active === document.body)
                     )
                       previewRef.current?.focus({ preventScroll: true });
                   }}
