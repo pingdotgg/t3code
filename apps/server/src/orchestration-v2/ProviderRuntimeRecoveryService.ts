@@ -1633,8 +1633,10 @@ export const make = Effect.gen(function* () {
               .continueThreadsAfterServerUpdate
           )
             return;
+          const recovered = yield* rewindUnacceptedRuns(projection);
           const run = restartContinuationRun(
-            yield* rewindUnacceptedRuns(projection),
+            // The snooze can end before the next start, which checks it again.
+            { ...recovered, thread: { ...recovered.thread, snoozedUntil: null } },
             yield* DateTime.now,
           );
           if (!run) return;
