@@ -2179,6 +2179,20 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** Nothing when the tab is closed. A tab that is only not ready fails with its own error. */
+  const findAgentTab = (...input: Parameters<typeof findTab>) =>
+    runPromise(
+      findTab(...input).pipe(
+        Effect.catchTags({
+          ServerBrowserTabNotFoundError: () => Effect.void,
+          ServerBrowserLaunchError: (error) =>
+            Effect.fail(
+              ServerBrowserPage.isServerBrowserOperationError(error.cause) ? error.cause : error,
+            ),
+        }),
+      ),
+    );
+
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
   const serverAtTabLimit = () => tabs.size + openingReservations().length >= SERVER_TAB_LIMIT;
@@ -3130,11 +3144,7 @@ const make = Effect.gen(function* () {
     const tab =
       request.tabId === undefined
         ? latestThreadTab(request.threadId, request.agentSessionId)
-        : await runPromise(
-            findTab(request.threadId, request.tabId, deadlineMs).pipe(
-              Effect.orElseSucceed(Function.constVoid),
-            ),
-          );
+        : await findAgentTab(request.threadId, request.tabId, deadlineMs);
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationTabNotFoundError",
@@ -3209,26 +3219,14 @@ const make = Effect.gen(function* () {
 
         const found =
           reuse && request.tabId !== undefined
-            ? await runPromise(
-                findTab(
-                  request.threadId,
-                  request.tabId,
-                  deadlineMs,
-                  // Only a tab the agent named or owns gets reused, so do not wait for another.
-                  (snapshot) =>
-                    request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId,
-                  ensureTabUnlessStalled,
-                ).pipe(
-                  Effect.catchTags({
-                    ServerBrowserTabNotFoundError: () => Effect.void,
-                    ServerBrowserLaunchError: (error) =>
-                      Effect.fail(
-                        ServerBrowserPage.isServerBrowserOperationError(error.cause)
-                          ? error.cause
-                          : error,
-                      ),
-                  }),
-                ),
+            ? await findAgentTab(
+                request.threadId,
+                request.tabId,
+                deadlineMs,
+                // Only a tab the agent named or owns gets reused, so do not wait for another.
+                (snapshot) =>
+                  request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId,
+                ensureTabUnlessStalled,
               )
             : undefined;
         if (reuse && request.tabIdExplicit && !found) {

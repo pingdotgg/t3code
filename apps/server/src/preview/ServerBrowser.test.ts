@@ -1305,9 +1305,10 @@ it.effect("a person keeps control of an agent's tab when its page crashes", () =
       desktopConnections[0]!.context.page.emit("crash");
       const closing = yield* broker
         .invoke<void>({ scope, tabId: desktopTab, operation: "close", input: {}, timeoutMs: 1 })
-        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
-      yield* TestClock.adjust("1 minute");
-      expect(Exit.isFailure(yield* Fiber.join(closing))).toBe(true);
+        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(1);
+      // "Not found" would make the broker forget a tab that is still open.
+      expect(yield* Fiber.join(closing)).toMatchObject({ _tag: "PreviewAutomationTimeoutError" });
       const key = { threadId: scope.thread.threadId, tabId: desktopTab };
       desktopDetaches.emit("detach", key);
       desktopDetaches.emit("attach", key);
@@ -1331,11 +1332,13 @@ it.effect("a person keeps control of an agent's tab when its page crashes", () =
           operation: "evaluate",
           input: { expression: "1" },
         })
-        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
       yield* broker.invoke({ scope, tabId: desktopTab, operation: "status", input: {} });
       yield* manager.close(key);
       desktopDetaches.emit("detach", key);
-      expect(Exit.isFailure(yield* Fiber.join(waiting))).toBe(true);
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        _tag: "PreviewAutomationTabNotFoundError",
+      });
       expect(desktopConnections).toHaveLength(connections);
     }),
   ).pipe(Effect.provide(layer)),
