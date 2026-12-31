@@ -355,12 +355,6 @@ function labelText(node: XmlNode): string {
   }
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
-  // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
-  const only = node.children.length === 1 ? node.children[0] : undefined;
-  if (only?.name === "#text") {
-    const number = scriptNumber(tag, only.text);
-    if (number) return number;
-  }
   // A MathML script such as Pandoc's $x^2$ or $\mathrm{SO}_4^{2-}$ reads the same way.
   if (tag === "msup" || tag === "msub" || tag === "msubsup") {
     const [base, ...scripts] = node.children.filter((child) => child.name !== "#text");
@@ -428,7 +422,9 @@ function labelText(node: XmlNode): string {
     }
     before = Array.from(part.trimEnd().slice(-2)).at(-1) || before;
   });
-  return parts.join("");
+  // An exponent or subscript may be split across several styled spans.
+  const value = parts.join("");
+  return tag === "sup" || tag === "sub" ? (scriptNumber(tag, value) ?? value) : value;
 }
 
 // A hidden element that names a link is read whole, so the hidden parts inside it count too.
