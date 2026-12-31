@@ -62,7 +62,7 @@ import {
 } from "../acp/AntigravityConfig.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
-import { isLauncherExecutable } from "../localBinaryProbe.ts";
+import { isLauncherExecutable, localBinaryFingerprint } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
@@ -235,6 +235,10 @@ function isAntigravityOfficialStandalonePath(input: {
 const resolveAntigravityPathMaintenance = Effect.fn(
   "AntigravityDriver.resolveAntigravityPathMaintenance",
 )(function* (input: {
+  readonly recovery?: {
+    readonly version: string | null;
+    readonly run: AntigravityInstallation.AntigravityInstallation["Service"]["recoverDownload"];
+  };
   readonly executablePath: string;
   readonly latestVersion: string | null;
   readonly lookupLatestVersion: Effect.Effect<string | null>;
@@ -310,13 +314,31 @@ const resolveAntigravityPathMaintenance = Effect.fn(
   if (!writable) {
     return manual(realCommandPath);
   }
-  return antigravityPathMaintenanceCapabilities({
+  const capabilities = antigravityPathMaintenanceCapabilities({
     executablePath: realCommandPath,
     latestVersion: input.latestVersion,
     lookupLatestVersion: input.lookupLatestVersion,
     env: input.env,
     platform: input.platform,
   });
+  if (input.platform !== "win32" || !input.recovery?.version) return capabilities;
+  const { version, run } = input.recovery;
+  const info = yield* input.fileSystem.stat(realCommandPath).pipe(Effect.orElseSucceed(() => null));
+  if (!info) return capabilities;
+  const fingerprint = localBinaryFingerprint({ realExecutablePath: realCommandPath, info });
+  return {
+    ...capabilities,
+    recoverCommandFailure: ({ exitCode, stderr, stdout, onProgress, canInstall }) =>
+      exitCode === 1 && /^Error: download interrupted\s*$/imu.test(stderr + "\n" + stdout)
+        ? run({
+            executablePath: realCommandPath,
+            version,
+            fingerprint,
+            onProgress,
+            canInstall,
+          })
+        : Effect.succeed(false),
+  };
 });
 
 interface AntigravityActiveObservation {
@@ -586,6 +608,7 @@ export const AntigravityDriver: ProviderDriver<
         if (resolved.value.source === "path") {
           return yield* resolveAntigravityPathMaintenance({
             executablePath: resolved.value.executablePath,
+            recovery: { version: resolved.value.version, run: installation.recoverDownload },
             // Defer to the live channel lookup so a withdrawn or unreachable manifest cannot
             // fall back to a stale cached version during one-click `agy update`.
             latestVersion: null,

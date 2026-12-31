@@ -788,7 +788,30 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         }
                         yield* providerRegistry.prepareUpdate(sharingInstances);
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);
-                        return yield* runMaintenanceCommand(command, setRunningMessage);
+                        const outcome = yield* runMaintenanceCommand(command, setRunningMessage);
+                        if (
+                          outcome.exitCode === 0 ||
+                          targetVersion !== undefined ||
+                          !current.recoverCommandFailure
+                        ) {
+                          return outcome;
+                        }
+                        return yield* current
+                          .recoverCommandFailure({
+                            ...outcome,
+                            onProgress: setRunningMessage,
+                            canInstall: canStart ?? (() => Effect.succeed(true)),
+                          })
+                          .pipe(
+                            Effect.match({
+                              onSuccess: (recovered) =>
+                                recovered ? MANAGED_UPDATE_SUCCEEDED : outcome,
+                              onFailure: (error) => ({
+                                ...outcome,
+                                stderr: outcome.stderr + "\nRecovery failed: " + error.message,
+                              }),
+                            }),
+                          );
                       }),
                       ProviderInstallationGate.installingIdentity(fresh),
                       {

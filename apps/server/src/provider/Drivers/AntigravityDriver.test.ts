@@ -131,6 +131,7 @@ const makeTestInstallation = (
     latestVersionChanges: Stream.make(null),
     checkForUpdate: Effect.void,
     fetchChannelVersion: Effect.succeed(null),
+    recoverDownload: () => Effect.succeed(true),
     invalidateUpdateCheck: Effect.void,
     remove: () => Effect.void,
     ...overrides,
@@ -894,6 +895,43 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(h.updateCheckInvalidations()).toBe(1);
         yield* h.assertClosed;
       }),
+  );
+
+  it.effect("only recovers interrupted standalone Windows downloads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const executablePath = path.join(root, "agy", "bin", "agy.exe");
+      yield* fs.makeDirectory(path.dirname(executablePath), { recursive: true });
+      yield* fs.writeFileString(executablePath, "standalone");
+      const h = yield* makeHarness({ environment: [{ name: "LOCALAPPDATA", value: root }] });
+      h.controls.selected = {
+        executablePath,
+        source: "path",
+        version: "1.6.6",
+        managedVersionDirectory: null,
+      };
+      const { recoverCommandFailure } = yield* h.instance.snapshot.resolveMaintenance();
+      if (!recoverCommandFailure) return yield* Effect.die("missing Windows recovery");
+      const failure = {
+        exitCode: 1,
+        stdout: "Downloading update...",
+        stderr:
+          "Download interrupted: context deadline exceeded\r\nError: download interrupted\r\n",
+        canInstall: () => Effect.succeed(true),
+        onProgress: () => Effect.void,
+      };
+      expect(yield* recoverCommandFailure(failure)).toBe(true);
+      expect(yield* recoverCommandFailure({ ...failure, stderr: "Error: access denied" })).toBe(
+        false,
+      );
+      expect(yield* recoverCommandFailure({ ...failure, exitCode: 2 })).toBe(false);
+      yield* fs.writeFileString(path.join(root, "agy", "bin", "agy.shim"), "wrapper");
+      expect(
+        (yield* h.instance.snapshot.resolveMaintenance()).recoverCommandFailure,
+      ).toBeUndefined();
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   it.effect.skipIf(windowsHost)(

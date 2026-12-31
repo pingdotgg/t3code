@@ -26,6 +26,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import { localBinaryFingerprint } from "./localBinaryProbe.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { type AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
 
@@ -757,18 +758,90 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect.each(["success", "checksum", "changed", "cancelled", "locked"] as const)(
+    "recovers a standalone Windows update without activating a managed release (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const archive = Buffer.from(serverContents);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const executablePath = path.join(yield* fs.realPath(baseDir), "agy.exe");
+        const { installation, validations } = yield* makeHarness({
+          baseDir,
+          platform: "win32",
+          archive,
+          fileSystem: FileSystem.FileSystem.of({
+            ...fs,
+            rename: (from, to) =>
+              scenario === "locked" && to === executablePath
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Busy",
+                      module: "FileSystem",
+                      method: "rename",
+                      pathOrDescriptor: to,
+                    }),
+                  )
+                : fs.rename(from, to),
+          }),
+          ...(scenario === "checksum" ? { body: Stream.make(Buffer.from("truncated")) } : {}),
+          validate: () =>
+            scenario === "changed"
+              ? fs.writeFileString(executablePath, "external update").pipe(Effect.orDie)
+              : Effect.void,
+        });
+        yield* fs.writeFileString(executablePath, "old");
+        const fingerprint = localBinaryFingerprint({
+          realExecutablePath: executablePath,
+          info: yield* fs.stat(executablePath),
+        });
+        const result = yield* installation
+          .recoverDownload({
+            executablePath,
+            version: previousVersion,
+            fingerprint,
+            onProgress: () => Effect.void,
+            canInstall: () => Effect.succeed(scenario !== "cancelled" || validations.length === 0),
+          })
+          .pipe(Effect.exit);
+        if (scenario === "checksum" || scenario === "locked") {
+          expect(Exit.isFailure(result)).toBe(true);
+          expect(validations).toHaveLength(scenario === "locked" ? 1 : 0);
+        } else {
+          expect(result).toEqual(Exit.succeed(scenario === "success"));
+          expect(validations).toHaveLength(1);
+        }
+        expect(yield* fs.readFileString(executablePath)).toBe(
+          scenario === "success"
+            ? serverContents
+            : scenario === "changed"
+              ? "external update"
+              : "old",
+        );
+        expect(yield* fs.exists(path.join(installation.managedDirectory, "active.json"))).toBe(
+          false,
+        );
+        expect((yield* fs.readDirectory(baseDir)).some((name) => name.startsWith(".t3-agy-"))).toBe(
+          false,
+        );
+      }),
+  );
+
   it.effect("resumes a download after the connection drops mid-stream", () =>
     Effect.gen(function* () {
       const archive = completeArchive;
       const asset = yield* releaseAsset(archive);
       const dropAfter = 10;
       let attempts = 0;
+      const ranges: Array<string | undefined> = [];
       const { installation } = yield* makeHarness({
         archive,
         asset,
         previous: true,
         download: (request) => {
           attempts += 1;
+          ranges.push(request.headers["range"]);
           const range = /^bytes=(\d+)-$/u.exec(request.headers["range"] ?? "");
           const start = range ? Number(range[1]) : 0;
           const body = archive.subarray(start);
@@ -812,6 +885,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         phase: "succeeded",
         installedVersion: assetVersion,
       });
+      expect(ranges).toEqual([undefined, `bytes=${dropAfter}-`]);
     }),
   );
 

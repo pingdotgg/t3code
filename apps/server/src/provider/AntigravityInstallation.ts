@@ -149,6 +149,13 @@ interface AntigravityInstallationService {
   readonly latestVersion: Effect.Effect<string | null>;
   readonly latestVersionChanges: Stream.Stream<string | null>;
   readonly checkForUpdate: Effect.Effect<void>;
+  readonly recoverDownload: (input: {
+    readonly executablePath: string;
+    readonly version: string;
+    readonly fingerprint: string;
+    readonly onProgress: (message: string) => Effect.Effect<void>;
+    readonly canInstall: (version: string) => Effect.Effect<boolean>;
+  }) => Effect.Effect<boolean, AntigravityInstallationError>;
   /** Re-fetches Google's raw CLI channel version, even if withdrawn, for update-runner checks. */
   readonly fetchChannelVersion: Effect.Effect<string | null>;
   readonly invalidateUpdateCheck: Effect.Effect<void>;
@@ -1234,6 +1241,113 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     ? pruneNow.pipe(Effect.interruptible, Effect.forkIn(serviceScope), Effect.asVoid)
     : pruneNow;
 
+  const downloadVerified = Effect.fn("AntigravityInstallation.downloadVerified")(function* (
+    asset: AntigravityCliReleaseAsset,
+    archivePath: string,
+    onStandaloneProgress?: (message: string) => Effect.Effect<void>,
+  ) {
+    let downloadedBytes = 0;
+    let lastProgressAt = yield* Clock.currentTimeMillis;
+    const downloadAttempt = Effect.gen(function* () {
+      const resumeFrom = (yield* fs.exists(archivePath))
+        ? Number((yield* fs.stat(archivePath)).size)
+        : 0;
+      const request = HttpClientRequest.get(asset.url);
+      const response = yield* http
+        .execute(
+          resumeFrom > 0
+            ? HttpClientRequest.setHeader(request, "range", `bytes=${resumeFrom}-`)
+            : request,
+        )
+        .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+      // A server that ignores Range answers 200 with the whole file, so start over.
+      const resumed =
+        resumeFrom > 0 &&
+        response.status === 206 &&
+        response.headers["content-range"]?.startsWith(`bytes ${resumeFrom}-`) === true;
+      downloadedBytes = resumed ? resumeFrom : 0;
+      const contentLengthHeader = response.headers["content-length"];
+      const parsedTotalBytes =
+        contentLengthHeader !== undefined && /^\d+$/u.test(contentLengthHeader.trim())
+          ? downloadedBytes + Number.parseInt(contentLengthHeader.trim(), 10)
+          : null;
+      const totalBytes =
+        parsedTotalBytes !== null && parsedTotalBytes > 0 && parsedTotalBytes <= MAX_DOWNLOAD_BYTES
+          ? parsedTotalBytes
+          : null;
+      if (!onStandaloneProgress && totalBytes !== null) {
+        yield* SubscriptionRef.update(state, (current) => ({ ...current, totalBytes }));
+      }
+      yield* response.stream.pipe(
+        Stream.tap((chunk) =>
+          Effect.gen(function* () {
+            downloadedBytes += chunk.byteLength;
+            if (downloadedBytes > MAX_DOWNLOAD_BYTES) {
+              return yield* installationError(
+                "download",
+                "The Antigravity download exceeded its allowed size.",
+              );
+            }
+            const now = yield* Clock.currentTimeMillis;
+            if (onStandaloneProgress) {
+              if (now - lastProgressAt >= 5000) {
+                lastProgressAt = now;
+                yield* onStandaloneProgress(
+                  `Downloaded ${Math.floor(downloadedBytes / 1048576)} MiB of Antigravity`,
+                );
+              }
+            } else if (now - lastProgressAt >= 250) {
+              lastProgressAt = now;
+              yield* SubscriptionRef.update(state, (current) => ({
+                ...current,
+                downloadedBytes,
+              }));
+            }
+          }),
+        ),
+        Stream.run(fs.sink(archivePath, { flag: resumed ? "a" : "w", mode: 0o600 })),
+      );
+    });
+    // A dropped connection resumes right away while bytes keep arriving; attempts
+    // that make no progress back off and give up after DOWNLOAD_STALLED_RETRIES.
+    const downloadWithRetry = (stalledAttempts: number): typeof downloadAttempt =>
+      Effect.suspend(() => {
+        const before = downloadedBytes;
+        return downloadAttempt.pipe(
+          Effect.catchIf(isInterruptedTransfer, (error) => {
+            const stalled = downloadedBytes > before ? 0 : stalledAttempts + 1;
+            return stalled > DOWNLOAD_STALLED_RETRIES
+              ? Effect.fail(error)
+              : Effect.sleep(Duration.seconds(2 ** stalled - 1)).pipe(
+                  Effect.andThen(downloadWithRetry(stalled)),
+                );
+          }),
+        );
+      });
+    yield* downloadWithRetry(0).pipe(
+      Effect.timeout(DOWNLOAD_TIMEOUT),
+      Effect.mapError((cause) =>
+        HttpClientError.isHttpClientError(cause) || Cause.isTimeoutError(cause)
+          ? installationError(
+              "download",
+              "Could not download Antigravity from Google. Check the network connection and any proxy settings, then try again.",
+              cause,
+            )
+          : cause,
+      ),
+    );
+    const hash = NodeCrypto.createHash("sha512");
+    yield* fs
+      .stream(archivePath)
+      .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
+    if (hash.digest("hex") !== asset.sha512) {
+      return yield* installationError(
+        "download",
+        "The Antigravity download failed its size or checksum check. Nothing was installed.",
+      );
+    }
+  });
+
   const install = Effect.fn("AntigravityInstallation.install")(
     function* (asset: AntigravityCliReleaseAsset) {
       yield* ensureEligible(asset.version);
@@ -1364,101 +1478,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const archivePath = path.join(staging, "download");
       const pairDirectory = path.join(staging, "runtime");
       yield* fs.makeDirectory(pairDirectory);
-      let downloadedBytes = 0;
-      let lastProgressAt = yield* Clock.currentTimeMillis;
-      const downloadAttempt = Effect.gen(function* () {
-        const resumeFrom = (yield* fs.exists(archivePath))
-          ? Number((yield* fs.stat(archivePath)).size)
-          : 0;
-        const request = HttpClientRequest.get(asset.url);
-        const response = yield* http
-          .execute(
-            resumeFrom > 0
-              ? HttpClientRequest.setHeader(request, "range", `bytes=${resumeFrom}-`)
-              : request,
-          )
-          .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
-        // A server that ignores Range answers 200 with the whole file, so start over.
-        const resumed =
-          resumeFrom > 0 &&
-          response.status === 206 &&
-          response.headers["content-range"]?.startsWith(`bytes ${resumeFrom}-`) === true;
-        downloadedBytes = resumed ? resumeFrom : 0;
-        const contentLengthHeader = response.headers["content-length"];
-        const parsedTotalBytes =
-          contentLengthHeader !== undefined && /^\d+$/u.test(contentLengthHeader.trim())
-            ? downloadedBytes + Number.parseInt(contentLengthHeader.trim(), 10)
-            : null;
-        const totalBytes =
-          parsedTotalBytes !== null &&
-          parsedTotalBytes > 0 &&
-          parsedTotalBytes <= MAX_DOWNLOAD_BYTES
-            ? parsedTotalBytes
-            : null;
-        if (totalBytes !== null) {
-          yield* SubscriptionRef.update(state, (current) => ({ ...current, totalBytes }));
-        }
-        yield* response.stream.pipe(
-          Stream.tap((chunk) =>
-            Effect.gen(function* () {
-              downloadedBytes += chunk.byteLength;
-              if (downloadedBytes > MAX_DOWNLOAD_BYTES) {
-                return yield* installationError(
-                  "download",
-                  "The Antigravity download exceeded its allowed size.",
-                );
-              }
-              const now = yield* Clock.currentTimeMillis;
-              if (now - lastProgressAt >= 250) {
-                lastProgressAt = now;
-                yield* SubscriptionRef.update(state, (current) => ({
-                  ...current,
-                  downloadedBytes,
-                }));
-              }
-            }),
-          ),
-          Stream.run(fs.sink(archivePath, { flag: resumed ? "a" : "w", mode: 0o600 })),
-        );
-      });
-      // A dropped connection resumes right away while bytes keep arriving; attempts
-      // that make no progress back off and give up after DOWNLOAD_STALLED_RETRIES.
-      const downloadWithRetry = (stalledAttempts: number): typeof downloadAttempt =>
-        Effect.suspend(() => {
-          const before = downloadedBytes;
-          return downloadAttempt.pipe(
-            Effect.catchIf(isInterruptedTransfer, (error) => {
-              const stalled = downloadedBytes > before ? 0 : stalledAttempts + 1;
-              return stalled > DOWNLOAD_STALLED_RETRIES
-                ? Effect.fail(error)
-                : Effect.sleep(Duration.seconds(2 ** stalled - 1)).pipe(
-                    Effect.andThen(downloadWithRetry(stalled)),
-                  );
-            }),
-          );
-        });
-      yield* downloadWithRetry(0).pipe(
-        Effect.timeout(DOWNLOAD_TIMEOUT),
-        Effect.mapError((cause) =>
-          HttpClientError.isHttpClientError(cause) || Cause.isTimeoutError(cause)
-            ? installationError(
-                "download",
-                "Could not download Antigravity from Google. Check the network connection and any proxy settings, then try again.",
-                cause,
-              )
-            : cause,
-        ),
-      );
-      const hash = NodeCrypto.createHash("sha512");
-      yield* fs
-        .stream(archivePath)
-        .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
-      if (hash.digest("hex") !== asset.sha512) {
-        return yield* installationError(
-          "download",
-          "The Antigravity download failed its size or checksum check. Nothing was installed.",
-        );
-      }
+      yield* downloadVerified(asset, archivePath);
 
       yield* report("extracting", "Extracting the verified runtime.");
       const executablePath = path.join(pairDirectory, asset.executable.name);
@@ -2067,6 +2087,56 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.orElseSucceed(() => null),
   );
 
+  const recoverDownload: AntigravityInstallationService["recoverDownload"] = Effect.fn(
+    "AntigravityInstallation.recoverDownload",
+  )(
+    function* ({ executablePath, version, fingerprint, onProgress, canInstall }) {
+      if (platform !== "win32") return false;
+      const latest = yield* fetchChannelVersion;
+      const asset = releaseAsset;
+      if (
+        !asset ||
+        asset.format !== "executable" ||
+        latest !== asset.version ||
+        compareSemverVersions(asset.version, version) <= 0 ||
+        !(yield* isCompatiblePathVersion(asset.version))
+      ) {
+        return false;
+      }
+      const unchanged = Effect.gen(function* () {
+        const realExecutablePath = yield* fs.realPath(executablePath);
+        const info = yield* fs.stat(realExecutablePath);
+        return localBinaryFingerprint({ realExecutablePath, info }) === fingerprint;
+      });
+      if (!(yield* unchanged) || !(yield* canInstall(asset.version))) return false;
+      yield* onProgress("Retrying the interrupted Antigravity download");
+      // Stage beside the standalone CLI so rename replaces it atomically. Google owns .new.
+      const directory = yield* fs.makeTempDirectoryScoped({
+        directory: path.dirname(executablePath),
+        prefix: ".t3-agy-",
+      });
+      const staged = path.join(directory, asset.executable.name);
+      yield* downloadVerified(asset, staged, onProgress);
+      yield* onProgress("Checking the downloaded Antigravity runtime");
+      yield* validate(
+        {
+          executablePath: staged,
+          source: "path",
+          version: asset.version,
+          managedVersionDirectory: null,
+        },
+        asset.version,
+      ).pipe(Effect.scoped, withValidationTimeout);
+      yield* ensureEligible(asset.version);
+      if (!(yield* canInstall(asset.version)) || !(yield* unchanged)) return false;
+      yield* fs.rename(staged, executablePath);
+      localProbeCache.clear();
+      return true;
+    },
+    Effect.scoped,
+    Effect.mapError(wrapFailure("update", "Could not replace the standalone Antigravity CLI.")),
+  );
+
   return AntigravityInstallation.of({
     managedDirectory,
     supported,
@@ -2082,6 +2152,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     latestVersionChanges: SubscriptionRef.changes(manifestVersion),
     checkForUpdate: refreshRelease().pipe(Effect.asVoid, Effect.ignore),
     fetchChannelVersion,
+    recoverDownload,
     invalidateUpdateCheck: Effect.sync(() => {
       lastUpdateCheck = undefined;
       localProbeCache.clear();

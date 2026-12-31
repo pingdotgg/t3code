@@ -33,6 +33,14 @@ export interface ProviderMaintenanceCapabilities {
   readonly commandPath?: string;
   /** Displayed for manual updates; never executed by T3 Code. */
   readonly manualCommand?: string;
+  /** Runs inside the command's installation gate. Return false to keep the original failure. */
+  readonly recoverCommandFailure?: (input: {
+    readonly exitCode: number | null;
+    readonly stderr: string;
+    readonly stdout: string;
+    readonly onProgress: (message: string) => Effect.Effect<void>;
+    readonly canInstall: (version: string) => Effect.Effect<boolean>;
+  }) => Effect.Effect<boolean, Error>;
   /** Updates a runtime T3 Code installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
 }
