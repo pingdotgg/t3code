@@ -222,6 +222,26 @@ export const readClaudeProjectOAuthToken = Effect.fn("readClaudeProjectOAuthToke
   return undefined;
 });
 
+// Only keys use the real path: the spawn keeps the literal path, which names the Keychain login.
+const canonicalClaudeHomePath = Effect.fn("canonicalClaudeHomePath")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
+  return yield* fileSystem
+    .realPath(resolvedHomePath)
+    .pipe(Effect.orElseSucceed(() => resolvedHomePath));
+});
+
+/** Names the login, which lives in the home. Signing in or out stops every session under this key. */
+export const makeClaudeCredentialKey = Effect.fn("makeClaudeCredentialKey")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  return `claude:home:${yield* canonicalClaudeHomePath(config, environment)}`;
+});
+
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (
     config: Pick<ClaudeSettings, "homePath">,
@@ -229,14 +249,9 @@ export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationG
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
     // Resuming needs only the session files, so instances whose homes or `projects` folders are linked
     // to one place can resume each other's sessions even when each keeps its own login.
-    // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
-    const canonicalHomePath = yield* fileSystem
-      .realPath(resolvedHomePath)
-      .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    const sessionsPath = path.join(canonicalHomePath, "projects");
+    const sessionsPath = path.join(yield* canonicalClaudeHomePath(config, environment), "projects");
     const canonicalSessionsPath = yield* fileSystem
       .realPath(sessionsPath)
       .pipe(Effect.orElseSucceed(() => sessionsPath));

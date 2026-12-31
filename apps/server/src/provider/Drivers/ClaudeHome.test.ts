@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
+  makeClaudeCredentialKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -51,24 +52,33 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       }),
     );
 
-    it.effect("continues sessions only between homes that link one projects folder", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-sessions-" });
-        const [personal, work, separate] = ["personal", "work", "separate"].map((name) =>
-          path.join(root, name),
-        ) as [string, string, string];
-        yield* fileSystem.makeDirectory(path.join(personal, "projects"), { recursive: true });
-        yield* fileSystem.makeDirectory(work);
-        yield* fileSystem.makeDirectory(path.join(separate, "projects"), { recursive: true });
-        yield* fileSystem.symlink(path.join(personal, "projects"), path.join(work, "projects"));
+    it.effect(
+      "continues sessions between homes that link one projects folder and keeps their logins apart",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-sessions-" });
+          const [personal, work, separate] = ["personal", "work", "separate"].map((name) =>
+            path.join(root, name),
+          ) as [string, string, string];
+          yield* fileSystem.makeDirectory(path.join(personal, "projects"), { recursive: true });
+          yield* fileSystem.makeDirectory(work);
+          yield* fileSystem.makeDirectory(path.join(separate, "projects"), { recursive: true });
+          yield* fileSystem.symlink(path.join(personal, "projects"), path.join(work, "projects"));
 
-        const key = yield* makeClaudeContinuationGroupKey({ homePath: personal });
-        expect(yield* makeClaudeContinuationGroupKey({ homePath: work })).toBe(key);
-        expect(yield* makeClaudeContinuationGroupKey({ homePath: separate })).not.toBe(key);
-        expect((yield* makeClaudeEnvironment({ homePath: work })).CLAUDE_CONFIG_DIR).toBe(work);
-      }),
+          const key = yield* makeClaudeContinuationGroupKey({ homePath: personal });
+          expect(yield* makeClaudeContinuationGroupKey({ homePath: work })).toBe(key);
+          expect(yield* makeClaudeContinuationGroupKey({ homePath: separate })).not.toBe(key);
+          expect((yield* makeClaudeEnvironment({ homePath: work })).CLAUDE_CONFIG_DIR).toBe(work);
+
+          // Signing out of one account must not stop the other's sessions.
+          const login = yield* makeClaudeCredentialKey({ homePath: personal });
+          expect(yield* makeClaudeCredentialKey({ homePath: work })).not.toBe(login);
+          const alias = path.join(root, "alias");
+          yield* fileSystem.symlink(personal, alias);
+          expect(yield* makeClaudeCredentialKey({ homePath: alias })).toBe(login);
+        }),
     );
   });
 
