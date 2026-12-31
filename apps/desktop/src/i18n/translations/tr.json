@@ -35,10 +35,10 @@
   "f0c0472d40ded9c8": [
     "Arka plan hizmeti gibi başka bir T3 Code sunucusu bu veri dizinini kullanıyor veya bu dizin için daha eski bir arka plan hizmeti ayarlanmış. Bu sunucuyu durdurun veya `t3 update` komutunu deneyin. Eski başlatıcı güncelleyemiyorsa güncel bir CLI üzerinden `t3 service uninstall` komutunu çalıştırın ve isteğe bağlı olarak `t3 service install` ile yeniden yükleyin. `t3` eksik veya eskiyse `npx t3@latest` kullanın ve her komuta `",
     ["flag"],
-    "` bayrağını ekleyin. Ardından T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."
+    "` bayrağını ekleyin. Ardından T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleşebilirsiniz."
   ],
-  "da633553704329ef": ["T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ", ["pid"], ", port ", ["port"], ", sürüm ", ["version"], "). Hizmeti `", ["command"], "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."],
-  "8d2a42527fff502b": ["T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ", ["pid"], ", port ", ["port"], "). Hizmeti `", ["command"], "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."],
+  "da633553704329ef": ["T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ", ["pid"], ", port ", ["port"], ", sürüm ", ["version"], "). Hizmeti `", ["command"], "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleşebilirsiniz."],
+  "8d2a42527fff502b": ["T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ", ["pid"], ", port ", ["port"], "). Hizmeti `", ["command"], "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleşebilirsiniz."],
   "57a607f86f2e172e": [
     "Başka bir T3 Code sunucusu (örneğin `t3 serve` veya SSH üzerinden başlatılmış bir sunucu) bu T3 ana dizinini kullanıyor (PID ",
     ["pid"],
@@ -88,7 +88,7 @@
   "b6276c40af82225c": ["Veren: ", ["name"]],
   "d6aea91e5a2a33c0": ["Geçerlilik: ", ["start"], " – ", ["end"]],
   "b6885e2f5a4dda1a": ["Parmak izi: ", ["fingerprint"]],
-  "adb80c5e0028772a": "Yalnızca bu sertifikanın siteye ait olduğunu biliyorsanız güvenin. Bu tarayıcı profilinin çerezlerini temizlemek bunu unutturur.",
+  "adb80c5e0028772a": "Yalnızca bu sertifikanın siteye ait olduğunu biliyorsanız güvenin. Bu tarayıcı profilinin çerezlerini temizlerseniz bu onay da silinir.",
   "08b5d738539b7463": [["host"], " için sertifikaya güvenilemedi"],
   "ee00a5e4bf95c9bf": "T3 Code bu onayı kaydedemediği için sayfa engelli kalmaya devam ediyor. Diskin dolu olmadığını ve veri klasörünün yazılabilir olduğunu kontrol edip tekrar deneyin.",
   "68efd8afc5acda41": "İzin ver",
@@ -194,5 +194,5 @@
   "4188ef53a7b02ef1": "Görseller",
   "c38ec1ad5100c82e": "Manuel güncelleme gerekli",
   "50423d47fe8e463f": "Bu kopya güncellemeleri yükleyemez. AppImage'ı doğrudan çalıştırın veya Ubuntu ya da Debian'da .deb paketini yükleyin.",
-  "9836bb67559ddebc": "İndirmeleri aç"
+  "9836bb67559ddebc": "İndirme sayfasını aç"
 }

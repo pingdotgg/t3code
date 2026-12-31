@@ -43,7 +43,7 @@ export const tr: Messages = {
     googleSignIn: "Google ile giriş",
     browserSignIn: "Tarayıcı ile giriş",
     phoneAlt: "Telefonda, üç makinedeki ajan konuşmalarını listeleyen T3 Code",
-    phonesTitle: ["Uygulamamız ödül kazanıyor,", "onlarınki hâlâ yükleniyor"],
+    phonesTitle: ["Mobil uygulamamız ödül kazanıyor,", "onlarınki hâlâ yükleniyor"],
     phoneCaptions: {
       threads: "Tüm ajanlar, tüm makineler, tek gelen kutusu.",
       thread: "Bilgisayarla değil, ajanla konuşun.",
