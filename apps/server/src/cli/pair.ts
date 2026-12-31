@@ -14,6 +14,7 @@ import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
+  readTailscalePrivateHttpsRootOwned,
   readTailscaleServeRootHolder,
   readTailscaleServePortIsShareable,
   readTailscaleStatus,
@@ -491,6 +492,21 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       }
       // A dev backend also answers /.well-known, but /pair needs the web origin.
       if (input.target.state.devUrl === undefined) {
+        const localTarget = resolveTailscaleLocalTarget(input.target.state);
+        if (!isDevServerNotProxiableError(localTarget)) {
+          // A public Funnel route can also answer HTTPS with this server's descriptor.
+          const privateOwned = yield* readTailscalePrivateHttpsRootOwned({
+            servePort: input.servePort,
+            magicDnsName: status.magicDnsName,
+            target: {
+              host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
+              port: localTarget.localPort,
+            },
+          }).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
+          if (!privateOwned) {
+            return yield* new ServePortOccupiedError({ servePort: input.servePort });
+          }
+        }
         return { baseUrl, notes };
       }
     }

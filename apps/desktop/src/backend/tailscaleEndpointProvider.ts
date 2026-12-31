@@ -7,9 +7,11 @@ import type {
 import {
   DEFAULT_TAILSCALE_SERVE_PORT,
   buildTailscaleHttpsBaseUrl,
+  isPrivateTailscaleHttpsRootRoute,
   isTailscaleIpv4Address,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
+  readTailscalePrivateHttpsRootOwned,
   readTailscaleStatus,
   type TailscaleHttpsProbeResult,
   type TailscaleStatus,
@@ -129,9 +131,11 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
   "resolveTailscaleMagicDnsAdvertisedEndpoint",
 )(function* (input: {
   readonly dnsName: string | null;
+  readonly localPort: number;
   readonly localHttpUrl: string;
   readonly serveEnabled: boolean;
   readonly servePort?: number;
+  readonly serveStatusJson?: string | null;
   readonly probe?: (
     baseUrl: string,
   ) => Effect.Effect<TailscaleHttpsProbeResult, never, HttpClient.HttpClient>;
@@ -141,19 +145,36 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
     readonly probeResult: TailscaleHttpsProbeResult;
   },
   never,
-  HttpClient.HttpClient
+  ChildProcessSpawner.ChildProcessSpawner | HttpClient.HttpClient
 > {
   if (!input.dnsName) {
     return { endpoint: Option.none(), probeResult: "unreachable" };
   }
 
+  const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
   const httpBaseUrl = buildTailscaleHttpsBaseUrl({
     magicDnsName: input.dnsName,
     ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
   });
   const probe = (input.probe ?? probeServesThisBackend(input.localHttpUrl))(httpBaseUrl);
   const probeResult: TailscaleHttpsProbeResult = input.serveEnabled ? yield* probe : "unreachable";
-  const isReachable = probeResult === "matched";
+  const privateRouteInput = {
+    servePort,
+    magicDnsName: input.dnsName,
+    target: { host: "127.0.0.1", port: input.localPort },
+  };
+  // An HTTPS probe alone can match a public Funnel route; confirm Serve holds a private HTTPS route.
+  const isPrivateServeOwned =
+    probeResult === "matched"
+      ? input.serveStatusJson === undefined
+        ? yield* readTailscalePrivateHttpsRootOwned(privateRouteInput).pipe(
+            Effect.orElseSucceed(() => false),
+          )
+        : input.serveStatusJson
+          ? (isPrivateTailscaleHttpsRootRoute(input.serveStatusJson, privateRouteInput) ?? false)
+          : false
+      : false;
+  const isReachable = probeResult === "matched" && isPrivateServeOwned;
 
   return {
     probeResult,
@@ -182,6 +203,7 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     readonly servePort?: number;
     readonly networkInterfaces: NetworkInterfaces;
     readonly statusJson?: string | null;
+    readonly serveStatusJson?: string | null;
     readonly readStatus?: Effect.Effect<
       TailscaleStatus | null,
       never,
@@ -206,9 +228,11 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     const { endpoint: magicDnsEndpoint, probeResult } =
       yield* resolveTailscaleMagicDnsAdvertisedEndpoint({
         dnsName: status?.magicDnsName ?? null,
+        localPort: input.port,
         localHttpUrl: `http://127.0.0.1:${input.port}`,
         serveEnabled: input.serveEnabled === true,
         ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
+        ...(input.serveStatusJson === undefined ? {} : { serveStatusJson: input.serveStatusJson }),
         ...(input.probe === undefined ? {} : { probe: input.probe }),
       });
     const ipEndpoints = resolveTailscaleIpAdvertisedEndpoints({

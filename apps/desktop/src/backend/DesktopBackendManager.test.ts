@@ -564,6 +564,104 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
+  it.effect(
+    "does not claim or advertise a public Funnel route for the host-managed WSL backend",
+    () =>
+      Effect.gen(function* () {
+        const backendExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        const serveStatusChecked = yield* Deferred.make<void>();
+        const mutatingCalls: Array<ReadonlyArray<string>> = [];
+        const funnelStatus = JSON.stringify({
+          TCP: { "8443": { HTTPS: true } },
+          Web: {
+            "windows.example.ts.net:8443": {
+              Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+            },
+          },
+          AllowFunnel: { "windows.example.ts.net:8443": true },
+        });
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            assert.isTrue(ChildProcess.isStandardCommand(command));
+            if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die(command);
+            if (command.command === "wsl.exe") {
+              return makeProcess({ exitCode: Deferred.await(backendExit) });
+            }
+            const args = command.args;
+            if (args[0] === "status") {
+              return makeProcess({
+                stdout: Stream.encodeText(
+                  Stream.make(
+                    '{"BackendState":"Running","Self":{"DNSName":"windows.example.ts.net.","TailscaleIPs":[],"CapMap":{"https":null}}}',
+                  ),
+                ),
+              });
+            }
+            if (args[1] === "status") {
+              yield* Deferred.succeed(serveStatusChecked, undefined);
+              return makeProcess({ stdout: Stream.encodeText(Stream.make(funnelStatus)) });
+            }
+            mutatingCalls.push(args.map(String));
+            return makeProcess({
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+              stderr: Stream.encodeText(Stream.make("Access denied: serve config denied")),
+            });
+          }),
+        );
+        const httpClientLayer = layerHttpClient((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new URL(request.url).pathname === "/launch-proof"
+                ? new Response("current launch")
+                : Response.json({
+                    environmentId: "wsl-backend",
+                    label: "WSL backend",
+                    platform: { os: "linux", arch: "x64" },
+                    serverVersion: "0.1.9",
+                    capabilities: { repositoryIdentity: true },
+                  }),
+            ),
+          ),
+        );
+        const services = Layer.mergeAll(
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HostProcess.Platform, "win32"),
+          Layer.mock(NetService.NetService, {
+            hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+          }),
+          httpClientLayer,
+        );
+        yield* Effect.gen(function* () {
+          const backend = yield* DesktopBackendManager.runBackendProcess({
+            ...pollingConfig,
+            executablePath: "wsl.exe",
+            httpBaseUrl: new URL("http://172.27.0.99:3773"),
+            readinessProbe: Effect.succeed({
+              path: "/launch-proof",
+              accept: (body) => Effect.succeed(body === "current launch"),
+            }),
+            hostTailscaleServe: { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
+            desktopTelemetryStream: Stream.empty,
+          }).pipe(Effect.scoped, Effect.forkChild);
+          yield* Deferred.await(serveStatusChecked);
+          const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
+            networkInterfaces: {},
+            port: 3773,
+            serveEnabled: true,
+            servePort: 8443,
+          });
+          assert.deepEqual(
+            endpoints.map(({ httpBaseUrl, status }) => [httpBaseUrl, status]),
+            [["https://windows.example.ts.net:8443/", "unavailable"]],
+          );
+          yield* Deferred.succeed(backendExit, ChildProcessSpawner.ExitCode(0));
+          yield* Fiber.join(backend);
+          assert.deepEqual(mutatingCalls, []);
+        }).pipe(Effect.provide(services));
+      }),
+  );
+
   it.effect("a backend with a control channel is ready only once it says so there", () =>
     Effect.gen(function* () {
       const announce = yield* Deferred.make<void>();

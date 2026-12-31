@@ -9,6 +9,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -98,6 +100,7 @@ function layer(input: {
   readonly networkInterfaces?: DesktopNetworkInterfaces.NetworkInterfaces;
   readonly env?: Record<string, string | undefined>;
   readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
+  readonly httpClientLayer?: Layer.Layer<HttpClient.HttpClient>;
   readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>;
   readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
 }) {
@@ -111,7 +114,7 @@ function layer(input: {
     Layer.provideMerge(input.desktopSettingsLayer ?? DesktopAppSettings.layer),
     Layer.provideMerge(input.managedPolicyLayer ?? DesktopManagedPolicy.layerTest()),
     Layer.provideMerge(NodeFileSystem.layer),
-    Layer.provideMerge(NodeHttpClient.layerUndici),
+    Layer.provideMerge(input.httpClientLayer ?? NodeHttpClient.layerUndici),
     Layer.provideMerge(input.spawnerLayer ?? layerMockSpawner()),
     Layer.provideMerge(layerNetwork),
     Layer.provideMerge(DesktopConfig.layerTest(env)),
@@ -134,6 +137,7 @@ const withHarness = <A, E, R>(
   spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
   desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>,
   managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>,
+  httpClientLayer?: Layer.Layer<HttpClient.HttpClient>,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -147,6 +151,7 @@ const withHarness = <A, E, R>(
           networkInterfaces,
           env,
           ...(spawnerLayer ? { spawnerLayer } : {}),
+          ...(httpClientLayer ? { httpClientLayer } : {}),
           ...(desktopSettingsLayer ? { desktopSettingsLayer } : {}),
           ...(managedPolicyLayer ? { managedPolicyLayer } : {}),
         }),
@@ -395,35 +400,79 @@ describe("DesktopServerExposure", () => {
   );
 
   it.effect.each([
-    { name: "turned off", changes: [{ enabled: false }], proxyPort: 4173, removed: true },
+    {
+      name: "turned off",
+      changes: [{ enabled: false }],
+      serveConfig: {
+        TCP: { "443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } } },
+        },
+      },
+      removed: true,
+    },
     {
       name: "moved to another port",
       changes: [{ enabled: true, port: 8443 }],
-      proxyPort: 4173,
+      serveConfig: {
+        TCP: { "443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } } },
+        },
+      },
       removed: true,
     },
     {
       name: "turned off and on again",
       changes: [{ enabled: false }, { enabled: true }],
-      proxyPort: 4173,
+      serveConfig: {
+        TCP: { "443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } } },
+        },
+      },
       removed: false,
     },
     {
       name: "turned off while another app holds the route",
       changes: [{ enabled: false }],
-      proxyPort: 9000,
+      serveConfig: {
+        TCP: { "443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:9000" } } },
+        },
+      },
       removed: false,
     },
-  ])("retires the launch's Serve route: $name", ({ changes, proxyPort, removed }) => {
+    {
+      name: "turned off while a public Funnel route holds the port",
+      changes: [{ enabled: false }],
+      serveConfig: {
+        TCP: { "443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } } },
+        },
+        AllowFunnel: { "desktop.tail.ts.net:443": true },
+      },
+      removed: false,
+    },
+    {
+      name: "turned off while a plain HTTP Serve route holds the port",
+      changes: [{ enabled: false }],
+      serveConfig: {
+        TCP: { "443": { HTTP: true } },
+        Web: {
+          "desktop.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } } },
+        },
+      },
+      removed: false,
+    },
+  ])("retires the launch's Serve route: $name", ({ changes, serveConfig, removed }) => {
     const offCommands: Array<ReadonlyArray<string>> = [];
     // One reply answers both `tailscale status` and `tailscale serve status`.
     const status = JSON.stringify({
       Self: { DNSName: "desktop.tail.ts.net." },
-      Web: {
-        "desktop.tail.ts.net:443": {
-          Handlers: { "/": { Proxy: `http://127.0.0.1:${proxyPort}` } },
-        },
-      },
+      ...serveConfig,
     });
     return withHarness(
       emptyNetworkInterfaces,
@@ -447,6 +496,93 @@ describe("DesktopServerExposure", () => {
       }),
     );
   });
+
+  it.effect(
+    "does not advertise a public Funnel route as an available private Tailscale HTTPS endpoint",
+    () => {
+      let serveStatus = JSON.stringify({
+        TCP: { "8443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } } },
+        },
+        AllowFunnel: { "desktop.tail.ts.net:8443": true },
+      });
+      const tailscaleStatus = JSON.stringify({
+        BackendState: "Running",
+        Self: { DNSName: "desktop.tail.ts.net.", TailscaleIPs: [] },
+      });
+      const spawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+          const stdout = args[0] === "status" ? tailscaleStatus : serveStatus;
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(encoder.encode(stdout)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        }),
+      );
+      const httpClientLayer = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                environmentId: "desktop-backend",
+                label: "T3 server",
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "0.1.9",
+                capabilities: { repositoryIdentity: true },
+              }),
+            ),
+          ),
+        ),
+      );
+      return withHarness(
+        emptyNetworkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* settings.setTailscaleServe({ enabled: true, port: Option.some(8443) });
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+
+          const funneled = (yield* serverExposure.getAdvertisedEndpoints).find((endpoint) =>
+            endpoint.id.startsWith("tailscale-magicdns:"),
+          );
+          assert.equal(funneled?.status, "unavailable");
+
+          serveStatus = JSON.stringify({
+            TCP: { "8443": { HTTPS: true } },
+            Web: {
+              "desktop.tail.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } } },
+            },
+          });
+          const privateHttps = (yield* serverExposure.getAdvertisedEndpoints).find((endpoint) =>
+            endpoint.id.startsWith("tailscale-magicdns:"),
+          );
+          assert.equal(privateHttps?.status, "available");
+        }),
+        {},
+        spawnerLayer,
+        undefined,
+        undefined,
+        httpClientLayer,
+      );
+    },
+  );
 
   it.effect("keeps Tailscale-only hosts network-accessible", () =>
     withHarness(

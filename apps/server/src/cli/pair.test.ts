@@ -373,6 +373,78 @@ describe("t3 pair", () => {
     ).pipe(Effect.provide(layerCliRuntime)),
   );
 
+  it.effect("refuses --tailscale when a public Funnel route forwards to this server", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const fetch = yield* FetchHttpClient.Fetch;
+        const mutatingCalls: Array<ReadonlyArray<string>> = [];
+        const funnelStatus = JSON.stringify({
+          TCP: { "443": { HTTPS: true } },
+          Web: {
+            "host-a.tail.ts.net:443": {
+              Handlers: { "/": { Proxy: origin } },
+            },
+          },
+          AllowFunnel: { "host-a.tail.ts.net:443": true },
+        });
+        const spawner = ChildProcessSpawner.make((command) => {
+          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+          if (args[0] === "serve" && args[1] !== "status") mutatingCalls.push(args);
+          const stdout =
+            args[0] === "status"
+              ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
+              : args[0] === "serve" && args[1] === "status"
+                ? funnelStatus
+                : "";
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(new TextEncoder().encode(stdout)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+
+        const baseDir = yield* makeFixtureDir("t3-pair-ts-funnel-");
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+          }),
+        });
+
+        const exit = yield* runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+            if (String(input).startsWith(origin)) return fetch(input, init);
+            return Response.json(testDescriptor);
+          }),
+          Effect.exit,
+        );
+
+        assert.deepEqual(mutatingCalls, []);
+        assert.isTrue(Exit.isFailure(exit));
+        if (Exit.isFailure(exit)) {
+          assert.instanceOf(Cause.squash(exit.cause), ServePortOccupiedError);
+        }
+      }),
+    ).pipe(Effect.provide(layerCliRuntime)),
+  );
+
   it.effect("mints a token and prints a QR pairing URL for a live server", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {

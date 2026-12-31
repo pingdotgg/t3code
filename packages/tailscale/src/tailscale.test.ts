@@ -246,15 +246,34 @@ describe("tailscale", () => {
   it("finds what holds a Serve port's root", () => {
     const target = { host: "127.0.0.1", port: 3773 };
     const status = JSON.stringify({
-      TCP: { "8443": { TCPForward: "127.0.0.1:22" } },
+      TCP: {
+        "443": { HTTPS: true },
+        "8443": { TCPForward: "127.0.0.1:22" },
+        "8444": { HTTP: true },
+        "8445": { HTTPS: true },
+        "8446": { HTTPS: true },
+        "8447": { TerminateTLS: "box.tailnet.ts.net", TCPForward: "127.0.0.1:3773" },
+        "10000": { HTTPS: true },
+        "10001": { HTTPS: true },
+        "10002": { HTTPS: true },
+      },
       Web: {
         "box.tailnet.ts.net:443": {
           Handlers: { "/": { Proxy: "http://127.0.0.1:3773" }, "/x": { Proxy: "9000" } },
         },
         "old.tailnet.ts.net:443": { Handlers: { "/": { Proxy: "http://[::1]:4000" } } },
+        "box.tailnet.ts.net:8444": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+        "box.tailnet.ts.net:8445": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+        "box.tailnet.ts.net:8446": { Handlers: { "/app": { Proxy: "http://127.0.0.1:9000" } } },
         "box.tailnet.ts.net:10000": { Handlers: { "/": { Proxy: "http://127.0.0.1:4001" } } },
         "box.tailnet.ts.net:10001": { Handlers: { "/": { Proxy: "http://10.0.0.5:4002" } } },
         "box.tailnet.ts.net:10002": { Handlers: { "/": { Text: "hi" } } },
+        "box.tailnet.ts.net:10003": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+      },
+      AllowFunnel: {
+        "box.tailnet.ts.net:8445": true,
+        "box.tailnet.ts.net:8446": true,
+        "box.tailnet.ts.net:443": false,
       },
       Services: {
         "svc:t3": {
@@ -271,7 +290,30 @@ describe("tailscale", () => {
     ]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10001, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10002, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10003, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 8443, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 8444, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 8445, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 8446, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 8447, target), [{ ours: false }]);
+    // Upstream proxies using https, a subpath, or an ambiguous host are not managed root routes.
+    for (const proxy of [
+      "https://127.0.0.1:3773",
+      "http://127.0.0.1:3773/sub",
+      "http://localhost:3773",
+    ]) {
+      assert.deepEqual(
+        parseTailscaleServeRootHolders(
+          JSON.stringify({
+            TCP: { "443": { HTTPS: true } },
+            Web: { "box.tailnet.ts.net:443": { Handlers: { "/": { Proxy: proxy } } } },
+          }),
+          443,
+          target,
+        ),
+        [{ ours: false }],
+      );
+    }
     assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);
     assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
   });
@@ -597,6 +639,126 @@ describe("tailscale", () => {
       assert.isTrue(published);
       yield* Scope.close(scope, Exit.void);
     }),
+  );
+
+  it.effect.each([
+    {
+      name: "public Funnel route",
+      serveStatus: JSON.stringify({
+        TCP: { "8443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:8443": {
+            Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+          },
+        },
+        AllowFunnel: { "desktop.tail.ts.net:8443": true },
+      }),
+    },
+    {
+      name: "plain HTTP Serve route",
+      serveStatus: JSON.stringify({
+        TCP: { "8443": { HTTP: true } },
+        Web: {
+          "desktop.tail.ts.net:8443": {
+            Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+          },
+        },
+      }),
+    },
+    {
+      name: "Web route without HTTPS TCP listener",
+      serveStatus: JSON.stringify({
+        Web: {
+          "desktop.tail.ts.net:8443": {
+            Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+          },
+        },
+      }),
+    },
+    {
+      name: "foreground Funnel session",
+      serveStatus: JSON.stringify({
+        Foreground: {
+          session1: {
+            TCP: { "8443": { HTTPS: true } },
+            Web: {
+              "desktop.tail.ts.net:8443": {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+              },
+            },
+            AllowFunnel: { "desktop.tail.ts.net:8443": true },
+          },
+        },
+      }),
+    },
+  ])(
+    "manageTailscaleServe does not accept or modify a $name forwarding to this server",
+    ({ serveStatus }) =>
+      Effect.gen(function* () {
+        const mutatingCalls: Array<ReadonlyArray<string>> = [];
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            if (args[0] === "status") return { stdout: tailscaleStatusJson };
+            if (args[1] === "status") return { stdout: serveStatus };
+            mutatingCalls.push(args);
+            return { code: 1, stderr: "Access denied: serve config denied" };
+          }),
+          Layer.mock(NetService.NetService, {
+            hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+          }),
+        );
+        const scope = yield* Scope.make("sequential");
+        const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        assert.isFalse(published);
+        assert.deepEqual(mutatingCalls, []);
+        yield* Scope.close(scope, Exit.void);
+        assert.deepEqual(mutatingCalls, []);
+      }),
+  );
+
+  it.effect(
+    "manageTailscaleServe does not count a stale route as published when tailnet HTTPS is disabled",
+    () =>
+      Effect.gen(function* () {
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            if (args[0] === "status") {
+              return {
+                stdout: JSON.stringify({
+                  BackendState: "Running",
+                  Self: { DNSName: "desktop.tail.ts.net.", CapMap: {} },
+                }),
+              };
+            }
+            if (args[1] === "status") {
+              return {
+                stdout: JSON.stringify({
+                  TCP: { "8443": { HTTPS: true } },
+                  Web: {
+                    "desktop.tail.ts.net:8443": {
+                      Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                    },
+                  },
+                }),
+              };
+            }
+            return { stdout: "" };
+          }),
+          Layer.mock(NetService.NetService, {
+            hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+          }),
+        );
+        const scope = yield* Scope.make("sequential");
+        const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        assert.isFalse(published);
+        yield* Scope.close(scope, Exit.void);
+      }),
   );
 
   it.effect("manageTailscaleServe waits out a slow startup Serve status read", () =>

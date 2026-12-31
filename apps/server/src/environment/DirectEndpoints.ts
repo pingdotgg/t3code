@@ -2,6 +2,7 @@ import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
+  readTailscalePrivateHttpsRootOwned,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
@@ -313,11 +314,42 @@ export const make = Effect.gen(function* () {
             servePort: config.tailscaleServePort,
           });
           return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((result) => ({
-              servedUrl: result === "matched" ? Option.some(httpBaseUrl) : Option.none<string>(),
-              httpsOwnsPort: result !== "unreachable" && config.tailscaleServePort === config.port,
-              tailnetIpv4Addresses,
-            })),
+            Effect.flatMap((result) => {
+              const configuredHost = config.host?.trim();
+              const targetHosts =
+                configuredHost === undefined ||
+                configuredHost.length === 0 ||
+                isWildcardHost(configuredHost)
+                  ? ["127.0.0.1"]
+                  : configuredHost.toLowerCase() === "localhost"
+                    ? ["127.0.0.1", "::1"]
+                    : [configuredHost.replace(/^\[|\]$/gu, "")];
+              return (
+                result === "matched"
+                  ? Effect.gen(function* () {
+                      for (const host of targetHosts) {
+                        const owned = yield* readTailscalePrivateHttpsRootOwned({
+                          servePort: config.tailscaleServePort,
+                          magicDnsName,
+                          target: { host, port: config.port },
+                        }).pipe(Effect.orElseSucceed(() => false));
+                        if (owned) return true;
+                      }
+                      return false;
+                    })
+                  : Effect.succeed(false)
+              ).pipe(
+                Effect.map((privateServeOwned) => ({
+                  servedUrl:
+                    result === "matched" && privateServeOwned
+                      ? Option.some(httpBaseUrl)
+                      : Option.none<string>(),
+                  httpsOwnsPort:
+                    result !== "unreachable" && config.tailscaleServePort === config.port,
+                  tailnetIpv4Addresses,
+                })),
+              );
+            }),
           );
         }),
         Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),

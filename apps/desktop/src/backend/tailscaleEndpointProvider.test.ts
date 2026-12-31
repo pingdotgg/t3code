@@ -60,14 +60,34 @@ describe("tailscale endpoint provider", () => {
       }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );
 
-  it.effect("offers Tailscale HTTPS only when Serve reaches this desktop's backend", () =>
+  it.effect("offers Tailscale HTTPS only when Serve reaches this desktop's backend privately", () =>
     Effect.gen(function* () {
-      const magicDnsStatus = (servedEnvironmentId: string) =>
+      const privateServeStatus = JSON.stringify({
+        TCP: { "443": { HTTPS: true } },
+        Web: {
+          "desktop.example.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+        },
+      });
+      const funneledServeStatus = JSON.stringify({
+        TCP: { "443": { HTTPS: true } },
+        Web: {
+          "desktop.example.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+        },
+        AllowFunnel: { "desktop.example.ts.net:443": true },
+      });
+      const plainHttpServeStatus = JSON.stringify({
+        TCP: { "443": { HTTP: true } },
+        Web: {
+          "desktop.example.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+        },
+      });
+      const magicDnsStatus = (servedEnvironmentId: string, serveStatusJson = privateServeStatus) =>
         resolveTailscaleAdvertisedEndpoints({
           port: 3773,
           serveEnabled: true,
           networkInterfaces: {},
           statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":[]}}`,
+          serveStatusJson,
         }).pipe(
           Effect.map((endpoints) => endpoints.map((endpoint) => endpoint.status)),
           Effect.provideService(
@@ -94,6 +114,12 @@ describe("tailscale endpoint provider", () => {
 
       assert.deepEqual(yield* magicDnsStatus("desktop-backend"), ["available"]);
       assert.deepEqual(yield* magicDnsStatus("another-server"), ["unavailable"]);
+      assert.deepEqual(yield* magicDnsStatus("desktop-backend", funneledServeStatus), [
+        "unavailable",
+      ]);
+      assert.deepEqual(yield* magicDnsStatus("desktop-backend", plainHttpServeStatus), [
+        "unavailable",
+      ]);
     }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );
 
@@ -102,6 +128,7 @@ describe("tailscale endpoint provider", () => {
       const availableUrls = (
         servePort: number,
         probeResult: "matched" | "other-https" | "unreachable",
+        funnel = false,
       ) =>
         resolveTailscaleAdvertisedEndpoints({
           port: 3773,
@@ -109,6 +136,15 @@ describe("tailscale endpoint provider", () => {
           servePort,
           networkInterfaces: protonAndTailscaleInterfaces,
           statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":["100.74.126.34"]}}`,
+          serveStatusJson: JSON.stringify({
+            TCP: { [String(servePort)]: { HTTPS: true } },
+            Web: {
+              [`desktop.example.ts.net:${servePort}`]: {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+              },
+            },
+            ...(funnel ? { AllowFunnel: { [`desktop.example.ts.net:${servePort}`]: true } } : {}),
+          }),
           probe: () => Effect.succeed(probeResult),
         }).pipe(
           Effect.map((endpoints) =>
@@ -122,6 +158,7 @@ describe("tailscale endpoint provider", () => {
       assert.deepEqual(yield* availableUrls(3773, "matched"), [
         "https://desktop.example.ts.net:3773/",
       ]);
+      assert.deepEqual(yield* availableUrls(3773, "matched", true), []);
       assert.deepEqual(yield* availableUrls(3773, "other-https"), []);
       assert.deepEqual(yield* availableUrls(3773, "unreachable"), [ipUrl]);
       assert.deepEqual(yield* availableUrls(443, "matched"), [

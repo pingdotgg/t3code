@@ -188,26 +188,39 @@ const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
 });
 
-const layerTailscaleUp = Layer.succeed(
-  ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() =>
-    Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      }),
-    ),
-  ),
+const layerTailscaleWithServe = (serveStatusJson: string) =>
+  Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make((command) => {
+      const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+      const stdout = args[0] === "serve" ? serveStatusJson : TAILSCALE_STATUS_JSON;
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.make(new TextEncoder().encode(stdout)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    }),
+  );
+
+const layerTailscaleUp = layerTailscaleWithServe(
+  JSON.stringify({
+    TCP: { "443": { HTTPS: true }, "3773": { HTTPS: true } },
+    Web: {
+      "bb-1.tail1234.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+      "bb-1.tail1234.ts.net:3773": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+    },
+  }),
 );
 
 const T3_DESCRIPTOR_BODY = JSON.stringify({
@@ -284,7 +297,16 @@ describe("DirectEndpoints Tailscale Serve", () => {
               layerServeConfig("192.168.1.10"),
               layerConnect(),
               NodeFileSystem.layer,
-              layerTailscaleUp,
+              layerTailscaleWithServe(
+                JSON.stringify({
+                  TCP: { "443": { HTTPS: true } },
+                  Web: {
+                    "bb-1.tail1234.ts.net:443": {
+                      Handlers: { "/": { Proxy: "http://192.168.1.10:3773" } },
+                    },
+                  },
+                }),
+              ),
               Layer.succeed(
                 HttpClient.HttpClient,
                 HttpClient.make((request) =>
@@ -471,6 +493,45 @@ describe("DirectEndpoints Tailscale Serve", () => {
         expect(yield* service.resolve()).toEqual([
           lan,
           { kind: "lan", httpBaseUrl: "http://100.64.1.2:3773/" },
+        ]);
+      }),
+  );
+
+  effectIt.effect(
+    "does not advertise a public Funnel route as a private tailnet HTTPS endpoint",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("0.0.0.0", 3773),
+              layerConnect(),
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => ({
+                en0: INTERFACES.en0,
+                utun5: virtualInterface("100.64.1.2"),
+              })),
+              NodeFileSystem.layer,
+              layerTailscaleWithServe(
+                JSON.stringify({
+                  TCP: { "3773": { HTTPS: true } },
+                  Web: {
+                    "bb-1.tail1234.ts.net:3773": {
+                      Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                    },
+                  },
+                  AllowFunnel: { "bb-1.tail1234.ts.net:3773": true },
+                }),
+              ),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
+              ),
+            ),
+          ),
+        );
+        expect(yield* service.resolve()).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
         ]);
       }),
   );

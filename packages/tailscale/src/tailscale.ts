@@ -545,7 +545,15 @@ export const disableTailscaleServeTcp = (servePort: number) =>
 
 const TailscaleServeConfigJson = Schema.Struct({
   TCP: Schema.optional(
-    Schema.Record(Schema.String, Schema.Struct({ TCPForward: Schema.optional(Schema.String) })),
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        HTTPS: Schema.optional(Schema.Boolean),
+        HTTP: Schema.optional(Schema.Boolean),
+        TCPForward: Schema.optional(Schema.String),
+        TerminateTLS: Schema.optional(Schema.String),
+      }),
+    ),
   ),
   Web: Schema.optional(
     Schema.Record(
@@ -700,9 +708,65 @@ export type TailscaleServeRootHolder =
   | { readonly ours: true; readonly host: string }
   | { readonly ours: false; readonly loopback?: { readonly host: string; readonly port: number } };
 
+const parseHostPort = (
+  hostPort: string,
+): { readonly host: string; readonly port: number } | undefined => {
+  const separator = hostPort.lastIndexOf(":");
+  if (separator <= 0) return undefined;
+  const rawPort = hostPort.slice(separator + 1);
+  if (!/^\d+$/u.test(rawPort)) return undefined;
+  const port = Number(rawPort);
+  return Number.isInteger(port) ? { host: hostPort.slice(0, separator), port } : undefined;
+};
+
+const isHttpsTcpHandler = (
+  handler:
+    | {
+        readonly HTTPS?: boolean | undefined;
+        readonly HTTP?: boolean | undefined;
+        readonly TCPForward?: string | undefined;
+        readonly TerminateTLS?: string | undefined;
+      }
+    | undefined,
+): boolean =>
+  handler?.HTTPS === true && handler.HTTP !== true && !handler.TCPForward && !handler.TerminateTLS;
+
+const isFunneledOnPort = (
+  config: typeof TailscaleServeConfigJson.Type | undefined,
+  servePort: number,
+): boolean =>
+  Object.entries(config?.AllowFunnel ?? {}).some(
+    ([hostPort, allowed]) => allowed && parseHostPort(hostPort)?.port === servePort,
+  );
+
+const foregroundUsesServePort = (
+  status: typeof TailscaleServeStatusJson.Type | null,
+  servePort: number,
+): boolean =>
+  Object.values(status?.Foreground ?? {}).some(
+    (session) =>
+      session.TCP?.[String(servePort)] !== undefined ||
+      isFunneledOnPort(session, servePort) ||
+      Object.keys(session.Web ?? {}).some(
+        (hostPort) => parseHostPort(hostPort)?.port === servePort,
+      ),
+  );
+
+const isManagedRootProxyTo = (
+  proxy: string,
+  target: { readonly host: string; readonly port: number },
+): boolean => {
+  const url = expandProxy(proxy);
+  if (!/^http:\/\/(?:\[[^\]]*\]|[^/?#:@]+)(?::\d*)?\/?$/iu.test(url)) return false;
+  const found = reachesTarget(url, target);
+  return found !== undefined && found.reach === "exact";
+};
+
 /**
  * What answers at the root of `servePort` outside any Tailscale Service, where
  * `ensureTailscaleServe` publishes, or undefined when the status cannot be read.
+ * Only a private (non-Funnel) HTTPS Web root route proxying directly to `target` over HTTP
+ * counts as ours.
  */
 export const parseTailscaleServeRootHolders = (
   rawServeStatusJson: string,
@@ -712,17 +776,28 @@ export const parseTailscaleServeRootHolders = (
   const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
   if (Option.isNone(status)) return undefined;
   const config = status.value ?? undefined;
-  const tcp: ReadonlyArray<TailscaleServeRootHolder> =
-    config?.TCP?.[String(servePort)]?.TCPForward === undefined ? [] : [{ ours: false }];
+  // A foreground Serve/Funnel session or any Funnel port is never ours or safe to claim:
+  // `tailscale serve` would end Funnel for every path on that port.
+  if (foregroundUsesServePort(status.value, servePort) || isFunneledOnPort(config, servePort)) {
+    return [{ ours: false }];
+  }
+  const tcpHandler = config?.TCP?.[String(servePort)];
+  const httpsPort = isHttpsTcpHandler(tcpHandler);
+  if (tcpHandler !== undefined && !httpsPort) {
+    return [{ ours: false }];
+  }
   const web = Object.entries(config?.Web ?? {}).flatMap(
     ([hostPort, site]): ReadonlyArray<TailscaleServeRootHolder> => {
+      const parsed = parseHostPort(hostPort);
       const root = site.Handlers?.["/"];
-      const separator = hostPort.lastIndexOf(":");
-      if (Number(hostPort.slice(separator + 1)) !== servePort || root === undefined) return [];
-      if (root.Proxy === undefined) return [{ ours: false }];
+      if (parsed === undefined || parsed.port !== servePort || root === undefined) return [];
+      if (!httpsPort || root.Proxy === undefined) return [{ ours: false }];
+      if (isManagedRootProxyTo(root.Proxy, target)) {
+        return [{ ours: true, host: parsed.host.toLowerCase() }];
+      }
       const url = expandProxy(root.Proxy);
       if (reachesTarget(url, target) !== undefined) {
-        return [{ ours: true, host: hostPort.slice(0, separator).toLowerCase() }];
+        return [{ ours: false }];
       }
       const dialed = dialedHostPort(url);
       return [
@@ -735,8 +810,45 @@ export const parseTailscaleServeRootHolders = (
       ];
     },
   );
-  return [...tcp, ...web];
+  return web;
 };
+
+/**
+ * Whether `rawServeStatusJson` configures a private (non-Funnel) Tailscale Serve HTTPS root route
+ * on `servePort` for `magicDnsName` forwarding directly to `target`, or undefined when unreadable.
+ */
+export const isPrivateTailscaleHttpsRootRoute = (
+  rawServeStatusJson: string,
+  input: {
+    readonly servePort: number;
+    readonly magicDnsName: string;
+    readonly target: { readonly host: string; readonly port: number };
+  },
+): boolean | undefined => {
+  const holders = parseTailscaleServeRootHolders(rawServeStatusJson, input.servePort, input.target);
+  if (holders === undefined) return undefined;
+  const expectedHost = input.magicDnsName.toLowerCase();
+  return holders.some((holder) => holder.ours && holder.host === expectedHost);
+};
+
+export const readTailscalePrivateHttpsRootOwned = Effect.fn(
+  "tailscale.readTailscalePrivateHttpsRootOwned",
+)(function* (input: {
+  readonly servePort: number;
+  readonly magicDnsName: string;
+  readonly target: { readonly host: string; readonly port: number };
+}) {
+  const raw = yield* readTailscaleOutput(
+    "serve",
+    ["serve", "status", "--json"],
+    TAILSCALE_SERVE_TIMEOUT,
+  );
+  const owned = isPrivateTailscaleHttpsRootRoute(raw, input);
+  if (owned === undefined) {
+    return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
+  }
+  return owned;
+});
 
 const readTailscaleServeRootHolders = (
   servePort: number,
@@ -774,7 +886,12 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
     const ours = holders.flatMap((holder) => (holder.ours ? [holder.host] : []));
     if (ours.length > 0) {
       const currentName = yield* readCurrentMagicDnsName.pipe(Effect.orElseSucceed(() => null));
-      if (currentName === null || ours.includes(currentName)) return "ours" as const;
+      if (
+        (currentName !== null && ours.includes(currentName)) ||
+        (currentName === null && holders.every((holder) => holder.ours))
+      ) {
+        return "ours" as const;
+      }
     }
     const live = yield* Effect.forEach(holders, (holder) => {
       if (holder.ours) return Effect.succeed(false);
@@ -787,8 +904,9 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
 );
 
 /**
- * Whether Serve itself answers HTTP on `servePort`, outside any Tailscale Service, and a handler can
- * be added there: `tailscale serve` ends Funnel for every path on the port it publishes to.
+ * Whether Serve itself answers private HTTPS on `servePort`, outside any Tailscale Service, and a
+ * handler can be added there: `tailscale serve` ends Funnel for every path on the port it publishes
+ * to, and must not collide with a plain HTTP or foreground port.
  */
 export const readTailscaleServePortIsShareable = Effect.fn(
   "tailscale.readTailscaleServePortIsShareable",
@@ -799,18 +917,21 @@ export const readTailscaleServePortIsShareable = Effect.fn(
   if (Option.isNone(status)) {
     return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
   }
-  const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
+  const config = status.value ?? undefined;
   return (
-    Object.keys(status.value?.Web ?? {}).some(onPort) &&
-    !Object.entries(status.value?.AllowFunnel ?? {}).some(
-      ([hostPort, allowed]) => allowed && onPort(hostPort),
-    )
+    !foregroundUsesServePort(status.value, servePort) &&
+    isHttpsTcpHandler(config?.TCP?.[String(servePort)]) &&
+    Object.keys(config?.Web ?? {}).some(
+      (hostPort) => parseHostPort(hostPort)?.port === servePort,
+    ) &&
+    !isFunneledOnPort(config, servePort)
   );
 });
 
 /**
- * Turns off the root route on `servePort` if it still forwards to `target`. Another service may hold
- * it by now, or it may sit under a former machine name, where `off` would act on the current one.
+ * Turns off the root route on `servePort` if it is still our private HTTPS route forwarding to
+ * `target`. Another service, a public Funnel, a plain HTTP route, or a former machine name must
+ * be left alone.
  */
 export const disableOwnedTailscaleServe = Effect.fn("tailscale.disableOwnedTailscaleServe")(
   function* (input: {
@@ -819,19 +940,16 @@ export const disableOwnedTailscaleServe = Effect.fn("tailscale.disableOwnedTails
   }) {
     const { servePort } = input;
     const ours = yield* Effect.all(
-      [readTailscaleServeRoutesTo(input.target), readTailscaleStatus],
+      [readTailscaleServeRootHolders(servePort, input.target), readTailscaleStatus],
       { concurrency: 2 },
     ).pipe(
-      Effect.map(([routes, status]) =>
-        routes.some(
-          (entry) =>
-            entry.servePort === servePort &&
-            entry.mount === "/" &&
-            entry.owner === undefined &&
-            entry.ambiguous === undefined &&
-            entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
-        ),
-      ),
+      Effect.map(([holders, status]) => {
+        const currentName = status.magicDnsName?.toLowerCase();
+        return (
+          currentName !== undefined &&
+          holders.some((holder) => holder.ours && holder.host === currentName)
+        );
+      }),
       Effect.orElseSucceed(() => false),
     );
     if (!ours) {
@@ -907,9 +1025,10 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
           }),
         ),
         Effect.catch((cause) => {
-          // A route an earlier run left on this port already reaches this server. Setting it
-          // again can fail, e.g. without a Tailscale operator, while the route still serves.
-          if (holder === "ours") {
+          // A private HTTPS route an earlier run left on this port already reaches this server.
+          // Setting it again can fail, e.g. without a Tailscale operator, while the route still
+          // serves — unless the tailnet itself has HTTPS disabled.
+          if (holder === "ours" && cause._tag !== "TailscaleServeHttpsDisabledError") {
             return Effect.succeed({ route, published: true });
           }
           // Only an install that cannot proxy to this host fails the same way every time.
