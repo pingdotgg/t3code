@@ -604,8 +604,10 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         return items;
       }),
 
-      getIssueLink: (input) =>
-        issuePath(input, "getIssue").pipe(Effect.flatMap(({ number }) => readIssue(input, number))),
+      getIssueLink: Effect.fn("GitLabIssueTracker.getIssueLink")(function* (input) {
+        const { number } = yield* issuePath(input, "getIssue");
+        return yield* readIssue(input, number);
+      }),
 
       getIssue: (input) =>
         issuePath(input, "getIssue").pipe(
