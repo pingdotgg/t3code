@@ -27,6 +27,8 @@ export const ThreadPopoutArgs = Schema.Struct({
    * DialogWindow. It stays while closed, so focus goes back to where it was in this window.
    */
   palette: Schema.optional(CommandPaletteProps),
+  /** "Continue without project", asked in this window for its thread, as apps/web's DialogWindow. */
+  workspaceDialog: Schema.optional(Schema.Boolean),
   /** The app's keymap, for the app-wide shortcuts this window hands to the main one. */
   keybindings: ResolvedKeybindingsConfig,
 });
@@ -36,6 +38,8 @@ export const ThreadPopoutResult = UiSchema.TaggedEnum({
   Opened: { name: Schema.String },
   Emitted: { event: ThreadViewEvents },
   EmittedFromPalette: { event: CommandPaletteEvents },
+  /** This window's "Continue without project" closed, or moved the thread. */
+  ClosedWorkspaceDialog: {},
   /** An app-wide shortcut pressed in this window, which runs in the main window. */
   PressedMainWindowShortcut: { command: Schema.String },
   /** The user closed the window, or it never opened. */

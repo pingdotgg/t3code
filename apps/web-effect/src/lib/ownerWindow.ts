@@ -16,6 +16,12 @@ export const registerPopoutWindow = (popout: Window, threadKey: string): (() => 
   };
 };
 
+/** The open pop-out window of the thread with this `threadKey`, if it has one. */
+export const popoutWindowOf = (threadKey: string): Window | undefined => {
+  for (const [popout, key] of popoutWindows) if (key === threadKey) return popout;
+  return undefined;
+};
+
 /** The open pop-out windows now. */
 export const openPopoutWindows = (): ReadonlyArray<Window> => [...popoutWindows.keys()];
 

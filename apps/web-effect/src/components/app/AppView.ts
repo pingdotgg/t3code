@@ -79,6 +79,7 @@ import {
   expectedPullRequestHosts,
   type PanelStores,
   paletteOpenInPopout,
+  workspaceDialogInPopout,
   palettePopoutOf,
   rightPanelOpenIn,
   rightPanelOpenedIn,
@@ -940,6 +941,8 @@ export function AppView(
         return paletteMessageOf(result.event);
       case "PressedMainWindowShortcut":
         return AppMessage.PressedShortcut({ command: result.command });
+      case "ClosedWorkspaceDialog":
+        return AppMessage.ClosedThreadWorkspaceDialog();
       case "Emitted": {
         const event = result.event;
         switch (event._tag) {
@@ -954,6 +957,14 @@ export function AppView(
               thread: ref,
               mode: event.mode,
               fromPopout: true,
+            });
+          // The parent's menu opens at the pointer in this window.
+          case "RequestedThreadMenu":
+            return AppMessage.RequestedThreadMenu({
+              thread: { environmentId: ref.environmentId, threadId: event.threadId },
+              x: event.x,
+              y: event.y,
+              fromPopout: ref,
             });
           // apps/web's pop-out router: a thread opens in its own window, or else the main one.
           case "CreatedFork":
@@ -1280,6 +1291,11 @@ export function AppView(
                 broadcasting: model.broadcastMode,
                 ...(palettePopout !== null && sameThreadRef(palettePopout, item.thread)
                   ? { palette: paletteProps(paletteOpenInPopout(model)) }
+                  : {}),
+                ...(workspaceDialogInPopout(model) &&
+                model.threadWorkspaceDialog !== null &&
+                sameThreadRef(model.threadWorkspaceDialog, item.thread)
+                  ? { workspaceDialog: true }
                   : {}),
                 keybindings: model.keybindings,
               }).pipe(Mount.map((result) => threadPopoutMessageOf(item.thread, result))),
@@ -2003,7 +2019,7 @@ function moveThreadOf(model: AppState) {
 /** apps/web ContinueWithoutProjectDialog: keyed by thread, so each open starts fresh. */
 function threadWorkspaceDialog(h: Html.H<AppMessage>, model: AppState) {
   const thread = model.threadWorkspaceDialog;
-  if (thread === null) return null;
+  if (thread === null || workspaceDialogInPopout(model)) return null;
   return ThreadWorkspaceDialog(h, {
     key: `thread-workspace:${threadKey(thread)}`,
     props: { thread },

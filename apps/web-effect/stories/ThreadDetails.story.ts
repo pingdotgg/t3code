@@ -1,14 +1,22 @@
-import { GitRefName } from "@t3tools/contracts/baseSchemas";
+import { GitRefName, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Router from "effect/ui/Router";
 import * as TestHtmlHost from "effect/ui/html/testing/TestHtmlHost";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { AppNoDeps } from "../src/components/App.ts";
+import { AppMessage, AppNoDeps } from "../src/components/App.ts";
+import { ThreadPopoutResult, ThreadPopoutWindow } from "../src/components/app/threadPopout.ts";
+import {
+  type PopoutMenuArgs,
+  PopoutMenuResult,
+  SidebarPopoutMenu,
+} from "../src/components/sidebar/popoutMenu.ts";
+import { ThreadViewEvents } from "../src/components/ThreadView.ts";
 import { FitDetailsDensity } from "../src/components/thread/details/detailsDensity.ts";
 import { TrackChatCanvas } from "../src/components/thread/mounts.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -16,7 +24,7 @@ import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
-import { PlayServers } from "../testkit/PlayApp.ts";
+import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
 
 const THREAD = "thread-1";
@@ -234,32 +242,75 @@ it.effect(
       yield* play
         .expect(HtmlLocator.role("menu", { name: "Thread actions for Clamp audit" }))
         .toExist();
-    }).pipe(
-      Effect.provide(
-        threadApp({
-          url: `/local/${THREAD}`,
-          primary: {
-            shell: {
-              threads: [
-                thread({ id: "parent-1", projectId: "proj-1", title: "Release notes" }),
-                thread({
-                  id: THREAD,
-                  projectId: "proj-1",
-                  title: "Clamp audit",
-                  lineage: {
-                    rootThreadId: "parent-1",
-                    parentThreadId: "parent-1",
-                    relationshipToParent: "fork",
-                  },
-                }),
-              ],
-            },
-            threads: { timelines: { [THREAD]: { projection: clampTurn } } },
-          },
-        }),
-      ),
-    ),
+    }).pipe(Effect.provide(withParent())),
 );
+
+it.effect(
+  "right-clicking the parent in a popped-out thread's header opens the parent's menu in that window, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const popped = { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(THREAD) };
+      play.root.send(AppMessage.RequestedThreadPopout({ thread: popped, open: true }));
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Opened({ name: "t3-thread-popout:1" }),
+      );
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Emitted({
+          event: ThreadViewEvents.RequestedThreadMenu({
+            threadId: ThreadId.make("parent-1"),
+            x: 40,
+            y: 40,
+          }),
+        }),
+      );
+      // Not over the main window.
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Archive" })).toBeAbsent();
+      const menu = yield* Effect.map(TestHost.TestHost, (test) => {
+        const entry = test.host.mounts().find((item) => item.mount.name === "SidebarPopoutMenu");
+        return entry?.mount.args as PopoutMenuArgs | undefined;
+      });
+      assert.deepStrictEqual(menu?.popout, popped);
+      assert.deepStrictEqual(menu?.menu.target === "thread" ? menu.menu.thread : null, {
+        environmentId: PRIMARY_ENVIRONMENT_ID,
+        threadId: ThreadId.make("parent-1"),
+      });
+      assert.isTrue(menu?.items.some((item) => item.id === "archive"));
+
+      // Its choice runs in the main window's sidebar, on the parent.
+      yield* play.mounted(SidebarPopoutMenu, PopoutMenuResult.Picked({ menuItemId: "archive" }));
+      yield* play.expect(HtmlLocator.role("button", { name: /^Release notes/ })).toBeAbsent();
+      assert.isNotNull(server.shell.thread("parent-1")?.archivedAt ?? null);
+      assert.isNull(server.shell.thread(THREAD)?.archivedAt ?? null);
+    }).pipe(Effect.provide(withParent())),
+);
+
+function withParent() {
+  return threadApp({
+    url: `/local/${THREAD}`,
+    primary: {
+      shell: {
+        threads: [
+          thread({ id: "parent-1", projectId: "proj-1", title: "Release notes" }),
+          thread({
+            id: THREAD,
+            projectId: "proj-1",
+            title: "Clamp audit",
+            lineage: {
+              rootThreadId: "parent-1",
+              parentThreadId: "parent-1",
+              relationshipToParent: "fork",
+            },
+          }),
+        ],
+      },
+      threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+    },
+  });
+}
 
 // Replay's conversation, a quarter into its context window.
 const replayConversation = Timeline.providerThread(THREAD, "provider-thread-1", {

@@ -45,6 +45,21 @@ export const paletteOpenInPopout = (
   (model.commandPaletteMode === "move-thread" || model.commandPaletteMode === "workspace-folder") &&
   palettePopoutOf(model) !== null;
 
+/** "Continue without project" draws in its thread's pop-out window, where it was asked. */
+export const workspaceDialogInPopout = (
+  model: Pick<
+    AppModel,
+    "threadWorkspaceDialog" | "threadWorkspaceDialogInPopout" | "threadPopouts"
+  >,
+): boolean => {
+  const thread = model.threadWorkspaceDialog;
+  return (
+    thread !== null &&
+    model.threadWorkspaceDialogInPopout &&
+    model.threadPopouts.some((item) => sameThreadRef(item.thread, thread))
+  );
+};
+
 /** The page origin's environment, once the registry has reported it. */
 export const primaryEnvironmentOf = (
   model: Pick<AppModel, "environments">,

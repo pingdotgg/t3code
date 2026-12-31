@@ -23,6 +23,7 @@ import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Toast } from "../../ui/index.ts";
 import { CommandPaletteEvents } from "../palette/commandPaletteSchema.ts";
 import { ThreadView, ThreadViewEvents, ThreadViewInEnv } from "../ThreadView.ts";
+import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { QuitHoldOverlay } from "./QuitHoldOverlay.ts";
 import { ThreadPopoutArgs, ThreadPopoutResult } from "./threadPopout.ts";
@@ -32,7 +33,7 @@ import { trackPenPresses } from "../../lib/pressPointer.ts";
 // apps/web/src/threadPopoutStore.ts and ThreadPopoutHost.tsx: the window, and the thread's own root
 // in it. The root runs on App's services, so it shares this page's connections and state; it has
 // its own language, as an account page's root does. Its toasts and most dialogs show in the main
-// window; App's command palette shows here when it opened for this thread here.
+// window; App's command palette and "Continue without project" show here when asked here.
 
 const CommandPalette = Component.lazy("CommandPalette", () =>
   import("../CommandPalette.ts").then((module) => module.CommandPalette),
@@ -56,11 +57,13 @@ const ThreadPopoutRootMessage = UiSchema.TaggedEnum({
   EmittedFromThread: { event: ThreadViewEvents },
   EmittedFromPalette: { event: CommandPaletteEvents },
   PressedMainWindowShortcut: { command: Schema.String },
+  ClosedWorkspaceDialog: {},
 });
 
 const ThreadPopoutRootEvents = UiSchema.TaggedEnum({
   Thread: { event: ThreadViewEvents },
   Palette: { event: CommandPaletteEvents },
+  WorkspaceDialogClosed: {},
   MainWindowShortcut: { command: Schema.String },
 });
 type ThreadPopoutRootEvents = typeof ThreadPopoutRootEvents.Type;
@@ -78,6 +81,7 @@ const ThreadPopoutRoot = Html.component({
     EmittedFromPalette: ($, { event }) => $.emit(ThreadPopoutRootEvents.Palette({ event })),
     PressedMainWindowShortcut: ($, { command }) =>
       $.emit(ThreadPopoutRootEvents.MainWindowShortcut({ command })),
+    ClosedWorkspaceDialog: ($) => $.emit(ThreadPopoutRootEvents.WorkspaceDialogClosed()),
   },
   // This window's document: the main window's listeners never hear its keys.
   subscriptions: ({ props }) => [
@@ -101,7 +105,7 @@ const ThreadPopoutRoot = Html.component({
     Head.title(props.broadcasting ? APP_NAME : (props.view.fallbackThread?.title ?? "")),
   ],
   view: (h) => {
-    const { view, primary, locale, broadcasting, palette, keybindings } = h.props;
+    const { view, primary, locale, broadcasting, palette, workspaceDialog, keybindings } = h.props;
     const props = { ...view, onScreen: true };
     const onEmit = (event: ThreadViewEvents) =>
       ThreadPopoutRootMessage.EmittedFromThread({ event });
@@ -121,6 +125,12 @@ const ThreadPopoutRoot = Html.component({
                 key: "command-palette",
                 props: palette,
                 onEmit: (event) => ThreadPopoutRootMessage.EmittedFromPalette({ event }),
+              }),
+            workspaceDialog === true &&
+              ThreadWorkspaceDialog(h, {
+                key: "thread-workspace",
+                props: { thread: { environmentId: view.environmentId, threadId: view.threadId } },
+                onEmit: () => ThreadPopoutRootMessage.ClosedWorkspaceDialog(),
               }),
           ),
         ),
@@ -308,6 +318,10 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
               queue,
               ThreadPopoutResult.EmittedFromPalette({ event: emitted.event }),
             );
+            return;
+          }
+          if (emitted._tag === "WorkspaceDialogClosed") {
+            Queue.offerUnsafe(queue, ThreadPopoutResult.ClosedWorkspaceDialog());
             return;
           }
           Queue.offerUnsafe(

@@ -110,6 +110,7 @@ import {
   primaryEnvironmentOf,
   openRightPanelKeys,
   paletteOpenInPopout,
+  workspaceDialogInPopout,
   palettePopoutOf,
   rightPanelKey,
   rightPanelMaximizedIn,
@@ -795,6 +796,7 @@ export const AppNoDeps = Html.component({
         commandPaletteAddProjectGroup: null,
         pageCopy: null,
         threadWorkspaceDialog: null,
+        threadWorkspaceDialogInPopout: false,
         threadHandoffDialog: null,
         commandPaletteQuery: null,
         request: null,
@@ -909,8 +911,9 @@ export const AppNoDeps = Html.component({
             heldPromptLinkOf({ ...$.model, route, promptLinkContinued: false }) !== null,
           // The move dialogs and folder picker belong to their thread; leaving its route drops them.
           ...(workspaceDialog !== null &&
+          !workspaceDialogInPopout($.model) &&
           (active === null || !sameThreadRef(active, workspaceDialog))
-            ? { threadWorkspaceDialog: null }
+            ? { threadWorkspaceDialog: null, threadWorkspaceDialogInPopout: false }
             : {}),
           ...(folderPicker !== null &&
           !paletteOpenInPopout($.model) &&
@@ -1333,9 +1336,13 @@ export const AppNoDeps = Html.component({
                 commandPalettePopout,
                 commandPaletteQuery: null,
               })
-            : $.evolve({ threadWorkspaceDialog: thread });
+            : $.evolve({
+                threadWorkspaceDialog: thread,
+                threadWorkspaceDialogInPopout: commandPalettePopout !== null,
+              });
       },
-      ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
+      ClosedThreadWorkspaceDialog: ($) =>
+        $.evolve({ threadWorkspaceDialog: null, threadWorkspaceDialogInPopout: false }),
       RequestedThreadHandoff: ($, { thread }) => $.evolve({ threadHandoffDialog: thread }),
       RequestedThreadPopout: ($, { thread, open }) => {
         const entry = threadPopoutOf($.model, thread);
@@ -1345,6 +1352,7 @@ export const AppNoDeps = Html.component({
             : $.evolve({
                 threadPopouts: (list) => list.filter((item) => item !== entry),
                 ...paletteLeavingPopout($.model, thread),
+                ...dialogLeavingPopout($.model, thread),
               });
         }
         if (entry === undefined) {
@@ -1369,6 +1377,7 @@ export const AppNoDeps = Html.component({
           : $.evolve({
               threadPopouts: (list) => list.filter((item) => !sameThreadRef(item.thread, thread)),
               ...paletteLeavingPopout($.model, thread),
+              ...dialogLeavingPopout($.model, thread),
             }),
       // apps/web: a pop-out draws the thread's right panel and terminal drawer itself.
       RequestedPopoutPanel: ($, { thread, panel, open }) => {
@@ -1390,9 +1399,15 @@ export const AppNoDeps = Html.component({
               ),
             );
       },
-      RequestedThreadMenu: ($, { thread, x, y }) =>
+      RequestedThreadMenu: ($, { thread, x, y, fromPopout }) =>
         $.evolve({
-          threadMenuRequest: { seq: ($.model.threadMenuRequest?.seq ?? 0) + 1, thread, x, y },
+          threadMenuRequest: {
+            seq: ($.model.threadMenuRequest?.seq ?? 0) + 1,
+            thread,
+            x,
+            y,
+            ...(fromPopout === undefined ? {} : { popout: fromPopout }),
+          },
         }),
       RequestedAddThreadToGroup: ($, { thread }) =>
         $.evolve({
@@ -2789,6 +2804,14 @@ const paletteLeavingPopout = (model: AppModel, thread: ScopedThreadRef) => {
       }
     : { commandPalettePopout: null };
 };
+
+/** "Continue without project" in a closing pop-out's window is cancelled with it, as DialogWindow. */
+const dialogLeavingPopout = (model: AppModel, thread: ScopedThreadRef) =>
+  workspaceDialogInPopout(model) &&
+  model.threadWorkspaceDialog !== null &&
+  sameThreadRef(model.threadWorkspaceDialog, thread)
+    ? { threadWorkspaceDialog: null, threadWorkspaceDialogInPopout: false }
+    : {};
 
 /** Archived, or deleted: no longer listed by its environment's loaded thread list. */
 const threadLeftShells = (

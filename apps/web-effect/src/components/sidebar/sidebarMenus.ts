@@ -4,37 +4,59 @@ import {
   resolveSnoozePresets,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
+import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-export type SidebarMenuIcon =
-  | "branch"
-  | "pin"
-  | "pin-off"
-  | "check"
-  | "clock"
-  | "pencil"
-  | "refresh"
-  | "mail"
-  | "folder"
-  | "folder-tree"
-  | "fork"
-  | "timer"
-  | "copy"
-  | "hash"
-  | "message-square"
-  | "settings"
-  | "archive"
-  | "trash"
-  | "plus"
-  | "user-plus"
-  | "folder-plus"
+export const SidebarMenuIcon = Schema.Literals([
+  "branch",
+  "pin",
+  "pin-off",
+  "check",
+  "clock",
+  "pencil",
+  "refresh",
+  "mail",
+  "folder",
+  "folder-tree",
+  "fork",
+  "timer",
+  "copy",
+  "hash",
+  "message-square",
+  "settings",
+  "archive",
+  "trash",
+  "plus",
+  "user-plus",
+  "folder-plus",
   /** apps/web's plain folder, for moving a thread's workspace. */
-  | "move-folder"
-  | "monitor-up"
+  "move-folder",
+  "monitor-up",
   /** apps/web's thread group entries. */
-  | "list-tree"
-  | "ungroup";
+  "list-tree",
+  "ungroup",
+]);
+export type SidebarMenuIcon = typeof SidebarMenuIcon.Type;
+
+const SidebarMenuEntry = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  icon: Schema.optionalKey(SidebarMenuIcon),
+  detail: Schema.optionalKey(Schema.String),
+  disabled: Schema.optionalKey(Schema.Boolean),
+  destructive: Schema.optionalKey(Schema.Boolean),
+  separatorBefore: Schema.optionalKey(Schema.Boolean),
+  checked: Schema.optionalKey(Schema.Boolean),
+});
+
+/** A drawn menu's items, with their one level of submenus, for a menu drawn in a pop-out. */
+export const SidebarMenuItems = Schema.Array(
+  Schema.Struct({
+    ...SidebarMenuEntry.fields,
+    children: Schema.optionalKey(Schema.Array(SidebarMenuEntry)),
+  }),
+);
 
 export interface SidebarMenuItem {
   readonly id: string;
