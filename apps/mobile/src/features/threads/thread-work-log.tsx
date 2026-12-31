@@ -24,11 +24,12 @@ import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { Image } from "expo-image";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { MaskedView } from "@expo/ui/community/masked-view";
-import type { LegendListRef } from "@legendapp/list/react-native";
+import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
   use,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -811,6 +812,23 @@ const WORK_GROUP_MAINTAIN_SCROLL_AT_END = {
 } as const;
 
 // Clip new output to the allocated space until the list moves the rows below it.
+// LegendList only computes hook visibility when the list has a viewability config.
+const WORK_GROUP_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
+
+/** A live row scrolled out of an expanded group stops its shimmer, as one scrolled out of the feed does. */
+function WorkGroupLiveRowVisibility(props: { readonly children: ReactNode }) {
+  const groupVisible = use(WorkShimmerRowVisibleContext);
+  const [offScreen, setOffScreen] = useState(false);
+  useViewabilityAmount<ThreadFeedActivity>(
+    useCallback((token) => setOffScreen(token.sizeVisible <= 0), []),
+  );
+  return (
+    <WorkShimmerRowVisibleContext value={groupVisible && !offScreen}>
+      {props.children}
+    </WorkShimmerRowVisibleContext>
+  );
+}
+
 function WorkGroupRow(props: {
   readonly expanded: boolean;
   readonly initialHeight: number | undefined;
@@ -959,6 +977,7 @@ function ThreadWorkGroupList(props: {
         ? initialHeights.get(row.id)
         : undefined
       : props.rowSizing.fixedRowHeight + (index < props.activities.length - 1 ? WORK_ROW_GAP : 0);
+  const hasLiveRow = props.activities.some((row) => row.live);
   const renderItem = ({ item, index }: { item: ThreadFeedActivity; index: number }) => (
     <WorkGroupRow
       expanded={!!props.expandedRows[item.id]}
@@ -966,7 +985,11 @@ function ThreadWorkGroupList(props: {
       onGrow={(size) => listRef.current?.setItemSize(item.id, size)}
     >
       <View className={index < props.activities.length - 1 ? "pb-px" : undefined}>
-        {props.renderRow(item)}
+        {item.live ? (
+          <WorkGroupLiveRowVisibility>{props.renderRow(item)}</WorkGroupLiveRowVisibility>
+        ) : (
+          props.renderRow(item)
+        )}
       </View>
     </WorkGroupRow>
   );
@@ -989,6 +1012,7 @@ function ThreadWorkGroupList(props: {
         getFixedItemSize={getFixedItemSize}
         initialScrollIndex={initialScrollIndex}
         recycleItems={false}
+        viewabilityConfig={hasLiveRow ? WORK_GROUP_VIEWABILITY_CONFIG : undefined}
         extraData={props.renderRow}
         renderItem={renderItem}
         sharedValues={sharedValues}

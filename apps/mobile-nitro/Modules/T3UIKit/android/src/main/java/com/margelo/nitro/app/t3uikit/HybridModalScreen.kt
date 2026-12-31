@@ -252,6 +252,16 @@ class FullScreenModalFragment : DialogFragment() {
   var owner: HybridModalScreen? = null
   private lateinit var contentContainer: FragmentContainerView
 
+  override fun onStart() {
+    super.onStart()
+    FullScreenCover.changeBy(1)
+  }
+
+  override fun onStop() {
+    FullScreenCover.changeBy(-1)
+    super.onStop()
+  }
+
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
     // A navigation stack inside the modal takes Back from the dialog's dispatcher, which a plain
     // Dialog does not have.

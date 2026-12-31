@@ -35,6 +35,7 @@ internal class VisibleStepTimer(
   private var lifecycle: Lifecycle? = null
   // A paused activity can stay on screen behind a system prompt.
   private val onLifecycleEvent = LifecycleEventObserver { _, _ -> update() }
+  private val onCoverChanged: () -> Unit = { update() }
 
   var enabled = true
     set(value) {
@@ -71,6 +72,7 @@ internal class VisibleStepTimer(
             runCatching { AndroidHost.activity }.getOrNull()?.lifecycle?.also {
               it.addObserver(onLifecycleEvent)
             }
+          FullScreenCover.listeners.add(onCoverChanged)
           update()
         }
 
@@ -78,6 +80,7 @@ internal class VisibleStepTimer(
           attached = false
           lifecycle?.removeObserver(onLifecycleEvent)
           lifecycle = null
+          FullScreenCover.listeners.remove(onCoverChanged)
           update()
         }
       },
@@ -111,6 +114,7 @@ internal class VisibleStepTimer(
     if (!attached || view.windowVisibility != View.VISIBLE) return false
     if (!ValueAnimator.areAnimatorsEnabled()) return false
     if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == false) return false
+    if (FullScreenCover.covers(view)) return false
     // Hidden panes are hidden with opacity 0, which isShown does not see.
     var current: View? = view
     while (current != null) {
@@ -123,4 +127,21 @@ internal class VisibleStepTimer(
   private companion object {
     const val WAKE_CHECK_MS = 100L
   }
+}
+
+/**
+ * Full-screen dialogs open in a window of their own, so a view under one is still attached, shown
+ * and unclipped in the activity's window. They count themselves here.
+ */
+internal object FullScreenCover {
+  val listeners = LinkedHashSet<() -> Unit>()
+  private var count = 0
+
+  fun changeBy(delta: Int) {
+    count += delta
+    listeners.toList().forEach { it() }
+  }
+
+  fun covers(view: View): Boolean =
+    count > 0 && view.rootView === runCatching { AndroidHost.activity }.getOrNull()?.window?.decorView
 }
