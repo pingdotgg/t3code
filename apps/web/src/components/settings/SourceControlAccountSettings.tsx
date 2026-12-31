@@ -446,7 +446,7 @@ export function SourceControlAccountSettings({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={saving}
+                  disabled={saving || !writable}
                   onClick={() => void save(group.host, { account: null })}
                 >
                   <T>Use active login</T>
