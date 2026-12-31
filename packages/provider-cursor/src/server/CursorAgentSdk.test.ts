@@ -586,4 +586,118 @@ describe("CursorAgentSdkRunner", () => {
         yield* defaultSession.close;
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto))),
   );
+
+  it.effect(
+    "[#70243] resumes a default-store agent after CURSOR_DATA_DIR takes effect while creating new agents under CURSOR_DATA_DIR",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const digest = yield* Digest.Digest;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-legacy-resume-" });
+        const home = path.join(root, "home");
+        const dataDir = path.join(root, "cursor-data");
+        const workspace = path.join(root, "workspace");
+        yield* fileSystem.makeDirectory(home);
+        yield* fileSystem.makeDirectory(dataDir);
+        yield* fileSystem.makeDirectory(workspace);
+
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            vi.stubEnv("HOME", home);
+            vi.stubEnv("USERPROFILE", home);
+          }),
+          () => Effect.sync(() => vi.unstubAllEnvs()),
+        );
+
+        const loaders = yield* Effect.promise(() =>
+          vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
+        );
+        const realSdk = {
+          load: loaders.loadCursorSdk,
+          loadSqlite: loaders.loadCursorSqlite,
+        };
+
+        // 1. Create an agent in the SDK default store (~/.cursor) before CURSOR_DATA_DIR is set.
+        const defaultRunner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+          Effect.provideService(CursorSdk.CursorSdk, realSdk),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+        const legacy = yield* defaultRunner.open({
+          operation: "create",
+          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
+          threadId: ThreadId.make("legacy-agent"),
+          providerSessionId: ProviderSessionId.make("legacy-agent"),
+        });
+        const legacyAgentId = legacy.agentId;
+        yield* legacy.close;
+
+        // 2. After CURSOR_DATA_DIR takes effect, resume still finds the legacy default-store agent
+        //    without creating an empty DB under CURSOR_DATA_DIR.
+        const redirectedRunner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(
+          () => undefined,
+        ).pipe(
+          Effect.provideService(CursorSdk.CursorSdk, realSdk),
+          Effect.provideService(HostProcess.Environment, { CURSOR_DATA_DIR: dataDir }),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+        const slug = workspace
+          .replace(/[^a-zA-Z0-9]/g, "-")
+          .replace(/-+/g, "-")
+          .replace(/^-+|-+$/g, "");
+        const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(workspace));
+        const redirectedDb = path.join(
+          dataDir,
+          "projects",
+          slug,
+          "sdk-agent-store",
+          hash,
+          "index.db",
+        );
+
+        const resumedBeforeCreate = yield* redirectedRunner.open({
+          operation: "resume",
+          agentId: legacyAgentId,
+          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
+          threadId: ThreadId.make("legacy-agent"),
+          providerSessionId: ProviderSessionId.make("legacy-agent-resume-1"),
+        });
+        assert.strictEqual(resumedBeforeCreate.agentId, legacyAgentId);
+        assert.deepStrictEqual(yield* resumedBeforeCreate.listMessages, []);
+        yield* resumedBeforeCreate.close;
+        assert.isFalse(yield* fileSystem.exists(redirectedDb));
+
+        // 3. New agents write under CURSOR_DATA_DIR, and both new and legacy agents stay resumable.
+        const created = yield* redirectedRunner.open({
+          operation: "create",
+          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
+          threadId: ThreadId.make("redirected-agent"),
+          providerSessionId: ProviderSessionId.make("redirected-agent"),
+        });
+        const redirectedAgentId = created.agentId;
+        yield* created.close;
+        assert.isTrue(yield* fileSystem.exists(redirectedDb));
+
+        const resumedNew = yield* redirectedRunner.open({
+          operation: "resume",
+          agentId: redirectedAgentId,
+          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
+          threadId: ThreadId.make("redirected-agent"),
+          providerSessionId: ProviderSessionId.make("redirected-agent-resume"),
+        });
+        assert.strictEqual(resumedNew.agentId, redirectedAgentId);
+        yield* resumedNew.close;
+
+        const resumedAfterCreate = yield* redirectedRunner.open({
+          operation: "resume",
+          agentId: legacyAgentId,
+          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
+          threadId: ThreadId.make("legacy-agent"),
+          providerSessionId: ProviderSessionId.make("legacy-agent-resume-2"),
+        });
+        assert.strictEqual(resumedAfterCreate.agentId, legacyAgentId);
+        yield* resumedAfterCreate.close;
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto))),
+  );
 });

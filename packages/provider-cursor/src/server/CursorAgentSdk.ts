@@ -19,6 +19,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -620,12 +621,14 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
   protocolLoggerFor: (input: CursorAgentSdkOpenInput) => CursorAgentSdkProtocolLogger | undefined,
 ) {
   const sdk = yield* CursorSdk.CursorSdk;
+  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providedDigest = yield* Effect.serviceOption(Digest.Digest);
   const digest = Option.isSome(providedDigest)
     ? providedDigest.value
     : yield* Digest.Digest.use(Effect.succeed).pipe(Effect.provide(Digest.layerWebCrypto));
   const hostEnvironment = yield* HostProcess.Environment;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
 
   // Prime with cursorsandbox before any Full access run; the SDK caches sandbox support per process.
@@ -733,12 +736,84 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       }),
     );
 
+  // Resume falls back to an existing default-store DB (~/.cursor) when CURSOR_DATA_DIR is set,
+  // so threads created before CURSOR_DATA_DIR took effect stay resumable without touching a
+  // missing or read-only home directory.
+  const acquireResumeStore = Effect.fnUntraced(function* (
+    workspaceRef: string,
+    agentId: string,
+    redirectedStateRoot: string,
+    defaultStateRoot: string | undefined,
+  ) {
+    const canCheckLegacy =
+      defaultStateRoot !== undefined &&
+      path.resolve(defaultStateRoot) !== path.resolve(redirectedStateRoot);
+    const tryLegacyLease = Effect.fnUntraced(function* () {
+      if (!canCheckLegacy || defaultStateRoot === undefined) return undefined;
+      const legacyExists = yield* fileSystem
+        .exists(path.join(defaultStateRoot, "index.db"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!legacyExists) return undefined;
+      const legacyLease = yield* acquireWorkspaceStore(
+        workspaceRef,
+        undefined,
+        "agent.resume",
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      if (legacyLease === undefined) return undefined;
+      const found = yield* Effect.tryPromise({
+        try: () => legacyLease.store.agents.get({ agentId }),
+        catch: () => null,
+      }).pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.onInterrupt(() => releaseWorkspaceStore(legacyLease)),
+      );
+      if (found != null) return legacyLease;
+      yield* Effect.uninterruptible(releaseWorkspaceStore(legacyLease));
+      return undefined;
+    });
+
+    const redirectedExists = yield* fileSystem
+      .exists(path.join(redirectedStateRoot, "index.db"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!redirectedExists) {
+      const legacyLease = yield* tryLegacyLease();
+      if (legacyLease !== undefined) {
+        return { lease: legacyLease, stateRoot: undefined as string | undefined };
+      }
+    }
+
+    const redirectedLease = yield* acquireWorkspaceStore(
+      workspaceRef,
+      redirectedStateRoot,
+      "agent.resume",
+    );
+    if (redirectedLease === undefined) {
+      return { lease: undefined, stateRoot: redirectedStateRoot as string | undefined };
+    }
+    if (redirectedExists && canCheckLegacy) {
+      const fallbackLease = yield* Effect.gen(function* () {
+        const foundInRedirected = yield* Effect.tryPromise({
+          try: () => redirectedLease.store.agents.get({ agentId }),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (foundInRedirected != null) return undefined;
+        return yield* tryLegacyLease();
+      }).pipe(Effect.onInterrupt(() => releaseWorkspaceStore(redirectedLease)));
+      if (fallbackLease !== undefined) {
+        yield* Effect.uninterruptible(releaseWorkspaceStore(redirectedLease));
+        return { lease: fallbackLease, stateRoot: undefined as string | undefined };
+      }
+    }
+    return { lease: redirectedLease, stateRoot: redirectedStateRoot as string | undefined };
+  });
+
   return CursorAgentSdkRunner.of({
     open: Effect.fn("CursorAgentSdkRunner.open")(function* (input) {
-      const { Agent, createAgentPlatform } = yield* Effect.try({
+      const loadedSdk = yield* Effect.try({
         try: sdk.load,
         catch: (cause) => runnerError(cause, `agent.${input.operation}`),
       });
+      const { Agent, createAgentPlatform } = loadedSdk;
       const protocolLogger = protocolLoggerFor(input);
       const log = (event: CursorAgentSdkProtocolLogEvent) =>
         protocolLogger === undefined ? Effect.void : protocolLogger(event);
@@ -762,7 +837,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       const storeCwd = input.storeCwd;
       const storeWorkspace =
         input.operation === "resume" && storeCwd !== undefined ? storeCwd : cwd;
-      const storeStateRoot =
+      const redirectedStateRoot =
         storeWorkspace === undefined
           ? undefined
           : yield* cursorDataDirStateRoot(
@@ -771,10 +846,42 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               hostEnvironment.CURSOR_DATA_DIR,
               storeWorkspace,
             );
-      const ownedStoreLease =
-        input.options.local?.store === undefined && storeWorkspace !== undefined
-          ? yield* acquireWorkspaceStore(storeWorkspace, storeStateRoot, `agent.${input.operation}`)
-          : undefined;
+      let storeStateRoot = redirectedStateRoot;
+      let ownedStoreLease: WorkspaceStoreLease | undefined;
+      if (input.options.local?.store === undefined && storeWorkspace !== undefined) {
+        if (
+          input.operation === "resume" &&
+          input.agentId !== undefined &&
+          redirectedStateRoot !== undefined
+        ) {
+          const defaultStateRoot =
+            typeof loadedSdk.getDefaultSdkStateRoot === "function"
+              ? yield* Effect.try({
+                  try: () => loadedSdk.getDefaultSdkStateRoot(storeWorkspace),
+                  catch: () => undefined,
+                }).pipe(Effect.orElseSucceed(() => undefined))
+              : yield* cursorDataDirStateRoot(
+                  path,
+                  digest,
+                  path.join(homeDirectory, ".cursor"),
+                  storeWorkspace,
+                );
+          const resolved = yield* acquireResumeStore(
+            storeWorkspace,
+            input.agentId,
+            redirectedStateRoot,
+            defaultStateRoot,
+          );
+          ownedStoreLease = resolved.lease;
+          storeStateRoot = resolved.stateRoot;
+        } else {
+          ownedStoreLease = yield* acquireWorkspaceStore(
+            storeWorkspace,
+            redirectedStateRoot,
+            `agent.${input.operation}`,
+          );
+        }
+      }
       let storeReleased = false;
       const disposeOwnedStore =
         ownedStoreLease === undefined
