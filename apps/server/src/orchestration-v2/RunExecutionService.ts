@@ -96,6 +96,8 @@ export interface ProviderEventRoutingState {
   readonly rootTurnEnded: boolean;
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
   readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
+  /** Provider threads of children handed to another run, which this run's older calls still name. */
+  readonly releasedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
   readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, InheritedBackgroundTurnItemRoute>;
   readonly rootProviderTurnId: ProviderTurnId | null;
@@ -477,6 +479,7 @@ export function makeProviderEventRoutingState(input: {
       input.identity.providerThreadId,
       ...(input.relatedProviderThreadIds ?? []),
     ]),
+    releasedProviderThreadIds: new Set(),
     ownedProviderTurns:
       input.providerTurnId === null
         ? new Map()
@@ -543,12 +546,22 @@ function releaseChildThread(
   const ownedThreadIds = new Set(state.ownedThreadIds);
   ownedThreadIds.delete(childThreadId);
   const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
-  if (providerThreadId !== null) ownedProviderThreadIds.delete(providerThreadId);
+  const releasedProviderThreadIds = new Set(state.releasedProviderThreadIds);
+  if (providerThreadId !== null) {
+    ownedProviderThreadIds.delete(providerThreadId);
+    releasedProviderThreadIds.add(providerThreadId);
+  }
   const ownedProviderTurns = new Map(state.ownedProviderTurns);
   for (const [turnId, threadId] of ownedProviderTurns) {
     if (threadId === providerThreadId) ownedProviderTurns.delete(turnId);
   }
-  return { ...state, ownedThreadIds, ownedProviderThreadIds, ownedProviderTurns };
+  return {
+    ...state,
+    ownedThreadIds,
+    ownedProviderThreadIds,
+    releasedProviderThreadIds,
+    ownedProviderTurns,
+  };
 }
 
 /** Whether `call` was made before the latest known call to the same child. */
@@ -700,7 +713,11 @@ export function routeProviderEvent(
           state.inheritedBackgroundTurnItems
             .values()
             .some((item) => item.nodeId === event.node.id && item.runId === event.node.runId));
-      if (!belongs || event.node.providerThreadId === null) {
+      if (
+        !belongs ||
+        event.node.providerThreadId === null ||
+        state.releasedProviderThreadIds.has(event.node.providerThreadId)
+      ) {
         return [belongs, state];
       }
       return [true, addProviderThread(event.node.providerThreadId)];

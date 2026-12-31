@@ -598,27 +598,111 @@ describe("RunExecutionService provider event routing", () => {
   });
 
   it("keeps a child when an earlier run's call to it is reported again", () => {
-    const identity = identityFor("older-call");
-    const child = ThreadId.make("thread:older-call:child");
-    const call = subagent({
-      threadId: identity.threadId,
-      runId: identity.runId,
-      childThreadId: child,
-    });
-    const olderCall: OrchestrationV2Subagent = {
-      ...call,
-      id: NodeId.make("node:subagent:older-call:1"),
-      runId: RunId.make("run:older-call:previous"),
+    const older = identityFor("older-call");
+    const root = older.threadId;
+    const newer: ProviderEventRouteIdentity = {
+      ...older,
+      runId: RunId.make("run:older-call:2"),
+      attemptId: RunAttemptId.make("attempt:older-call:2"),
     };
-    const initial = makeProviderEventRoutingState({ identity, providerTurnId: null });
-    const older = subagentUpdated({ ...olderCall, status: "completed", completedAt: at });
-    const owning = [subagentUpdated(olderCall), subagentUpdated(call)].reduce(
-      (state, event) => route(event, identity, state)[1],
-      initial,
-    );
-    assert.isTrue(accepts(assistantMessage(child, null), identity, owning));
-    const afterOlder = route(older, identity, owning)[1];
-    assert.isTrue(accepts(assistantMessage(child, null), identity, afterOlder));
+    const rootTurnId = ProviderTurnId.make("provider-turn:older-call");
+    const child = ThreadId.make("thread:older-call:child");
+    const providerThreadId = ProviderThreadId.make("provider-thread:older-call:child");
+    const callBy = (identity: ProviderEventRouteIdentity, startedAt: number) => ({
+      ...subagent({
+        threadId: root,
+        runId: identity.runId,
+        childThreadId: child,
+        providerThreadId,
+      }),
+      id: NodeId.make(`node:subagent:${identity.runId}`),
+      startedAt: DateTime.makeUnsafe(startedAt),
+    });
+    // OpenCode 2 reports a call as its node, which names the child's provider thread, then its record.
+    const reported = (call: OrchestrationV2Subagent): ReadonlyArray<Event> => [
+      {
+        type: "node.updated",
+        driver,
+        node: {
+          id: call.id,
+          threadId: call.threadId,
+          runId: call.runId,
+          parentNodeId: call.parentNodeId,
+          rootNodeId: call.parentNodeId,
+          kind: "subagent",
+          status: call.status,
+          countsForRun: false,
+          providerThreadId: call.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: call.startedAt,
+          completedAt: call.completedAt,
+        },
+      },
+      subagentUpdated(call),
+    ];
+    const olderCall = callBy(older, 1);
+    const handoff = [childCreated(child, root, root), ...reported(callBy(newer, 2))];
+    const settled = reported({ ...olderCall, status: "completed", completedAt: at });
+    const after = (identity: ProviderEventRouteIdentity, seen: ReadonlyArray<Event>) =>
+      seen.reduce(
+        (state, event) => route(event, identity, state)[1],
+        makeProviderEventRoutingState({ identity, providerTurnId: rootTurnId }),
+      );
+    const olderRun = after(older, [
+      childCreated(child, root, root),
+      ...reported(olderCall),
+      rootTerminal(older, rootTurnId),
+      ...handoff,
+    ]);
+    const settledNode = settled[0]!;
+    assert.isTrue(accepts(settledNode, older, olderRun));
+    const runs = [
+      [older, settled.reduce((state, event) => route(event, older, state)[1], olderRun)],
+      [newer, after(newer, [...handoff, ...settled])],
+    ] as const;
+
+    const childUpdates: ReadonlyArray<Event> = [
+      assistantMessage(child, null),
+      providerTurn({
+        id: ProviderTurnId.make("provider-turn:older-call:child"),
+        providerThreadId,
+        runAttemptId: null,
+        status: "running",
+      }),
+      {
+        type: "provider_thread.updated",
+        driver,
+        providerThread: {
+          id: providerThreadId,
+          driver,
+          providerInstanceId,
+          providerSessionId: null,
+          appThreadId: child,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "active",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: at,
+          updatedAt: at,
+        },
+      },
+    ];
+    for (const update of childUpdates) {
+      assert.deepEqual(
+        runs
+          .filter(([identity, state]) => accepts(update, identity, state))
+          .map(([run]) => run.runId),
+        [newer.runId],
+        update.type,
+      );
+    }
   });
 
   it("does not route a superseded attempt through a reused provider thread", () => {
