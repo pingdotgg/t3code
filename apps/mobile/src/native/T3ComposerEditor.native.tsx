@@ -38,11 +38,13 @@ import {
 } from "./composerEditorRevision";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
 
+const NO_RESET = () => 0;
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
 const EMPTY_SKILLS: NonNullable<ComposerEditorProps["skills"]> = [];
 const EMPTY_MODELS: NonNullable<ComposerEditorProps["models"]> = [];
 
 type NativeEditorEvent = NativeSyntheticEvent<{
+  readonly resetGeneration?: number;
   readonly dictationId?: number;
   readonly value: string;
   readonly selection: ComposerEditorSelection;
@@ -130,12 +132,14 @@ export function ComposerEditor({
   onBlur,
   onContentSizeChange,
   onSubmit,
+  readResetGeneration = NO_RESET,
   contentInsetVertical = 0,
   ...props
 }: ComposerEditorProps) {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const nativeRef = useRef<NativeComposerEditorRef>(null);
+  const nativeResetGenerationRef = useRef(0);
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
   const [, forceNativeEventRender] = useState(0);
@@ -228,8 +232,9 @@ export function ComposerEditor({
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
   const dictationId = props.dictationEdit?.idFor(props.value);
+  const resetGeneration = readResetGeneration();
   const controlledEventCount =
-    dictationId !== undefined
+    dictationId !== undefined || resetGeneration > nativeResetGenerationRef.current
       ? mostRecentEventCount
       : resolveComposerControlledEventCount(
           props.value,
@@ -255,6 +260,7 @@ export function ComposerEditor({
     mostRecentEventCount: controlledEventCount,
     dictationId,
     isNativeEcho,
+    resetGeneration,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
   useEffect(() => {
@@ -286,12 +292,18 @@ export function ComposerEditor({
     event: T,
     selectionOnly = false,
   ) => {
+    const currentGeneration = readResetGeneration();
+    // Older Android builds do not stamp native edits.
+    const eventGeneration = event.resetGeneration ?? currentGeneration;
     const acknowledgedEventCount = acknowledgeComposerNativeEvent(
       mostRecentEventCountRef.current,
       event.eventCount,
+      currentGeneration,
+      eventGeneration,
     );
     if (acknowledgedEventCount === null) return;
     mostRecentEventCountRef.current = acknowledgedEventCount;
+    nativeResetGenerationRef.current = eventGeneration;
     // The revision describes what native actually showed, before adding any pending transcript.
     nativeEventSnapshotsRef.current.push({
       eventCount: acknowledgedEventCount,

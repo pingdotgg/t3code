@@ -133,6 +133,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       onComposerPasteContext(
         payload + mapOf(
           "value" to editor.text.toString(),
+          "resetGeneration" to editor.resetGeneration,
           "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "selection" to currentSelectionPayload(),
@@ -180,6 +181,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       onComposerPasteText(
         mapOf(
           "value" to editor.text.toString(),
+          "resetGeneration" to editor.resetGeneration,
           "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "text" to text,
@@ -216,6 +218,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           onComposerChange(
             mapOf(
               "value" to nextValue,
+              "resetGeneration" to editor.resetGeneration,
               "dictationId" to dictationId,
               "selection" to selection,
               "eventCount" to nativeEventCount,
@@ -243,10 +246,18 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       return
     }
     val mostRecentEventCount = document.optInt("mostRecentEventCount", -1)
-    if (mostRecentEventCount < nativeEventCount) return
-
+    val nextGeneration = document.optInt("resetGeneration", 0)
+    val isReset = nextGeneration > editor.resetGeneration
     val value = document.optString("value")
-    if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
+    if (isReset) {
+      // JS drops outstanding edits from the previous draft, including pending pastes.
+      editor.resetGeneration = nextGeneration
+      nativeEventCount = mostRecentEventCount
+      lastPasteEventCount = 0
+    } else {
+      if (nextGeneration < editor.resetGeneration || mostRecentEventCount < nativeEventCount) return
+      if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
+    }
 
     dictationId = document.optInt("dictationId", 0)
     val nextTokensJson = document.optString("tokensJson", "[]")
@@ -274,6 +285,10 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       }
     } finally {
       applyingNativeValue = false
+    }
+    if (isReset && editor.hasFocus()) {
+      val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+      imm?.restartInput(editor)
     }
     emitContentSizeIfNeeded()
   }
@@ -412,6 +427,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   fun readState(): Map<String, Any> =
     mapOf(
       "value" to editor.text.toString(),
+      "resetGeneration" to editor.resetGeneration,
       "dictationId" to dictationId,
       "selection" to currentSelectionPayload(),
       "eventCount" to nativeEventCount,
@@ -483,6 +499,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     onComposerSelectionChange(
       mapOf(
         "value" to editor.text.toString(),
+        "resetGeneration" to editor.resetGeneration,
         "dictationId" to dictationId,
         "selection" to currentSelectionPayload(start, end),
         "eventCount" to nativeEventCount,
@@ -668,6 +685,7 @@ internal class SelectionAwareEditText(
   context: Context,
   private val currentActivity: () -> Activity? = { context as? Activity }
 ) : EditText(context) {
+  var resetGeneration = 0
   var readOnly = false
   var selectionListener: ((Int, Int) -> Unit)? = null
   var pasteImagesListener: ((List<String>) -> Unit)? = null
@@ -837,7 +855,20 @@ internal class SelectionAwareEditText(
 
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
     val connection = super.onCreateInputConnection(outAttrs) ?: return null
+    // Gboard can finish dictation on the old connection after the draft has been cleared.
+    val generation = resetGeneration
     return object : InputConnectionWrapper(connection, false) {
+      override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean =
+        generation == resetGeneration && super.setComposingText(text, newCursorPosition)
+
+      @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+      override fun setComposingText(
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?
+      ): Boolean = generation == resetGeneration &&
+        super.setComposingText(text, newCursorPosition, textAttribute)
+
       override fun deleteSurroundingText(
         beforeLength: Int,
         afterLength: Int
@@ -866,7 +897,9 @@ internal class SelectionAwareEditText(
       }
 
       private fun commitUnlessPasted(text: CharSequence?, commit: () -> Boolean): Boolean =
-        if (interceptKeyboardPaste(text)) {
+        if (generation != resetGeneration) {
+          false
+        } else if (interceptKeyboardPaste(text)) {
           // The keyboard now treats its composing text as replaced; a span left behind would
           // let its next word overwrite text the paste did not remove.
           finishComposingText()
