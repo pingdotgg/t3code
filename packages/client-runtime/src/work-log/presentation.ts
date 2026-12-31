@@ -1314,7 +1314,7 @@ const unlinkedText = (markdown: string) =>
       /!?\[([^\]]*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
       (match, label: string, destination?: string) => (destination === undefined ? match : label),
     )
-    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+/gm, "");
+    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
 
 const plainText = (unlinked: string) =>
   stripBoldMarkers(unlinked)
