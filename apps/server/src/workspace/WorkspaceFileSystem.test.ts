@@ -100,7 +100,9 @@ it.effect("bounds stalled metadata probes across requests, including after timeo
     );
     const requests = yield* Effect.all(
       Array.from({ length: 2 }, () =>
-        service.getMetadata({ paths: Array.from({ length: 64 }, (_, i) => `${file}.${i}`) }),
+        service
+          .getMetadata({ paths: Array.from({ length: 64 }, (_, i) => `${file}.${i}`) })
+          .pipe(Effect.flip),
       ),
       { concurrency: "unbounded" },
     ).pipe(Effect.forkChild);
@@ -110,15 +112,17 @@ it.effect("bounds stalled metadata probes across requests, including after timeo
     expect(opened.contents).toBe("hello");
     yield* TestClock.adjust("10 seconds");
     expect(probes).toBe(2);
-    expect(yield* Fiber.join(requests)).toEqual([
-      { entries: Array(64).fill(null) },
-      { entries: Array(64).fill(null) },
+    // Unknown, not missing: clients look for another file when a path is missing.
+    const allTimedOut = Array.from({ length: 64 }, (_, index) => index);
+    expect((yield* Fiber.join(requests)).map((error) => error.timedOut)).toEqual([
+      allTimedOut,
+      allTimedOut,
     ]);
 
-    const retry = yield* service.getMetadata({ paths: [file] }).pipe(Effect.forkChild);
+    const retry = yield* service.getMetadata({ paths: [file] }).pipe(Effect.flip, Effect.forkChild);
     yield* TestClock.adjust("10 seconds");
     expect(probes).toBe(2);
-    expect(yield* Fiber.join(retry)).toEqual({ entries: [null] });
+    expect((yield* Fiber.join(retry)).timedOut).toEqual([0]);
 
     yield* Deferred.succeed(disk, undefined);
     expect(yield* service.getMetadata({ paths: [file] })).toEqual({

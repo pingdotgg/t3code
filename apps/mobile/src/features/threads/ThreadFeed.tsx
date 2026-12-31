@@ -4042,8 +4042,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           const found = await Promise.all(paths.map(metadataOf));
           if (signal.aborted) return null;
           const index = found.findIndex(
-            (result) => result._tag === "Success" && result.value?.kind === "file",
+            (result) => result._tag !== "Success" || result.value?.kind === "file",
           );
+          const first = found[index];
+          // An unanswered check must not send the lookup on to another folder's file.
+          if (first && first._tag !== "Success") throw first.cause;
           return paths[index] ?? null;
         };
         return (

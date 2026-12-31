@@ -2,10 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import type {
-  FilesystemEntryMetadata,
-  FilesystemGetMetadataInput,
-  FilesystemGetMetadataResult,
+import {
+  type FilesystemEntryMetadata,
+  type FilesystemGetMetadataInput,
+  type FilesystemGetMetadataResult,
+  FilesystemMetadataTimeoutError,
 } from "@t3tools/contracts/filesystem";
 import type {
   ProjectReadFileInput,
@@ -165,7 +166,7 @@ export class WorkspaceFileSystem extends Context.Service<
   {
     readonly getMetadata: (
       input: FilesystemGetMetadataInput,
-    ) => Effect.Effect<FilesystemGetMetadataResult>;
+    ) => Effect.Effect<FilesystemGetMetadataResult, FilesystemMetadataTimeoutError>;
 
     readonly readFile: (
       input: ProjectReadFileInput,
@@ -316,8 +317,8 @@ export const make = Effect.gen(function* () {
         const stat = yield* fileSystem.stat(expandedPath);
         // Server state files answer like missing paths, as readFile refuses them.
         return (yield* isInternal(expandedPath)) ? null : stat;
-      }),
-    ).pipe(Effect.orElseSucceed(() => null));
+      }).pipe(Effect.orElseSucceed(() => null)),
+    );
     if (info === null) return null;
     if (info.type === "Directory") return { kind: "directory" } as const;
     if (info.type !== "File") return { kind: "other" } as const;
@@ -364,11 +365,20 @@ export const make = Effect.gen(function* () {
       (requestedPath) =>
         translations
           .withPermits(1)(toHostPath(requestedPath))
-          .pipe(Effect.flatMap((hostPath) => metadataForPath(hostPath, isInternal))),
+          .pipe(
+            Effect.flatMap((hostPath) => metadataForPath(hostPath, isInternal)),
+            Effect.option,
+          ),
       { concurrency: "unbounded" },
     );
-    const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
-    return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
+    const byPath = new Map(paths.map((value, index) => [value, entries[index]!]));
+    const answers = input.paths.map((value) => byPath.get(value)!);
+    const result = { entries: answers.map(Option.getOrNull) };
+    const timedOut = answers.flatMap((answer, index) => (Option.isNone(answer) ? [index] : []));
+    if (timedOut.length > 0) {
+      return yield* new FilesystemMetadataTimeoutError({ ...result, timedOut });
+    }
+    return result;
   });
 
   /** Both paths must already be real paths. */

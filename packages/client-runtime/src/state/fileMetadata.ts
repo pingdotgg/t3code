@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   FILESYSTEM_METADATA_BATCH_LIMIT,
   type FilesystemEntryMetadata,
+  FilesystemMetadataTimeoutError,
 } from "@t3tools/contracts/filesystem";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -13,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -30,6 +32,8 @@ import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
 const METADATA_STALE_TIME_MS = 60_000;
 const METADATA_CACHE_LIMIT = 1024;
+
+const isTimeout = Schema.is(FilesystemMetadataTimeoutError);
 
 interface CachedMetadata {
   value: FilesystemEntryMetadata | null;
@@ -148,6 +152,11 @@ export function createFileMetadataAtoms<R, E>(
               EnvironmentSupervisor.EnvironmentSupervisor,
               entries[0].request.supervisor,
             ),
+            // The other paths of the batch were answered.
+            Effect.catchTags({ FilesystemMetadataTimeoutError: (error) => Effect.succeed(error) }),
+          );
+          const timedOut = new Set(
+            isTimeout(result) ? result.timedOut.map((index) => paths[index]) : [],
           );
           const now = yield* Clock.currentTimeMillis;
           const byPath = new Map(paths.map((path, index) => [path, result.entries[index] ?? null]));
@@ -157,6 +166,10 @@ export function createFileMetadataAtoms<R, E>(
             // old response or complete a waiting chip with pre-write metadata.
             if (!tokens.get(entry.request.path)!.valid) {
               retry.push(entry);
+              continue;
+            }
+            if (isTimeout(result) && timedOut.has(entry.request.path)) {
+              entry.completeUnsafe(Exit.fail(result));
               continue;
             }
             const value = byPath.get(entry.request.path) ?? null;
@@ -235,7 +248,8 @@ export function createFileMetadataAtoms<R, E>(
       query,
       (get) => {
         const result = get(query);
-        return Option.exists(AsyncResult.value(result), (value) => value === null)
+        return Option.exists(AsyncResult.value(result), (value) => value === null) ||
+          Option.exists(AsyncResult.error(result), isTimeout)
           ? get(retry)
           : result;
       },

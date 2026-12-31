@@ -232,8 +232,11 @@ async function findReplyFile(
     const paths = roots.map((root) => resolveWorkspaceFilePath(relativePath, root));
     const found = await Promise.all(paths.map(metadataOf));
     const index = found.findIndex(
-      (result) => result._tag === "Success" && result.value?.kind === "file",
+      (result) => result._tag !== "Success" || result.value?.kind === "file",
     );
+    const first = found[index];
+    // An unanswered check must not send the lookup on to another folder's file.
+    if (first && first._tag !== "Success") throw first.cause;
     return paths[index] ?? null;
   };
   const searchRoot = (root: string) =>

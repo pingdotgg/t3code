@@ -1188,7 +1188,8 @@ function useChatMarkdownState(
     const literalFile = async (roots: ReadonlyArray<string>) => {
       const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
-      if (metadata._tag !== "Success") return null;
+      // An unanswered check must not send the lookup on to another folder's file.
+      if (metadata._tag !== "Success") throw metadata.cause;
       return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
     };
     const findIn = (groups: ReadonlyArray<AgentDirectoryGroup>) =>
@@ -1198,11 +1199,11 @@ function useChatMarkdownState(
         literalFile,
         searchRoot,
       );
-    return (
+    const findBeyondWorkspace = async () =>
       (await findIn(directories.worked)) ??
       caseInsensitiveMatch() ??
-      (directories.git ? findIn([directories.git]) : null)
-    );
+      (directories.git ? findIn([directories.git]) : null);
+    return findBeyondWorkspace().catch(() => null);
   };
   const openFileInPanel = (
     fileLinkMeta: MarkdownFileLinkMeta,

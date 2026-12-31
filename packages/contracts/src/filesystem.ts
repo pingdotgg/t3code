@@ -27,6 +27,20 @@ export const FilesystemGetMetadataResult = Schema.Struct({
 });
 export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Type;
 
+/** Some paths got no answer in time, which says nothing about whether they exist. */
+export class FilesystemMetadataTimeoutError extends Schema.TaggedError<FilesystemMetadataTimeoutError>()(
+  "FilesystemMetadataTimeoutError",
+  {
+    entries: FilesystemGetMetadataResult.fields.entries,
+    /** Indexes in the request whose null entry means unknown instead of missing. */
+    timedOut: Schema.Array(NonNegativeInt),
+  },
+) {
+  override get message(): string {
+    return "Timed out reading file information.";
+  }
+}
+
 export const FilesystemBrowseInput = Schema.Struct({
   partialPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
   cwd: Schema.optional(NonBlankString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH))),
