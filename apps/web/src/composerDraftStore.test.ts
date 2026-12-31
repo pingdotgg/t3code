@@ -880,6 +880,36 @@ describe("composerDraftStore context persistence", () => {
     });
   });
 
+  // regression: #69749 text typed while storage was full disappeared on reload without a word
+  it("warns when a full storage refuses a text draft", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { toastManager } = await import("./components/ui/toast");
+      const notify = vi.spyOn(toastManager, "add");
+      const store = (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      store.setPrompt(threadRef, "saved");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.prompt).toBe("saved");
+      expect(notify).not.toHaveBeenCalled();
+
+      vi.spyOn(sharedStorage, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage is full", "QuotaExceededError");
+      });
+      store.setPrompt(threadRef, "saved, then edited");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.prompt).toBe("saved");
+      expect(notify).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("keeps a new image saved when its verification flush cannot read storage", async () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
