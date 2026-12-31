@@ -27,6 +27,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyCodexManagedError,
@@ -774,20 +775,67 @@ export const layer: Layer.Layer<
         ),
         loadRunInterruptReason: () =>
           projectionStore
-            .getThreadRecords(input.threadId, ["turnItems"], {
+            .getThreadRecords(input.threadId, ["turnItems", "providerTurns", "runtimeRequests"], {
               turnItemTypes: ["run_interrupt_request"],
               turnItemStatuses: ["completed"],
               turnItemRunIds: [input.runId],
+              providerTurnAttemptId: input.attemptId,
+              runtimeRequestStatuses: ["resolved"],
             })
             .pipe(
-              Effect.map(({ turnItems }) => {
+              Effect.flatMap(({ turnItems, providerTurns, runtimeRequests }) => {
                 const request = turnItems.find((item) => item.type === "run_interrupt_request");
-                return request?.type === "run_interrupt_request" ? request.message : undefined;
+                if (request?.type === "run_interrupt_request") {
+                  return Effect.succeed(request.message);
+                }
+                const cancelled = runtimeRequests.findLast(
+                  ({ providerTurnId, decision, kind }) =>
+                    decision === "cancel" &&
+                    kind !== "mcp-elicitation" &&
+                    kind !== "user_input" &&
+                    providerTurns.some((turn) => turn.id === providerTurnId),
+                );
+                const cancelledAt = cancelled?.resolvedAt;
+                if (cancelled === undefined || !cancelledAt) return Effect.undefined;
+                // Cancel ends most approvals' turn, but Codex goes on after a permission request.
+                // A step started since then means something else ended the turn.
+                return projectionStore
+                  .getThreadRecords(input.threadId, ["turnItems"], {
+                    turnItemRunIds: [input.runId],
+                  })
+                  .pipe(
+                    Effect.map(({ turnItems: steps }) =>
+                      steps.some(
+                        ({ providerTurnId, type, startedAt }) =>
+                          providerTurnId === cancelled.providerTurnId &&
+                          type !== "system_notice" &&
+                          startedAt !== null &&
+                          DateTime.isGreaterThan(startedAt, cancelledAt),
+                      )
+                        ? undefined
+                        : RUN_STOPPED_BY_USER_REASON,
+                    ),
+                  );
               }),
               // A missed Stop request leaves a `closeSessionOnStop` session open.
               Effect.retry({ times: 2 }),
               Effect.catchCause(() => Effect.undefined),
             ),
+        // Some adapters store a refusal without its decision, so anything short of a clear yes counts.
+        hasUnacceptedRequest: (providerTurnId: ProviderTurnId) =>
+          projectionStore.getThreadRecords(input.threadId, ["runtimeRequests"]).pipe(
+            Effect.map(({ runtimeRequests }) =>
+              runtimeRequests.some(
+                (request) =>
+                  request.providerTurnId === providerTurnId &&
+                  request.answers === undefined &&
+                  (request.decision === undefined ||
+                    request.decision === "decline" ||
+                    request.decision === "cancel"),
+              ),
+            ),
+            Effect.catchCause(() => Effect.succeed(true)),
+          ),
       };
     };
 
@@ -4291,6 +4339,7 @@ export const layer: Layer.Layer<
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         loadRunInterruptReason: runControls.loadRunInterruptReason,
+        hasUnacceptedRequest: runControls.hasUnacceptedRequest,
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
         loadWorktreeHandoffTool: runControls.loadWorktreeHandoffTool,
         loadDroppedInlineHandoffs: () =>
