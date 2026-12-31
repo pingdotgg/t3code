@@ -33,6 +33,15 @@ it("locates the selected copy of repeated text across an image", () => {
   expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
 });
 
+it("keeps a badge above an image a link when its address comes after the image", () => {
+  const [badge] = markdownParts(
+    "[![CI][a]](https://x.dev) <kbd>x</kbd>\n\n![](https://x.dev/b.png)\n\n[a]: a.png",
+  );
+  expect(badge?.kind === "markdown" && preparedMarkdown(badge.text, false)).toContain(
+    "[CI](https://x.dev) x",
+  );
+});
+
 it("splits a reply around a saved template, keeping its links, images and quotes", () => {
   const directive =
     '::artifact-template{skill_name="artifact-template-memo" skill_directory="/skills/memo" display_name="Memo" artifact_kind="document"}';

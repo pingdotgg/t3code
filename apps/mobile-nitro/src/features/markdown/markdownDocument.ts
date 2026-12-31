@@ -971,11 +971,7 @@ export function markdownWithReadOnlyTasks(markdown: string): string {
   return result + markdown.slice(cursor);
 }
 
-/**
- * The document split around block & trailing images outside code, the ones apps/mobile draws
- * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
- */
-export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
+const imageParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
@@ -1036,6 +1032,33 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   return parts;
 });
 
+/** Each piece renders as its own document, so it carries the reply's link definitions. */
+function partsWithDefinitions(
+  markdown: string,
+  parts: ReadonlyArray<MarkdownPart>,
+): ReadonlyArray<MarkdownPart> {
+  const definitions = markdownReferenceDefinitions(markdown);
+  if (definitions.length === 0) return parts;
+  const prefix = `${definitions.join("\n")}\n\n`;
+  return parts.map((part) =>
+    part.kind === "markdown" && part.text.includes("[")
+      ? { ...part, text: prefix + part.text }
+      : part,
+  );
+}
+
+/**
+ * The document split around block & trailing images outside code, the ones apps/mobile draws
+ * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
+ */
+export const markdownParts = cached((markdown) => {
+  const parts = imageParts(markdown);
+  // Only converting HTML needs the definitions, and finding them parses the whole reply.
+  return parts.length > 1 && markdown.includes("]:") && markdownHasHtml(markdown)
+    ? partsWithDefinitions(markdown, parts)
+    : parts;
+});
+
 const TEMPLATE_DIRECTIVE = "::artifact-template{";
 
 function templateSegments(source: string): ReadonlyArray<string | CodexArtifactTemplate> {
@@ -1086,18 +1109,12 @@ function splitTemplates(
 }
 
 const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
-  const whole = markdownParts(markdown);
-  const parts = whole.flatMap((part) => (part.kind === "markdown" ? splitTemplates(part) : [part]));
-  if (!parts.some((part) => part.kind === "template")) return whole;
-  // Each piece renders as its own document, so it carries the reply's link definitions.
-  const definitions = markdownReferenceDefinitions(markdown);
-  if (definitions.length === 0) return parts;
-  const prefix = `${definitions.join("\n")}\n\n`;
-  return parts.map((part) =>
-    part.kind === "markdown" && part.text.includes("[")
-      ? { ...part, text: prefix + part.text }
-      : part,
+  const parts = imageParts(markdown).flatMap((part) =>
+    part.kind === "markdown" ? splitTemplates(part) : [part],
   );
+  return parts.some((part) => part.kind === "template")
+    ? partsWithDefinitions(markdown, parts)
+    : markdownParts(markdown);
 });
 
 /** `markdownParts` of an agent's text, also split around the templates Codex saved. */
