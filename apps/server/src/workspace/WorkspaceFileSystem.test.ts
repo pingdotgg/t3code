@@ -1,12 +1,17 @@
+// oxlint-disable effecttsgo/node-builtin-import -- parks real libuv workers in open() on FIFOs
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -102,6 +107,58 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             null,
             null,
           ]);
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+      "leaves libuv workers free while metadata lookups stall",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const fifos = Array.from({ length: 8 }, (_, index) => path.join(cwd, `${index}.txt`));
+          NodeChildProcess.execFileSync("mkfifo", fifos);
+          const stalled = yield* Deferred.make<void>();
+          const service = yield* WorkspaceFileSystem.make.pipe(
+            Effect.provide(layerKnownWorkspacesTest),
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              stat: (target) =>
+                fifos.includes(target)
+                  ? Deferred.succeed(stalled, undefined).pipe(
+                      Effect.andThen(
+                        // Like a stat on a dead mount, this holds a worker that interruption cannot free.
+                        Effect.promise(
+                          () =>
+                            new Promise<void>((resolve) =>
+                              NodeFS.open(target, "r", (_, fd) => {
+                                if (fd !== undefined) NodeFS.closeSync(fd);
+                                resolve();
+                              }),
+                            ),
+                        ),
+                      ),
+                      Effect.andThen(fs.stat(target)),
+                    )
+                  : fs.stat(target),
+            }),
+          );
+          const lookups = yield* Effect.forEach(
+            [fifos.slice(0, 4), fifos.slice(4)],
+            (paths) => service.getMetadata({ paths }),
+            { concurrency: "unbounded" },
+          ).pipe(Effect.forkChild);
+          yield* Deferred.await(stalled);
+          // Lookups that are ready to start reach the pool before the probe queues behind them.
+          yield* Effect.yieldNow;
+          const unrelated = yield* fs.stat(cwd).pipe(Effect.timeoutOption("2 seconds"));
+
+          // Opening read-write never blocks on Linux and releases the parked readers.
+          const writers = fifos.map((fifo) => NodeFS.openSync(fifo, "r+"));
+          yield* Fiber.join(lookups);
+          for (const writer of writers) NodeFS.closeSync(writer);
+          expect(Option.isSome(unrelated)).toBe(true);
         }),
     );
 
