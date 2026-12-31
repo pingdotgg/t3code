@@ -112,24 +112,47 @@ export interface UnsavedDescriptionEdit {
 // Grouped by environment so removing one drops its edits without a walk.
 const unsavedDescriptionEdits = new Map<EnvironmentId, Map<string, UnsavedDescriptionEdit>>();
 
+/** `pullRequest` is whatever names it within the environment: its URL, or a route's key. */
 export function keepUnsavedDescriptionEdit(
   environmentId: EnvironmentId,
-  url: string,
+  pullRequest: string,
   edit: UnsavedDescriptionEdit | null,
 ): void {
   const edits = unsavedDescriptionEdits.get(environmentId);
-  if (edit === null) edits?.delete(url);
-  else if (edits) edits.set(url, edit);
-  else unsavedDescriptionEdits.set(environmentId, new Map([[url, edit]]));
+  if (edit === null) edits?.delete(pullRequest);
+  else if (edits) edits.set(pullRequest, edit);
+  else unsavedDescriptionEdits.set(environmentId, new Map([[pullRequest, edit]]));
 }
 
 /** Only typed changes come back, so an untouched editor reopens from the host's current copy. */
 export function unsavedDescriptionEdit(
   environmentId: EnvironmentId,
-  url: string,
+  pullRequest: string,
 ): UnsavedDescriptionEdit | null {
-  const edit = unsavedDescriptionEdits.get(environmentId)?.get(url);
-  return edit === undefined || edit.text === edit.body ? null : edit;
+  const edits = unsavedDescriptionEdits.get(environmentId);
+  const edit = edits?.get(pullRequest);
+  if (edit === undefined) return null;
+  if (edit.text !== edit.body) return edit;
+  // Typing does not compare, so text typed back to the original is dropped here instead.
+  edits?.delete(pullRequest);
+  return null;
+}
+
+/** The store key for clients whose editor is a route that may open before the detail has loaded. */
+export function unsavedDescriptionEditKey(route: {
+  readonly host?: string | undefined;
+  readonly repository: string;
+  readonly number: number;
+}): string {
+  return `${route.host ?? ""}/${route.repository}#${route.number}`;
+}
+
+/**
+ * A sheet its user closed discards the edit, as it always has. Any other removal, such as a
+ * thread link replacing the stack, keeps it.
+ */
+export function closesDescriptionEditor(navigationActionType: string): boolean {
+  return navigationActionType === "POP" || navigationActionType === "GO_BACK";
 }
 
 export function clearUnsavedDescriptionEdits(environmentId: EnvironmentId): void {

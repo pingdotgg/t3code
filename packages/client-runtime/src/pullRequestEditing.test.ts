@@ -5,14 +5,20 @@ import type {
   PullRequestDetail,
   PullRequestViewerPermissions,
 } from "@t3tools/contracts/pullRequest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
+  clearUnsavedDescriptionEdits,
+  closesDescriptionEditor,
   descriptionDraftInForce,
+  keepUnsavedDescriptionEdit,
   settleDescriptionSave,
   startDescriptionSave,
+  unsavedDescriptionEdit,
+  unsavedDescriptionEditKey,
   type DescriptionDraft,
 } from "./pullRequestEditing.ts";
 
@@ -180,5 +186,42 @@ describe("description drafts", () => {
     expect(descriptionDraftInForce(draft, other, 1)).toBeNull();
     expect(settleDescriptionSave(draft, other, false)).toBe(draft);
     expect(startDescriptionSave(draft, { url: other, observedAt: 5 }, unticked).saves).toBe(1);
+  });
+});
+
+describe("unsaved description edits", () => {
+  const environment = EnvironmentId.make("environment-edits");
+  const other = EnvironmentId.make("environment-other");
+  const key = unsavedDescriptionEditKey({ repository: "acme/app", number: 7 });
+
+  it("returns only text that differs from the body the editor opened from", () => {
+    keepUnsavedDescriptionEdit(environment, key, { body: "Original", text: "Changed" });
+    expect(unsavedDescriptionEdit(environment, key)).toEqual({ body: "Original", text: "Changed" });
+    expect(unsavedDescriptionEdit(other, key)).toBeNull();
+
+    keepUnsavedDescriptionEdit(environment, key, { body: "Original", text: "Original" });
+    expect(unsavedDescriptionEdit(environment, key)).toBeNull();
+
+    keepUnsavedDescriptionEdit(environment, key, { body: "Original", text: "Changed" });
+    keepUnsavedDescriptionEdit(environment, key, null);
+    expect(unsavedDescriptionEdit(environment, key)).toBeNull();
+  });
+
+  it("drops an environment's edits when it is removed", () => {
+    keepUnsavedDescriptionEdit(environment, key, { body: "Original", text: "Changed" });
+    keepUnsavedDescriptionEdit(other, key, { body: "Original", text: "Changed" });
+    clearUnsavedDescriptionEdits(environment);
+    expect(unsavedDescriptionEdit(environment, key)).toBeNull();
+    expect(unsavedDescriptionEdit(other, key)?.text).toBe("Changed");
+    clearUnsavedDescriptionEdits(other);
+  });
+
+  it("discards when the user closes the editor and keeps when a link replaces it", () => {
+    expect(["POP", "GO_BACK"].map(closesDescriptionEditor)).toEqual([true, true]);
+    expect(["RESET", "SHOW_DETAIL", "NAVIGATE"].map(closesDescriptionEditor)).toEqual([
+      false,
+      false,
+      false,
+    ]);
   });
 });

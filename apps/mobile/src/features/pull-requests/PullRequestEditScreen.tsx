@@ -1,5 +1,11 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  closesDescriptionEditor,
+  isPullRequestEditValueValid,
+  keepUnsavedDescriptionEdit,
+  unsavedDescriptionEdit,
+  unsavedDescriptionEditKey,
+} from "@t3tools/client-runtime/pull-request-editing";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -8,7 +14,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { PullRequestComment } from "@t3tools/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, useGT, select } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { composerPullRequests } from "../../state/pull-requests";
@@ -52,7 +58,26 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  // Only a description is kept: a thread link can replace the stack under this sheet.
+  const keptKey = params.field === "body" ? unsavedDescriptionEditKey(params) : null;
+  const [draft, setDraftState] = useState<string | null>(() =>
+    keptKey === null ? null : (unsavedDescriptionEdit(target.environmentId, keptKey)?.text ?? null),
+  );
+  const setDraft = (text: string) => {
+    setDraftState(text);
+    if (keptKey !== null) {
+      keepUnsavedDescriptionEdit(target.environmentId, keptKey, { body: original ?? "", text });
+    }
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the kept description when the user closes the sheet, which the navigator reports
+  useEffect(() => {
+    if (keptKey === null) return;
+    return navigation.addListener("beforeRemove", (event) => {
+      if (closesDescriptionEditor(event.data.action.type)) {
+        keepUnsavedDescriptionEdit(target.environmentId, keptKey, null);
+      }
+    });
+  }, [navigation, target.environmentId, keptKey]);
   const value = draft ?? original ?? "";
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
@@ -128,6 +153,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       );
       return;
     }
+    if (keptKey !== null) keepUnsavedDescriptionEdit(target.environmentId, keptKey, null);
     // updateComment refreshes the activity on its own; a title or body lives on the detail.
     if (params.field !== "comment") detail.refresh();
     if (navigation.isFocused()) navigation.goBack();

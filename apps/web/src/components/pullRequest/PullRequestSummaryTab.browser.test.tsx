@@ -179,6 +179,8 @@ it("keeps an unsaved description when the panel unmounts and opens again", async
   {
     await using screen = await render();
     await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+    // Nobody clicked Edit this time, so focus stays where the user was typing.
+    expect(document.activeElement).toBe(document.body);
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await userEvent.click(screen.getByRole("button", { name: "Edit description" }));
     await expect.element(screen.getByRole("textbox")).toHaveValue("Original description");

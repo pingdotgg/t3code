@@ -1,12 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  clearUnsavedDescriptionEdits,
+  closesDescriptionEditor,
+  isPullRequestEditValueValid,
+  keepUnsavedDescriptionEdit,
+  unsavedDescriptionEdit,
+  unsavedDescriptionEditKey,
+} from "@t3tools/client-runtime/pull-request-editing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
+import { clearWhenEnvironmentRemoved } from "../../connection/environmentOwnedData.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
@@ -23,6 +31,8 @@ import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.t
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
+
+clearWhenEnvironmentRemoved(clearUnsavedDescriptionEdits);
 
 /** apps/mobile's PullRequestEditScreen: a pull request's title or description, or a comment. */
 export function PullRequestEditScreen() {
@@ -45,7 +55,26 @@ export function PullRequestEditScreen() {
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  // Only a description is kept: a thread link can replace the stack under this sheet.
+  const keptKey = params.field === "body" ? unsavedDescriptionEditKey(params) : null;
+  const [draft, setDraftState] = useState<string | null>(() =>
+    keptKey === null ? null : (unsavedDescriptionEdit(params.environmentId, keptKey)?.text ?? null),
+  );
+  const setDraft = (text: string) => {
+    setDraftState(text);
+    if (keptKey !== null) {
+      keepUnsavedDescriptionEdit(params.environmentId, keptKey, { body: original ?? "", text });
+    }
+  };
+  // The navigator reports the sheet leaving; only the user closing it drops the kept description.
+  useEffect(() => {
+    if (keptKey === null) return;
+    return navigation.addListener("beforeRemove", (event) => {
+      if (closesDescriptionEditor(event.data.action.type)) {
+        keepUnsavedDescriptionEdit(params.environmentId, keptKey, null);
+      }
+    });
+  }, [navigation, params.environmentId, keptKey]);
   const value = draft ?? original ?? "";
   // Titles take no mentions or references, as in apps/mobile.
   const completions = usePullRequestCompletions({
@@ -118,6 +147,7 @@ export function PullRequestEditScreen() {
         setError(failure);
         return;
       }
+      if (keptKey !== null) keepUnsavedDescriptionEdit(params.environmentId, keptKey, null);
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
       if (navigation.isFocused()) navigation.goBack();

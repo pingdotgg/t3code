@@ -51,7 +51,8 @@ export function PullRequestMarkdownEditor({
 }) {
   const gt = useGT();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const [draft, setDraft] = useState(() => restoreDraft?.() ?? value);
+  const [restored] = useState(() => restoreDraft?.());
+  const [draft, setDraft] = useState(restored ?? value);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);
@@ -126,7 +127,8 @@ export function PullRequestMarkdownEditor({
       <div hidden={preview}>
         <PullRequestMarkdownTextarea
           ref={textarea}
-          autoFocus
+          // A restored editor opened without a click, so it must not take focus from the composer.
+          autoFocus={restored === undefined}
           disabled={saving}
           completionScope={completionScope}
           value={draft}
