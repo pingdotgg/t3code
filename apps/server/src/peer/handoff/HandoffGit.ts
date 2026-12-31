@@ -391,8 +391,11 @@ const make = Effect.gen(function* () {
   const hostPlatform = yield* HostProcess.Platform;
   // Per-repository claim lock: serializes branch updates and worktree creation per repo,
   // while network submodule clones run outside it on the already-claimed worktree. Each
-  // repository's `worktree remove` acts only on its own worktrees, so separate repos never race.
+  // repository's `worktree remove` acts only on its own worktrees.
   const repoLocks = yield* KeyedLock.make<string>();
+  // Held inside the repo lock while a folder is picked and created. By parent folder: two projects
+  // with the same name put their worktrees in one, and a move's second choice can be another's first.
+  const parentLocks = yield* KeyedLock.make<string>();
 
   const git = (
     cwd: string,
@@ -2412,8 +2415,7 @@ const make = Effect.gen(function* () {
           return { branch: targetBranch, worktreePath };
         }).pipe(
           Effect.onError(() => rollback),
-          // Two projects whose folders share a name aim at the same path from different repos.
-          (add) => repoLocks.withLock(input.worktreePath, add),
+          (add) => parentLocks.withLock(path.dirname(input.worktreePath), add),
         ),
       );
 
