@@ -631,9 +631,9 @@ function rowSurface(
         treeKeyOf(threadKey(thread.ref))(press) ??
         (press.composing ||
         !(
-          press.key === "Enter" ||
-          press.key === " " ||
-          press.key === "F2" ||
+          // As apps/web, a modified Enter, Space or F2 belongs to a shortcut, not the row.
+          ((press.key === "Enter" || press.key === " " || press.key === "F2") &&
+            !(press.meta || press.ctrl || press.alt || press.shift)) ||
           press.key === "ContextMenu" ||
           press.key === "F10"
         )

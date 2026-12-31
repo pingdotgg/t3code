@@ -1841,7 +1841,13 @@ export const SidebarNoDeps = SidebarDef.make({
                 }),
               });
             }
-            if (model.reentryRename !== null && press.key === "F2" && !press.defaultPrevented) {
+            if (
+              model.reentryRename !== null &&
+              press.key === "F2" &&
+              !press.defaultPrevented &&
+              !press.composing &&
+              !(press.meta || press.ctrl || press.alt || press.shift)
+            ) {
               return SidebarMessage.PressedReentryRename();
             }
             if (props.shortcutsDisabled === true) return undefined;

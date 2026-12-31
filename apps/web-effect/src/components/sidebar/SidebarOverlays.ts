@@ -1411,11 +1411,14 @@ export function DraftBlock(
             "keydown",
             (key) =>
               treeKeyOf(draftRowId(draft.key))(key) ??
-              (key.key === "ContextMenu" || (key.key === "F10" && key.shift)
-                ? SidebarMessage.PressedDraftMenuKey({ key: draft.key })
-                : key.key === "Enter" || key.key === " "
-                  ? SidebarMessage.PressedOpenDraft({ key: draft.key })
-                  : undefined),
+              // As apps/web, a modified key belongs to a shortcut, not the row.
+              (key.composing || key.meta || key.ctrl || key.alt
+                ? undefined
+                : key.key === "ContextMenu" || (key.key === "F10" && key.shift)
+                  ? SidebarMessage.PressedDraftMenuKey({ key: draft.key })
+                  : !key.shift && (key.key === "Enter" || key.key === " ")
+                    ? SidebarMessage.PressedOpenDraft({ key: draft.key })
+                    : undefined),
             { preventDefault: true },
           )
           .on(

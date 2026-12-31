@@ -334,3 +334,29 @@ it.effect("a row's menu starts a new thread on its branch, as apps/web (#68826)"
     ),
   ),
 );
+
+it.effect(
+  "a modified Enter, Space or F2 on a row neither opens nor renames it, as apps/web (#69249)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const target = row("Port the sidebar");
+      const opened = router.location().url;
+      yield* play.keydown(target, "Enter", { shift: true });
+      yield* play.expectIgnored();
+      yield* play.keydown(target, " ", { alt: true });
+      yield* play.expectIgnored();
+      yield* play.keydown(target, "F2", { shift: true });
+      yield* play.expectIgnored();
+      yield* play.expect(HtmlLocator.label("Thread title")).toBeAbsent();
+      assert.strictEqual(router.location().url, opened);
+
+      yield* play.keydown(target, "F2");
+      yield* play.expect(HtmlLocator.label("Thread title")).toExist();
+      yield* play.keydown(HtmlLocator.label("Thread title"), "Escape");
+      yield* play.keydown(target, "Enter");
+      yield* play.expect(HtmlLocator.label("Thread title")).toBeAbsent();
+      assert.strictEqual(router.location().url, "/local/thread-2");
+    }).pipe(Effect.provide(sidebarApp)),
+);
