@@ -37,6 +37,7 @@ import {
   readEnvironmentFromLoginShell,
   readEnvironmentFromWindowsShell,
   resolveCommandPath,
+  resolveCommandPaths,
   resolveSpawnCommand,
   resolveWindowsEnvironment,
   runsGitWithoutConsole,
@@ -44,6 +45,7 @@ import {
   WindowsPathRegistry,
   WindowsShellEnvironment,
   type WindowsShellEnvironmentReader,
+  withPathScanIndex,
   XcodeGitLocation,
 } from "./shell.ts";
 
@@ -453,6 +455,87 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       Effect.provideService(CommandResolutionCache, new Map()),
       Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
     ),
+  );
+});
+
+// Drive letters would split a Windows host's directories at the POSIX PATH delimiter.
+effectIt.layer(NodeServices.layer)("withPathScanIndex", (it) => {
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "finds the same commands as probing every PATH directory",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-path-scan-" });
+        const install = Effect.fn(function* (file: string, mode: number) {
+          yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
+          yield* fs.writeFileString(path.join(root, file), "");
+          yield* fs.chmod(path.join(root, file), mode);
+        });
+        yield* install("searchable/hidden", 0o755);
+        yield* install("first/shadowed", 0o644);
+        yield* install("first/twice", 0o755);
+        yield* install("relative/local", 0o755);
+        yield* install("last/shadowed", 0o755);
+        yield* install("last/twice", 0o755);
+        yield* fs.makeDirectory(path.join(root, "first/folder"));
+        yield* fs.symlink(path.join(root, "last/twice"), path.join(root, "first/linked"));
+        const searchable = path.join(root, "searchable");
+        const relative = path.relative(process.cwd(), path.join(root, "relative"));
+        const env = {
+          PATH: [searchable, `${root}/missing`, `${root}/first`, relative, `${root}/last`].join(
+            ":",
+          ),
+        };
+        const commands = ["hidden", "shadowed", "twice", "folder", "linked", "local", "absent"];
+        const probed: Array<string> = [];
+        const listed: Array<string> = [];
+        const lookUp = Effect.forEach(
+          commands,
+          (command) =>
+            Effect.all([
+              resolveCommandPath(command, { env }),
+              resolveCommandPaths(command, { env, until: () => false }),
+            ]),
+          { concurrency: "unbounded" },
+        );
+        const run = (scan: typeof lookUp) =>
+          scan.pipe(
+            Effect.provideService(CommandResolutionCache, new Map()),
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              stat: (file) => {
+                probed.push(file);
+                return fs.stat(file);
+              },
+              // Search permission without read permission; root ignores the real mode.
+              readDirectory: (directory, options) => {
+                listed.push(directory);
+                return fs.readDirectory(
+                  directory === searchable ? `${searchable}/hidden` : directory,
+                  options,
+                );
+              },
+            }),
+          );
+
+        const direct = yield* run(lookUp);
+        expect(direct.map(([first]) => first)).toEqual([
+          path.join(searchable, "hidden"),
+          path.join(root, "last/shadowed"),
+          path.join(root, "first/twice"),
+          null,
+          path.join(root, "first/linked"),
+          path.join(relative, "local"),
+          null,
+        ]);
+        probed.length = 0;
+        expect(yield* run(withPathScanIndex(lookUp, env))).toEqual(direct);
+        expect(probed).not.toContain(path.join(root, "last/absent"));
+        // Concurrent lookups share one read of each directory.
+        expect(listed.toSorted()).toEqual([`${root}/first`, `${root}/last`, searchable]);
+      }),
   );
 });
 
