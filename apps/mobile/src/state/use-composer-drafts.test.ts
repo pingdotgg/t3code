@@ -1927,6 +1927,13 @@ describe("mobile composer drafts", () => {
     await Promise.resolve();
     clearComposerDraft(clearedUnreadableKey);
 
+    let resolveUnreadableRemoval!: () => void;
+    const unreadableRemoval = new Promise<void>((resolve) => {
+      resolveUnreadableRemoval = resolve;
+    });
+    composerAttachmentCleanupMocks.remove.mockImplementationOnce(async (uri) => {
+      if (uri === unreadableFile.fileUri) resolveUnreadableRemoval();
+    });
     composerDraftFileMocks.releaseRead();
     await flushComposerDrafts();
 
@@ -1934,9 +1941,8 @@ describe("mobile composer drafts", () => {
     expect(JSON.parse(composerDraftFileMocks.getDocument()).unreadableDrafts).toEqual([
       keptUnreadableEntry,
     ]);
-    await vi.waitFor(() =>
-      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(unreadableFile.fileUri),
-    );
+    await unreadableRemoval;
+    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(unreadableFile.fileUri);
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalledWith(
       keptUnreadableFile.fileUri,
     );
@@ -1960,13 +1966,19 @@ describe("mobile composer drafts", () => {
     await Promise.resolve();
     clearComposerDraft(clearedReadableKey);
 
+    let resolveReadableRemoval!: () => void;
+    const readableRemoval = new Promise<void>((resolve) => {
+      resolveReadableRemoval = resolve;
+    });
+    composerAttachmentCleanupMocks.remove.mockImplementationOnce(async (uri) => {
+      if (uri === readableFile.fileUri) resolveReadableRemoval();
+    });
     composerDraftFileMocks.releaseRead();
     await flushComposerDrafts();
 
     expect(appAtomRegistry.get(composerDraftsAtom)[clearedReadableKey]).toBeUndefined();
-    await vi.waitFor(() =>
-      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(readableFile.fileUri),
-    );
+    await readableRemoval;
+    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(readableFile.fileUri);
   });
 
   it("preserves pre-load edits and clears across a failed hydration read and retry", async () => {

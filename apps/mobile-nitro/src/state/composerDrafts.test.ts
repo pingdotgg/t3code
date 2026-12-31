@@ -48,19 +48,7 @@ const {
     },
     files: {
       environmentId: "env",
-      attachments: [
-        {
-          id: "unread-existing",
-          kind: "file",
-          path: "composer-attachments/unread-existing.txt",
-          name: "unread-existing.txt",
-          mimeType: "text/plain",
-          sizeBytes: 1,
-          width: 0,
-          height: 0,
-          thumbnailPath: "",
-        },
-      ],
+      attachments: null,
     },
   },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
@@ -232,7 +220,6 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
     "composer-attachments/old-file.txt",
     "composer-attachments/old-text.txt",
     "composer-attachments/old.txt",
-    "composer-attachments/unread-existing.txt",
     "composer-attachments/unread.txt",
   ]);
 
@@ -341,7 +328,8 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
 
   for (const clear of environmentClears) await clear("unread");
   expect((await savedDocument()).unreadableDrafts).toBeUndefined();
-  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/unread-existing.txt");
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/unread.txt");
+  expect(removeCacheFiles).not.toHaveBeenCalledWith("composer-attachments/unread-existing.txt");
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {

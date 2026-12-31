@@ -124,15 +124,8 @@ const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
 const decodeDocument = Schema.decodeUnknownOption(draftsDocument(Schema.Unknown));
 const decodeDraft = Schema.decodeUnknownOption(SavedDraft);
 const encodeDocument = Schema.encodeUnknownSync(draftsDocument(SavedDraft));
-const decodeUnreadableFiles = Schema.decodeUnknownOption(
-  Schema.Struct({
-    files: Schema.optionalKey(
-      Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
-    ),
-    newChatPicks: Schema.optionalKey(
-      Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
-    ),
-  }),
+const decodeUnreadableAttachmentGroup = Schema.decodeUnknownOption(
+  Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
 );
 
 const state = Atom.make<{
@@ -172,10 +165,13 @@ function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "files" | "new
 }
 
 function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
-  const files = decodeUnreadableFiles(draft);
-  return Option.isSome(files)
-    ? [...(files.value.files?.attachments ?? []), ...(files.value.newChatPicks?.attachments ?? [])]
-    : [];
+  if (typeof draft !== "object" || draft === null) return [];
+  const groups = draft as Record<string, unknown>;
+  const decodeGroup = (key: "files" | "newChatPicks") => {
+    const group = decodeUnreadableAttachmentGroup(groups[key]);
+    return Option.isSome(group) ? group.value.attachments : [];
+  };
+  return [...decodeGroup("files"), ...decodeGroup("newChatPicks")];
 }
 
 function load() {
