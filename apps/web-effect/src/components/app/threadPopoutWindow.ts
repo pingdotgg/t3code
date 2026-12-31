@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { I18n } from "../../i18n/I18n.ts";
 import { registerPopoutRoute, routeToPopout, threadPath } from "../../lib/markdown/citations.ts";
 import { MaskBroadcastText } from "../../lib/broadcastMode.ts";
-import { isElectron } from "../../lib/desktop.ts";
+import { desktopBridge, isElectron } from "../../lib/desktop.ts";
 import { resolveHandledCommand } from "../../lib/keybindings.ts";
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
@@ -241,6 +241,12 @@ const followAppLinks = (child: Document, router: Router.Router, revealMain: () =
   return () => child.removeEventListener("click", onClick);
 };
 
+// The desktop's preload only guards the main window; Blink pastes PRIMARY on an uncancelled
+// middle mouseup.
+const suppressPrimaryPaste = (event: MouseEvent) => {
+  if (event.button === 1) event.preventDefault();
+};
+
 // `window.open` reuses a window that has the same name, and a closing window keeps its name for a
 // moment. A fresh name for each pop-out always makes a new window.
 let openedPopouts = 0;
@@ -263,6 +269,9 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
       yield* Effect.addFinalizer(() => Effect.sync(() => child.close()));
       makeNodesWithThisDocument(child.document);
       trackPenPresses(child.document);
+      if (desktopBridge?.getPrimaryPasteEnabled?.() === false) {
+        child.addEventListener("mouseup", suppressPrimaryPaste, true);
+      }
       yield* Effect.acquireRelease(
         Effect.sync(() => registerPopoutWindow(child, threadKey(args.view))),
         (unregister) => Effect.sync(unregister),
