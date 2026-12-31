@@ -42,12 +42,14 @@ import {
   Animated as NativeAnimated,
   type ColorValue,
   Pressable,
+  processColor,
   ScrollView,
   StyleSheet,
   Text as RNText,
   useAnimatedValue,
   View,
 } from "react-native";
+import { useResolveClassNames } from "uniwind";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import type { AssetImageDimensions } from "@t3tools/contracts/assets";
 import {
@@ -139,6 +141,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps, WorkShimmerRowVisibleContext } from "./work-shimmer-steps";
+import { NativeWorkShimmer } from "./NativeWorkShimmer";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 const SHIMMER_WIDTH = 72;
@@ -311,6 +314,7 @@ export function ShimmeringWorkContent(props: {
   const visible = appIsActive && screenIsFocused && rowVisible && !paneHidden;
   // Native from creation, so each setValue updates the view without a React render.
   const progress = useAnimatedValue(0, { useNativeDriver: true });
+  const { color: highlightColor } = useResolveClassNames("text-foreground");
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;
   const contentWidth = Math.min(
     availableWidth,
@@ -337,6 +341,38 @@ export function ShimmeringWorkContent(props: {
     inputRange: [0, 1],
     outputRange: [SHIMMER_WIDTH, -contentWidth],
   });
+
+  if (NativeWorkShimmer) {
+    const nativeHighlight = processColor(highlightColor);
+    const iconHasOwnColors =
+      props.showIcon &&
+      (props.iconNode !== undefined ||
+        (props.toolIcon !== undefined && props.environmentId !== undefined));
+    return (
+      <View className={cn("min-w-0 flex-1 overflow-hidden", props.className)}>
+        <NativeWorkShimmer
+          active={visible && !reducedMotion}
+          highlightColor={typeof nativeHighlight === "number" ? nativeHighlight : 0}
+          highlightInset={iconHasOwnColors ? SHIMMER_ICON_AND_GAP_WIDTH : 0}
+          style={{ alignSelf: "flex-start", maxWidth: "100%" }}
+        >
+          <ShimmerWorkContent
+            textClassName={props.textClassName}
+            compact={props.compact}
+            environmentId={props.environmentId}
+            highlighted={false}
+            icon={props.icon}
+            iconNode={props.iconNode}
+            iconSubtleColor={props.iconSubtleColor}
+            label={props.label}
+            showIcon={props.showIcon}
+            themeAppearance={props.themeAppearance}
+            toolIcon={props.toolIcon}
+          />
+        </NativeWorkShimmer>
+      </View>
+    );
+  }
 
   return (
     <View

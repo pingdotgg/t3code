@@ -15,6 +15,7 @@
       "expo.modules.t3nativecontrols.T3KeyboardCommandsModule",
       "expo.modules.t3nativecontrols.T3FoldPostureModule",
       "expo.modules.t3nativecontrols.T3SecretInputModule",
+      "expo.modules.t3nativecontrols.T3WorkShimmerModule",
       "expo.modules.t3nativecontrols.T3StoreUpdateModule",
       "expo.modules.t3nativecontrols.T3BackgroundDownloadsModule"
     ]
