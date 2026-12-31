@@ -408,6 +408,7 @@ import { useV2ItemSupport } from "../../state/v2-item-support";
 import {
   fileRoutePathSegments,
   isAbsolutePath,
+  isSvgImagePreviewFile,
   resolveFileLinkPath,
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
@@ -4117,7 +4118,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       workspaceRoot: props.workspaceRoot,
       imageEmbed,
     });
-    if (media && media.kind !== "file") {
+    const presentation = resolveMarkdownLinkPresentation(href);
+    // The iOS viewer draws an SVG from its thumbnail, which a link does not have.
+    const opensSvgFile =
+      Platform.OS === "ios" &&
+      !imageEmbed &&
+      presentation.kind === "file" &&
+      isSvgImagePreviewFile(presentation.path);
+    if (media && media.kind !== "file" && !opensSvgFile) {
       void Haptics.selectionAsync();
       const scope = markdownLinkScope;
       const openMediaPreview = (preview = media) => {
@@ -4154,7 +4162,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               return;
             }
             if (result._tag === "Success" && result.value === null) {
-              const presentation = resolveMarkdownLinkPresentation(href);
               if (presentation.kind === "file") {
                 const target = await findFileLinkTarget(
                   presentation.path,
@@ -4182,7 +4189,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return;
     }
 
-    const presentation = resolveMarkdownLinkPresentation(href);
     if (presentation.kind === "file") {
       const path = resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory());
       if (path === null) return;

@@ -6,7 +6,7 @@ import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { splitMarkdown, withMarkdownDefinitions } from "@t3tools/shared/markdownChunks";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -43,6 +43,7 @@ import {
 } from "../../native/SelectableMarkdownText";
 import {
   fileRoutePathSegments,
+  isSvgImagePreviewFile,
   resolveMarkdownFileLinkPath,
   resolveWorkspaceFilePath,
 } from "./filePath";
@@ -242,8 +243,14 @@ export function FileMarkdownPreview(props: {
   });
   const openMedia = (href: string, imageEmbed = false) => {
     const media = resolvePreview(href, imageEmbed);
-    if (!media || media.kind === "file") {
-      const fileLink = resolveMarkdownLinkPresentation(href);
+    const fileLink = resolveMarkdownLinkPresentation(href);
+    // The iOS viewer draws an SVG from its thumbnail, which a link does not have.
+    const opensSvgFile =
+      Platform.OS === "ios" &&
+      !imageEmbed &&
+      fileLink.kind === "file" &&
+      isSvgImagePreviewFile(fileLink.path);
+    if (!media || media.kind === "file" || opensSvgFile) {
       if (props.captured || fileLink.kind !== "file") return false;
       const target = resolveMarkdownFileLinkPath(
         props.cwd,
