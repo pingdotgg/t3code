@@ -302,7 +302,8 @@ export const make = Effect.gen(function* () {
     // Chips ask as soon as an agent's message renders, and touching a network
     // path makes Windows sign in to its host with the user's NTLM credentials.
     if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
-    const stat = yield* fileSystem.stat(expandedPath).pipe(Effect.option);
+    // A stalled mount can hold a worker in stat too, including after this request times out.
+    const stat = yield* inReadLane(fileSystem.stat(expandedPath)).pipe(Effect.option);
     // Server state files answer like missing paths, as readFile refuses them.
     if (stat._tag === "None" || (yield* isServerInternalPath(expandedPath))) return null;
     if (stat.value.type === "Directory") return { kind: "directory" } as const;

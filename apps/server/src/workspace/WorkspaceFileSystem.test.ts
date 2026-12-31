@@ -2,6 +2,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -10,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -69,6 +71,58 @@ const writeTextFile = Effect.fn("writeTextFile")(function* (
     .pipe(Effect.orDie);
   yield* fileSystem.writeFileString(absolutePath, contents).pipe(Effect.orDie);
 });
+
+it.effect("bounds stalled metadata probes across requests, including after timeout", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* makeTempDir;
+    yield* writeTextFile(cwd, "file.txt", "hello");
+    const file = path.join(cwd, "file.txt");
+    const info = yield* fs.stat(file);
+    const started = yield* Deferred.make<void>();
+    const disk = yield* Deferred.make<void>();
+    yield* Effect.addFinalizer(() => Deferred.succeed(disk, undefined));
+    let probes = 0;
+    const service = yield* WorkspaceFileSystem.make.pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        stat: () =>
+          Effect.gen(function* () {
+            probes += 1;
+            if (probes === 2) yield* Deferred.succeed(started, undefined);
+            // A started OS lookup keeps its libuv worker after the caller gives up.
+            yield* Deferred.await(disk);
+            return info;
+          }).pipe(Effect.uninterruptible),
+      }),
+      Effect.provide(layerKnownWorkspacesTest),
+    );
+    const requests = yield* Effect.all(
+      Array.from({ length: 2 }, () =>
+        service.getMetadata({ paths: Array.from({ length: 8 }, (_, i) => `${file}.${i}`) }),
+      ),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild);
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("10 seconds");
+    expect(probes).toBe(2);
+    expect(yield* Fiber.join(requests)).toEqual([
+      { entries: Array(8).fill(null) },
+      { entries: Array(8).fill(null) },
+    ]);
+
+    const retry = yield* service.getMetadata({ paths: [file] }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("10 seconds");
+    expect(probes).toBe(2);
+    expect(yield* Fiber.join(retry)).toEqual({ entries: [null] });
+
+    yield* Deferred.succeed(disk, undefined);
+    expect(yield* service.getMetadata({ paths: [file] })).toEqual({
+      entries: [{ kind: "file", byteLength: 5 }],
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
   describe("getMetadata", () => {
