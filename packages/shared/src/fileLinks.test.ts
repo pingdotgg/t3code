@@ -25,6 +25,39 @@ describe("buildFileLinkParentSuffixByPath", () => {
         ["/repo/b/src/index.ts", "b/src"],
       ],
     },
+    {
+      paths: [
+        "/repo/a/pkg/lib/src/x.ts",
+        "/other/app/src/x.ts",
+        "/lib/src/x.ts",
+        "/repo/b/pkg/lib/src/x.ts",
+        "/repo/c/lib/src/x.ts",
+        "/x.ts",
+      ],
+      suffixes: [
+        ["/repo/a/pkg/lib/src/x.ts", "a/pkg/lib/src"],
+        ["/other/app/src/x.ts", "app/src"],
+        ["/lib/src/x.ts", "lib/src"],
+        ["/repo/b/pkg/lib/src/x.ts", "b/pkg/lib/src"],
+        ["/repo/c/lib/src/x.ts", "c/lib/src"],
+      ],
+    },
+    {
+      paths: ["/a/Cafe\u0301/src/re\u0301s.ts", "/b/Café/src/rés.ts", "/b/Café/src/re\u0301s.ts"],
+      suffixes: [
+        ["/a/Cafe\u0301/src/re\u0301s.ts", "a/Café/src"],
+        ["/b/Café/src/rés.ts", "b/Café/src"],
+        ["/b/Café/src/re\u0301s.ts", "b/Café/src"],
+      ],
+    },
+    {
+      paths: ["C:\\app\\src\\x.ts", "C:/app/src/x.ts", "/repo/a\\b//x.ts/", "/src/x.ts"],
+      suffixes: [
+        ["C:/app/src/x.ts", "app/src"],
+        ["/repo/a\\b//x.ts/", "repo/a\\b"],
+        ["/src/x.ts", "src"],
+      ],
+    },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
   });
