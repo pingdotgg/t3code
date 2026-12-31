@@ -387,7 +387,8 @@ const sameLogin = (left: PullRequestActor, right: PullRequestActor) =>
 
 const commentText = (body: string) => body.trim().replace(/\s+/g, " ");
 
-export const sentPullRequestCommentIds = new Map<string, string>();
+/** Host comment id to the id its pending copy was shown under, so the row does not remount. */
+const sentPullRequestCommentIds = new Map<string, string>();
 
 export const pullRequestCommentKey = (id: string) => sentPullRequestCommentIds.get(id) ?? id;
 
@@ -416,6 +417,10 @@ function commentsBeside(
   ];
 }
 
+/**
+ * Which host comment stands for which sent one. Commands return no id, hosts rewrite the text, and a
+ * GitHub app comments under another login than the viewer's, so accepted comments match more loosely.
+ */
 function hostCopies(value: PullRequestActivity, edits: ReadonlyArray<PullRequestPendingEdit>) {
   const copies = new Map<PullRequestPendingEdit, string>();
   const taken = new Set<string>();
@@ -1997,6 +2002,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       detail({ ...target, input: { ...target.input, allowStale: undefined } }),
       detail({ ...target, input: { ...target.input, allowStale: false } }),
     ].filter((atom) => registry.getNodes().has(atom));
+  /** What is there before the write is accepted and is not this comment never stands for it. */
   const passOverOtherComments = (target: CommentTarget, registry: AtomRegistry.AtomRegistry) =>
     Effect.sync(() => {
       const { threadId } = target.input;

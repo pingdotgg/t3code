@@ -1,8 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  pullRequestPendingEditsAtom,
-  sentPullRequestCommentIds,
-} from "@t3tools/client-runtime/state/pull-requests";
+import { pullRequestPendingEditsAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
@@ -136,7 +133,6 @@ const tab = (value = detail, revealUrl?: string, activityPending = false) => (
     observedAt={value.observedAt}
     activityPending={activityPending}
     activityError={null}
-    onAddToChat={() => {}}
     onRefresh={() => {}}
   />
 );
@@ -385,56 +381,6 @@ it("sends a double-clicked comment once and keeps its box locked until the host 
     answer.resolve(AsyncResult.failure(Cause.fail("locked")));
   });
   await expect.element(box).toHaveValue("Refused words");
-});
-
-it("offers a comment to the chat once the host has it, and keeps its Timeline group open", async () => {
-  setup();
-  const mine = {
-    id: "local:1",
-    kind: "issue-comment" as const,
-    author: detail.author,
-    body: "My words",
-    createdAt: "2026-09-02T00:00:00Z",
-    url: null,
-    path: null,
-    reviewState: null,
-  };
-  const approval = {
-    ...mine,
-    id: "approval",
-    kind: "review" as const,
-    body: "",
-    createdAt: "2026-09-01T12:00:00Z",
-    reviewState: "APPROVED",
-  };
-  const tabs = (comments: PullRequestDetailView["comments"]) => {
-    const value = { ...detail, comments, commentCount: comments.length };
-    return (
-      <div style={{ height: 600 }}>
-        {tab(value)}
-        <PullRequestTimelineTab
-          scrollerRef={() => {}}
-          detail={value}
-          environmentId={EnvironmentId.make("sent-comment")}
-          reference={detail}
-          order="newest"
-          onOpenCommit={() => {}}
-          onAddToChat={() => {}}
-          onRefresh={() => {}}
-        />
-      </div>
-    );
-  };
-  await using screen = await renderUi(tabs([{ ...mine, sending: true } as typeof mine]));
-  const chat = screen.getByRole("button", { name: "Add to chat" });
-  await screen.getByText("1 comment", { exact: true }).click();
-  await expect.element(screen.getByText("My words").nth(1)).toBeInTheDocument();
-  expect(chat.elements()).toHaveLength(0);
-  sentPullRequestCommentIds.set("mine", "local:1");
-  const accepted = { ...mine, id: "mine" };
-  const older = { ...mine, id: "older", body: "Older", createdAt: "2026-09-01T18:00:00Z" };
-  await screen.rerender(tabs([approval, older, accepted]));
-  await vi.waitFor(() => expect(chat.elements()).toHaveLength(4));
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {
