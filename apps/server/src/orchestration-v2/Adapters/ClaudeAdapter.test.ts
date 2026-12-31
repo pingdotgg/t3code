@@ -13480,7 +13480,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       yield* fs.makeDirectory(dir, { recursive: true });
       yield* fs.writeFileString(
         NodePath.join(dir, "agent-inner.jsonl"),
-        '{"type":"assistant","uuid":"reply-1","message":{"id":"msg-1","model":"claude-haiku-5-5"}}\n',
+        '{"type":"assistant","uuid":"reply-1","message":{"id":"msg-1","model":"claude-haiku-5-5"}}\n' +
+          '{"type":"assistant","uuid":"notice","message":{"id":"msg-2","model":"<synthetic>"}}\n',
       );
       const h = yield* makeClaudeHarness({ environment });
       yield* h.startTurn("Delegate a review.");

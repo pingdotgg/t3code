@@ -20,14 +20,15 @@ export function mergeWorkflowAgentMetadata(
     )
       continue;
     const message = field(entry, "message");
-    const messageId = text(field(message, "id"));
     const model = text(field(message, "model"));
+    if (model === "<synthetic>") continue;
+    const messageId = text(field(message, "id"));
     const effort = text(field(entry, "effort"));
     const speed = text(field(field(message, "usage"), "speed"));
     metadata = {
       ...(messageId !== undefined && messageId === metadata.messageId ? metadata : {}),
       ...(messageId === undefined ? {} : { messageId }),
-      ...(model === undefined || model === "<synthetic>" ? {} : { model }),
+      ...(model === undefined ? {} : { model }),
       ...(effort === undefined ? {} : { effort }),
       ...(speed === undefined ? {} : { speed }),
     };
