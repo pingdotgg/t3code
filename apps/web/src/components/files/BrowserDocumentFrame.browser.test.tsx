@@ -257,12 +257,13 @@ describe("HtmlRenderDocument", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Modified Escape chords must not be forwarded as unhandled Escape to close the dialog.
-    for (const [modifiers, expected] of [
+    const modifiedEscapes = [
       [1, { altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }],
       [2, { altKey: false, ctrlKey: true, metaKey: false, shiftKey: false }],
       [4, { altKey: false, ctrlKey: false, metaKey: true, shiftKey: false }],
       [8, { altKey: false, ctrlKey: false, metaKey: false, shiftKey: true }],
-    ] as const) {
+    ] as const;
+    const sendModifiedEscape = async (modifiers: number) => {
       for (const type of ["rawKeyDown", "keyUp"] as const) {
         await cdp().send("Input.dispatchKeyEvent", {
           type,
@@ -272,6 +273,9 @@ describe("HtmlRenderDocument", () => {
           windowsVirtualKeyCode: 27,
         });
       }
+    };
+    for (const [modifiers, expected] of modifiedEscapes) {
+      await sendModifiedEscape(modifiers);
       await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ modifiedEscape: expected }));
     }
     (frame.element() as HTMLIFrameElement).contentWindow?.postMessage("post-modified-escape", "*");
@@ -280,6 +284,39 @@ describe("HtmlRenderDocument", () => {
 
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+
+    // Moving focus from the iframe to a dialog control must also ignore modified Escape chords.
+    const zoomIn = page.getByRole("dialog").getByRole("button", { name: "Zoom in" });
+    await zoomIn.click();
+    await expect.element(zoomIn).toHaveFocus();
+    const controlModifiedEscapes: Array<{
+      altKey: boolean;
+      ctrlKey: boolean;
+      metaKey: boolean;
+      shiftKey: boolean;
+    }> = [];
+    zoomIn.element().addEventListener(
+      "keydown",
+      (event) => {
+        if (event instanceof KeyboardEvent && event.key === "Escape") {
+          controlModifiedEscapes.push({
+            altKey: event.altKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            shiftKey: event.shiftKey,
+          });
+        }
+      },
+      { signal: listener.signal },
+    );
+    for (const [modifiers] of modifiedEscapes) {
+      await sendModifiedEscape(modifiers);
+    }
+    expect(controlModifiedEscapes).toEqual(modifiedEscapes.map(([, expected]) => expected));
+    expect(onClose).toHaveBeenCalledOnce();
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
   });
 
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {
