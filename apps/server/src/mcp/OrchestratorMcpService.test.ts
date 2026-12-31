@@ -2951,6 +2951,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               "release",
               "the child's workspace names only the parent's commit, so other repositories fall back to their default branch",
             );
+            // In another project the parent's branch means nothing, so the child starts from its default.
+            const otherProjectId = ProjectId.make("project:other");
+            yield* service.delegateTask(scope, {
+              task: "Change the other project.",
+              target: { projectId: otherProjectId },
+              isolation: "worktree",
+              mode: "async",
+              clientRequestId: "worktree-other-project",
+            });
+            assert.deepInclude(commands[1], { projectId: otherProjectId });
+            assert.deepInclude((commands[1] as { workspaceStrategy?: object }).workspaceStrategy, {
+              type: "worktree",
+              baseRef: "main",
+            });
           }).pipe(
             Effect.provide(
               layerOrchestratorMcp({
@@ -2990,10 +3004,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 wrapProjects: (real) =>
                   ProjectService.ProjectService.of({
                     ...real,
-                    getById: () =>
-                      Effect.succeedSome(
-                        makeProject({ id: projectId, title: "parent", workspaceRoot }),
-                      ),
+                    getById: (id) =>
+                      Effect.succeedSome(makeProject({ id, title: "parent", workspaceRoot })),
                   }),
                 wrapThreadLaunch: (real) =>
                   ThreadLaunchService.ThreadLaunchService.of({
@@ -3117,8 +3129,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
   );
 
-  it.effect("driver-only delegation skips an instance the project turned off", () =>
+  it.effect("driver-only delegation skips an instance the target project turned off", () =>
     Effect.gen(function* () {
+      const destination = ProjectId.make("project:other");
       const altInstanceId = ProviderInstanceId.make("codex-alt");
       const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
       const task = makeSubagent({
@@ -3138,7 +3151,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const result = yield* service.delegateTask(scope, {
           task: "Summarize the diff.",
-          target: { driverKind: ProviderDriverKind.make("codex") },
+          target: {
+            driverKind: ProviderDriverKind.make("codex"),
+            projectId: destination,
+          },
           mode: "async",
           clientRequestId: "delegate-driver-skip-disabled-1",
         });
@@ -3165,6 +3181,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               }),
             ],
             adapterInstanceIds: [codexInstanceId, altInstanceId],
+            wrapProjects: (real) =>
+              ProjectService.ProjectService.of({
+                ...real,
+                getById: (id) =>
+                  Effect.succeedSome(
+                    makeProject({ id, title: "project", workspaceRoot: `/work/${id}` }),
+                  ),
+              }),
             wrapThreads: (real) =>
               ThreadManagementService.ThreadManagementService.of({
                 ...real,
@@ -3175,10 +3199,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       ? parentProjection(delegated ? [task] : [])
                       : childProjection,
                   ),
-                isProviderInstanceEnabledForProject: ({ instanceId }) =>
-                  Effect.succeed(instanceId !== codexInstanceId),
+                isProviderInstanceEnabledForProject: ({ projectId, instanceId }) =>
+                  Effect.succeed(projectId !== destination || instanceId !== codexInstanceId),
                 assertProviderInstanceEnabled: ({ projectId, instanceId }) =>
-                  instanceId === codexInstanceId
+                  projectId === destination && instanceId === codexInstanceId
                     ? Effect.fail(
                         new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
                           projectId,

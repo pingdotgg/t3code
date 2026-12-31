@@ -886,6 +886,7 @@ export const make = Effect.gen(function* () {
   const deleteChildThread = Effect.fn("ProjectService.deleteChildThread")(function* (
     input: ProjectDeleteInput,
     threadId: ThreadId,
+    projectId = input.projectId,
   ) {
     yield* legacyImporter.ensureTranscript(threadId);
     const projection = yield* threadProjections.getThreadRecords(
@@ -903,7 +904,7 @@ export const make = Effect.gen(function* () {
       // The plan cancels only active runs' work, so finished runs' history stays unread.
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
     );
-    if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
+    if (projection.thread.deletedAt !== null || projection.thread.projectId !== projectId) {
       return;
     }
     const command = {
@@ -936,6 +937,29 @@ export const make = Effect.gen(function* () {
     if (committed.receipt.status === "rejected") {
       return yield* Effect.fail(
         committed.receipt.error ?? "Thread deletion was previously rejected.",
+      );
+    }
+  });
+
+  // Subagents and side chats in other projects go with their parent, as when it is deleted alone.
+  // They go first, so a retry finds the rest through the parent. The caller holds the parent's lock.
+  const deleteNestedElsewhere = Effect.fn("ProjectService.deleteNestedElsewhere")(function* (
+    input: ProjectDeleteInput,
+    parentId: ThreadId,
+    visited: Set<ThreadId>,
+    elsewhere = false,
+  ): Effect.fn.Return<void, Effect.Error<ReturnType<typeof deleteChildThread>>> {
+    for (const child of yield* threadProjections.listLiveNestedThreads(parentId)) {
+      if (child.parentThreadId !== parentId || visited.has(child.threadId)) continue;
+      // A child in this project has its own turn, which takes what is nested under it.
+      if (!elsewhere && child.projectId === input.projectId) continue;
+      visited.add(child.threadId);
+      yield* threadCommands.withLock(
+        child.threadId,
+        Effect.andThen(
+          deleteNestedElsewhere(input, child.threadId, visited, true),
+          deleteChildThread(input, child.threadId, child.projectId),
+        ),
       );
     }
   });
@@ -985,7 +1009,17 @@ export const make = Effect.gen(function* () {
       projectThreads,
       (thread) =>
         threadCommands
-          .withDeletionLock(threadCommands.withLock(thread.id, deleteChildThread(input, thread.id)))
+          .withDeletionLock(
+            threadCommands.withLock(
+              thread.id,
+              Effect.gen(function* () {
+                const current = yield* threadProjections.findThread(thread.id);
+                if (current?.deletedAt === null && current.projectId === projectId)
+                  yield* deleteNestedElsewhere(input, thread.id, new Set([thread.id]));
+                yield* deleteChildThread(input, thread.id);
+              }),
+            ),
+          )
           .pipe(
             Effect.mapError(
               (cause) =>

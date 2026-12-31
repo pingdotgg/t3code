@@ -1043,6 +1043,120 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
+  it.effect("a task in another project starts clean there and goes with its parent's project", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const [home, away, third] = ["home", "away", "third"].map((name) =>
+        ProjectId.make(`cross-${name}`),
+      ) as [ProjectId, ProjectId, ProjectId];
+      for (const projectId of [home, away, third])
+        yield* projects.create({
+          commandId: CommandId.make(projectId),
+          projectId,
+          title: projectId,
+          workspaceRoot: `/work/${projectId}`,
+        });
+      const parentId = ThreadId.make("cross-parent");
+      const bystanderId = ThreadId.make("cross-bystander");
+      for (const [threadId, projectId] of [
+        [parentId, home],
+        [bystanderId, away],
+      ] as const)
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(threadId),
+          threadId,
+          projectId,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "feature/parent",
+          worktreePath: "/work/parent-worktree",
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("cross-parent-pr"),
+            type: "thread.metadata-updated",
+            threadId: parentId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...parent,
+              branchPullRequest: {
+                projectId: home,
+                repository: "acme/app",
+                number: 1,
+                url: "https://github.com/acme/app/pull/1",
+              },
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cross-start"),
+        threadId: parentId,
+        messageId: MessageId.make("cross-start"),
+        text: "Delegate.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const delegate = Effect.fnUntraced(function* (
+        parentThreadId: ThreadId,
+        projectId: ProjectId,
+        key: string,
+      ) {
+        const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+        const { storedEvents } = yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(key),
+          parentThreadId,
+          projectId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Work there.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const created = storedEvents.find(({ event }) => event.type === "thread.created")!.event;
+        return (yield* orchestrator.getThreadProjection(created.threadId)).thread;
+      });
+
+      yield* Effect.flip(delegate(parentId, ProjectId.make("cross-missing"), "cross-missing"));
+      const child = yield* delegate(parentId, away, "cross-child");
+      assert.deepInclude(child, {
+        projectId: away,
+        branch: null,
+        worktreePath: null,
+        branchPullRequest: null,
+      });
+      assert.equal(child.lineage.parentThreadId, parentId);
+      const grandchild = yield* delegate(child.id, third, "cross-grandchild");
+
+      yield* projects.delete({
+        commandId: CommandId.make("cross-remove"),
+        projectId: home,
+        force: true,
+      });
+      const deletedAt = (threadId: ThreadId) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ thread }) => thread.deletedAt);
+      assert.isNotNull(yield* deletedAt(child.id));
+      assert.isNotNull(yield* deletedAt(grandchild.id));
+      assert.isNull(yield* deletedAt(bystanderId));
+    }),
+  );
+
   it.effect("deleted sources keep the html_render pages any live fork shows", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
