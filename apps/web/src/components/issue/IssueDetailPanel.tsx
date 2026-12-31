@@ -665,7 +665,7 @@ export function IssueDetailPanel({
     setSaving(false);
     if (result._tag === "Failure") {
       const button = (field === "title" ? editTitleButtonRef : editDescriptionButtonRef).current;
-      const focused = button !== null && button === document.activeElement;
+      const focused = button !== null && button === button.ownerDocument.activeElement;
       flushSync(() => {
         if (focused) setEditing({ field });
         setRefusedText(field, patch[field] ?? "");

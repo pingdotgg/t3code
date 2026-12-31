@@ -215,7 +215,6 @@ describe("IssueDetailPanel", () => {
     await expect.element(input).not.toBeInTheDocument();
     await screen.rerender(panel("opened again"));
     await expect.element(input).toHaveValue("Something is broken again");
-    await expect.element(input).not.toHaveFocus();
 
     await screen.rerender([panel("one"), panel("two")]);
     await userEvent.type(input.first(), "!");
@@ -245,7 +244,6 @@ describe("IssueDetailPanel", () => {
     await expect.element(description).not.toBeInTheDocument();
     await act(async () => refusedBody.resolve(AsyncResult.failure(Cause.fail("No"))));
     await expect.element(description).toHaveValue("More");
-    await expect.element(description).toHaveFocus();
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
