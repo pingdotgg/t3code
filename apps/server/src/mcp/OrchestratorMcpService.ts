@@ -3832,7 +3832,9 @@ const make = Effect.gen(function* () {
         : yield* blockedLaunchFailure(delegateLaunches, {
             instanceId: target.modelSelection.instanceId,
             model: target.modelSelection.model,
-            cwd: Effect.map(parentWorkspaceCwd(parent), (cwd) => cwd ?? null),
+            ...(input.isolation === "worktree"
+              ? {}
+              : { cwd: Effect.map(parentWorkspaceCwd(parent), (cwd) => cwd ?? null) }),
           });
       if (blocked) return yield* blocked;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;

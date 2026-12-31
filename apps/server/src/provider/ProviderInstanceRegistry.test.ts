@@ -756,6 +756,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           _tag: "DelegateQuotaExceeded",
         });
         expect(yield* canStart(settingsToken, project)).toBe(true);
+        // A launch is refused up front only where its folder, and so its account, is known.
+        const block = (directory?: string) =>
+          launches.launchBlock({
+            instanceId: savedLogin,
+            model: "claude-opus-5",
+            ...(directory === undefined ? {} : { cwd: Effect.succeed(directory) }),
+          });
+        expect((yield* block(project))?.reason).toBe("usage_limit");
+        expect(yield* block()).toBeUndefined();
         yield* setWorkspaceToken("fake-token-c", project, ".claude/settings.local.json");
         expect(yield* canStart(savedLogin, project)).toBe(true);
         // This instance explicitly disabled both project and local settings.

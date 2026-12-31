@@ -4296,7 +4296,6 @@ export const layer: Layer.Layer<
         providerSessionId,
         session: deliverySession,
         run: runningRun,
-        promptRefused: run.startedAt === null ? refusedBeforePrompt : undefined,
         rootNode: runningRootNode,
         checkpointScope,
         providerThread: { ...runningProviderThread, pendingBackgroundTasks },

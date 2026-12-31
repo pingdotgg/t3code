@@ -6,7 +6,6 @@ import {
   ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
@@ -1723,91 +1722,6 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           );
           if (!joined) assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
         }),
-      );
-    },
-  );
-
-  it.effect.each(["a local parent", "a linked environment"] as const)(
-    "a peer's follow-up that never starts on a child of %s is reported to the peer alone",
-    (delegator) => {
-      const parent = Thread.ref("unstarted-followup-parent");
-      const child = Thread.ref("unstarted-followup-child");
-      const peer = Thread.ref("unstarted-followup-peer");
-      const agent = { createdBy: "agent", creationSource: "mcp" } as const;
-      return noContinueStory(
-        Story.runningTurn(peer, "coordinate"),
-        ...(delegator === "a local parent"
-          ? [
-              Story.runningTurn(parent, "delegate a build"),
-              Story.when(
-                Thread.delegate(parent, "build it", { as: child, completionWake: "settled_only" }),
-              ),
-            ]
-          : [
-              // A linked environment's task is a thread with no parent here.
-              Story.when(
-                {
-                  _tag: "CommandBuilder" as const,
-                  label: "launch a linked environment's task",
-                  threadId: child,
-                  build: (ctx, threadId) =>
-                    Effect.succeed({
-                      type: "thread.create" as const,
-                      commandId: ctx.nextCommandId("create"),
-                      threadId,
-                      projectId: ctx.defaultProjectId,
-                      title: "Build",
-                      modelSelection: ctx.defaultModel,
-                      runtimeMode: "full-access" as const,
-                      interactionMode: "default" as const,
-                      branch: null,
-                      worktreePath: null,
-                      linkOrigin: { sessionId: "session:laptop", label: "Laptop" },
-                      delegatedFrom: {
-                        environmentId: EnvironmentId.make("laptop"),
-                        threadId: parent,
-                        title: "Parent",
-                      },
-                      ...agent,
-                    }),
-                },
-                Thread.send(child, "build it", agent),
-              ),
-            ]),
-        Story.turnStarts(child, /build it/),
-        Story.emit(Provider.assistantMessage(child, "BUILT")),
-        Story.emit(Provider.turnCompleted(child)),
-        Story.when(Thread.send(child, "also lint", { ...agent, senderThreadId: peer })),
-        Story.call(Provider.startTurn, { threadId: child, text: /also lint/ }),
-        Story.fail(
-          Provider.startTurn,
-          (call) =>
-            new ProviderAdapter.ProviderAdapterTurnStartError({
-              driver: call.driver,
-              threadId: call.threadId,
-              providerThreadId: call.providerThreadId,
-              runId: call.runId,
-              cause: new Error("The saved model is no longer offered."),
-              refusedBeforePrompt: true,
-            }),
-        ),
-        Story.runs(child, ["completed", "failed"]),
-        Story.projection(peer, (p) => {
-          const notice = p.messages.find((message) => message.notification?.outcome === "failed");
-          assert.match(notice?.text ?? "", /never started.*also lint/s);
-        }),
-        ...(delegator === "a local parent"
-          ? [
-              Story.projection(parent, (p) => {
-                assert.equal(p.subagents[1]?.status, "failed");
-                assert.equal(p.subagents[1]?.completionDelivery?.state, "disposed");
-                assert.lengthOf(p.runs, 1);
-                assert.isFalse(
-                  p.messages.some((message) => message.delegatedCompletion !== undefined),
-                );
-              }),
-            ]
-          : []),
       );
     },
   );

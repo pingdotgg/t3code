@@ -635,7 +635,7 @@ const launchesThread = McpToolAccess.startsThreads(
           ? yield* OrchestrationMcp.blockedLaunchFailure(yield* DelegateLaunches.DelegateLaunches, {
               instanceId: modelSelection.instanceId,
               model: modelSelection.model,
-              cwd: Effect.succeed(cwd ?? null),
+              ...(strategy?.type === "worktree" ? {} : { cwd: Effect.succeed(cwd ?? null) }),
             })
           : undefined;
       if (blocked) return yield* blocked;

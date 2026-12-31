@@ -796,8 +796,6 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly attempt: OrchestrationV2RunAttempt;
   readonly attemptId: RunAttemptId;
-  /** Whether a failed start means the provider refused the turn before it read the prompt. */
-  readonly promptRefused?: ((error: unknown) => boolean) | undefined;
   /** Waits for a baseline started with `forkBaseline`; without it the run captures one itself. */
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
@@ -974,7 +972,6 @@ export const layer: Layer.Layer<
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
-        readonly promptRefused?: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
         readonly writeIfRunCurrent?: {
           readonly activeAttemptId: RunAttemptId;
@@ -1106,7 +1103,6 @@ export const layer: Layer.Layer<
           ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
             ? { permissionDenied: true as const }
             : {}),
-          ...(input.promptRefused ? { promptRefused: true as const } : {}),
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,
@@ -3199,7 +3195,6 @@ export const layer: Layer.Layer<
                             latestItemOrdinal + 1,
                           ),
                           failureItemPersisted: false,
-                          promptRefused: input.promptRefused?.(Cause.squash(cause)) === true,
                           refreshAfterTurn,
                         }),
                       ),

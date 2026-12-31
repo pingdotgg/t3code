@@ -380,7 +380,8 @@ export class DelegateLaunches extends Context.Service<
     readonly launchBlock: (request: {
       readonly instanceId: ProviderInstanceId;
       readonly model: string;
-      readonly cwd: Effect.Effect<string | null>;
+      /** Absent when the launch gets a checkout that does not exist yet. */
+      readonly cwd?: Effect.Effect<string | null> | undefined;
     }) => Effect.Effect<OrchestratorMcpLaunchRefusal | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
@@ -906,6 +907,10 @@ const make = Effect.gen(function* () {
     launchBlock: Effect.fn("DelegateLaunches.launchBlock")(function* ({ instanceId, model, cwd }) {
       // Without a hold nothing can refuse, and the account lookup below reads provider state.
       if (!accounts.values().some((account) => account.quota?.reset || account.modelResets.size))
+        return undefined;
+      // A checkout's own settings can pick another account, and a new one has none to read yet.
+      // `acquire` decides once the checkout exists.
+      if (cwd === undefined && (yield* instances.getInstance(instanceId))?.usageLimitKeyForCwd)
         return undefined;
       const { key, provider } = yield* accountKey(instanceId, undefined, cwd);
       const account = accounts.get(launchKey(key, model));
