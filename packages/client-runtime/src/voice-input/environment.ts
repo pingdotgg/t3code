@@ -1,34 +1,40 @@
-import type { SpeechSynthesisProvider, SpeechSynthesisRequest } from "@t3tools/contracts";
+import {
+  EnvironmentInternalError,
+  EnvironmentRequestInvalidError,
+} from "@t3tools/contracts/environmentHttp";
+import {
+  type SpeechSynthesisProvider,
+  type SpeechSynthesisRequest,
+  SPEECH_SYNTHESIS_AUDIO_PATH,
+  SpeechSynthesisError,
+} from "@t3tools/contracts/readAloud";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import {
+  CloudSpeechError,
+  OpenRouterSignInError,
+  SPEECH_STREAM_PATH,
+  type CloudSpeechModelId,
+  type CloudSpeechProvider,
+  type EnvironmentSpeechModelDownload,
+  type SpeechAcceleration,
+  type SpeechModelUnloadTimeout,
+  type SpeechTranscriptionOptions,
+  type SpeechPostProcessingOptions,
+} from "@t3tools/contracts/speech";
 import {
   encodeSpeechPcmRequest,
   speechPcm16ToFloat32,
   type SpeechUpload,
 } from "@t3tools/shared/speech";
+import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import {
-  CloudSpeechError,
-  EnvironmentInternalError,
-  EnvironmentRequestInvalidError,
-  OpenRouterSignInError,
-  SPEECH_STREAM_PATH,
-  SPEECH_SYNTHESIS_AUDIO_PATH,
-  SpeechSynthesisError,
-} from "@t3tools/contracts";
-import type {
-  CloudSpeechModelId,
-  CloudSpeechProvider,
-  EnvironmentSpeechModelDownload,
-  SettingsSecretValue,
-  SpeechAcceleration,
-  SpeechModelUnloadTimeout,
-  SpeechTranscriptionOptions,
-  SpeechPostProcessingOptions,
-} from "@t3tools/contracts";
+import * as HttpClient from "effect/http/HttpClient";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
+import { translatableError } from "../errors/translatable.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   makeEnvironmentHttpApiGroupClient,
@@ -62,6 +68,7 @@ const request = Effect.fn("clientRuntime.voiceInput.environmentRequest")(functio
     readonly client: EnvironmentApiClient<G>;
     readonly headers: { readonly authorization?: string; readonly dpop?: string };
   }) => Effect.Effect<A, E>;
+  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
 }) {
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     group: input.group,
@@ -77,6 +84,7 @@ const request = Effect.fn("clientRuntime.voiceInput.environmentRequest")(functio
     requestInit: { redirect: "error" },
     request: (args) =>
       Effect.suspend(() => (input.canSend?.() === false ? Effect.interrupt : input.run(args))),
+    isUnauthorizedResponse: (response) => input.isUnauthorizedResponse?.(response) ?? false,
   });
 });
 
@@ -404,7 +412,17 @@ export const linkEnvironmentSpeechModels = (prepared: PreparedConnection, path: 
     // Hashing several multi-gigabyte files takes longer than an ordinary request.
     timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) => client.linkModels({ headers, payload: { path } }),
-  });
+  }).pipe(
+    Effect.mapError((error) =>
+      isEnvironmentRequestInvalidError(error) && error.reason === "speech_model_unmatched"
+        ? translatableError(
+            msg(
+              "No file at that path matches a supported model variant that is not installed yet.",
+            ),
+          )
+        : error,
+    ),
+  );
 
 export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, modelId: string) =>
   request({
@@ -488,6 +506,12 @@ export const getSpeechSynthesisModels = (
     run: ({ client, headers }) => client.synthesisModels({ headers, params: { provider } }),
   });
 
+const speechSynthesisAudioUrl = (endpoint: string, token: string) => {
+  const url = new URL(SPEECH_SYNTHESIS_AUDIO_PATH, endpoint);
+  url.searchParams.set("token", token);
+  return url.toString();
+};
+
 /** Starts synthesis and resolves, once audio exists, with the URL of its live MP3 stream and its token. */
 export const startSpeechSynthesis = (
   prepared: PreparedConnection,
@@ -511,13 +535,23 @@ export const startSpeechSynthesis = (
         ? error.cause
         : error,
     ),
-    Effect.map(({ token }) => {
-      const url = new URL(SPEECH_SYNTHESIS_AUDIO_PATH, endpoint);
-      url.searchParams.set("token", token);
-      return { url: url.toString(), token };
-    }),
+    Effect.map(({ token }) => ({ url: speechSynthesisAudioUrl(endpoint, token), token })),
   );
 };
+
+/** Ends a started synthesis at once, without waiting for its audio requests to close. */
+export const stopSpeechSynthesis = (prepared: PreparedConnection, token: string) =>
+  Effect.flatMap(HttpClient.HttpClient, (httpClient) => {
+    let url = "";
+    return request({
+      group: "voice",
+      prepared,
+      method: "POST",
+      path: (urls) => (url = speechSynthesisAudioUrl(urls.synthesisTimings(), token)),
+      run: ({ headers }) => httpClient.post(url, { headers }),
+      isUnauthorizedResponse: (response) => response.status === 401,
+    });
+  });
 
 /**
  * Word timings of a started synthesis after the first `after`, and its loudness after the first

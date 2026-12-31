@@ -2,15 +2,16 @@ import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
@@ -39,6 +40,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { useThreadServersMenu } from "./useThreadServersMenu";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -62,6 +64,13 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
+  const serversMenu = useThreadServersMenu(
+    {
+      environmentId,
+      threadId: ThreadId.make(props.gitControls.threadId),
+    },
+    terminalMenu !== null,
+  );
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
@@ -112,6 +121,7 @@ export function ThreadHeader(props: {
       });
     }
     const id = menu.primary;
+    const settle = { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     const action =
       id === "unsnoozeThread"
         ? { title: gt`Wake thread`, icon: "clock" }
@@ -120,8 +130,15 @@ export function ThreadHeader(props: {
               title: gt({ context: "verb, thread action" })`Un-settle`,
               icon: "arrow.uturn.backward",
             }
-          : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
+          : settle;
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+    if (menu.settleSnoozed) {
+      titleMenu.push({
+        id: "settleThread",
+        ...settle,
+        onPress: () => void triage.settleThread(thread),
+      });
+    }
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
@@ -152,7 +169,7 @@ export function ThreadHeader(props: {
           input: { cwd: props.cwd, editor: "devin" },
         });
         if (AsyncResult.isFailure(result)) {
-          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
+          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, atomCommandFailureMessage(result, m));
         }
       },
     });
@@ -161,7 +178,12 @@ export function ThreadHeader(props: {
     gitMenu && props.activityMenu
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
       : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  const menus = [
+    threadMenu,
+    terminalMenu && serversMenu
+      ? { ...terminalMenu, items: [...terminalMenu.items, serversMenu] }
+      : terminalMenu,
+  ].filter((menu): menu is AppBarMenu => menu != null);
 
   const bar = (
     <AppBar

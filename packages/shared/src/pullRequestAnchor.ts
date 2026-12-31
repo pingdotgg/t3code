@@ -15,6 +15,7 @@ export type PullRequestAnchor =
   | { readonly kind: "code" }
   | { readonly kind: "commits" }
   | { readonly kind: "checks" }
+  | { readonly kind: "artifacts" }
   | {
       readonly kind: "diff";
       readonly digest: string;
@@ -42,7 +43,7 @@ const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 
 // GitHub pull request tabs and their GitLab merge request equivalents. Forgejo and Gitea spell the
 // path `/pulls/`; Bitbucket spells it `/pull-requests/` and its code tab `diff`.
-function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
+function pullRequestPathTab(pathname: string, artifactsTab: boolean): PullRequestAnchor | null {
   const tab = /\/(?:pulls?|pull-requests|-\/merge_requests)\/\d+\/([a-z]+)(?:\/(.*))?$/i.exec(
     pathname,
   );
@@ -59,6 +60,8 @@ function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
     case "checks":
     case "pipelines":
       return rest === "" ? { kind: "checks" } : null;
+    case "artifacts":
+      return artifactsTab ? { kind: "artifacts" } : null;
     default:
       return null;
   }
@@ -120,14 +123,18 @@ export function resolvePullRequestAnchorRange(
     : range;
 }
 
-export function parsePullRequestAnchor(url: string | null | undefined): PullRequestAnchor | null {
+/** Pass `artifactsTab: false` once the pull request is known to have no Artifacts tab. */
+export function parsePullRequestAnchor(
+  url: string | null | undefined,
+  artifactsTab = true,
+): PullRequestAnchor | null {
   let parsed: URL;
   try {
     parsed = new URL(url ?? "");
   } catch {
     return null;
   }
-  const fallback = pullRequestPathTab(parsed.pathname) ?? azureDevOpsQueryTab(parsed);
+  const fallback = pullRequestPathTab(parsed.pathname, artifactsTab) ?? azureDevOpsQueryTab(parsed);
   const anchor = pullRequestUrlHash(url);
   const isGitLabMergeRequest = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname);
   const gitLab = isGitLabMergeRequest

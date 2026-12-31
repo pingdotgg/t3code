@@ -1,8 +1,9 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
+  isActiveSubagentStatus,
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -10,25 +11,23 @@ import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
-  resolveSubagentPillSegment,
+  resolveThreadSubagentsPillSegment,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
   type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
-  EnvironmentId,
-  OrchestrationProjectShell,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -44,6 +43,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  threadActiveAgentCountAtom,
   threadFamilies,
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -59,6 +59,7 @@ import {
   type TreeRowProps,
   type TreeRowStop,
 } from "../../ui/TreeRow.tsx";
+import { confirmDeleteThread } from "../home/threadListActions.ts";
 import { QueuedPill } from "./QueueSheet.tsx";
 import {
   buildSubagentProviderLookup,
@@ -84,7 +85,7 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 > | null>(null);
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
-const NO_FAMILY_READ_ATOM = Atom.make(AsyncResult.initial());
+const NO_EXCLUDED_CHILDREN = Atom.make(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
@@ -104,11 +105,10 @@ function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" 
 
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
   useMountThreadFamily(threadRef, "badge");
-  const familySettled = useAtomValue(
+  const excludedChildIds = useAtomValue(
     threadRef === null
-      ? NO_FAMILY_READ_ATOM
-      : threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId),
-    (result) => threadFamilyRead(result) === "settled",
+      ? NO_EXCLUDED_CHILDREN
+      : environmentThreadShells.excludedSubagentIdsAtom(threadRef),
   );
   const subagentsSource = useAtomValue(
     threadRef === null
@@ -133,17 +133,14 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       currentThreadId: threadRef.threadId,
       projection: subagentsSource,
       shells: descendantShells,
-      childShellsComplete: familySettled,
+      excludedChildIds,
     });
-  }, [descendantShells, familySettled, hasRunningSubagent, subagentsSource, threadRef]);
+  }, [descendantShells, excludedChildIds, hasRunningSubagent, subagentsSource, threadRef]);
 }
 
 /** This turn's agents, without the archived children the agents screen leaves out. */
 function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents | null {
-  const familySettled = useAtomValue(
-    threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId),
-    (result) => threadFamilyRead(result) === "settled",
-  );
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
   return useMemo(
@@ -152,9 +149,9 @@ function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents
         ? null
         : deriveThreadTurnSubagents(subagentsSource, {
             shells: descendantShells,
-            childShellsComplete: familySettled,
+            excludedChildIds,
           }),
-    [descendantShells, familySettled, subagentsSource],
+    [descendantShells, excludedChildIds, subagentsSource],
   );
 }
 
@@ -352,6 +349,7 @@ function AgentRowBody(props: {
   const m = useMessages();
   const { row, tree } = props;
   const { environmentId, reach } = tree;
+  const { childShell } = row;
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -390,6 +388,7 @@ function AgentRowBody(props: {
             {presentation.statusLabel}
           </MetaText>
           <MetaElapsed
+            environmentId={environmentId}
             timing={{
               status: row.status,
               startedAt: row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
@@ -428,6 +427,14 @@ function AgentRowBody(props: {
       }
       onPress={target === null ? undefined : () => tree.onOpen(target, presentation.title)}
       stop={props.stop}
+      onDelete={
+        childShell === null || row.subtreeActive
+          ? null
+          : {
+              label: m(msg({ context: "verb, thread action" })`Delete`),
+              onPress: () => void confirmDeleteThread(scopeThreadShell(environmentId, childShell)),
+            }
+      }
     />
   );
 }
@@ -454,9 +461,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   }));
 
   useMountThreadFamily(threadRef, "sheet");
-  const familyReadState = threadFamilyRead(
-    useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
-  );
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
@@ -490,10 +495,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
-        childShellsComplete: familyReadState === "settled",
+        excludedChildIds,
         resolve: m,
       }),
-    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+    [descendantShells, excludedChildIds, m, subagentsSource, threadRef.threadId],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
@@ -657,8 +662,8 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 }
 
 /**
- * apps/mobile's floating status pills above the composer: this turn's agents ("2/3", opening the
- * agents screen) beside the queue.
+ * apps/mobile's floating status pills above the composer: the agents running in the thread, or this
+ * turn's finished ones, opening the agents screen, beside the queue.
  */
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
@@ -670,8 +675,23 @@ export function ThreadStatusPills(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useThreadTurnSubagents(props.threadRef);
-  const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
+  const activeCount = useAtomValue(threadActiveAgentCountAtom(props.threadRef));
+  const agents = props.hasSubagents
+    ? resolveThreadSubagentsPillSegment(activeCount, turn, m)
+    : null;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
+  const label =
+    agents.liveCount > 0 && props.queuedCount > 0
+      ? m(
+          msg({ context: "number of agents working" })`${plural(
+            { count: agents.liveCount },
+            {
+              one: part`${{ count: agents.liveCount }} active`,
+              other: part`${{ count: agents.liveCount }} active`,
+            },
+          )}`,
+        )
+      : agents.label;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
       <Pressable
@@ -693,9 +713,13 @@ export function ThreadStatusPills(props: {
             paddingRight: 12,
           }}
         >
-          <Icon name="person.2" size={13} color={theme.foreground} />
+          {agents.liveCount > 0 ? (
+            <SubagentStatusDot tone="working" />
+          ) : (
+            <Icon name="person.2" size={13} color={theme.foreground} />
+          )}
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {agents.label}
+            {label}
           </Text>
         </GlassSurface>
       </Pressable>
@@ -704,14 +728,16 @@ export function ThreadStatusPills(props: {
   );
 }
 
-/** Inline workflow cards rendered in the thread above the composer when workflows are active in the turn. */
+/** Cards above the composer for running workflows. The turn also lists finished ones, which would pile up over the chat. */
 export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  const subagents = turn?.subagents ?? [];
   const workflowEntries = useMemo(() => {
+    const subagents = (turn?.subagents ?? []).filter(
+      (subagent) => subagent.workflow !== undefined && isActiveSubagentStatus(subagent.status),
+    );
     const groups = new Map(
       deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), m).map((group) => [
         group.workflow.id,
@@ -722,7 +748,7 @@ export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThr
       const group = groups.get(subagent.id);
       return group === undefined ? [] : [{ subagent, group }];
     });
-  }, [m, subagents]);
+  }, [m, turn]);
 
   if (workflowEntries.length === 0) return null;
   return (

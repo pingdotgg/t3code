@@ -1,3 +1,4 @@
+import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { parseUrl } from "./url.ts";
@@ -14,6 +15,7 @@ const SANITIZED_HTML_SELECTOR = [
   "style",
   "svg",
   '[aria-hidden="true"]',
+  "[data-footnote-backref]",
   MARKDOWN_CHROME_SELECTOR,
 ].join(", ");
 
@@ -28,6 +30,12 @@ export interface MarkdownClipboardPayload {
   html: string;
 }
 
+// Nodes the browser makes in a thread pop-out, such as `textContent` text, fail `instanceof` here.
+const isElementNode = (node: Node | null | undefined): node is Element =>
+  node?.nodeType === Node.ELEMENT_NODE;
+const isTextNode = (node: Node | null | undefined): node is Text =>
+  node?.nodeType === Node.TEXT_NODE;
+
 function checkboxMarker(element: Element): string {
   return (element as HTMLInputElement).checked ? "[x]" : "[ ]";
 }
@@ -40,11 +48,31 @@ function isSkippedElement(element: Element, inTableCell = false): boolean {
   return SKIPPED_CLASS_NAMES.some((className) => element.classList.contains(className));
 }
 
+function wrapInlineSegment(content: string, marker: string): string {
+  // A break at either edge belongs outside the delimiters, just like whitespace.
+  const leading = /^(?:\s|<br>)*/.exec(content)![0];
+  let end = content.trimEnd().length;
+  while (end > leading.length && content.endsWith("<br>", end)) {
+    const before = content.slice(0, end - 4);
+    if (before.endsWith("\\") && ODD_BACKSLASH.test(before)) break;
+    end = before.trimEnd().length;
+  }
+  if (end <= leading.length) return content;
+  return `${leading}${marker}${content.slice(leading.length, end)}${marker}${content.slice(end)}`;
+}
+
 function wrapInlineMarker(content: string, marker: string): string {
-  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(content);
-  const core = match?.[2] ?? "";
-  if (!core) return content;
-  return `${match?.[1] ?? ""}${marker}${core}${marker}${match?.[3] ?? ""}`;
+  if (!content.includes("\n")) return wrapInlineSegment(content, marker);
+  let out = "";
+  let segmentStart = 0;
+  // CommonMark treats blank lines as paragraph breaks, so wrap each paragraph outside code.
+  for (const match of content.matchAll(/\u0000[\s\S]*?\u0000|\r?\n(?:[ \t]*\r?\n)+/g)) {
+    if (match[0].startsWith(CODE_BOUNDARY)) continue;
+    const index = match.index;
+    out += wrapInlineSegment(content.slice(segmentStart, index), marker) + match[0];
+    segmentStart = index + match[0].length;
+  }
+  return out + wrapInlineSegment(content.slice(segmentStart), marker);
 }
 
 // Highlighter spans or newlines identify block code even when its pre wrapper was not copied.
@@ -189,15 +217,19 @@ function serializeListItem(
   ].join("\n");
 }
 
+/** A list number as browsers read it: one that does not fit 32 bits is ignored. */
+function listNumber(attribute: string | null): number | null {
+  const number = Number.parseInt(attribute ?? "", 10);
+  return (number | 0) === number ? number : null;
+}
+
 /** A list's items with the numbers an ordered list shows: from `start`, reset by each `value`. */
-function numberedListItems(list: Element): { item: Element; number: number }[] {
-  const start = Number.parseInt(list.getAttribute("start") ?? "1", 10);
-  let next = Number.isNaN(start) ? 1 : start;
+export function numberedListItems(list: Element): { item: Element; number: number }[] {
+  let next = listNumber(list.getAttribute("start")) ?? 1;
   return [...list.children]
     .filter((child) => child.tagName === "LI")
     .map((item) => {
-      const value = Number.parseInt(item.getAttribute("value") ?? "", 10);
-      if (!Number.isNaN(value)) next = value;
+      next = listNumber(item.getAttribute("value")) ?? next;
       return { item, number: next++ };
     });
 }
@@ -344,7 +376,11 @@ export function setBareLinkMeasure(measure: (text: string) => number | undefined
 const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
-export function restorePastedMarkdownLinks(plain: string, html: string): string {
+export function restorePastedMarkdownLinks(
+  plain: string,
+  html: string,
+  dropUsuallyHidden = false,
+): string {
   if (!plain || !/<a[\s>]/i.test(html)) return plain;
   // Template contents stay inert, including resources and custom elements.
   const template = document.createElement("template");
@@ -352,6 +388,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   const fragment = template.content;
   const destinations = new Map<Node, string>();
   for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
+  if (dropUsuallyHidden) {
+    const usuallyHidden = 'title:not([style*="display"]), noscript, desc, metadata';
+    for (const element of fragment.querySelectorAll(usuallyHidden)) element.remove();
+  }
   for (const element of fragment.querySelectorAll<HTMLElement | SVGElement>("[style]")) {
     if (element.style.display === "none") element.remove();
   }
@@ -415,7 +455,12 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
         }
       }
       if (item) markedItems.add(item);
-      if (match?.[0] !== character[0]) return plain;
+      if (match?.[0] !== character[0]) {
+        // Whether a page showed these is not in the HTML, so drop them only once their text fails.
+        return !dropUsuallyHidden && /<(?:title|noscript|desc|metadata)[\s>]/i.test(html)
+          ? restorePastedMarkdownLinks(plain, html, true)
+          : plain;
+      }
       start ??= match.index;
       end = match.index + 1;
     }
@@ -463,7 +508,12 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
   return `[${text}](${destination})`;
 }
 
-function serializeAnchor(anchor: Element, inTableCell: boolean, following: string): string {
+function serializeAnchor(
+  anchor: Element,
+  inTableCell: boolean,
+  following: string,
+  preceding: string,
+): string {
   if (anchor.hasAttribute("data-footnote-backref")) return "";
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
@@ -480,19 +530,15 @@ function serializeAnchor(anchor: Element, inTableCell: boolean, following: strin
   if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href, () => following);
+  const bare =
+    !/&#?[A-Za-z0-9]+;/.test(href) &&
+    !(/^https?:/i.test(href) ? /[A-Za-z]$/ : /[A-Za-z0-9]$/).test(preceding) &&
+    autolinksBare(shown, href, () => following);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown)) {
-    if (!inTableCell) return shown;
-    // Copy as Markdown has no HTML fallback. A neighboring "+" can become part of
-    // the local name, and a trailing word can extend the domain.
-    let start = anchor;
-    while (!start.previousSibling && start.parentElement?.tagName === "SPAN") {
-      start = start.parentElement;
-    }
-    const before = start.previousSibling?.textContent ?? "";
-    if (!/[\w.+-]$/.test(before) && !/^(?:[\w-]|\.[\w-])/.test(following)) return shown;
+    // A neighboring "+" or word char can become part of the local name, and a trailing word can extend the domain.
+    if (!/[\w.+-]$/.test(preceding) && !/^(?:[\w-]|\.[\w-])/.test(following)) return shown;
   }
   return markdownAnchor(label, href, inTableCell);
 }
@@ -531,23 +577,201 @@ const startsLine = (node: Node) =>
     (node as Element).hasAttribute("data-language") ||
     (node as Element).classList.contains("chat-markdown-table-container"));
 
-function serializeChildren(node: Node, inTableCell = false, following = ""): string {
+const INLINE_RUN_MARKERS = new Map([
+  ["STRONG", "**"],
+  ["B", "**"],
+  ["EM", "*"],
+  ["I", "*"],
+  ["DEL", "~~"],
+  ["S", "~~"],
+]);
+
+function serializeInlineCode(content: string, inTableCell: boolean): string {
+  if (!content) return "";
+  if (inTableCell && content.includes("|")) {
+    // GFM consumes one backslash before a pipe in code. An odd literal run would
+    // make the escaped pipe a column break, so put just that pipe between spans.
+    const spans = content.split(/(?<=(?:^|[^\\])(?:\\\\)*\\)\|/);
+    return protectVerbatim(
+      spans.map((span) => span && wrapInlineCode(escapeTablePipes(span, true))).join("\\|"),
+    );
+  }
+  return protectVerbatim(wrapInlineCode(content));
+}
+
+function isIgnorableChild(node: Node, inTableCell: boolean): boolean {
+  if (node.nodeType === Node.TEXT_NODE) return !(node.textContent ?? "");
+  if (node.nodeType !== Node.ELEMENT_NODE) return true;
+  const element = node as Element;
+  if (element.hasAttribute(ALERT_LABEL) && element.parentElement?.hasAttribute(ALERT_ATTRIBUTE)) {
+    return true;
+  }
+  if (
+    element.hasAttribute("data-markdown-details") ||
+    element.getAttribute("data-markdown-copy") !== null
+  ) {
+    return false;
+  }
+  return (
+    isSkippedElement(element, inTableCell) ||
+    (element.tagName === "CODE" && !(element.textContent ?? ""))
+  );
+}
+
+function inlineRunMarker(node: Node): string | null {
+  if (node.nodeType !== Node.ELEMENT_NODE) return null;
+  const element = node as Element;
+  if (
+    element.hasAttribute("data-markdown-details") ||
+    element.getAttribute("data-markdown-copy") !== null
+  ) {
+    return null;
+  }
+  if (element.tagName === "CODE") {
+    return isBlockCodeElement(element, element.textContent ?? "") ? null : "`";
+  }
+  return INLINE_RUN_MARKERS.get(element.tagName) ?? null;
+}
+
+function trailingTextOf(nodes: Iterable<Node>, inTableCell: boolean): string {
+  const list = [...nodes];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const trailing = trailingText(list[i]!, inTableCell);
+    if (trailing) return trailing;
+  }
+  return "";
+}
+
+function trailingText(node: Node, inTableCell: boolean): string {
+  if (isIgnorableChild(node, inTableCell)) return "";
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node.textContent ?? "";
+    return node.previousSibling?.nodeName === "BR" ? text.replace(/^\n/, "") : text;
+  }
+  const element = node as Element;
+  if (element.hasAttribute("data-markdown-details")) return "\n";
+  const markdownCopy = element.getAttribute("data-markdown-copy");
+  if (markdownCopy !== null) {
+    return element.hasAttribute("data-markdown-mermaid") ? "\n" : markdownCopy;
+  }
+  const tag = element.tagName;
+  if (
+    tag === "BR" ||
+    tag === "HR" ||
+    tag === "P" ||
+    tag === "PRE" ||
+    element.hasAttribute(ALERT_ATTRIBUTE) ||
+    /^H[1-6]$/.test(tag)
+  ) {
+    return "\n";
+  }
+  if (tag === "INPUT") {
+    return element.closest("li")?.querySelector(LIST_ITEM_CHECKBOX) === element ? "" : "]";
+  }
+  if (tag === "IMG") return element.getAttribute("alt") && element.getAttribute("src") ? ")" : "";
+  if (tag === "A") {
+    if (element.hasAttribute("data-footnote-backref")) return "";
+    if (element.hasAttribute("data-footnote-ref")) return "]";
+  }
+  if (tag === "UL" || tag === "OL") return numberedListItems(element).length > 0 ? "\n" : "";
+  const marker = inlineRunMarker(element);
+  if (marker === "`") return "`";
+  if (tag === "CODE") return element.textContent ?? "";
+  const inner = trailingTextOf(element.childNodes, inTableCell);
+  if (!inner) return "";
+  if (marker) return marker;
+  if (LINE_START_TAGS.has(tag) && tag !== "DL" && tag !== "DT" && tag !== "DD") return "\n";
+  if (
+    (tag === "SUP" || tag === "SUB") &&
+    elementScriptNumber(element, element.textContent ?? "") !== null
+  ) {
+    return "²";
+  }
+  return inner;
+}
+
+function serializeChildren(
+  node: Node,
+  inTableCell = false,
+  following = "",
+  preceding = "",
+): string {
+  return serializeNodes(node.childNodes, inTableCell, following, preceding);
+}
+
+function serializeNodes(
+  nodes: Iterable<Node>,
+  inTableCell = false,
+  following = "",
+  preceding = "",
+): string {
+  const groups: Array<
+    { kind: "node"; node: Node } | { kind: "run"; marker: string; nodes: Element[] }
+  > = [];
+  for (const child of nodes) {
+    if (isIgnorableChild(child, inTableCell)) continue;
+    const marker = inlineRunMarker(child);
+    const previous = groups.at(-1);
+    if (marker && previous?.kind === "run" && previous.marker === marker) {
+      previous.nodes.push(child as Element);
+    } else if (marker) {
+      groups.push({ kind: "run", marker, nodes: [child as Element] });
+    } else {
+      groups.push({ kind: "node", node: child });
+    }
+  }
+
+  const precedings: string[] = [];
+  let before = preceding;
+  for (const group of groups) {
+    precedings.push(before);
+    const trailing =
+      group.kind === "node"
+        ? trailingText(group.node, inTableCell)
+        : trailingTextOf(group.nodes, inTableCell);
+    if (trailing) before = trailing;
+  }
+
   // A bare URL can absorb the next link or emphasis marker. Serialize right to left
   // so Words sees the actual Markdown that follows, without reserializing siblings.
   const parts: string[] = [];
-  for (let i = node.childNodes.length - 1; i >= 0; i--) {
-    const child = node.childNodes[i]!;
-    const next = serializeNode(child, inTableCell, following);
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const group = groups[i]!;
+    const next =
+      group.kind === "node"
+        ? serializeNode(
+            group.node,
+            inTableCell,
+            following,
+            startsLine(group.node) ? "" : precedings[i]!,
+          )
+        : group.marker === "`"
+          ? serializeInlineCode(
+              group.nodes.map((element) => element.textContent ?? "").join(""),
+              inTableCell,
+            )
+          : wrapInlineMarker(
+              serializeNodes(
+                group.nodes.flatMap((element) => [...element.childNodes]),
+                inTableCell,
+              ),
+              group.marker,
+            );
     parts.push(next);
     if (!next) continue;
-    if (startsLine(child)) following = "";
+    if (group.kind === "node" && startsLine(group.node)) following = "";
     else following = /[ \t\r\n</]/.test(next) ? next : next + following;
   }
 
   let out = "";
-  for (const child of node.childNodes) {
+  for (const group of groups) {
     const next = parts.pop()!;
-    if (next && out && !out.endsWith("\n") && startsLine(child)) out += "\n\n";
+    if (next && out && group.kind === "node" && startsLine(group.node)) {
+      if (!out.endsWith("\n")) out += "\n\n";
+      // After one line break a paragraph would join the text above, and a rule would underline it.
+      else if (/^(?:HR|P)$/.test(group.node.nodeName) && /[^\n]\n$/.test(out.slice(-2)))
+        out += "\n";
+    }
     // Text ending in an unescaped `!` would turn a following link into an image.
     if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
       let backslashes = 0;
@@ -559,7 +783,12 @@ function serializeChildren(node: Node, inTableCell = false, following = ""): str
   return out;
 }
 
-function serializeNode(node: Node, inTableCell: boolean, following: string): string {
+function serializeNode(
+  node: Node,
+  inTableCell: boolean,
+  following: string,
+  preceding: string,
+): string {
   if (node.nodeType === Node.TEXT_NODE) {
     let text = node.textContent ?? "";
     // A <br> already wrote the line ending that follows it.
@@ -610,7 +839,7 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
 
   switch (element.tagName) {
     case "BR":
-      return "\n";
+      return inTableCell ? "<br>" : "\n";
     case "HR":
       return `${BLOCK_GUARD}---\n\n`;
     case "P":
@@ -619,39 +848,18 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
       const content = element.textContent ?? "";
-      if (!content) return "";
-      if (isBlockCodeElement(element, content)) {
-        return protectVerbatim(escapeTablePipes(content, inTableCell));
-      }
-      if (inTableCell && content.includes("|")) {
-        // GFM consumes one backslash before a pipe in code. An odd literal run would
-        // make the escaped pipe a column break, so put just that pipe between spans.
-        const spans = content.split(/(?<=(?:^|[^\\])(?:\\\\)*\\)\|/);
-        return protectVerbatim(
-          spans.map((span) => span && wrapInlineCode(escapeTablePipes(span, true))).join("\\|"),
-        );
-      }
-      return protectVerbatim(wrapInlineCode(content));
+      return content ? protectVerbatim(escapeTablePipes(content, inTableCell)) : "";
     }
     case "SUP":
     case "SUB": {
-      const content = serializeChildren(element, inTableCell, following);
+      const content = serializeChildren(element, inTableCell, following, preceding);
       return elementScriptNumber(element, content) ?? content;
     }
-    case "STRONG":
-    case "B":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "**");
-    case "EM":
-    case "I":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "*");
-    case "DEL":
-    case "S":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "~~");
     case "A":
-      return serializeAnchor(element, inTableCell, following);
+      return serializeAnchor(element, inTableCell, following, preceding);
     case "SPAN":
       // Chat can wrap a link and its punctuation in a span, with the rest of "?q" outside.
-      return serializeChildren(element, inTableCell, following);
+      return serializeChildren(element, inTableCell, following, preceding);
     case "IMG": {
       const alt = escapeTablePipes(element.getAttribute("alt") ?? "", inTableCell);
       const src = escapeTablePipes(element.getAttribute("src") ?? "", inTableCell);
@@ -681,16 +889,16 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
       return content && !content.endsWith("\n") ? `${content}\n` : content;
     }
     default:
-      return serializeChildren(element, inTableCell);
+      return serializeChildren(element, inTableCell, "", preceding);
   }
 }
 
-interface SoleCodeBlockScan {
-  pre: Element | null;
+interface SoleCodeScan {
+  code: Element | null;
   other: boolean;
 }
 
-function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
+function scanForSoleCode(node: Node, scan: SoleCodeScan, topLevel = false): void {
   for (const child of node.childNodes) {
     if (scan.other) return;
     if (child.nodeType === Node.TEXT_NODE) {
@@ -710,9 +918,12 @@ function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
       continue;
     }
     if (isSkippedElement(element)) continue;
-    if (element.tagName === "PRE") {
-      if (scan.pre) scan.other = true;
-      else scan.pre = element;
+    if (
+      element.tagName === "PRE" ||
+      (topLevel && element.tagName === "CODE" && element.textContent)
+    ) {
+      if (scan.code) scan.other = true;
+      else scan.code = element;
       continue;
     }
     if (element.tagName === "IMG" || element.tagName === "HR") {
@@ -720,20 +931,13 @@ function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
       continue;
     }
     if (element.tagName === "LI") {
-      const preBeforeItem = scan.pre;
-      scanForSoleCodeBlock(element, scan);
-      if (!scan.other && scan.pre === preBeforeItem) scan.other = true;
+      const codeBeforeItem = scan.code;
+      scanForSoleCode(element, scan);
+      if (!scan.other && scan.code === codeBeforeItem) scan.other = true;
       continue;
     }
-    scanForSoleCodeBlock(element, scan);
+    scanForSoleCode(element, scan, topLevel && element.tagName === "P");
   }
-}
-
-// Selecting a block's final newline pulls in its closing pre even when only code was highlighted.
-function soleCodeBlock(container: Node): Element | null {
-  const scan: SoleCodeBlockScan = { pre: null, other: false };
-  scanForSoleCodeBlock(container, scan);
-  return scan.other ? null : scan.pre;
 }
 
 function tidyMarkdown(markdown: string): string {
@@ -753,8 +957,14 @@ function tidyMarkdown(markdown: string): string {
 }
 
 export function serializeRenderedMarkdownFragment(container: Node): string {
-  const codeBlock = soleCodeBlock(container);
-  if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
+  // Dragging just past code clones its wrapper, and a triple-click clones its paragraph too.
+  // Inline code nested any deeper can belong to a link or table.
+  const scan: SoleCodeScan = { code: null, other: false };
+  scanForSoleCode(container, scan, true);
+  if (!scan.other && scan.code) {
+    const text = scan.code.textContent ?? "";
+    return scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text;
+  }
   return tidyMarkdown(serializeChildren(container));
 }
 
@@ -964,20 +1174,6 @@ const CELL_NBSP = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
-/**
- * A plain number in <sup> or <sub> as Unicode script digits, so 10<sup>9</sup> stays
- * distinct from 109 in plain text. Anything else returns null.
- */
-export function scriptNumber(tagName: string, text: string): string | null {
-  const tag = tagName.toLowerCase();
-  if ((tag !== "sup" && tag !== "sub") || !/^\s*[+−-]?\d+\s*$/u.test(text)) return null;
-  const [digits, plus, minus] = tag === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
-  return text
-    .replace("+", plus)
-    .replace(/[−-]/u, minus)
-    .replace(/\d/gu, (digit) => digits[Number(digit)]!);
-}
-
 /** Linked footnotes and other markup inside <sup> or <sub> are left alone. */
 function elementScriptNumber(element: Element, text: string): string | null {
   return element.children.length ? null : scriptNumber(element.tagName, text);
@@ -992,6 +1188,8 @@ function preformattedCellText(text: string): string {
 }
 
 const imageLabelEnds = new WeakMap<string[], number>();
+// The number each ordered list item shows, set when its list is reached.
+const listItemNumbers = new WeakMap<Element, number>();
 
 /** Collects a cell's text with block edges and breaks marked, and each formula as its TeX. */
 function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean): void {
@@ -1014,7 +1212,11 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       }
       continue;
     }
-    if (isSkippedElement(element, true) && !element.hasAttribute("data-markdown-copy")) continue;
+    // A details summary renders as its toggle button, yet its text is what the cell shows.
+    const kept =
+      element.hasAttribute("data-markdown-copy") ||
+      element.hasAttribute("data-markdown-details-summary");
+    if (isSkippedElement(element, true) && !kept) continue;
     if (element.tagName === "INPUT") {
       parts.push(checkboxMarker(element));
       continue;
@@ -1053,6 +1255,26 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       collectHtmlCellText(element, parts, true);
       continue;
     }
+    if (element.tagName === "OL") {
+      // Lettered, reversed and nested lists (lower-alpha in chat) and task items (the checkbox
+      // replaces the marker) do not show these numbers.
+      const shown =
+        !["type", "reversed"].some((name) => element.hasAttribute(name)) &&
+        !element.parentElement?.closest("ol");
+      for (const { item, number } of numberedListItems(element)) {
+        if (shown && !item.classList.contains("task-list-item")) listItemNumbers.set(item, number);
+        else listItemNumbers.delete(item);
+      }
+    }
+    const number = listItemNumbers.get(element);
+    if (number !== undefined) {
+      // As in the Markdown copy, an item keeps its number, before any paragraph it starts with.
+      const item: string[] = [];
+      collectHtmlCellText(element, item, preformatted);
+      const text = item.join("").replace(/^[\u0001 \t\n\r\f]+/, "");
+      parts.push(CELL_BLOCK_EDGE, `${number}. ${text}`, CELL_BLOCK_EDGE);
+      continue;
+    }
     // Cells of a nested table stay apart on their row's line.
     const separator = element.tagName === "TD" || element.tagName === "TH" ? " " : "";
     const boundary = HTML_CELL_BLOCK_TAGS.has(element.tagName) ? CELL_BLOCK_EDGE : separator;
@@ -1078,21 +1300,22 @@ function htmlCellContent(cell: Element): string {
   let pendingBlockEdge = false;
   for (const token of tokens) {
     if (token === CELL_LINE_BREAK) {
-      html = `${html.replace(/ +$/, "")}<br>`;
+      html += "<br>";
       atLineStart = true;
       pendingBlockEdge = false;
     } else if (token === CELL_BLOCK_EDGE) {
       pendingBlockEdge = true;
     } else {
-      const text = atLineStart || pendingBlockEdge ? token.replace(/^ +/, "") : token;
+      // A break, a block edge or the cell's end is on each side of a text token.
+      const text = token.replace(/^ +| +$/g, "");
       if (!text) continue;
-      if (pendingBlockEdge && !atLineStart) html = `${html.replace(/ +$/, "")}<br>`;
+      if (pendingBlockEdge && !atLineStart) html += "<br>";
       html += escapeHtml(text.replaceAll(CELL_NBSP, "\u00a0")).replaceAll("\u00a0", "&nbsp;");
       atLineStart = false;
       pendingBlockEdge = false;
     }
   }
-  return html.replace(/ +$/, "");
+  return html;
 }
 
 /** Physical alignment for a paste target; logical values follow the table direction. */
@@ -1218,6 +1441,18 @@ function sanitizedHtmlFrom(container: Element): string {
   for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
     wrapper.replaceWith(mathSourceElement(wrapper));
   }
+  // A details summary renders as its toggle button, which is dropped below with other controls.
+  for (const summary of container.querySelectorAll("[data-markdown-details-summary]")) {
+    const paragraph = document.createElement("p");
+    paragraph.append(...summary.childNodes);
+    summary.replaceWith(paragraph);
+  }
+  // Attachments and skills render as button chips, whose names belong to the sentence.
+  for (const label of container.querySelectorAll(
+    'button:not(.chat-markdown-file-link) > [data-slot="context-chip-label"]',
+  )) {
+    label.parentElement!.replaceWith(label);
+  }
   for (const node of container.querySelectorAll(SANITIZED_HTML_SELECTOR)) {
     if (
       node.classList.contains("chat-markdown-file-link") ||
@@ -1228,6 +1463,10 @@ function sanitizedHtmlFrom(container: Element): string {
       }
       continue;
     }
+    if (node.tagName === "INPUT" && !isSkippedElement(node, true)) {
+      node.replaceWith(checkboxMarker(node));
+      continue;
+    }
     node.remove();
   }
   return `<meta charset="utf-8">${container.innerHTML}`;
@@ -1236,12 +1475,12 @@ function sanitizedHtmlFrom(container: Element): string {
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
 
 function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
-  return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
+  return isElementNode(node) && (node.tagName === "OL" || node.tagName === "UL");
 }
 
 // GitHub alert callouts render as a wrapper div and copy as a quote with their marker.
 const isQuote = (node: Node | null): node is Element =>
-  node instanceof Element && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
+  isElementNode(node) && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
 
 function enclosingQuotes(from: Element | null): Element[] {
   const quotes: Element[] = [];
@@ -1253,18 +1492,22 @@ function enclosingQuotes(from: Element | null): Element[] {
 }
 
 function enclosingWrappers(node: Node, range: Range): Element[] {
-  const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
+  const ref = (isElementNode(node) ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
   if (isList(node) && node.parentElement?.hasAttribute("data-footnotes")) {
     return [node, node.parentElement];
   }
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
   if (isList(node) || isQuote(node)) return [node, ...enclosingQuotes(node.parentElement)];
-  if (node instanceof HTMLLIElement && [...range.cloneContents().children].some(startsLine)) {
+  if (
+    isElementNode(node) &&
+    node.tagName === "LI" &&
+    [...range.cloneContents().children].some(startsLine)
+  ) {
     const quotes = enclosingQuotes(node.parentElement);
     if (quotes.length > 0) return [node, ...quotes];
   }
-  if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
+  if (!isElementNode(node) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
     if (!TABLE_CONTAINERS.has(current.tagName)) return [];
@@ -1288,15 +1531,15 @@ function emptyListBoundary(
   side: "start" | "end",
 ): Element | null {
   const next = (node: Node) => (side === "start" ? node.nextSibling : node.previousSibling);
-  if (node instanceof Text && offset !== (side === "start" ? node.length : 0)) return null;
+  if (isTextNode(node) && offset !== (side === "start" ? node.length : 0)) return null;
 
   let boundary: Element | null = null;
   let remaining = node.childNodes[side === "start" ? offset : offset - 1] ?? null;
   while (node !== ancestor && node.parentNode) {
     for (let sibling = remaining; sibling; sibling = next(sibling)) {
-      if (sibling instanceof Text && !sibling.data.trim()) continue;
+      if (isTextNode(sibling) && !sibling.data.trim()) continue;
       if (
-        sibling instanceof Element &&
+        isElementNode(sibling) &&
         isSkippedElement(sibling, Boolean(sibling.parentElement?.closest("td, th"))) &&
         !sibling.hasAttribute("data-markdown-copy") &&
         !sibling.hasAttribute("data-markdown-details")
@@ -1306,19 +1549,19 @@ function emptyListBoundary(
       return boundary;
     }
     // A block copied from its attribute, like a diagram, holds only skipped chrome yet is selected.
-    if (node instanceof Element && node.hasAttribute("data-markdown-copy")) return boundary;
-    if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
+    if (isElementNode(node) && node.hasAttribute("data-markdown-copy")) return boundary;
+    if (isElementNode(node) && node.tagName === "LI" && isList(node.parentNode)) {
       boundary = node;
     } else if (boundary && isList(node)) {
       boundary = node;
     } else if (
-      node instanceof Element &&
+      isElementNode(node) &&
       ((node.tagName === "TD" || node.tagName === "TH") && node.parentElement?.tagName === "TR"
         ? hasTableContent(node)
         : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
     ) {
       boundary = node;
-    } else if (node instanceof Element && startsLine(node) && !node.closest("table")) {
+    } else if (isElementNode(node) && startsLine(node) && !node.closest("table")) {
       // A triple-click ends at the start of the next block; cloned, it copies as an empty shell.
       boundary = node;
     }
@@ -1364,18 +1607,21 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   for (let depth = 1; depth < wrappers.length; depth += 1) clone = clone?.firstChild ?? null;
   // A row copied from mid-row lacks its earlier cells; padding waits so the chain walk stays intact.
   const rowPadding: Array<[Element, Element]> = [];
+  // Checkboxes before a mid-item start also wait, since they go in front of the first child.
+  const taskBoxes: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
-    if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+    if (!isElementNode(clone) || !isElementNode(source)) continue;
     const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
-    if (source.tagName === "TR" && firstCopied instanceof Element) {
+    if (source.tagName === "TR" && isElementNode(firstCopied)) {
       rowPadding.push([clone, firstCopied]);
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
+      // The wrapper preserves nesting, but its checkbox belongs to the unselected parent task.
+      if (firstCopied && isList(firstCopied)) continue;
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
-        // Keep the first-child chain intact for nested items.
-        clone.append(checkbox.cloneNode(false));
+        taskBoxes.push([clone, checkbox]);
       }
       continue;
     }
@@ -1395,6 +1641,11 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     item.querySelector(LIST_ITEM_CHECKBOX)?.remove();
     item.replaceWith(...item.childNodes);
   }
+  for (const [copy, checkbox] of taskBoxes) {
+    const first = copy.firstElementChild;
+    const line = checkbox.parentElement?.tagName === "P" && first?.tagName === "P" ? first : copy;
+    line.prepend(checkbox.cloneNode(false), " ");
+  }
   for (const [row, firstCell] of rowPadding) {
     const table = row.closest("table");
     if (!table || table.querySelectorAll(":scope > tr, :scope > * > tr").length < 2) continue;
@@ -1407,7 +1658,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (cells.length === 1) container.replaceChildren(...cells[0]!.childNodes);
   }
   // Copied without its table, a cell's checkbox would be skipped instead of copied as its marker.
-  const ancestorElement = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  const ancestorElement = isElementNode(ancestor) ? ancestor : ancestor.parentElement;
   if (!ancestorElement?.closest("table") || container.querySelector(":scope > table")) return;
   for (const box of container.querySelectorAll(
     'input[type="checkbox"]:not(li > input, li > p > input)',
@@ -1431,8 +1682,7 @@ export function chatMarkdownClipboardPayload(
       indentation.remove();
     }
     const ancestor = range.commonAncestorContainer;
-    const ancestorElement =
-      ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
+    const ancestorElement = isElementNode(ancestor) ? ancestor : ancestor.parentElement;
     const diagramSource = ancestorElement
       ?.closest("[data-markdown-mermaid]")
       ?.getAttribute("data-markdown-copy");

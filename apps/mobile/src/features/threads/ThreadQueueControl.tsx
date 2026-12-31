@@ -11,19 +11,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type EnvironmentId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -47,6 +44,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import type { ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -161,13 +159,18 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
+  const queuedRuns = workflow?.queuedRuns ?? [];
   const editBlockedReason = queuedRunEditBlockedReason(
     {
       openQuestionCount: pendingRequests?.userInputs.length ?? 0,
+      otherEditOpen: editing !== null && queuedRuns.some(({ run }) => run.id !== editing.runId),
     },
     m,
   );
-  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
+  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, {
+    label: "promote queued message",
+    reportFailure: false,
+  });
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
@@ -179,7 +182,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
-  const queuedRuns = workflow?.queuedRuns ?? [];
   const mentionedModels = useModelMentions(
     target.environmentId,
     queuedRuns.map(({ text }) => text).join("\n"),
@@ -261,6 +263,33 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+      const restart = queuedSkillRestart(error, workflow?.activeRun, m);
+      if (restart) {
+        Dialog.confirm({
+          title: restart.title,
+          message: restart.message,
+          confirmText: restart.confirmText,
+          cancelText: restart.cancelText,
+          onConfirm: async () => {
+            if (busyRef.current) return;
+            busyRef.current = true;
+            setBusyRunId(runId);
+            const retry = await promote({
+              ...target,
+              input: { threadId: target.threadId, queuedRunId: runId, ...restart.input },
+            });
+            busyRef.current = false;
+            setBusyRunId(null);
+            if (retry._tag === "Failure" && !isAtomCommandInterrupted(retry)) {
+              Dialog.alert(
+                m(msg("Could not send queued message")),
+                errorDisplayMessage(squashAtomCommandFailure(retry), m) ?? m(msg("Try again.")),
+              );
+            }
+          },
+        });
+        return;
+      }
       Dialog.alert(
         beforeRunId !== undefined
           ? m(msg("Could not save the queued message"))
@@ -347,6 +376,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             controls.displayText,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the action.
+        const removeAccessibility: ThreadSwipeAccessibility = {
+          accessibilityActions: controls.canDismiss
+            ? [{ name: "remove", label: m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL) }]
+            : [],
+          onAccessibilityAction: ({ nativeEvent }) => {
+            if (nativeEvent.actionName === "remove") void act(run.id, "remove");
+          },
+        };
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -356,6 +394,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             >
               <View className="mx-5 flex-row items-center border-b border-border">
                 <Menu
+                  {...removeAccessibility}
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
@@ -395,6 +434,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   }
                 >
                   <Pressable
+                    {...removeAccessibility}
                     accessibilityRole="button"
                     accessibilityLabel={title}
                     accessibilityHint={
@@ -432,10 +472,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       </Text>
                     </View>
                     {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
+                      <Text className="shrink-0 text-2xs tracking-wide text-primary-text">
                         {gt({
                           context: "status badge on the queued message being edited",
-                        })`Editing`}
+                        })`Editing`.toUpperCase()}
                       </Text>
                     ) : null}
                   </Pressable>
@@ -490,6 +530,7 @@ function QueueRowSwipeable(props: {
   readonly children: React.ReactNode;
 }) {
   const swipeableRef = useRef<SwipeableMethods | null>(null);
+  const [open, setOpen] = useState(false);
   const gt = useGT();
   const m = useMessages();
   return (
@@ -503,7 +544,9 @@ function QueueRowSwipeable(props: {
       failOffsetY={[-12, 12]}
       containerStyle={{ backgroundColor: props.background, flex: 1 }}
       childrenContainerStyle={{ backgroundColor: props.background }}
+      onSwipeableClose={() => setOpen(false)}
       onSwipeableOpen={(direction) => {
+        setOpen(true);
         // oxlint-disable-next-line typescript/no-unsafe-enum-comparison -- SwipeDirection.RIGHT is the string "right" at runtime, and comparing the literal avoids a runtime import of the enum from the library's internal props module
         if (direction !== "right") return;
         swipeableRef.current?.close();
@@ -513,6 +556,9 @@ function QueueRowSwipeable(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL)}
+          // A closed row covers this button, so VoiceOver's tap on it would land on Send now.
+          accessibilityElementsHidden={!open}
+          importantForAccessibility={open ? "auto" : "no-hide-descendants"}
           disabled={!props.enabled}
           onPress={() => {
             swipeableRef.current?.close();

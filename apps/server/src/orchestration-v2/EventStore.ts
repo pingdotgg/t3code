@@ -1,11 +1,12 @@
+import type {
+  ApplicationProjectEvent,
+  ApplicationStoredEvent,
+} from "@t3tools/contracts/applicationEvent";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type ApplicationProjectEvent,
-  type ApplicationStoredEvent,
-  CommandId,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,6 +52,7 @@ export interface EventStoreV2Shape {
   readonly prepareProgressInsert?: NonNullable<
     OrchestrationEventStore.OrchestrationEventStore["Service"]["prepareProgressInsert"]
   >;
+  readonly prepareAppend: OrchestrationEventStore.OrchestrationEventStore["Service"]["prepareAppend"];
   readonly append: (input: {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -113,6 +115,7 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
         ...(applicationEvents.prepareProgressInsert && {
           prepareProgressInsert: applicationEvents.prepareProgressInsert,
         }),
+        prepareAppend: applicationEvents.prepareAppend,
         append: Effect.fn("EventStoreV2.append")(function (input) {
           return applicationEvents.appendAgentEvents(input).pipe(
             Effect.mapError(

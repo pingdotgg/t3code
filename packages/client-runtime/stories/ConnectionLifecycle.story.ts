@@ -1,9 +1,14 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 
+import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
+import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Auth, Connection } = Story;
+const { Auth, Connection, Onboarding, Shell } = Story;
 
 describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
@@ -91,6 +96,303 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("1 second"),
         Story.Client.awaitConnected(remote, { minGeneration: 2 }),
         Connection.expectStorage(remote, { hasServerConfigCache: true }),
+      );
+    },
+  );
+
+  it.effect(
+    "opens a paired DPoP socket without waiting for its ticket, and uses tickets once a header upgrade is refused",
+    () => {
+      const paired = Story.Host.define("env-dpop-headers", {
+        label: "Paired Box",
+        httpBaseUrl: "http://192.168.1.70:3773",
+        dpopEnabled: true,
+      });
+      const bearer = Story.Host.define("env-bearer-tickets", {
+        label: "Bearer Box",
+        httpBaseUrl: "https://bearer.example.test",
+      });
+      const tickets = (count: number) => ({
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count },
+      });
+
+      return Story.make({
+        name: "direct-dpop-header-upgrade-and-ticket-fallback",
+        connection: { directWebSocketHeaders: "dpop" },
+        hosts: [paired, bearer],
+      })(
+        // DPoP-only headers leave a Bearer pairing on tickets, which a proxy that drops
+        // upgrade headers lets through.
+        Connection.setEndpoint(bearer, { headerSockets: "refused" }),
+        Story.Client.registerBearer(bearer),
+        Story.Client.awaitConnected(bearer, { minGeneration: 1 }),
+        Connection.expectTransport(bearer, { socketCount: 1, ...tickets(1) }),
+
+        // The ticket is requested beside the socket with headers, which does not wait for it: the
+        // clock stands still here, so the ticket never arrives.
+        Auth.setHostFault(paired, { wsTicket: { status: "slow", delay: "4 seconds" } }),
+        Story.Client.pair(paired),
+        Story.Client.awaitConnected(paired, { minGeneration: 1 }),
+        Connection.expectTransport(paired, { socketCount: 1, ...tickets(1) }),
+
+        Connection.setEndpoint(paired, { headerSockets: "refused", httpDelay: "20 millis" }),
+        Auth.setHostFault(paired, { wsTicket: { status: 503, once: true } }),
+        Story.Host.dropSockets(paired, { code: 1012 }),
+        Story.Client.awaitPhase(paired, "backoff"),
+        Story.Client.retryNow(paired),
+        Connection.stepUntil(paired, { step: "10 millis", maxSteps: 10, phase: "connecting" }),
+        Connection.stepUntil(paired, { step: "10 millis", maxSteps: 10, phase: "backoff" }),
+        Connection.expectTransport(paired, { socketCount: 2, ...tickets(2) }),
+        Connection.setEndpoint(paired, { httpDelay: null }),
+
+        // The address is remembered even though the ticket failed too, so the next connects do
+        // not repeat the refused upgrade.
+        Story.Client.retryNow(paired),
+        Story.Client.awaitConnected(paired, { minGeneration: 2 }),
+        Connection.expectTransport(paired, { socketCount: 3, ...tickets(3) }),
+
+        // An hour later the reason may have passed, so headers are tried again.
+        Connection.setEndpoint(paired, { headerSockets: "ok" }),
+        Story.advance("1 hour"),
+        Story.Host.dropSockets(paired, { code: 1012 }),
+        Story.Client.awaitPhase(paired, "backoff"),
+        Story.Client.retryNow(paired),
+        Story.Client.awaitConnected(paired, { minGeneration: 3 }),
+        Connection.expectTransport(paired, { socketCount: 4, ...tickets(4) }),
+      );
+    },
+  );
+
+  // Whatever a host does with header sockets, they may only cost a connect two seconds. The token
+  // for the ticket goes out at once, while the address has just shown that it is the host's.
+  for (const headerSockets of ["ignored", "closed", "silent"] as const) {
+    it.effect(
+      `a host with ${headerSockets} header sockets connects with a ticket soon after`,
+      () => {
+        const box = Story.Host.define(`env-${headerSockets}-headers`, {
+          label: "No Headers",
+          httpBaseUrl: "http://192.168.1.61:3773",
+          dpopEnabled: true,
+        });
+        return Story.make({
+          name: `header-sockets-${headerSockets}`,
+          connection: { directWebSocketHeaders: "dpop" },
+          hosts: [box],
+        })(
+          Story.Client.pair(box),
+          Story.Client.awaitConnected(box, { minGeneration: 1 }),
+          Connection.setEndpoint(box, { headerSockets }),
+          Story.Host.dropSockets(box, { code: 1012 }),
+          Story.Client.awaitPhase(box, "backoff"),
+          Story.advance("400 millis"),
+          Connection.expectTransport(box, {
+            httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 2 },
+          }),
+          Connection.stepUntil(box, { step: "100 millis", maxSteps: 30, connected: true }),
+          Connection.expectState(box, { phase: "connected" }),
+
+          // Android stops the timers of a closed app, so nothing waits for one there.
+          Story.advance("1 hour"),
+          Story.do("the app is left", (state) => state.platform.appState.set("background")),
+          Story.Host.dropSockets(box, { code: 1012 }),
+          Story.Client.awaitPhase(box, "backoff"),
+          Story.advance("400 millis"),
+          Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        );
+      },
+    );
+  }
+
+  it.effect("a slow host that ignores header sockets connects within the setup time", () => {
+    const box = Story.Host.define("env-slow-setup", {
+      label: "Slow Setup",
+      httpBaseUrl: "http://100.64.1.62:3773",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "ignored-header-upgrade-slow-setup",
+      connection: { directWebSocketHeaders: "dpop" },
+      hosts: [box],
+    })(
+      Story.Client.pair(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { httpSilent: true }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("65 minutes"),
+      Connection.setEndpoint(box, {
+        httpSilent: false,
+        httpDelay: "9 seconds",
+        headerSockets: "ignored",
+      }),
+      Story.Network.setStatus("offline"),
+      Story.Network.setStatus("online"),
+      Story.Client.awaitPhase(box, "connecting"),
+
+      // The descriptor, a new token and a ticket take 14.9 of the 15 s for setup. The ticket is in
+      // time, so its socket may open later than that.
+      Story.advance("5 seconds"),
+      Connection.setEndpoint(box, { httpDelay: "5400 millis" }),
+      Story.advance("4 seconds"),
+      Connection.setEndpoint(box, { httpDelay: "500 millis" }),
+      Story.advance("5400 millis"),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 14, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+    );
+  });
+
+  // A token sent later than the address check can reach another machine.
+  it.effect("a socket carries no token while the device id still loads from storage", () => {
+    const box = Story.Host.define("env-ticket-only", {
+      label: "Ticket Only",
+      httpBaseUrl: "http://192.168.1.63:3773",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "header-upgrade-not-offered",
+      connection: { directWebSocketHeaders: "dpop" },
+      hosts: [box],
+    })(
+      Story.Client.pair(box),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+      Story.do("the only socket used a ticket", (state) => {
+        expect(state.host(box).sockets.map((socket) => socket.headers)).toEqual([undefined]);
+      }),
+    ).pipe(
+      Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+        id: Effect.delay(Effect.succeedNone, "200 millis"),
+      }),
+    );
+  });
+
+  it.effect("a socket that is not open yet keeps its token when the network changes", () => {
+    const box = Story.Host.define("env-moved-network", {
+      label: "Moved Network",
+      httpBaseUrl: "http://192.168.1.64:3773",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "header-upgrade-network-change",
+      connection: { directWebSocketHeaders: "dpop" },
+      hosts: [box],
+    })(
+      Story.Client.pair(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("signing takes a while", (state) => {
+        state.dpopSigner.socketProofDelay = "500 millis";
+      }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, phase: "connecting" }),
+      Connection.expectTransport(box, {
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 2 },
+      }),
+
+      // The address may be another machine's now, and only the old one has shown who it is.
+      Story.Network.wakeup("network-changed"),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 40, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+
+      // The same while an expired token is renewed, which can take longer than the check.
+      Connection.setEndpoint(box, { httpSilent: true }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("65 minutes"),
+      Connection.setEndpoint(box, { httpSilent: false, httpDelay: "400 millis" }),
+      Story.Network.setStatus("offline"),
+      Story.Network.setStatus("online"),
+      Story.Client.awaitPhase(box, "connecting"),
+      Story.advance("600 millis"),
+      Connection.expectTransport(box, { httpRequests: { pathname: "/oauth/token", count: 2 } }),
+      Story.Network.wakeup("network-changed"),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 60, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+
+      // A retry the user asked for goes on while the device is offline between two networks.
+      Connection.setEndpoint(box, { httpDelay: null }),
+      Story.advance("1 minute"),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.Client.retryNow(box),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, phase: "connecting" }),
+      Story.Network.setStatus("offline"),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 60, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+      Story.do("every later socket used a ticket", (state) => {
+        const [, ...later] = state.host(box).sockets;
+        expect(later.map((socket) => socket.headers)).toEqual([undefined, undefined, undefined]);
+      }),
+    );
+  });
+
+  // A ticket for a new token has 10 s, one for a cached token 3 s. The header socket mints the
+  // token, and its ticket must not count that as cached.
+  it.effect(
+    "the ticket after an ignored header upgrade keeps the time a new token gives it",
+    () => {
+      const relay = "https://slow-ticket.example.test";
+      const lan = "http://192.168.1.62:3773";
+      const box = Story.Host.define("env-slow-ticket", {
+        label: "Slow Ticket",
+        httpBaseUrl: relay,
+        aliasOrigins: [lan],
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "ignored-header-upgrade-new-token-slow-ticket",
+        connection: { directWebSocketHeaders: "dpop" },
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 20, preparedUrl: lan }),
+        Story.advance("31 seconds"),
+        Auth.setRelayDpop(box, null),
+        Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "4 seconds" } }),
+        Connection.setEndpoint(box, { origin: relay, failSocketOpen: true }),
+        Connection.setEndpoint(box, { origin: lan, headerSockets: "ignored" }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 70, connected: true }),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrlContains: lan } }),
+      );
+    },
+  );
+
+  it.effect(
+    "a route that answers no upgrade makes way for T3 Connect after its ticket socket",
+    () => {
+      const relay = "https://two-routes.example.test";
+      const direct = "http://192.168.1.60:3773";
+      const box = Story.Host.define("env-two-routes", {
+        label: "Two Routes",
+        httpBaseUrl: direct,
+        aliasOrigins: [relay],
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "unanswered-upgrades-relay-fallback",
+        connection: { directWebSocketHeaders: "dpop" },
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.pair(box),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.setEndpoint(box, { origin: direct, socketOpenSilent: true }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        // 15 s for the ticket socket, as without headers.
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 175,
+          connected: true,
+          preparedUrl: relay,
+        }),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: relay } }),
       );
     },
   );
@@ -845,6 +1147,70 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "keeps the relay session until a better LAN has connected, and reconnects over the last route",
+    () => {
+      const lan = "http://192.168.1.62:3773";
+      const relay = "https://relay-upgrade.example.test";
+      const box = Story.Host.define("env-relay-upgrade", {
+        label: "Relay Upgrade",
+        httpBaseUrl: relay,
+        aliasOrigins: [lan],
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "relay-keeps-session-until-lan-connects",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        Story.do("the app is left", (state) => state.platform.appState.set("background")),
+        Story.advance("31 seconds"),
+        // The LAN answers its check, but its socket never opens.
+        Connection.setEndpoint(box, { origin: lan, failSocketOpen: true }),
+        Connection.watchPhases(box),
+        Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 20, preparedUrl: lan }),
+        Connection.expectEntry(box, { hasLearnedBearerRoute: true }),
+        Connection.expectState(box, { generation: 1, prepared: { httpBaseUrl: relay } }),
+
+        // Once it opens, the session moves without passing through a reconnect, even while the
+        // app is closed.
+        Connection.setEndpoint(box, { origin: lan, failSocketOpen: false }),
+        Connection.stepUntil(box, { step: "30 seconds", maxSteps: 20, preparedUrlIncludes: lan }),
+        Connection.expectState(box, { generation: 2, prepared: { httpBaseUrlContains: lan } }),
+        Connection.expectWatchedPhases(box, { all: "connected" }),
+        Story.do("the app is opened", (state) => state.platform.appState.set("active")),
+
+        // Away from home, only the first reconnect waits for the LAN to answer.
+        Connection.setEndpoint(box, { origin: lan, httpSilent: true, socketSilent: true }),
+        Story.Host.dropSockets(box),
+        Story.Client.awaitPhase(box, "backoff"),
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 20,
+          preparedUrl: relay,
+          connected: true,
+        }),
+        Connection.expectState(box, { generation: 3, prepared: { httpBaseUrl: relay } }),
+        Story.advance("31 seconds"),
+        Story.Host.dropSockets(box),
+        Story.Client.awaitPhase(box, "backoff"),
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 3,
+          preparedUrl: relay,
+          connected: true,
+        }),
+        Connection.expectState(box, { generation: 4, prepared: { httpBaseUrl: relay } }),
+      );
+    },
+  );
+
+  it.effect(
     "ignores in-flight wakeups during hung setup, times out at 15s, and cancels cleanly on offline",
     () => {
       const setupTimeoutBox = Story.Host.define("env-setup-timeout", {
@@ -928,6 +1294,253 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         httpRequests: { pathname: "/oauth/token", minIncrease: 3 },
       }),
       Connection.expectState(approvalBox, { minAttempt: 4 }),
+    );
+  });
+
+  it.effect(
+    "redials at once on a long wake while the interrupted retry's socket is opening",
+    () => {
+      const box = Story.Host.define("env-wake-socket-opening", {
+        label: "Workstation",
+        httpBaseUrl: "https://wake-socket-opening.example.test",
+        dpopEnabled: true,
+      });
+      const holdSocketOpen = (hold: boolean) =>
+        Story.Host.configure(box, `hold socket open: ${hold}`, (host) => {
+          host.endpointBehavior().socketOpenSilent = hold;
+        });
+      let socketsSoonAfterWake = 0;
+
+      return Story.make({
+        name: "long-wake-while-socket-opening",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Auth.setRelayDpop(box, { expiresInMs: 3_000_000 }),
+
+        Auth.rememberCounts(box),
+        holdSocketOpen(true),
+        Story.Host.dropSockets(box),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.advance("400 millis"),
+        Auth.expectCounts(box, { socketsDelta: 1 }),
+
+        holdSocketOpen(false),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("100 millis"),
+        Story.Host.configure(box, "record sockets 100 ms after the wake", (host) => {
+          socketsSoonAfterWake = host.sockets.length;
+        }),
+        // Asserting while the old attempt still closes would hang teardown on the paused clock.
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Story.do("the wake redialed within 100 ms", () => {
+          expect(socketsSoonAfterWake).toBe(3);
+        }),
+      );
+    },
+  );
+
+  it.effect("connects for 30 s after the app is used, then not until it is opened again", () => {
+    const box = Story.Host.define("env-left-app", {
+      label: "Workstation",
+      httpBaseUrl: "https://left-app.example.test",
+    });
+    const other = Story.Host.define("env-left-app-other", {
+      label: "Laptop",
+      httpBaseUrl: "https://left-app-other.example.test",
+    });
+    const setAppState = (appState: string) =>
+      Story.do(`the app becomes ${appState}`, (state) => state.platform.appState.set(appState));
+    const readAloudFrom = (...hosts: ReadonlyArray<typeof box>) =>
+      Story.do(`${hosts.length} hosts read aloud`, () =>
+        setBackgroundUse(
+          "read-aloud",
+          hosts.map((host) => host.environmentId),
+        ),
+      );
+    const dropAndWait = (duration: Duration.Input) => [
+      Story.Host.dropSockets(box),
+      Story.Host.dropSockets(other),
+      Story.advance(duration),
+    ];
+
+    return Story.make({
+      name: "left-app-rests",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box, other],
+    })(
+      Story.Relay.linkHost(box),
+      Story.Relay.linkHost(other),
+      Story.Client.registerRelay(box),
+      Story.Client.registerRelay(other),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.Client.awaitConnected(other, { minGeneration: 1 }),
+
+      // Control Center leaves the app on screen.
+      setAppState("inactive"),
+      Story.advance("1 minute"),
+      ...dropAndWait("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+
+      Story.advance("1 minute"),
+      setAppState("background"),
+      Story.advance("20 seconds"),
+      ...dropAndWait("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 3 }),
+      Story.Client.awaitConnected(other, { minGeneration: 3 }),
+
+      Story.advance("20 seconds"),
+      Connection.remember(box),
+      Connection.remember(other),
+      ...dropAndWait("5 minutes"),
+      Story.Network.setStatus("offline"),
+      Story.Network.setStatus("online"),
+      Story.advance("5 minutes"),
+      // A server update retries on its own while the server restarts.
+      Story.Client.retryNow(box),
+      Story.advance("1 minute"),
+      Connection.expectTransport(box, { socketCountUnchanged: true }),
+
+      // Reading aloud goes on behind the lock screen, and its environment makes each part.
+      readAloudFrom(box),
+      Story.advance("100 millis"),
+      Story.Client.awaitConnected(box, { minGeneration: 4 }),
+      Story.advance("1 minute"),
+      ...dropAndWait("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 5 }),
+      Connection.expectTransport(other, { socketCountUnchanged: true }),
+
+      // The 30 s start over when that work ends, with quick retries whatever failed before.
+      Connection.setEndpoint(box, { failSocketOpen: true }),
+      ...dropAndWait("10 minutes"),
+      readAloudFrom(),
+      Story.advance("5 seconds"),
+      Connection.setEndpoint(box, { failSocketOpen: false }),
+      Story.advance("20 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 6 }),
+      Story.advance("40 seconds"),
+      Connection.remember(box),
+      ...dropAndWait("5 minutes"),
+      Connection.expectTransport(box, { socketCountUnchanged: true }),
+      Connection.expectTransport(other, { socketCountUnchanged: true }),
+
+      setAppState("active"),
+      Story.Network.wakeup("application-active-long"),
+      Story.advance("100 millis"),
+      Story.Client.awaitConnected(box, { minGeneration: 7 }),
+      Story.Client.awaitConnected(other, { minGeneration: 4 }),
+    );
+  });
+
+  it.effect(
+    "an adopted SSH replacement may prepare for minutes, then times out if it stalls",
+    () => {
+      const oldOrigin = "http://127.0.0.1:4201";
+      const nextOrigin = "http://127.0.0.1:4202";
+      const sshHost = Story.Host.define("env-ssh-resume-timeout", {
+        label: "SSH Devbox",
+        httpBaseUrl: oldOrigin,
+        aliasOrigins: [nextOrigin],
+        acceptedBearerTokens: ["ssh-token-1"],
+      });
+      const configGate = Deferred.makeUnsafe<void>();
+      const prepareAt = (origin: string, delay: Duration.Input) =>
+        Story.do("configure SSH prepare", (state) =>
+          Effect.sync(() =>
+            state.platform.ssh.setPrepareHandler((input) =>
+              Effect.succeed({
+                bearerToken: input.bearerToken ?? "ssh-token-1",
+                bootstrap: {
+                  httpBaseUrl: origin,
+                  wsBaseUrl: origin.replace(/^http/, "ws"),
+                  pairingToken: null,
+                  target: {
+                    alias: "devbox",
+                    hostname: "devbox.internal",
+                    username: "julius",
+                    port: 22,
+                  },
+                },
+              }).pipe(Effect.delay(delay)),
+            ),
+          ),
+        );
+      const expectStage = (stage: "preparing" | "synchronizing") =>
+        Story.do(`replacement is ${stage}`, (state) =>
+          Effect.gen(function* () {
+            expect(yield* state.currentState(sshHost.environmentId)).toMatchObject({
+              phase: "connecting",
+              stage,
+              lastFailure: null,
+            });
+          }),
+        );
+
+      return Story.make({ name: "ssh-resume-adopted-replacement-timeout", hosts: [sshHost] })(
+        Onboarding.configureSsh(sshHost, {
+          provision: { label: "SSH Devbox", bearerToken: "ssh-token-1" },
+        }),
+        prepareAt(oldOrigin, 0),
+        Onboarding.registerSsh(),
+        Story.Client.awaitConnected(sshHost, { minGeneration: 1 }),
+
+        Story.Host.setProbeBehavior(sshHost, { mode: "silent" }),
+        Connection.setEndpoint(sshHost, {
+          origin: oldOrigin,
+          httpSilent: true,
+          socketSilent: true,
+        }),
+        Story.do("hold the initial config", (state) =>
+          Effect.sync(() => state.host(sshHost).setDeferInitialConfig(configGate)),
+        ),
+        prepareAt(nextOrigin, "4 minutes"),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("3 minutes"),
+        expectStage("preparing"),
+        Story.advance("62 seconds"),
+        expectStage("synchronizing"),
+        prepareAt(nextOrigin, 0),
+        Story.advance("91 seconds"),
+        Connection.expectState(sshHost, { failure: { reason: "timeout" } }),
+
+        Story.do("release the initial config", (state) =>
+          Effect.sync(() => state.host(sshHost).setDeferInitialConfig(null)).pipe(
+            Effect.andThen(Deferred.succeed(configGate, undefined)),
+          ),
+        ),
+        Story.Host.setProbeBehavior(sshHost, { mode: "ok" }),
+        // Exactly the retry delay: more would also run out the new handshake's timeouts.
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(sshHost, { minGeneration: 2 }),
+        Connection.expectState(sshHost, { phase: "connected", generation: 2 }),
+      );
+    },
+  );
+
+  it.effect("an adopted replacement syncs the shell before its initial config arrives", () => {
+    const box = Shell.familyBox("env-resume-adopted-shell");
+
+    return Story.make({ name: "adopted-replacement-shell-sync", hosts: [box] })(
+      Shell.open(box),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(1), Shell.synced()),
+      Shell.expectLive(box, { sequence: 1 }),
+
+      Shell.holdConfig(box),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Network.wakeup("application-active-long"),
+      Story.advance("1600 millis"),
+      // The replacement reached synchronizing before adoption, so this needs the replay.
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(2), Shell.synced()),
+      Shell.releaseConfig(box),
+      Story.Host.setProbeBehavior(box, { mode: "ok" }),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Shell.expectLive(box, { sequence: 2 }),
     );
   });
 });

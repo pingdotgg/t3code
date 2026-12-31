@@ -1,4 +1,4 @@
-import type { EditorId } from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -10,7 +10,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const NO_ICONS: ReadonlyMap<EditorId, string> = new Map();
 
 // Logos are styled by Tailwind and the theme, so render them in the document and inline the
-// computed paint before rasterizing; native menus only accept bitmaps.
+// computed paint before rasterizing for `ContextMenuItem.iconImage`.
 async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
   const option = editorIconOptions(navigator.platform).find(({ value }) => value === editor);
   if (option === undefined) return null;

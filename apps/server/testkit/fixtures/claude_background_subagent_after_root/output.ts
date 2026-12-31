@@ -3,12 +3,13 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadProjection,
   ProviderReplayTranscript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
+  assistantTexts,
   backgroundNotifications,
   projectionFor,
 } from "../shared.ts";
@@ -20,12 +21,6 @@ const SUBAGENT_PROGRESS = [
   "Running Sleep 3 seconds then echo SUB_DONE_1",
   "Running Sleep 3 seconds then echo SUB_DONE_2",
 ];
-
-function assistantTexts(projection: OrchestrationV2ThreadProjection): ReadonlyArray<string> {
-  return projection.turnItems.flatMap((item) =>
-    item.type === "assistant_message" ? [item.text.trim()] : [],
-  );
-}
 
 function commandTexts(projection: OrchestrationV2ThreadProjection): ReadonlyArray<string> {
   return projection.turnItems.flatMap((item) =>
@@ -41,8 +36,8 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
   assertSemanticProjectionIntegrity(projection);
   assertUserMessagesInclude(projection, [CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT]);
 
-  const parentTexts = assistantTexts(projection);
-  assert.includeMembers([...parentTexts], ["ROOT_STARTED", "ROOT_WAKE_DONE"]);
+  const parentTexts = assistantTexts(projection.turnItems).map((text) => text.trim());
+  assert.includeMembers(parentTexts, ["ROOT_STARTED", "ROOT_WAKE_DONE"]);
   for (const text of SUBAGENT_TEXTS) {
     assert.notInclude(parentTexts, text, `subagent text ${text} leaked into the parent thread`);
   }
@@ -79,7 +74,9 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
   const childProjection = result.projections.get(subagent.childThreadId);
   assert.isDefined(childProjection);
   assert.deepEqual(
-    assistantTexts(childProjection).filter((text) => SUBAGENT_TEXTS.includes(text)),
+    assistantTexts(childProjection.turnItems)
+      .map((text) => text.trim())
+      .filter((text) => SUBAGENT_TEXTS.includes(text)),
     SUBAGENT_TEXTS,
     "the child thread shows the subagent's narration in order and its final report once",
   );
@@ -155,6 +152,37 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
         event.payload.progress === progress,
     );
   }
+  // The provider's own per-request figures, one report per request.
+  const contextReports = result.domainEvents.flatMap((event, index) =>
+    event.type === "provider-thread.updated" && event.payload.appThreadId === subagent.childThreadId
+      ? [{ index, usage: event.payload.contextUsage }]
+      : [],
+  );
+  assert.deepEqual(
+    contextReports.map(({ usage }) => [usage?.usedTokens, usage?.maxTokens]),
+    [
+      [44_060, 200_000],
+      [45_187, 200_000],
+      [45_322, 200_000],
+    ],
+  );
+  assert.isBelow(
+    contextReports[0]!.index,
+    result.domainEvents.findIndex(
+      (event) =>
+        event.type === "subagent.updated" &&
+        event.payload.id === subagent.id &&
+        event.payload.status === "completed",
+    ),
+    "the child shows context usage while it runs",
+  );
+  // The apps read a thread's context from its active provider thread.
+  assert.equal(
+    childProjection.providerThreads.find(
+      (thread) => thread.id === childProjection.thread.activeProviderThreadId,
+    )?.contextUsage?.usedTokens,
+    45_322,
+  );
   assert.isFalse(
     result.domainEvents
       .slice(continuationStartIndex)

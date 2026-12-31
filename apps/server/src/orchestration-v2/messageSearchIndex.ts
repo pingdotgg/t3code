@@ -1,6 +1,10 @@
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import {
+  inlineCodeRanges,
+  markdownLinkDestinationScanner,
+  visitMarkdownLines,
+} from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -88,11 +92,8 @@ const readableText = (row: string) =>
 // holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
 // may hold balanced brackets or nested images, an address balanced or escaped parentheses, or spaces
 // inside <...> (as file citations and image embeds write it), and either address may carry a "title".
-const decodeLinkLabel = (label: string) =>
-  label.replace(
-    /\\([!-/:-@[-`{-~])|&#9(1|3);/g,
-    (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
-  );
+const ESCAPE = /\\([!-/:-@[-`{-~])|&#9([13]);/y;
+const DRIVE_PATH = /(?<!\w)[A-Za-z]:[\\/]\S*/y;
 
 const indexLineBackticks = (text: string, start: number, limit: number) => {
   const runs = new Map<number, number[]>();
@@ -111,27 +112,45 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
   return runs;
 };
 
-const decodeSearchText = (text: string) => {
-  const base = assistantCitationsToPlainText(text);
-  if (!base.includes("[") || !base.includes("]("))
-    return { plain: base, stored: base !== text ? base : null };
+const decodeSearchText = (base: string) => {
+  if (
+    !base.includes("\\") &&
+    !base.includes("&#9") &&
+    (!base.includes("[") || !base.includes("]("))
+  ) {
+    return { plain: base, stored: null };
+  }
 
-  // Resolve inline links and images on raw Markdown with a delimiter stack before decoding
-  // escapes, treating matched inline code spans as opaque so nested syntax strips cleanly and
-  // decoded labels are never reparsed.
-  const tokens: Array<{ text: string; isRaw: boolean }> = [];
+  // Quoted passages and comments are plain text, even when they contain Markdown escapes.
+  const literals = new Map<number, { end: number; replacement?: string }>();
+  for (const { start, end, citation } of collectAssistantCitations(base)) {
+    const comment = citation.comment === undefined ? "" : `\nComment: ${citation.comment}`;
+    literals.set(start, { end, replacement: citation.text + comment });
+  }
+  if (/ {4}|\t|```|~~~/.test(base)) {
+    visitMarkdownLines(base.replace(/\r(?!\n)/g, "\n"), (line, start, code) => {
+      if (code) literals.set(start, { end: start + line.length });
+    });
+  }
+
+  // Scan raw Markdown for delimiters. Decode only the prose we emit so escapes in
+  // code stay literal and decoded brackets never become link syntax.
+  const tokens: string[] = [];
   const stack: Array<{ open: "[" | "!["; tokenIndex: number; active: boolean }> = [];
   const activeLinks: Array<{ active: boolean }> = [];
   const backtickCursors = new Map<number, number>();
   let lineBackticks: Map<number, number[]> | null = null;
+  let codeRanges: ReadonlyMap<number, number> | undefined;
+  let codeEnd = 0;
   let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   let nextLf = -2;
   let nextCr = -2;
-  let decodedLink = false;
+  let changed = false;
+  let driveEnd = 0;
   let sliceStart = 0;
 
   const flushRaw = (end: number) => {
-    if (end > sliceStart) tokens.push({ text: base.slice(sliceStart, end), isRaw: true });
+    if (end > sliceStart) tokens.push(base.slice(sliceStart, end));
   };
 
   const currentLineEnd = (from: number) => {
@@ -147,9 +166,38 @@ const decodeSearchText = (text: string) => {
 
   for (let i = 0; i < base.length;) {
     const ch = base[i]!;
-    if (ch === "\\" && i + 1 < base.length && base[i + 1] !== "\n" && base[i + 1] !== "\r") {
-      i += 2;
+    const literal = literals.get(i);
+    if (literal) {
+      if (literal.replacement !== undefined) {
+        flushRaw(i);
+        tokens.push(literal.replacement);
+        changed = true;
+        sliceStart = literal.end;
+      }
+      i = literal.end;
       continue;
+    }
+    // Code keeps its escapes and brackets; only a quote in it is replaced, above.
+    if (i < codeEnd && ch !== "\n" && ch !== "\r") {
+      i += 1;
+      continue;
+    }
+    // Keep drive paths intact across brackets, as in C:\logs[old]\.t3.
+    if (ch === ":" && i > 0 && i >= driveEnd) {
+      DRIVE_PATH.lastIndex = i - 1;
+      if (DRIVE_PATH.test(base)) driveEnd = DRIVE_PATH.lastIndex;
+    }
+    if ((ch === "\\" && i >= driveEnd) || ch === "&") {
+      ESCAPE.lastIndex = i;
+      const escape = ESCAPE.exec(base);
+      if (escape) {
+        flushRaw(i);
+        tokens.push(escape[1] ?? (escape[2] === "1" ? "[" : "]"));
+        changed = true;
+        i = ESCAPE.lastIndex;
+        sliceStart = i;
+        continue;
+      }
     }
     if (ch === "\n" || ch === "\r") {
       stack.length = 0;
@@ -167,24 +215,18 @@ const decodeSearchText = (text: string) => {
         lineBackticks = indexLineBackticks(base, openEnd, currentLineEnd(openEnd));
       }
       const positions = lineBackticks.get(ticks);
-      let closeStart = -1;
+      let end: number | undefined;
       if (positions !== undefined) {
         let cursor = backtickCursors.get(ticks) ?? 0;
         while (cursor < positions.length && positions[cursor]! < openEnd) cursor += 1;
         if (cursor < positions.length) {
-          closeStart = positions[cursor]!;
+          end = positions[cursor]! + ticks;
           cursor += 1;
         }
         backtickCursors.set(ticks, cursor);
       }
-      if (closeStart !== -1) {
-        const closeEnd = closeStart + ticks;
-        flushRaw(i);
-        tokens.push({ text: base.slice(i, closeEnd), isRaw: false });
-        i = closeEnd;
-        sliceStart = i;
-        continue;
-      }
+      // Few messages leave a backtick open at the end of its line, so only they pay for this scan.
+      codeEnd = end ?? (codeRanges ??= inlineCodeRanges(base)).get(i) ?? 0;
       i = openEnd;
       continue;
     }
@@ -198,7 +240,7 @@ const decodeSearchText = (text: string) => {
       };
       stack.push(frame);
       if (open === "[") activeLinks.push(frame);
-      tokens.push({ text: open, isRaw: true });
+      tokens.push(open);
       i += open.length;
       sliceStart = i;
       continue;
@@ -217,19 +259,7 @@ const decodeSearchText = (text: string) => {
         (base[destination.hrefStart] !== "<" ||
           base.slice(destination.hrefStart, destination.hrefEnd) === "<>")
       ) {
-        let resolved = "";
-        for (let t = frame.tokenIndex + 1; t < tokens.length; t++) {
-          const token = tokens[t]!;
-          if (token.isRaw) {
-            const decoded = decodeLinkLabel(token.text);
-            if (decoded !== token.text) decodedLink = true;
-            resolved += decoded;
-          } else {
-            resolved += token.text;
-          }
-        }
-        tokens.length = frame.tokenIndex;
-        tokens.push({ text: resolved, isRaw: false });
+        tokens[frame.tokenIndex] = "";
         if (frame.open === "[") {
           for (const ancestor of activeLinks) ancestor.active = false;
           activeLinks.length = 0;
@@ -238,7 +268,7 @@ const decodeSearchText = (text: string) => {
         sliceStart = i;
         continue;
       }
-      tokens.push({ text: "]", isRaw: true });
+      tokens.push("]");
       i += 1;
       sliceStart = i;
       continue;
@@ -247,8 +277,8 @@ const decodeSearchText = (text: string) => {
   }
 
   flushRaw(base.length);
-  const plain = tokens.map((token) => token.text).join("");
-  return { plain, stored: base !== text || decodedLink ? plain : null };
+  const plain = tokens.join("");
+  return { plain, stored: changed ? plain : null };
 };
 
 /**
@@ -399,7 +429,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
     // Keep archived, deleted, and departed threads out of FTS5 so they never eat the candidate cap.
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_thread_exclude
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
       WHEN NOT (${sql.literal(excludedThreadSql("old"))})
         AND (${sql.literal(excludedThreadSql("new"))})
       BEGIN
@@ -414,7 +444,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
     `;
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_thread_include
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
       WHEN (${sql.literal(excludedThreadSql("old"))})
         AND NOT (${sql.literal(excludedThreadSql("new"))})
       BEGIN
@@ -489,7 +519,7 @@ export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.crea
     `;
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_cjk_search_thread_exclude
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
       WHEN NOT (${sql.literal(excludedThreadSql("old"))})
         AND (${sql.literal(excludedThreadSql("new"))})
       BEGIN
@@ -504,7 +534,7 @@ export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.crea
     `;
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_cjk_search_thread_include
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
       WHEN (${sql.literal(excludedThreadSql("old"))})
         AND NOT (${sql.literal(excludedThreadSql("new"))})
       BEGIN

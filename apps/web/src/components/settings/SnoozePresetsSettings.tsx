@@ -332,7 +332,9 @@ function SnoozePresetList(props: {
                   <span className="ps-2 tabular-nums">{preview.when}</span>
                 </span>
               ) : (
-                <span className="truncate">{preview.text}</span>
+                <span dir="auto" className="truncate">
+                  {preview.text}
+                </span>
               )}
               {/* Hidden until hover or focus, except on touch screens, which cannot hover. */}
               <span className="ml-auto flex opacity-0 group-hover/snooze-option:opacity-100 group-focus-within/snooze-option:opacity-100 any-pointer-coarse:opacity-100">
