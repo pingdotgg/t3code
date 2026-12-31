@@ -17,9 +17,12 @@ import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
 import { useEnvironmentQuery } from "./query";
+import { serverEnvironment } from "./server";
 import { environmentSession, usePreparedConnection } from "./session";
 
-export const previewEnvironment = createPreviewEnvironmentAtoms(connectionAtomRuntime);
+export const previewEnvironment = createPreviewEnvironmentAtoms(connectionAtomRuntime, {
+  externalBrowsersEnabledAtom: serverEnvironment.externalBrowsersEnabledAtom,
+});
 
 interface ThreadPreviewTabs {
   readonly serverEpoch: string | null;

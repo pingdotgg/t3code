@@ -55,6 +55,9 @@ export type ExternalBrowserThreadState = ReturnType<typeof externalBrowserThread
 
 export function createPreviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  input: {
+    readonly externalBrowsersEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+  },
 ) {
   const lifecycleScheduler = createAtomCommandScheduler();
   const statusScheduler = createAtomCommandScheduler();
@@ -80,9 +83,11 @@ export function createPreviewEnvironmentAtoms<R, E>(
     tag: WS_METHODS.externalBrowserBindThread,
   });
   // The server gives what the user's browsers have open only to a client that may operate
-  // previews, the scope binding a thread needs, so any other client does not subscribe.
+  // previews, the scope binding a thread needs, so any other client does not subscribe. While
+  // the Labs setting is off this stays null, which hides the browsers from every thread.
   const externalBrowserSnapshot = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
+      get(input.externalBrowsersEnabledAtom(environmentId)) &&
       get(externalBrowserBindThread.permissionAtom(environmentId))
         ? (AsyncResult.getOrElse(
             get(externalBrowserEvents({ environmentId, input: {} })),

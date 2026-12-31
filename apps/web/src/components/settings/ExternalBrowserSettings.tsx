@@ -65,6 +65,7 @@ import {
 } from "./PairBrowserDialog";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
+import { SettingsScopeSubset } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -448,7 +449,10 @@ function useBrowserEnvironments() {
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const desktop = window.desktopBridge !== undefined;
   const connected = all
-    .filter((environment) => environment.connection.phase === "connected")
+    .filter(
+      ({ connection, serverConfig }) =>
+        connection.phase === "connected" && serverConfig?.settings.externalBrowsersEnabled === true,
+    )
     .map((environment) => ({
       environment,
       local: isClientHostEnvironment(
@@ -821,11 +825,13 @@ function PreferExternalBrowserSetting() {
   );
 }
 
-/** Rows for the Browser page: the user's own browsers as a place agents open pages. */
+/** The Browser page's rows for the user's own browsers, for environments that have them on in Labs. */
 export function ExternalBrowserSettings() {
   return (
     <>
-      <PreferExternalBrowserSetting />
+      <SettingsScopeSubset matches={({ settings }) => settings.externalBrowsersEnabled}>
+        <PreferExternalBrowserSetting />
+      </SettingsScopeSubset>
       <YourBrowsers />
     </>
   );

@@ -1768,7 +1768,9 @@ describe("preview event subscriptions", () => {
           client: { [WS_METHODS.subscribePreviewEvents]: () => stream },
         } as unknown as RpcSession.RpcSession,
       });
-      const atom = createPreviewEnvironmentAtoms(harness.runtime).events({
+      const atom = createPreviewEnvironmentAtoms(harness.runtime, {
+        externalBrowsersEnabledAtom: () => Atom.make(false),
+      }).events({
         environmentId: QUERY_ENVIRONMENT.environmentId,
         input: {},
       });

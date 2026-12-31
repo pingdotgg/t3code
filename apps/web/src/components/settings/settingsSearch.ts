@@ -80,6 +80,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
+  readonly externalBrowsersOnly?: boolean;
   /** Listed only while the hidden Labs section shows. */
   readonly hiddenOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
@@ -100,6 +101,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
+  readonly hasExternalBrowsersEnvironment?: boolean;
   readonly hiddenSettingsVisible?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
@@ -671,6 +673,15 @@ const SETTINGS_ROWS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
+  },
+  {
+    id: "external-browsers-beta",
+    title: msg("Your own browsers"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("beta external chrome chromium edge brave arc firefox zen safari extension agent tabs"),
+    ],
   },
   {
     id: "background-compaction-beta",
@@ -1420,6 +1431,7 @@ const SETTINGS_ROWS = [
     id: "prefer-external-browser",
     title: msg("Prefer your own browser"),
     to: "/settings/browser",
+    externalBrowsersOnly: true,
     scope: "environment",
     searchTerms: [msg("external chrome firefox safari extension agent tabs default preview")],
   },
@@ -1427,6 +1439,7 @@ const SETTINGS_ROWS = [
     id: "external-browser-connect",
     title: msg("Connect your browser"),
     to: "/settings/browser",
+    externalBrowsersOnly: true,
     searchTerms: [
       msg("external chrome chromium edge brave arc firefox zen safari extension install pair"),
       msg("pairing link connected browsers revoke"),
@@ -2056,6 +2069,7 @@ const SETTINGS_SUBSECTIONS = {
       "thread-popout-windows",
       "guest-links",
       "workflows-beta",
+      "external-browsers-beta",
       "background-compaction-beta",
       "keep-running-in-tray",
       "delete-old-tool-calls",
@@ -2252,6 +2266,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
+      (!item.externalBrowsersOnly || availability.hasExternalBrowsersEnvironment === true) &&
       (!item.hiddenOnly || availability.hiddenSettingsVisible === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&

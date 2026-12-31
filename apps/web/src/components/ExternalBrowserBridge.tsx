@@ -13,6 +13,7 @@ import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useExternalBrowsersEnabled } from "~/state/preview";
 import {
   readPreparedConnection,
   useEnvironmentScope,
@@ -63,13 +64,14 @@ export function ExternalBrowserBridge() {
   // environment. The hosted app has none, and may offer the environment on screen.
   const routeEnvironmentId = useThreadRouteRef()?.environmentId ?? null;
   const environmentId = usePrimaryEnvironmentId() ?? routeEnvironmentId;
+  const enabled = useExternalBrowsersEnabled(environmentId);
   const canPair = useCanPairExternalBrowser(environmentId);
   // Until the connection is known, nothing is offered.
   const reachable = isReachableByExternalBrowser(usePreparedConnection(environmentId));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the bridge on `window`, where the extension's injected script looks for it
   useEffect(() => {
-    if (environmentId === null || !canPair || !reachable) return;
+    if (environmentId === null || !enabled || !canPair || !reachable) return;
     const bridge: NonNullable<Window["__T3_BROWSER_HOST_BRIDGE__"]> = {
       version: 1,
       createPairingLink: async () => {
@@ -86,7 +88,7 @@ export function ExternalBrowserBridge() {
       delete window.__T3_BROWSER_HOST_BRIDGE__;
       delete document.documentElement.dataset.t3BrowserHostBridge;
     };
-  }, [environmentId, canPair, reachable]);
+  }, [environmentId, enabled, canPair, reachable]);
 
   return null;
 }

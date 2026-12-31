@@ -176,6 +176,8 @@ describe("searchSettings", () => {
       "linked-environments",
       "agent-feedback",
       "fold-background-updates",
+      "prefer-external-browser",
+      "external-browser-connect",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });

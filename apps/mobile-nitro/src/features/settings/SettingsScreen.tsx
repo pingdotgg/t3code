@@ -549,6 +549,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`background compaction`,
             ...(input.hiddenSettings ? [msg("Fold background updates")] : []),
             msg("Delete old tool calls"),
+            msg("Your own browsers"),
           ],
           open: openPage("Labs"),
         },
