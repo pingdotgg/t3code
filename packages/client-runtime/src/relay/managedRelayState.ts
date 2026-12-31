@@ -179,8 +179,9 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
   };
   managedRelaySessionControls.set(session, {
     updateReaders: (readers) => {
-      readClerkToken = readers.readClerkToken;
       readSignIn = readers.readSignIn;
+      if (readers.readClerkToken === readClerkToken) return;
+      readClerkToken = readers.readClerkToken;
       tokenProviderGeneration += 1;
       pendingToken = null;
     },

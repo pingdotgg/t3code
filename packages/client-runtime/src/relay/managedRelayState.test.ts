@@ -189,11 +189,19 @@ describe("createRelaySessionRestore", () => {
       // A connect that needs a new token waits for Clerk's reader.
       const token = yield* Effect.forkChild(restored!.readClerkToken());
       yield* Effect.yieldNow;
-      const readClerkToken = async () => "token-1";
-      setManagedRelaySession(registry, { accountId: "user-1", readClerkToken });
-      restore.remember("user-1", readClerkToken);
-      expect(yield* Fiber.join(token)).toBe("token-1");
+      let reads = 0;
+      setManagedRelaySession(registry, {
+        accountId: "user-1",
+        readClerkToken: restore.remember("user-1", async () => {
+          reads += 1;
+          return clerkToken(3_600);
+        }),
+      });
+      const first = yield* Fiber.join(token);
       expect(registry.get(managedRelaySessionAtom)).toBe(restored);
+      // The read that waited for Clerk counts, so the next connect does not read again.
+      expect(yield* restored!.readClerkToken()).toBe(first);
+      expect(reads).toBe(1);
     }),
   );
 

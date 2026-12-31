@@ -24,7 +24,8 @@ import * as ThreadCommandQueue from "../src/state/threadCommandQueue.ts";
 import { recordRpcStream } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Shell } = Story;
+const { Rpc, Shell } = Story;
+const { Activity } = Rpc;
 const {
   CACHED_SEQUENCE,
   CURRENT_ORIGIN,
@@ -202,6 +203,22 @@ describe("Spec: Environment Shell Synchronization", () => {
       );
     },
   );
+
+  it.effect("saves at once when the app closes before the first save is due", () => {
+    const box = Shell.box("env-shell-quick-look");
+    return Story.make({ name: "shell-quick-look-save", hosts: [box] })(
+      Shell.open(box),
+      Shell.recordSaves(box),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(1), Shell.synced()),
+      Shell.expectLive(box, { sequence: 1 }),
+      Story.advance("1 second"),
+      Shell.expectSaves(box, []),
+      Activity.setAppState("background"),
+      Story.settle(),
+      Shell.expectSaves(box, [[1, v2Project.title]]),
+    );
+  });
 
   it.effect("publishes only meaningful status transitions across reconnects", () => {
     const box = Shell.box("env-shell-status");

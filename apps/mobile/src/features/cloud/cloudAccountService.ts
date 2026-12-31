@@ -45,10 +45,9 @@ export function activateCloudRelayAccount(
   setAgentAwarenessRelayTokenProvider(tokenProvider, accountId);
   setManagedRelaySession(appAtomRegistry, {
     accountId,
-    readClerkToken: tokenProvider,
+    readClerkToken: relaySessionRestore.remember(accountId, tokenProvider),
     ...(readSignIn ? { readSignIn } : {}),
   });
-  relaySessionRestore.remember(accountId, tokenProvider);
 }
 
 function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {

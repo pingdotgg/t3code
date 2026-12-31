@@ -125,12 +125,24 @@ describe("grouped environment updates", () => {
     vi.advanceTimersByTime(MAX_GROUP_MS);
     expect(seen).toEqual([1, 72]);
 
+    // A reader that throws does not stop the groups after it.
+    const stop = registry.subscribe(grouped[1]!, () => {
+      throw new Error("reader");
+    });
+    registry.set(sources[1]!, 4);
+    expect(() => vi.advanceTimersByTime(MAX_GROUP_MS)).toThrow("reader");
+    stop();
+    registry.set(sources[1]!, 3);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    expect(registry.get(total)).toBe(72);
+    seen.length = 0;
+
     // Android stops timers in the background: what waits publishes, and later changes do not wait.
     registry.set(sources[0]!, 4);
     pauseUpdateGroups(true);
-    expect(seen).toEqual([1, 72, 73]);
+    expect(seen).toEqual([73]);
     registry.set(sources[0]!, 5);
-    expect(seen).toEqual([1, 72, 73, 74]);
+    expect(seen).toEqual([73, 74]);
     pauseUpdateGroups(false);
     registry.dispose();
   });

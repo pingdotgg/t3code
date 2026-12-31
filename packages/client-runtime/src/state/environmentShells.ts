@@ -374,9 +374,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // those fibers first and this flush sees a stable latestLiveSnapshot.
   yield* Effect.addFinalizer(() => flushLiveShellSnapshot);
 
-  yield* runCachePersistence(persistence, persist, "10 seconds", SAVE_AFTER_LAUNCH).pipe(
-    Effect.forkScoped,
-  );
+  yield* runCachePersistence(persistence, persist, "10 seconds", {
+    after: SAVE_AFTER_LAUNCH,
+    orOnce: ConnectionWakeups.awaitAppClosed(Option.getOrUndefined(wakeups)?.appState),
+  }).pipe(Effect.forkScoped);
 
   // Server items and deferred link fills both read the snapshot and write it back; one at a
   // time, so neither can overwrite what the other wrote in between.

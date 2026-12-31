@@ -18,7 +18,11 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import {
+  BearerConnectionTarget,
+  RelayConnectionTarget,
+  ConnectionTransientError,
+} from "./model.ts";
 import { connectionRouteId } from "./routes.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -211,6 +215,7 @@ it.effect("an attempt keeps going when the account loads and restarts when it ch
       setManagedRelaySession(registry, { accountId, readClerkToken: async () => null });
     const dials = yield* Queue.unbounded<number>();
     let dialed = 0;
+    let missesAccount = true;
 
     const dependencies = Layer.mergeAll(
       Layer.succeed(
@@ -226,7 +231,14 @@ it.effect("an attempt keeps going when the account loads and restarts when it ch
       Layer.succeed(
         ConnectionDriver.ConnectionDriver,
         ConnectionDriver.ConnectionDriver.of({
-          connect: () => Queue.offer(dials, ++dialed).pipe(Effect.andThen(Effect.never)),
+          connect: (_entry, _progress, options) => {
+            if (missesAccount) {
+              options?.onRouteFailure?.(
+                new ConnectionTransientError({ reason: "session-pending", detail: "No account." }),
+              );
+            }
+            return Queue.offer(dials, ++dialed).pipe(Effect.andThen(Effect.never));
+          },
           preflight: () => Effect.succeed("silent"),
           checkHost: () => Effect.succeed("unchecked"),
         }),
@@ -237,12 +249,22 @@ it.effect("an attempt keeps going when the account loads and restarts when it ch
     );
     expect(yield* Queue.take(dials)).toBe(1);
 
+    // The relay route failed for lack of the account, so the attempt starts over with it.
+    missesAccount = false;
     signIn("account-1");
     yield* TestClock.adjust("1 second");
-    expect(dialed).toBe(1);
+    expect(yield* Queue.take(dials)).toBe(2);
+
+    // Every route has what it needs: loading an account again leaves the attempt alone.
+    setManagedRelaySession(registry, null);
+    yield* TestClock.adjust("1 second");
+    expect(yield* Queue.take(dials)).toBe(3);
+    signIn("account-1");
+    yield* TestClock.adjust("1 second");
+    expect(dialed).toBe(3);
 
     signIn("account-2");
     yield* TestClock.adjust("1 second");
-    expect(yield* Queue.take(dials)).toBe(2);
+    expect(yield* Queue.take(dials)).toBe(4);
   }),
 );

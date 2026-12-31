@@ -12,7 +12,6 @@ const RELAY_ACCOUNT_KEY = "t3code.cloud.relay-account";
 export const relaySessionRestore = createRelaySessionRestore(appAtomRegistry, {
   get: () => SecureStore.getItem(RELAY_ACCOUNT_KEY),
   set: (accountId) => SecureStore.setItem(RELAY_ACCOUNT_KEY, accountId),
-  remove: () => {
-    void SecureStore.deleteItemAsync(RELAY_ACCOUNT_KEY).catch(() => {});
-  },
+  // Deleting is asynchronous and could land after the next account's save.
+  remove: () => SecureStore.setItem(RELAY_ACCOUNT_KEY, ""),
 });

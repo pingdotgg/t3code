@@ -29,6 +29,8 @@ const publishGroup = () => {
   const startedAt = performance.now();
   const group = [...waiting];
   waiting.clear();
+  // First, so that a reader that throws below cannot leave it set: no later group would start.
+  timer = undefined;
   Atom.batch(() => {
     for (const publish of group) publish();
   });

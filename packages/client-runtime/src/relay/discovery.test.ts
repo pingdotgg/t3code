@@ -383,6 +383,34 @@ describe("RelayEnvironmentDiscovery", () => {
       }),
   );
 
+  it.effect("lists once when the account the list used loads, and again when it changes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        // The first network status is not a reconnect.
+        yield* TestClock.adjust("1 second");
+        yield* discovery.refresh;
+
+        yield* harness.wake("credentials-loaded");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
+        expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(2);
+
+        yield* harness.wake("credentials-changed");
+        yield* Deferred.await(harness.secondListCall);
+        expect(yield* Ref.get(harness.listCalls)).toBe(2);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("clears previously discovered rows when a refresh fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

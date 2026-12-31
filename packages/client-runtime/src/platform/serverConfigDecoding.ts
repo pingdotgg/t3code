@@ -46,7 +46,8 @@ const decodeProvider = Schema.decodeUnknownOption(ServerProvider);
 const { setup, supportedRuntimeModes, usageLimits, versionAdvisory } = ServerProvider.fields;
 const decodeUsageLimits = Schema.decodeUnknownOption(usageLimits);
 const decodeVersionAdvisory = Schema.decodeUnknownOption(versionAdvisory);
-const readProvider = makeJsonRowReader(ServerProvider, {
+/** Undefined for a provider that is not in the form this app stores. */
+export const readStoredProvider = makeJsonRowReader(ServerProvider, {
   // Their default only fills in a missing key, which goes to the codec.
   slashCommands: makeJsonRowReader(Schema.Array(ServerProviderSlashCommand)),
   skills: makeJsonRowReader(Schema.Array(ServerProviderSkill)),
@@ -64,7 +65,7 @@ export const decodeStoredServerConfig = (raw: string, environmentId: Environment
       if (stored.environmentId !== environmentId) return Option.none();
       const providers: Array<ServerProvider> = [];
       for (const row of stored.config.providers) {
-        const provider = readProvider(row) ?? Option.getOrUndefined(decodeProvider(row));
+        const provider = readStoredProvider(row) ?? Option.getOrUndefined(decodeProvider(row));
         if (provider !== undefined) providers.push(provider);
       }
       const config: ServerConfig = { ...stored.config, providers };

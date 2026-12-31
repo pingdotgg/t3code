@@ -23,8 +23,12 @@ export interface RelaySessionRestore {
    * Returns whether it activated one.
    */
   readonly restore: (entries: Iterable<ConnectionCatalogEntry>) => boolean;
-  /** Records the signed-in account for the next launch and hands its reader to waiting reads. */
-  readonly remember: (accountId: string, read: ClerkTokenReader) => void;
+  /**
+   * Records the signed-in account for the next launch and hands its reader to waiting reads.
+   * Returns the reader for that account's session: a restored session keeps the one it has, so a
+   * token read that began before Clerk loaded still counts as its current token.
+   */
+  readonly remember: (accountId: string, read: ClerkTokenReader) => ClerkTokenReader;
   /** The account left: nothing restores it at the next launch, and waiting reads get no token. */
   readonly forget: () => void;
 }
@@ -33,15 +37,15 @@ export function createRelaySessionRestore(
   registry: AtomRegistry.AtomRegistry,
   storage: RelayAccountStorage,
 ): RelaySessionRestore {
-  let pendingHandoff:
-    | { readonly accountId: string; readonly resolve: (read: ClerkTokenReader) => void }
+  let restoredSession:
+    | {
+        readonly accountId: string;
+        readonly read: ClerkTokenReader;
+        readonly handOver: (read: ClerkTokenReader) => void;
+      }
     | undefined;
   let restored = false;
   let clerkLoaded = false;
-  const handOver = (read: (accountId: string) => ClerkTokenReader) => {
-    pendingHandoff?.resolve(read(pendingHandoff.accountId));
-    pendingHandoff = undefined;
-  };
   return {
     restore(entries) {
       // Launch only: once Clerk has named the account, its own reader is the one to keep.
@@ -59,29 +63,41 @@ export function createRelaySessionRestore(
         return false;
       }
       if (!accountId) return false;
-      const restoredAccountId = accountId;
-      const clerkReader = new Promise<ClerkTokenReader>((resolve) => {
-        pendingHandoff = { accountId: restoredAccountId, resolve };
+      let current: ClerkTokenReader = readNoToken;
+      let release = () => {};
+      const handedOver = new Promise<void>((resolve) => {
+        release = resolve;
       });
-      setManagedRelaySession(registry, {
-        accountId: restoredAccountId,
-        readClerkToken: () => clerkReader.then((read) => read()),
-      });
+      const read: ClerkTokenReader = () => handedOver.then(() => current());
+      restoredSession = {
+        accountId,
+        read,
+        handOver: (next) => {
+          current = next;
+          release();
+        },
+      };
+      setManagedRelaySession(registry, { accountId, readClerkToken: read });
       return true;
     },
     remember(accountId, read) {
       clerkLoaded = true;
       // Another account's reads never get this account's token.
-      handOver((waiting) => (waiting === accountId ? read : readNoToken));
+      const keepsReader = restoredSession?.accountId === accountId;
+      restoredSession?.handOver(keepsReader ? read : readNoToken);
+      const sessionReader = keepsReader ? restoredSession!.read : read;
+      if (!keepsReader) restoredSession = undefined;
       try {
         if (storage.get() !== accountId) storage.set(accountId);
       } catch {
         // Without the record the next launch waits for Clerk, as it did before.
       }
+      return sessionReader;
     },
     forget() {
       clerkLoaded = true;
-      handOver(() => readNoToken);
+      restoredSession?.handOver(readNoToken);
+      restoredSession = undefined;
       try {
         storage.remove();
       } catch {
