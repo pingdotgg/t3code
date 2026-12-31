@@ -2250,9 +2250,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
   const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
-  // Finished delegates whose release is pending or kept the session for a dev server they
-  // started. Auto-settle reads this instead of scanning ports inside a command decision.
-  const delegatesServingDevServers = new Set<ThreadId>();
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
@@ -7708,16 +7705,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (session) =>
           Effect.gen(function* () {
             // Delegates auto-settle as soon as the parent receives their result. Keep the
-            // copy or a dev server available until idle expiry, as when releasing the finished task.
+            // copy available until idle expiry, just as when releasing the finished task.
             if (
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
               !isProviderNativeSubagentThread(thread) &&
-              (delegatesServingDevServers.has(command.threadId) ||
-                (yield* backgroundCompactions.forFollowUp(
-                  session.id,
-                  thread.activeProviderThreadId,
-                )))
+              (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
             )
               return;
             yield* emit(
@@ -19009,21 +19002,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const { controls: child, progress } = yield* readDelegatedChildControls(childThreadId, [
             taskId,
           ]);
-          // Detaching stops the agent scope, killing a dev server the child started. The idle timer
-          // keeps such a session while the server listens.
-          const servesDevServer =
-            progress.state === "result_available" &&
-            Option.isSome(portDiscovery) &&
-            (yield* portDiscovery.value
-              .hasAgentServerForThreads(new Set([childThreadId]))
-              .pipe(Effect.orElseSucceed(() => false)));
-          if (!servesDevServer) delegatesServingDevServers.delete(childThreadId);
           // Unawaited background tasks still allow a result but die with the process; the idle
           // timer keeps their process pinned.
           if (
-            servesDevServer ||
             progress.state !== "result_available" ||
             child.providerThreads.some((thread) => (thread.pendingBackgroundTasks ?? []).length > 0)
+          )
+            return;
+          // Closing the session kills a dev server the child started. Idle release waits for it.
+          if (
+            Option.isSome(portDiscovery) &&
+            (yield* portDiscovery.value.hasAgentServerForThreads(new Set([childThreadId])))
           )
             return;
           const { providerSessions } = yield* projectionStore.getThreadRecords(childThreadId, [
@@ -19601,8 +19590,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: resultTransfer,
         },
       ];
-      // Auto-settle can run before the release below decides whether the child serves a dev server.
-      delegatesServingDevServers.add(childThreadId);
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
 
