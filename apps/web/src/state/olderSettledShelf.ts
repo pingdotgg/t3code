@@ -4,6 +4,7 @@ import {
   isListedSettledThread,
   settledShelfFrontier,
   sortOlderSettledScopes,
+  hasCachedOlderSettled,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
   type OlderSettledScope,
@@ -70,6 +71,8 @@ export function useOlderSettledShelf(input: {
     /** Older settled threads in scope that are not local; add it to the local Settled rows. */
     unloadedCount: (threads: ReadonlyArray<EnvironmentThreadShell>) =>
       unloadedOlderSettledCount({ olderSettled: olderOf, scopes, threads }),
+    /** A cached shell counts older settled threads in scope, which the shelf cannot list yet. */
+    hasCached: hasCachedOlderSettled(shelf, scopes),
     loading: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "pending"),
     failed: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "failed"),
     retry: () => {

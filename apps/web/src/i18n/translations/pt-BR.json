@@ -3653,6 +3653,8 @@
   "90ed733a01d81862": ["Nenhuma thread ativa em ", ["project"]],
   "88ebc386a522f422": "Ainda não há threads nestes projetos",
   "cbe7b2d6bc34a814": ["Ainda não há threads em ", ["project"]],
+  "de9ed9f83cb7607e": "Nenhuma thread ativa nos ambientes selecionados",
+  "b9a76837f247181c": "Nenhuma thread ativa",
   "9d9449dceadb1b2c": [["count", "plural", { "one": ["Mostrar mais ", ["count"]], "other": ["Mostrar mais ", ["count"]] }]],
   "a23adc330fb9a3a3": "Mostrar menos",
   "1c8202dc72ed807c": "Fixadas",

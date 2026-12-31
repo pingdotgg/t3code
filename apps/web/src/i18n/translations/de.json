@@ -3857,6 +3857,8 @@
   "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
   "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
   "cbe7b2d6bc34a814": ["Noch keine Threads in ", ["project"]],
+  "de9ed9f83cb7607e": "Keine aktiven Threads in den ausgewählten Umgebungen",
+  "b9a76837f247181c": "Keine aktiven Threads",
   "9d9449dceadb1b2c": [["count", "plural", { "one": [["count"], " weiteren anzeigen"], "other": [["count"], " weitere anzeigen"] }]],
   "a23adc330fb9a3a3": "Weniger anzeigen",
   "1c8202dc72ed807c": "Angeheftet",

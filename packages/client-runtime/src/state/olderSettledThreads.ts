@@ -50,8 +50,8 @@ export interface OlderSettledPages {
   readonly reads: ReadonlyArray<OrchestrationV2ThreadFamily>;
   readonly frontier: OrchestrationV2OlderSettledCursor | null;
   readonly status: "ready" | "pending" | "failed";
-  /** The environment could not connect for its first snapshot, so its counted threads cannot load. */
-  readonly unreachable?: boolean;
+  /** The shell is a cached one: nothing loads before this session's first snapshot. */
+  readonly cached?: boolean;
 }
 
 const NO_PAGES: OlderSettledPages = { reads: [], frontier: null, status: "ready" };
@@ -64,6 +64,11 @@ type OlderSettledRow = Pick<
 export interface OlderSettledShelfEnvironment {
   readonly older: OlderSettled | null;
   readonly pages: OlderSettledPages;
+  /**
+   * A cached shell's cut and counts, in place of `older`: no page can load those threads yet, so
+   * the shelf does not count them, but they still say the scope has threads.
+   */
+  readonly cached?: OlderSettled;
 }
 
 /**
@@ -208,6 +213,25 @@ export function unloadedOlderSettledCount(input: {
     }
   }
   return Math.max(0, unloaded);
+}
+
+/**
+ * Whether a cached shell counts older settled threads in scope. The shelf leaves them out, so an
+ * empty list reads this to tell a scope with no active threads from one with no threads at all.
+ */
+export function hasCachedOlderSettled(
+  environments: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>,
+  scopes: ReadonlyArray<OlderSettledScope>,
+): boolean {
+  return scopes.some((scope) => {
+    const counts = environments.get(scope.environmentId)?.cached?.counts;
+    if (counts === undefined) return false;
+    if (scope.projectIds !== null) {
+      return scope.projectIds.some((projectId) => (counts.get(projectId) ?? 0) > 0);
+    }
+    for (const count of counts.values()) if (count > 0) return true;
+    return false;
+  });
 }
 
 /**
@@ -375,7 +399,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     const keep = (next: OlderSettledPages): OlderSettledPages => {
       const same =
         next.status === previous.status &&
-        (next.unreachable ?? false) === (previous.unreachable ?? false) &&
+        next.cached === previous.cached &&
         next.frontier?.settledAt === previous.frontier?.settledAt &&
         next.frontier?.threadId === previous.frontier?.threadId &&
         (next.frontier === null) === (previous.frontier === null) &&
@@ -392,11 +416,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       // Growing another environment remounts all rows. Keep this shelf's pages while it is
       // paused, without a frontier that would hold the other environments back.
       if (state.generation === 0) {
-        return keep({
-          ...NO_PAGES,
-          reads: held?.reads ?? NO_PAGES.reads,
-          ...(state.unreachable ? { unreachable: true } : {}),
-        });
+        return keep({ ...NO_PAGES, reads: held?.reads ?? NO_PAGES.reads, cached: true });
       }
       let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
@@ -482,15 +502,17 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       const shelf = new Map<EnvironmentId, OlderSettledShelfEnvironment>();
       let changed = previous.size !== entries.length;
       for (const [environmentId, pagesKey] of entries) {
+        const counted = get(olderSettledAtom(environmentId as EnvironmentId));
         const pages = get(pagesAtom(pagesKey));
-        // An unreachable environment's cached counts would add threads no "Show more" can load.
-        // Its pages change only when that does, so its retries do not rebuild the shelf.
-        const older = pages.unreachable
-          ? null
-          : get(olderSettledAtom(environmentId as EnvironmentId));
+        // A cached shell's counts would add threads no "Show more" can load.
+        const entry: OlderSettledShelfEnvironment =
+          pages.cached && counted !== null
+            ? { older: null, pages, cached: counted }
+            : { older: counted, pages };
         const prior = previous.get(environmentId as EnvironmentId);
-        changed ||= prior?.older !== older || prior.pages !== pages;
-        shelf.set(environmentId as EnvironmentId, { older, pages });
+        changed ||=
+          prior?.older !== entry.older || prior.pages !== pages || prior.cached !== entry.cached;
+        shelf.set(environmentId as EnvironmentId, entry);
       }
       if (changed) previous = shelf;
       return previous;

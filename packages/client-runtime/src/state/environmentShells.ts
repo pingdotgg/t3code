@@ -67,11 +67,6 @@ export interface EnvironmentShellState {
    */
   readonly generation: number;
   readonly resumedFromCache?: boolean;
-  /**
-   * A connection attempt failed or could not start before this session's first snapshot. Stays set
-   * through the retries, whose status alternates, until a snapshot arrives.
-   */
-  readonly unreachable?: boolean;
   readonly commandHistory?: {
     readonly rewind?: {
       readonly generation: number;
@@ -417,28 +412,24 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   // Every supervisor stage lands in one of these, and each publish wakes every reader of the
   // shell, so a stage that changes nothing here publishes nothing.
-  const setDisconnected = (stopped: boolean) =>
-    snapshotWriteLock
-      .withPermit(
-        Effect.gen(function* () {
-          const active = yield* Ref.get(activeSubscription);
-          const activeIsCurrent = active !== null && (yield* isCurrentSession(active.session));
-          if (!activeIsCurrent) {
-            syncAttemptId += 1;
-            yield* replaceActiveSubscription(null);
-            yield* cancelSyncWatchdog();
-            yield* Ref.set(awaitingCompletion, false);
-          }
-          yield* SubscriptionRef.updateSome(state, (current) => {
-            const status = shellStatusForSnapshot(current.snapshot);
-            const unreachable = stopped && current.generation === 0 && !current.unreachable;
-            return current.status === status && !unreachable
-              ? Option.none()
-              : Option.some({ ...current, status, ...(unreachable ? { unreachable } : {}) });
-          });
-        }),
-      )
-      .pipe(Effect.andThen(flushLiveShellSnapshot.pipe(Effect.forkScoped)), Effect.asVoid);
+  const setDisconnected = snapshotWriteLock
+    .withPermit(
+      Effect.gen(function* () {
+        const active = yield* Ref.get(activeSubscription);
+        const activeIsCurrent = active !== null && (yield* isCurrentSession(active.session));
+        if (!activeIsCurrent) {
+          syncAttemptId += 1;
+          yield* replaceActiveSubscription(null);
+          yield* cancelSyncWatchdog();
+          yield* Ref.set(awaitingCompletion, false);
+        }
+        yield* SubscriptionRef.updateSome(state, (current) => {
+          const status = shellStatusForSnapshot(current.snapshot);
+          return current.status === status ? Option.none() : Option.some({ ...current, status });
+        });
+      }),
+    )
+    .pipe(Effect.andThen(flushLiveShellSnapshot.pipe(Effect.forkScoped)), Effect.asVoid);
   const synchronizing = (current: EnvironmentShellState): Option.Option<EnvironmentShellState> =>
     current.status === "synchronizing" && Option.isNone(current.error)
       ? Option.none()
@@ -456,7 +447,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ...current,
           status: shellStatusForSnapshot(current.snapshot),
           error: Option.some(new ShellSyncError({ cause: error })),
-          ...(current.generation === 0 ? { unreachable: true } : {}),
         })),
       ),
     );
@@ -673,7 +663,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             error: Option.none(),
             // A cache resume that caught up is as current as a snapshot for generation readers.
             generation: next.generation === 0 ? ++lastShellGeneration : next.generation,
-            ...(next.generation === 0 ? { resumedFromCache: true, unreachable: false } : {}),
+            ...(next.generation === 0 ? { resumedFromCache: true } : {}),
             ...(session !== undefined && session !== next.commandHistory?.synchronizedSession
               ? { commandHistory: { ...next.commandHistory, synchronizedSession: session } }
               : {}),
@@ -741,9 +731,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
         error: Option.none(),
         generation,
-        ...(authoritative
-          ? { resumedFromCache: false, unreachable: false, removedAt: EMPTY_REMOVALS }
-          : {}),
+        ...(authoritative ? { resumedFromCache: false, removedAt: EMPTY_REMOVALS } : {}),
       };
     }
     flushDeltas();
@@ -1366,8 +1354,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             }),
           );
         case "disconnected":
-          // "available" is a host nobody asked to connect, which has not failed.
-          return setDisconnected(connectionState.phase !== "available");
+          return setDisconnected;
         case "ready":
           return setReady;
       }

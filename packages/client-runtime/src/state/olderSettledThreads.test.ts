@@ -38,6 +38,7 @@ import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
   settledShelfFrontier,
+  hasCachedOlderSettled,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
   type OlderSettled,
@@ -357,6 +358,7 @@ describe("createOlderSettledThreadAtoms", () => {
         reads: [],
         frontier: null,
         status: "ready",
+        cached: true,
       });
 
       setShell({ snapshot, generation: 1 });
@@ -473,7 +475,7 @@ describe("createOlderSettledThreadAtoms", () => {
     }),
   );
 
-  it.effect("leaves an unreachable environment's cached counts out of the shelf", () =>
+  it.effect("leaves a cached shell's counts out of the shelf until its first snapshot", () =>
     Effect.gen(function* () {
       const { atoms, registry, setShell } = yield* makeAtoms();
       const scope = { environmentId, projectIds: null };
@@ -481,21 +483,21 @@ describe("createOlderSettledThreadAtoms", () => {
       const shelf = atoms.shelfAtom([{ scope, pages: 0 }]);
       registry.mount(shelf);
 
-      // The first attempt may still deliver them, so a healthy start never drops the count.
       setShell({ snapshot, status: "synchronizing" });
-      expect(registry.get(shelf).get(environmentId)?.older?.counts.get(project)).toBe(30);
-
-      setShell({ snapshot, status: "cached", unreachable: true });
-      const failed = registry.get(shelf);
-      expect(failed.get(environmentId)?.older).toBeNull();
+      const cached = registry.get(shelf);
+      expect(cached.get(environmentId)?.older).toBeNull();
+      // Empty lists and non-shelf readers still know the threads exist.
+      expect(hasCachedOlderSettled(cached, [scope])).toBe(true);
+      expect(hasCachedOlderSettled(cached, [{ environmentId, projectIds: [] }])).toBe(false);
       expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
-      setShell({ snapshot, status: "synchronizing", unreachable: true });
-      expect(registry.get(shelf)).toBe(failed);
+      setShell({ snapshot, status: "cached" });
+      expect(registry.get(shelf)).toBe(cached);
 
-      setShell({ snapshot, status: "live", generation: 1, unreachable: false });
-      const live = registry.get(shelf).get(environmentId);
-      expect(live?.older?.counts.get(project)).toBe(30);
-      expect(live?.pages.frontier).toEqual({ settledAt: before });
+      setShell({ snapshot, status: "live", generation: 1 });
+      const live = registry.get(shelf);
+      expect(live.get(environmentId)?.older?.counts.get(project)).toBe(30);
+      expect(live.get(environmentId)?.pages.frontier).toEqual({ settledAt: before });
+      expect(hasCachedOlderSettled(live, [scope])).toBe(false);
     }),
   );
 });

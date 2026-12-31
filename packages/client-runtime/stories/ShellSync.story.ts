@@ -222,34 +222,6 @@ describe("Spec: Environment Shell Synchronization", () => {
     );
   });
 
-  it.effect("marks a cached shell unreachable from a failed first attempt until it syncs", () => {
-    const box = Shell.familyBox("env-shell-unreachable");
-    const unreachable = (expected: boolean | undefined) =>
-      Shell.expectState(box, `unreachable is ${expected}`, (current) => {
-        expect(current.unreachable).toBe(expected);
-      });
-    return Story.make({
-      name: "shell-unreachable-until-synced",
-      hosts: [box],
-      seedStorage: (storage) => Shell.seedCache(storage, box, 10_000, FAMILY_ORIGIN),
-    })(
-      Shell.setClock(NOW),
-      Shell.open(box, { holdConfig: true }),
-      Shell.acceptSub(box),
-      unreachable(undefined),
-      Shell.dropSocket(box, { awaitPhase: "cached" }),
-      unreachable(true),
-      Shell.releaseConfig(box),
-      Story.advance("3 seconds"),
-      Story.Client.awaitConnected(box),
-      Shell.acceptSub(box, { match: { afterSequence: 10_000 } }),
-      unreachable(true),
-      Shell.push(box, Shell.synced(10_300)),
-      Shell.expectLive(box, { sequence: 10_300 }),
-      unreachable(false),
-    );
-  });
-
   it.effect("keeps shell stream alive across platform bearer credential rotation", () => {
     const box = Shell.box("env-cred-rotate", {
       acceptedBearerTokens: ["token-v1", "token-v2"],

@@ -1104,19 +1104,27 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : scopedProjectGroup !== null ? (
       <EmptyState
-        title={gt`No threads in ${{ name: scopedProjectGroup.title }}`}
+        title={
+          olderSettledShelf.hasCached
+            ? gt`No active threads in ${{ name: scopedProjectGroup.title }}`
+            : gt`No threads in ${{ name: scopedProjectGroup.title }}`
+        }
         detail={gt`Choose another project or create a new task.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : selectedEnvironmentLabel ? (
       <EmptyState
-        title={gt`No threads in ${{ name: selectedEnvironmentLabel }}`}
+        title={
+          olderSettledShelf.hasCached
+            ? gt`No active threads in ${{ name: selectedEnvironmentLabel }}`
+            : gt`No threads in ${{ name: selectedEnvironmentLabel }}`
+        }
         detail={gt`Choose another environment or create a new task.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : (
       <EmptyState
-        title={gt`No threads yet`}
+        title={olderSettledShelf.hasCached ? gt`No active threads` : gt`No threads yet`}
         detail={gt`Create a task to start a new coding session.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />

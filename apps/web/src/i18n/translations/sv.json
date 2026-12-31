@@ -3465,6 +3465,8 @@
   "90ed733a01d81862": ["Inga aktiva trådar i ", ["project"]],
   "88ebc386a522f422": "Inga trådar i de här projekten än",
   "cbe7b2d6bc34a814": ["Inga trådar i ", ["project"], " än"],
+  "de9ed9f83cb7607e": "Inga aktiva trådar i de valda miljöerna",
+  "b9a76837f247181c": "Inga aktiva trådar",
   "9d9449dceadb1b2c": [["count", "plural", { "one": ["Visa ", ["count"], " till"], "other": ["Visa ", ["count"], " till"] }]],
   "a23adc330fb9a3a3": "Visa mindre",
   "1c8202dc72ed807c": "Fästa",

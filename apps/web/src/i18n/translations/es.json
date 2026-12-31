@@ -3689,6 +3689,8 @@
   "90ed733a01d81862": ["No hay hilos activos en ", ["project"]],
   "88ebc386a522f422": "Aún no hay hilos en estos proyectos",
   "cbe7b2d6bc34a814": ["Aún no hay hilos en ", ["project"]],
+  "de9ed9f83cb7607e": "No hay hilos activos en los entornos seleccionados",
+  "b9a76837f247181c": "No hay hilos activos",
   "9d9449dceadb1b2c": [["count", "plural", { "one": ["Mostrar ", ["count"], " más"], "other": ["Mostrar ", ["count"], " más"] }]],
   "a23adc330fb9a3a3": "Mostrar menos",
   "1c8202dc72ed807c": "Fijados",

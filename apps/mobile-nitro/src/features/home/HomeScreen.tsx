@@ -1412,6 +1412,7 @@ function ChatsContent() {
 
   const selectedEnvironmentLabel =
     environmentFilter === "all" ? null : (labelByEnvironmentId.get(environmentFilter) ?? null);
+  const hasCachedSettled = olderSettledShelf.hasCached;
   const listEmpty =
     searchQuery !== "" && threadSearch.isPending
       ? {
@@ -1432,19 +1433,25 @@ function ChatsContent() {
             }
           : projectScope !== null
             ? {
-                title: m(msg`No threads in ${{ name: projectScope.title }}`),
+                title: hasCachedSettled
+                  ? m(msg`No active threads in ${{ name: projectScope.title }}`)
+                  : m(msg`No threads in ${{ name: projectScope.title }}`),
                 detail: m(msg("Choose another project or create a new task.")),
               }
             : environmentFilter !== "all"
               ? {
                   title:
                     selectedEnvironmentLabel === null
-                      ? m(msg("No threads in this environment"))
-                      : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
+                      ? hasCachedSettled
+                        ? m(msg("No active threads in this environment"))
+                        : m(msg("No threads in this environment"))
+                      : hasCachedSettled
+                        ? m(msg`No active threads in ${{ name: selectedEnvironmentLabel }}`)
+                        : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
                   detail: m(msg("Choose another environment or create a new task.")),
                 }
               : {
-                  title: m(msg("No threads yet")),
+                  title: hasCachedSettled ? m(msg("No active threads")) : m(msg("No threads yet")),
                   detail: m(msg("Create a task to start a new coding session.")),
                 };
 
