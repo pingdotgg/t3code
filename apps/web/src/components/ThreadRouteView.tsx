@@ -4,7 +4,7 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import {
   threadErrorText,
   threadFamilyRead,
-  type ThreadSyncError,
+  ThreadSyncError,
   visibilityParentKey,
 } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -27,6 +27,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
+import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -44,6 +45,7 @@ import {
 } from "../threadRoutes";
 
 const NO_THREAD = Atom.make(undefined);
+const PARENT_WAIT_MS = 5_000;
 
 /**
  * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
@@ -206,6 +208,9 @@ export function ThreadRouteView({
   );
   // Only a continuously open route can keep its cached detail through a partial shell.
   const key = serverThreadRef === null ? null : scopedThreadKey(serverThreadRef);
+  // An offline or silent server may never answer. The chat still opens if a late answer allows it.
+  const parentWaitExpired =
+    useDelayedStatus(key ?? "", awaitingParent ? true : null, PARENT_WAIT_MS) !== null;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const previouslyOpen = key !== null && openKey === key;
   const hiddenTags = useAtomValue(
@@ -324,6 +329,7 @@ export function ThreadRouteView({
     view = <UnreachableEnvironmentState />;
   } else if (hiddenByTagFilter) {
     if (!awaitingParent) redirect = <Navigate to="/" replace />;
+    else if (parentWaitExpired) view = <ThreadLoadFailedState error={new ThreadSyncError()} />;
   } else if (loadFailure !== null) {
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
