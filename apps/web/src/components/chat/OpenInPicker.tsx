@@ -13,6 +13,7 @@ import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   openRemoteEditorUrl,
+  remoteFallbackEditors,
   useRemoteCapableEditors,
   useRemoteOpenHint,
   useRemoteOpenState,
@@ -158,7 +159,9 @@ export const OpenInPicker = memo(function OpenInPicker({
       ? environmentLabel !== null
         ? gt`No SSH route to ${{ environment: environmentLabel }}`
         : gt`No SSH route to this machine`
-      : remote.mode === "remote-links" && options.length === 0
+      : remote.mode === "remote-links" &&
+          options.length === 0 &&
+          remoteFallbackEditors(navigator).length === 0
         ? environmentLabel !== null
           ? gt`Open from a computer to edit on ${{ environment: environmentLabel }}`
           : gt`Open from a computer to edit on this machine`
@@ -188,7 +191,7 @@ export const OpenInPicker = memo(function OpenInPicker({
               )}
             </MenuItem>
           ))}
-          {remote.mode === "remote-links" && !remoteHintSeen && (
+          {remote.mode === "remote-links" && options.length > 0 && !remoteHintSeen && (
             <MenuItem disabled>
               {environmentLabel !== null
                 ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`

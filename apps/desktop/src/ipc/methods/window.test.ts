@@ -95,6 +95,18 @@ const backendConfigurationLayer = Layer.succeed(
 const bootstrapsLayer = (instances: ReadonlyArray<DesktopBackendManager.DesktopBackendInstance>) =>
   Layer.merge(DesktopBackendPool.layerTest([...instances]), backendConfigurationLayer);
 
+const withSystemBin = (path: Path.Path, systemBin: string): Path.Path => ({
+  ...path,
+  join: (...parts) =>
+    path.join(
+      ...parts.map((part) =>
+        ["/Applications", "/usr/local/bin", "/usr/bin", "/snap/bin"].includes(part)
+          ? systemBin
+          : part,
+      ),
+    ),
+});
+
 describe("getLocalEnvironmentBootstraps", () => {
   it.effect("hands out the current window's token to a backend launched with the secret", () =>
     Effect.gen(function* () {
@@ -525,12 +537,15 @@ it.effect("returns no remote editors when none are installed", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-no-remote-editors-" });
+    const systemBin = path.join(home, "system-bin");
+    yield* fs.makeDirectory(systemBin, { recursive: true });
     const editors = yield* probeRemoteEditors.handler(undefined).pipe(
       Effect.provideService(HostProcess.Environment, {
         HOME: home,
         PATH: path.join(home, "empty"),
       }),
       Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
     );
     assert.deepStrictEqual(editors, []);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
