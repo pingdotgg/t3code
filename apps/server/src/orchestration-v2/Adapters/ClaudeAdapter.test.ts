@@ -6590,6 +6590,13 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       readOnly: true,
     },
     {
+      // regression: #70326
+      case: "an ask rule for a server that is not configured",
+      rules: [{ behavior: "ask", rule: "mcp__notconfigured" }],
+      called: true,
+      readOnly: true,
+    },
+    {
       // Recorded from Claude Code 2.1.358: this rule also covers a server at https://probe.example.com.
       case: "a deny rule for the server's URL host, which another server is named after",
       rules: [{ behavior: "deny", rule: "mcp__probe_example_com" }],
