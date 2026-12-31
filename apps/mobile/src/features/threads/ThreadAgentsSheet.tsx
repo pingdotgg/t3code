@@ -500,7 +500,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       data={listItems}
       ListEmptyComponent={
         <Text className="pt-6 text-center text-sm text-foreground-muted">
-          <T>No agents yet</T>
+          {lead ? gt`No threads yet` : gt`No agents yet`}
         </Text>
       }
       extraData={{ tree, selectedPhaseByWorkflow }}
@@ -565,6 +565,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   );
 
   const count = overview.liveCount;
+  const title = lead ? gt`Threads` : gt`Agents`;
   const subtitle = lead
     ? [leadCountsText(leadCounts(lead, requestThreads), messages), sharedModel?.label]
         .filter((text) => text != null)
@@ -576,7 +577,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   if (isInspector) {
     return (
       <SheetPane surface="screen">
-        <AppBar title={gt`Agents`} subtitle={subtitle} />
+        <AppBar title={title} subtitle={subtitle} />
         <ScreenContent insetHorizontal>{content}</ScreenContent>
       </SheetPane>
     );
@@ -584,7 +585,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt`Agents`} subtitle={subtitle} onClose={() => navigation.goBack()} />
+      <SheetHeader title={title} subtitle={subtitle} onClose={() => navigation.goBack()} />
       <ScreenContent>{content}</ScreenContent>
       <LeadUndoToast bottom={insets.bottom + 12} />
     </View>

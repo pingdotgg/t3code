@@ -755,7 +755,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: m(msg("Agents")),
+          text: isLead ? m(msg("Threads")) : m(msg("Agents")),
           ...(subtitle === null ? {} : { subtitle }),
         }}
       />
@@ -770,7 +770,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             textAlign="center"
             layout={{ paddingTop: 24 }}
           >
-            {m(msg("No agents yet"))}
+            {isLead ? m(msg("No threads yet")) : m(msg("No agents yet"))}
           </Text>
         ) : (
           sections.flatMap((section, sectionIndex) => {

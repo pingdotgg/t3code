@@ -47,14 +47,14 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
 
 const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
   description:
-    "Send a Markdown message to the user, shown verbatim; all other text, tool calls, and thread reports are hidden. Use for user replies, combined results, urgent findings, or blocking questions, not per-step updates. Put any question in `question`, never only in `message`. If the user wrote meanwhile, this fails and returns their message; account for it and call again.",
+    "Send a Markdown message to the user, shown verbatim; all other text, tool calls, and thread reports are hidden. Use for user replies, combined results, urgent findings, or blocking questions, not per-step updates. Put any question in `question`; `message` takes brief context or results, not a repeat of it. If the user wrote meanwhile, this fails and returns their message; account for it and call again.",
   parameters: Schema.Struct({
     ...SendToUserTool.parametersSchema.fields,
     question: Schema.optional(
       Schema.Struct({
         text: Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(500)).annotate({
           description:
-            "Must stand alone for someone who forgot everything above: name the thing in plain words, why it matters, and what happens for each choice. Do not repeat it in `message`.",
+            "Must stand alone for someone who forgot everything above: name the thing in plain words, why it matters, and what happens for each choice.",
         }),
         choices: Schema.optional(
           Schema.Array(Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(120)))
@@ -89,7 +89,7 @@ const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 const UserStatusUpdateTool = Tool.make(USER_STATUS_UPDATE_TOOL_NAME, {
-  description: `Set the one-line status under this lead's title on its sidebar card as work moves on. Each call replaces the last and stays when idle, so never leave it claiming work that ended. The user may see only the latest one hours later, so each status must stand alone: name the work in words they know and where it stands, never thread counts or tool names (the card shows working state and thread count). Sends no message and does not answer the user: put anything they must know in \`${MESSAGE_USER_TOOL_NAME}\`, and call it first when they write.`,
+  description: `Set the one-line status under this lead's title on its sidebar card as work moves on. Each call replaces the last and stays when idle, so never leave it claiming work that ended. The user may see only the latest one hours later, so each status must stand alone: name the work in words they know and where it stands, never thread counts or tool names (the card shows working state and thread count). Sends no message and does not answer the user: put anything they must know in \`${MESSAGE_USER_TOOL_NAME}\`, and call that one first when they write.`,
   parameters: Schema.Struct({
     status: Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({
       description:
