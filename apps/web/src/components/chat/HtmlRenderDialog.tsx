@@ -30,6 +30,7 @@ export function HtmlRenderDialog(props: {
   const gt = useGT();
   const { title } = props.htmlRender;
   const [zoom, setZoom] = useState(1);
+  const popupRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   // A callback ref, since the popup can mount after this component's first commit.
@@ -51,7 +52,8 @@ export function HtmlRenderDialog(props: {
         showCloseButton={false}
         bottomStickOnMobile={false}
         className="row-start-1"
-        initialFocus={previewRef}
+        ref={popupRef}
+        initialFocus={popupRef}
       >
         <DialogTitle className="sr-only">{gt`Expanded ${{ title }} preview`}</DialogTitle>
         {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
@@ -77,7 +79,14 @@ export function HtmlRenderDialog(props: {
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
                   awaitingHeight={contentHeight === undefined}
-                  onContentHeight={(height) => setContentHeight(height)}
+                  onContentHeight={(height) => {
+                    setContentHeight(height);
+                    // Focus given to a frame before its page arrives stays with the blank document
+                    // the page replaces, so the popup holds it until the first height.
+                    const popup = popupRef.current;
+                    if (contentHeight === undefined && popup?.ownerDocument.activeElement === popup)
+                      previewRef.current?.focus({ preventScroll: true });
+                  }}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                   onCite={props.onCite}
                   onAskInSideChat={props.onAskInSideChat}

@@ -4,7 +4,6 @@ export const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 // Custom bridge forwards app shortcuts because focused frames otherwise capture them.
 export const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 export const KEY_DOWN_METHOD = "t3/notifications/keydown";
-export const NEEDS_KEYBOARD_METHOD = "t3/notifications/needs-keyboard";
 export const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
 
 export const THEME_FRAGMENT_KEY = "t3-theme";

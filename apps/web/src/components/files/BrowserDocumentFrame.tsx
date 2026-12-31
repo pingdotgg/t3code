@@ -22,7 +22,6 @@ import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
-  isHtmlRenderKeyboardNeeded,
   isHtmlRenderSelectionScrolled,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
@@ -557,16 +556,6 @@ export function HtmlRenderDocument(props: {
       }
     }
     if (active !== frame) return;
-    if (isHtmlRenderKeyboardNeeded(event.data)) {
-      // The dialog focused the frame before its page arrived, so keys still go to the blank document
-      // the page replaced. Focusing a focused frame does nothing, so blur it first. Only the first
-      // page asks for this: a later one can already have the reader's focus.
-      if (props.onUnhandledEscape !== undefined && !progress.current.hasLoaded) {
-        frame.blur();
-        frame.focus({ preventScroll: true });
-      }
-      return;
-    }
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
     if (key?.key === "Escape") {
