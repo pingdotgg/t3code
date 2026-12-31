@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -172,6 +173,25 @@ function workspaceModelsFor(
     : { models: cwdModels.value, workspaceModels: cwdModels.value };
 }
 
+// The curl installer keeps its binary in `~/.opencode/bin`; OpenCode 1 writes the rest beside config.
+const GENERATED_CONFIG_ENTRIES = new Set([
+  "bin",
+  ".gitignore",
+  "node_modules",
+  "package.json",
+  "package-lock.json",
+  "bun.lock",
+]);
+
+const listConfigEntries = Effect.fn("OpenCodeDriver.listConfigEntries")(function* (
+  directory: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  if (!(yield* fileSystem.exists(directory))) return [];
+  const entries = yield* fileSystem.readDirectory(directory);
+  return entries.filter((entry) => !GENERATED_CONFIG_ENTRIES.has(entry)).toSorted();
+});
+
 /** Whether OpenCode may read project config for `directory`; it looks in every parent, past the git root. */
 const hasProjectConfig = Effect.fn("OpenCodeDriver.hasProjectConfig")(function* (
   directory: string,
@@ -183,12 +203,7 @@ const hasProjectConfig = Effect.fn("OpenCodeDriver.hasProjectConfig")(function* 
     for (const name of ["opencode.json", "opencode.jsonc"]) {
       if (yield* fileSystem.exists(path.join(folder, name))) return true;
     }
-    const dotFolder = path.join(folder, ".opencode");
-    if (yield* fileSystem.exists(dotFolder)) {
-      // The curl installer keeps only its binary in `~/.opencode/bin`.
-      const entries = yield* fileSystem.readDirectory(dotFolder);
-      if (entries.some((entry) => entry !== "bin")) return true;
-    }
+    if ((yield* listConfigEntries(path.join(folder, ".opencode"))).length > 0) return true;
     const parent = path.dirname(folder);
     if (parent === folder) return false;
     folder = parent;
@@ -456,7 +471,61 @@ export const OpenCodeDriver: ProviderDriver<
       v1: openCodeV1Adapter,
       v2: openCodeV2Adapter,
     });
+    const driverScope = yield* Effect.scope;
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
+    const homeDirectory =
+      processEnv.HOME || processEnv.USERPROFILE || (yield* HostProcess.HomeDirectory);
+    /** Identifies the global config; undefined when project config may shape the machine catalog. */
+    const readMachineConfig = Effect.gen(function* () {
+      const configDirectory =
+        processEnv.OPENCODE_CONFIG_DIR ??
+        pathService.join(
+          processEnv.XDG_CONFIG_HOME ?? pathService.join(homeDirectory, ".config"),
+          "opencode",
+        );
+      // OpenCode 2 also reads per-project config here, under an id only it can compute.
+      if (yield* fileSystem.exists(pathService.join(configDirectory, "project"))) return undefined;
+      if (yield* hasProjectConfig(host.paths.cwd)) return undefined;
+      const files = processEnv.OPENCODE_CONFIG ? [processEnv.OPENCODE_CONFIG] : [];
+      // OpenCode 1 reads `~/.opencode` for every folder.
+      for (const directory of [configDirectory, pathService.join(homeDirectory, ".opencode")]) {
+        for (const entry of yield* listConfigEntries(directory)) {
+          files.push(pathService.join(directory, entry));
+        }
+      }
+      const stamps = yield* Effect.forEach(files, (file) =>
+        fileSystem
+          .stat(file)
+          .pipe(
+            Effect.map(
+              ({ mtime, size }) => `${file}:${Option.getOrUndefined(mtime)?.getTime()}:${size}`,
+            ),
+          ),
+      );
+      return stamps.join("\n");
+    }).pipe(
+      Effect.orElseSucceed(() => undefined),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, pathService),
+    );
+    // Config can change while no server runs to reread it, so a lookup compares against this.
+    let machineCatalogConfig: Fiber.Fiber<string | undefined> | undefined;
+    // Forked so that no catalog read waits for the file system.
+    const recordMachineConfig = <A, E, R>(
+      read: Effect.Effect<A, E, R>,
+      listed: (result: A) => boolean,
+    ) =>
+      Effect.flatMap(
+        Effect.forkIn(readMachineConfig, driverScope, { startImmediately: true }),
+        (config) =>
+          read.pipe(
+            Effect.tap((result) =>
+              Effect.sync(() => {
+                if (listed(result)) machineCatalogConfig = config;
+              }),
+            ),
+          ),
+      );
     // An external server may not have the host's cwd; without a location it uses its own default.
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
       connection.external ? undefined : host.paths.cwd;
@@ -464,7 +533,10 @@ export const OpenCodeDriver: ProviderDriver<
       catalogWatch.follow(
         connection.url,
         connection.events,
-        loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
+        recordMachineConfig(
+          loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
+          (catalog) => catalog.length > 0,
+        ),
       );
     // Locations whose scan T3 saw end on the current server; a scan is announced only once.
     let scans = { url: "", scanned: new Set<string>() };
@@ -475,7 +547,6 @@ export const OpenCodeDriver: ProviderDriver<
     const skillUpdates = new Map<string, number>();
     // Locations T3 has listed, by the cwd the registry asked for.
     const listed = new Map<string, string>();
-    const driverScope = yield* Effect.scope;
     // A configured server keeps one connection, so a dropped event stream is resubscribed on read.
     let following:
       | { readonly url: string; readonly subscribed: Deferred.Deferred<void> }
@@ -533,7 +604,12 @@ export const OpenCodeDriver: ProviderDriver<
     const loadOpenCode2Models = yield* makeOpenCode2ModelLoader(
       openCode2Server.withConnection((connection) =>
         followMachineCatalog(connection).pipe(
-          Effect.andThen(loadOpenCode2Catalog(connection.client, machineDirectory(connection))),
+          Effect.andThen(
+            recordMachineConfig(
+              loadOpenCode2Catalog(connection.client, machineDirectory(connection)),
+              (catalog) => catalog.length > 0,
+            ),
+          ),
         ),
       ),
       processEnv,
@@ -683,13 +759,18 @@ export const OpenCodeDriver: ProviderDriver<
                 Effect.orElseSucceed(() => undefined),
               )
             : Effect.void,
-        provider: checkOpenCodeProviderStatus(
-          effectiveConfig,
-          host.paths.cwd,
-          runtimeProbe.refresh,
-          loadOpenCode2Models,
-          processEnv,
-          host.compatibility,
+        provider: recordMachineConfig(
+          checkOpenCodeProviderStatus(
+            effectiveConfig,
+            host.paths.cwd,
+            runtimeProbe.refresh,
+            loadOpenCode2Models,
+            processEnv,
+            host.compatibility,
+          ),
+          // OpenCode 2 records beside each catalog read; its check can reuse an earlier catalog.
+          ({ status, version }) =>
+            status === "ready" && version !== null && compareSemverVersions(version, "2.0.0") < 0,
         ).pipe(
           Effect.annotateLogs({ providerInstanceId: instanceId }),
           Effect.annotateSpans({ providerInstanceId: instanceId }),
@@ -909,24 +990,17 @@ export const OpenCodeDriver: ProviderDriver<
       ),
     );
 
-    const homeDirectory = yield* HostProcess.HomeDirectory;
     const listsWorkspaceModels = Effect.fn("OpenCodeDriver.listsWorkspaceModels")(
       function* (cwd: string) {
         // A configured server may see other files than T3, and asking it starts nothing.
         if (effectiveConfig.serverUrl.trim().length > 0) return true;
         // Without a machine catalog to fall back on, only the scan can list models.
         if ((yield* snapshot.getSnapshot).status !== "ready") return true;
-        const configDirectory =
-          processEnv.OPENCODE_CONFIG_DIR ??
-          pathService.join(
-            processEnv.XDG_CONFIG_HOME ?? pathService.join(homeDirectory, ".config"),
-            "opencode",
-          );
-        // OpenCode 2 also reads per-project config here, under an id only it can compute.
-        if (yield* fileSystem.exists(pathService.join(configDirectory, "project"))) return true;
-        // The machine catalog includes the server folder's own config. Finding the same files for
-        // both folders proves nothing: they can be newer than that catalog.
-        return (yield* hasProjectConfig(cwd)) || (yield* hasProjectConfig(host.paths.cwd));
+        if (machineCatalogConfig === undefined) return true;
+        const catalogConfig = yield* Fiber.join(machineCatalogConfig);
+        if (catalogConfig === undefined || catalogConfig !== (yield* readMachineConfig))
+          return true;
+        return yield* hasProjectConfig(cwd);
       },
       Effect.orElseSucceed(() => true),
       Effect.provideService(FileSystem.FileSystem, fileSystem),

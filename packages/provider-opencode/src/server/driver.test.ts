@@ -496,13 +496,13 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
-  it.effect("scans for workspace models once a folder or its parent has OpenCode config", () =>
+  it.effect("scans for workspace models unless the machine catalog still matches the config", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-config-" });
       const folder = (...parts: ReadonlyArray<string>) => NodePath.join(home, ...parts);
       yield* Effect.forEach(
-        [".opencode/bin", "work/repo/.git", "own/.opencode/plugin"],
+        [".opencode/bin", ".opencode/node_modules", "config", "work/repo", "own/.opencode/plugin"],
         (path) => fs.makeDirectory(folder(path), { recursive: true }),
         { discard: true },
       );
@@ -520,7 +520,14 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
               };
         return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
       });
-      const instance = yield* create({}, http).pipe(
+      const instance = yield* OpenCodeDriver.create({
+        instanceId: ProviderInstanceId.make("opencode-config"),
+        displayName: undefined,
+        environment: [{ name: "OPENCODE_CONFIG_DIR", value: folder("config"), sensitive: false }],
+        enabled: true,
+        config: OpenCodeDriver.defaultConfig(),
+      }).pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
         Effect.provide(TestProviderHost.layer({ cwd: folder("work") })),
         Effect.provideService(HostProcess.HomeDirectory, home),
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
@@ -546,8 +553,20 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       assert.isFalse(yield* listsModels("work/repo"));
       assert.isTrue(yield* listsModels("own"));
       // The server's folder is the parent here, and its catalog predates this file.
-      yield* fs.writeFileString(folder("work", "opencode.json"), "{}");
+      const projectConfig = folder("work", "opencode.json");
+      yield* fs.writeFileString(projectConfig, "{}");
       assert.isTrue(yield* listsModels("work/repo"));
+
+      // A refresh mixes catalog timers with real file reads, which one clock step cannot cover.
+      const refresh = TestClock.withLive(instance.snapshot.refresh);
+      // A catalog read with project config keeps its models after that config is deleted.
+      yield* refresh;
+      yield* fs.remove(projectConfig);
+      assert.isTrue(yield* listsModels("sibling"));
+      yield* refresh;
+      assert.isFalse(yield* listsModels("sibling"));
+      yield* fs.writeFileString(folder("config", "opencode.json"), "{}");
+      assert.isTrue(yield* listsModels("sibling"));
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
