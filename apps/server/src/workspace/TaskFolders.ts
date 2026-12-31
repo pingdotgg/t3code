@@ -1611,7 +1611,7 @@ const make = Effect.gen(function* () {
             tracePath === undefined
               ? ""
               : yield* fileSystem.readFileString(tracePath).pipe(Effect.orElseSucceed(() => ""));
-          const made = layoutBranchRepositories(trace, branch);
+          const made = [...layoutBranchRepositories(trace, branch)];
           // Whatever the command checked out where a repository belongs is the thread's. Adopted
           // even when the command failed, so the rollback removes it instead of leaking it.
           const refused: string[] = [];
@@ -1624,7 +1624,10 @@ const make = Effect.gen(function* () {
               refused.push(reason);
               continue;
             }
-            if (made.has(yield* real(repositoryPath))) branchMadeIn.add(repositoryPath);
+            // Git writes `C:/repo` where Windows resolves `C:\repo`.
+            const repository = yield* real(repositoryPath);
+            if (made.some((folder) => sameFolder(folder, repository)))
+              branchMadeIn.add(repositoryPath);
             if (repositoryPath === taskPlan.projectRoot) {
               const resolved = yield* real(checkout.worktreePath);
               if (!isWithinRoot(path, resolved, yield* real(root))) linkedProjectPath = resolved;
