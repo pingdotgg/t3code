@@ -57,7 +57,7 @@ export function ThreadWidgetBar(props: { readonly threadRef: ScopedThreadRef }) 
       role="toolbar"
       aria-label={m(WIDGET_COPY.toolbar)}
       // The padding keeps the badges, which hang over the icons, inside the scrolling area.
-      className="-m-2 flex max-w-1/2 shrink-0 items-center gap-1.5 overflow-x-auto p-2 [-webkit-app-region:no-drag] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="-m-2 flex max-w-1/2 max-sm:mr-0 shrink-0 items-center gap-1.5 overflow-x-auto p-2 [-webkit-app-region:no-drag] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {pins.map((pin) => (
         <WidgetButton
