@@ -507,13 +507,15 @@ it("names the Changes row's line counts in words for screen readers", async () =
       currentBranch: "feature",
       refs: [{ name: "feature", current: true, isDefault: false, worktreePath: "/work/repo" }],
     },
-    workingTree: { insertions: 84, deletions: 2 },
+    workingTree: { insertions: 9_999, deletions: 10_000 },
   });
 
   await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
 
   const changes = page.getByRole("button", { name: /^Changes/ });
-  await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+  await expect.element(changes.getByText("+9,999")).toBeVisible();
+  await expect.element(changes.getByText("-10k")).toBeVisible();
+  await expect.element(changes).toHaveAccessibleName(/9,?999 additions, 10,?000 deletions/);
 });
 
 it("keeps the message and left-out files of a commit that fails after you left the folder", async () => {

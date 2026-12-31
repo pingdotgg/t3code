@@ -24,7 +24,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { isSlashCommandMessage, quoteSlashCommands } from "./ContextHandoffDelivery.ts";
+import { isSlashCommandMessage, quoteStoredText } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
 
 type LeadCommand = Extract<OrchestrationV2Command, { readonly type: "thread.lead.set" }>;
@@ -225,7 +225,7 @@ export function withUntoldMoves(
       said === undefined || latest.get(threadId)?.taken === false
         ? []
         : [
-            `"${title}" (threadId \`${threadId}\`): ${JSON.stringify(quoteSlashCommands(said) || "(attachments only)")}`,
+            `"${title}" (threadId \`${threadId}\`): ${JSON.stringify(quoteStoredText(said) || "(attachments only)")}`,
           ],
     )
     .slice(-SAID_LISTED)

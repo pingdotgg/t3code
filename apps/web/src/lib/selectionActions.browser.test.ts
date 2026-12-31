@@ -121,4 +121,62 @@ describe("observeSelectionActions", () => {
 
     expect(shown).toBe(true);
   });
+
+  it("follows an iOS Safari long press and handle drag, then a mouse drag", async () => {
+    using stack = new DisposableStack();
+    const element = stack.adopt(document.body.appendChild(document.createElement("p")), (e) =>
+      e.remove(),
+    );
+    element.textContent = "Selected reply text";
+    const text = element.firstChild!;
+    const selection = window.getSelection()!;
+    let shown: string | null = null;
+    let placement: { releaseX: number | null; touchClearance: number } | null = null;
+    const actions = observeSelectionActions({
+      element,
+      canHandleTouchSelection: () => true,
+      onSelection: (releaseX, touchClearance) => {
+        shown = selection.toString();
+        placement = { releaseX, touchClearance };
+      },
+      onDismiss: () => {
+        shown = null;
+      },
+    });
+    stack.defer(() => actions.dispose());
+    document.addEventListener("selectionchange", actions.selectionChanged);
+    stack.defer(() => {
+      document.removeEventListener("selectionchange", actions.selectionChanged);
+      selection.removeAllRanges();
+    });
+    const select = async (end: number) => {
+      const changed = new Promise((resolve) =>
+        document.addEventListener("selectionchange", resolve, { once: true }),
+      );
+      selection.setBaseAndExtent(text, 0, text, end);
+      await changed;
+    };
+    const touch = { pointerType: "touch", isPrimary: true, bubbles: true };
+
+    // Safari sends no contextmenu, pointercancel or mouseup for the long press.
+    element.dispatchEvent(new PointerEvent("pointerdown", touch));
+    await select(8);
+    element.dispatchEvent(new PointerEvent("pointerup", touch));
+    await expect.poll(() => shown).toBe("Selected");
+
+    // It never reports the end of a press on a handle.
+    element.dispatchEvent(new PointerEvent("pointerdown", touch));
+    await select(14);
+    await expect.poll(() => shown).toBe("Selected reply");
+
+    // A mouse drag that follows still waits for its release and opens there.
+    const mouse = { pointerType: "mouse", isPrimary: true, bubbles: true };
+    element.dispatchEvent(new PointerEvent("pointerdown", mouse));
+    await select(19);
+    expect(actions.pending).toBe(false);
+    element.dispatchEvent(new PointerEvent("pointerup", mouse));
+    element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1, clientX: 120 }));
+    await expect.poll(() => shown).toBe("Selected reply text");
+    expect(placement).toEqual({ releaseX: 120, touchClearance: 0 });
+  });
 });

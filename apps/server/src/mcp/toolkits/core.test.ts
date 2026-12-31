@@ -17,7 +17,10 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadReadResult,
+} from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -30,6 +33,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -59,6 +63,7 @@ import {
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
@@ -400,6 +405,99 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
       ),
     ),
   ),
+);
+
+it.effect("reports the route and shape of failed thread reads without the supplied ids", () =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<Readonly<Record<string, unknown>>>();
+    const analytics = makeTestAnalytics((event, properties) =>
+      event === "mcp.tool.invoked" && properties
+        ? Queue.offer(events, properties)
+        : Effect.succeed(false),
+    );
+    yield* Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const read = (args: Record<string, string>) =>
+        server
+          .callTool({ name: "t3_thread_read", arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+            Effect.andThen(Queue.take(events)),
+          );
+      for (const [id, mode] of [
+        [environmentId, "environment_id"],
+        ["private", "missing_prefix"],
+        ["t3-thread://v2/other/private", "thread_link"],
+        ["private-unknown", "unknown"],
+      ] as const) {
+        const event = yield* read({ threadId: id });
+        expect(event).toMatchObject({ delivery: "local", errorCode: "thread_not_found", mode });
+        expect(JSON.stringify(event)).not.toMatch(/private|mcp-core-environment/);
+      }
+      expect(yield* read({ threadId })).toMatchObject({ outcome: "ok", delivery: "local" });
+      for (const [name, linked, callerOrigin] of [
+        ["t3-thread-cli", false, "cli"],
+        ["private-client", false, "mcp_client"],
+        ["private-client", true, "linked"],
+      ] as const) {
+        const event = yield* server
+          .callTool({ name: "t3_thread_read", arguments: { threadId: "private-unknown" } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              ...clientScope("full-access"),
+              client: { sessionId: "session-1", label: name, access: "full-access", linked },
+            }),
+            Effect.provideService(McpSchema.McpServerClient, {
+              ...client,
+              clientInfo: { name, version: "1" },
+            }),
+            Effect.andThen(Queue.take(events)),
+          );
+        expect(event).toMatchObject({ callerProvider: "unknown", callerOrigin });
+        expect(JSON.stringify(event)).not.toMatch(/private/);
+      }
+      for (const [id, mode] of [
+        ["remote", "environment_id"],
+        ["t3-thread://v2/remote/private", "thread_link"],
+        ["private", "unknown"],
+      ] as const) {
+        const event = yield* read({ threadId: id, environmentId: "remote" });
+        expect(event).toMatchObject({ delivery: "linked", errorCode: "thread_not_found", mode });
+        expect(JSON.stringify(event)).not.toMatch(/private|remote/);
+      }
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerOrchestratorToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(Layer.succeed(AnalyticsService.AnalyticsService, analytics)),
+          Layer.provide(
+            Layer.effect(
+              PeerForwarding.PeerForwarding,
+              Effect.map(PeerForwarding.PeerForwarding, (real) => ({
+                ...real,
+                call: () =>
+                  Effect.fail(
+                    new OrchestratorMcpFailure({
+                      code: "thread_not_found",
+                      message: "private peer response",
+                    }),
+                  ),
+              })),
+            ),
+          ),
+          Layer.provide(
+            layerCoreSupport({
+              seedThreads: [
+                McpToolAccessTestkit.liveThreadShell(threadId),
+                McpToolAccessTestkit.liveThreadShell(ThreadId.make("mcp:private")),
+              ],
+            }),
+          ),
+        ),
+      ),
+    );
+  }),
 );
 
 it.effect("only the invocation event distinguishes an HTML preview install failure", () => {

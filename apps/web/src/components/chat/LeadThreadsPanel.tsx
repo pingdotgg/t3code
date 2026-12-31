@@ -60,6 +60,7 @@ import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { useEnvironmentScope } from "~/state/session";
 import {
+  environmentThreadShells,
   leadRequestsAtom,
   leadRequestThreadsAtom,
   threadEnvironment,
@@ -276,7 +277,7 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
     shells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (id) => hiddenKeys.has(scopedThreadKey(scopeThreadRef(environmentId, id))),
-    childShellsComplete: familyRead === "settled",
+    excludedChildIds: useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef)),
     resolve: m,
   });
   const models = new Map(
