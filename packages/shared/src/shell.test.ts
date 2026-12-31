@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   applyShellEnvironment,
+  buildEnvironmentCaptureCommand,
   pathSetupCommand,
   CommandAvailability,
   CommandResolutionCache,
@@ -107,6 +108,36 @@ describe("readEnvironmentFromLoginShell", () => {
         "/bin/zsh",
         ["-ilc", expect.any(String)],
         Duration.seconds(5),
+      );
+    }),
+  );
+
+  effectIt.effect("captures lowercase proxy bypass variables such as no_proxy", () =>
+    Effect.gen(function* () {
+      const probe = vi.fn<PosixProbe>(() =>
+        Effect.succeed(
+          [
+            "__T3CODE_ENV_NO_PROXY_START__",
+            "localhost,127.0.0.1",
+            "__T3CODE_ENV_NO_PROXY_END__",
+            "__T3CODE_ENV_no_proxy_START__",
+            "localhost,.internal.local",
+            "__T3CODE_ENV_no_proxy_END__",
+          ].join("\n"),
+        ),
+      );
+
+      expect(
+        yield* readEnvironmentFromLoginShell("/bin/bash", ["NO_PROXY", "no_proxy"], probe),
+      ).toEqual({
+        NO_PROXY: "localhost,127.0.0.1",
+        no_proxy: "localhost,.internal.local",
+      });
+      expect(buildEnvironmentCaptureCommand("/bin/zsh", ["no_proxy"])).toContain(
+        "__T3CODE_ENV_no_proxy_START__",
+      );
+      expect(() => buildEnvironmentCaptureCommand("/bin/zsh", ["no_proxy;id"])).toThrow(
+        "Unsupported environment variable name",
       );
     }),
   );
@@ -1041,6 +1072,41 @@ describe("desktop shell environment updates", () => {
       });
     },
   );
+
+  it("propagates NO_PROXY and no_proxy on POSIX and merges case-insensitively on Windows", () => {
+    const posixEnv: NodeJS.ProcessEnv = { UNRELATED: "keep" };
+    const posixMessage = decodeDesktopHostMessage({
+      version: 1,
+      type: "shellEnvironment",
+      discovered: true,
+      platform: "linux",
+      environment: {
+        NO_PROXY: "localhost,127.0.0.1",
+        no_proxy: "localhost,.corp.local",
+      },
+    });
+    if (posixMessage.type !== "shellEnvironment") throw new Error("Expected shell environment");
+    applyShellEnvironment(posixEnv, posixMessage.environment, "linux");
+    expect(posixEnv).toEqual({
+      NO_PROXY: "localhost,127.0.0.1",
+      no_proxy: "localhost,.corp.local",
+      UNRELATED: "keep",
+    });
+    applyShellEnvironment(posixEnv, { NO_PROXY: null, no_proxy: "localhost" }, "linux");
+    expect(posixEnv).toEqual({
+      no_proxy: "localhost",
+      UNRELATED: "keep",
+    });
+
+    const windowsEnv: NodeJS.ProcessEnv = { No_Proxy: "stale", UNRELATED: "keep" };
+    applyShellEnvironment(windowsEnv, { NO_PROXY: "localhost,127.0.0.1", no_proxy: null }, "win32");
+    expect(windowsEnv).toEqual({
+      NO_PROXY: "localhost,127.0.0.1",
+      UNRELATED: "keep",
+    });
+    applyShellEnvironment(windowsEnv, { NO_PROXY: null, no_proxy: null }, "win32");
+    expect(windowsEnv).toEqual({ UNRELATED: "keep" });
+  });
 });
 
 describe("pathSetupCommand", () => {

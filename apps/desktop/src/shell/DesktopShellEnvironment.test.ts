@@ -631,6 +631,135 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
+  it.effect(
+    "hydrates, caches, replays, and clears NO_PROXY and no_proxy from the login shell",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const cachePath = `${stateDir}/shell-environment-cache.json`;
+        const firstEnv: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+
+        yield* runShellEnvironment({
+          env: firstEnv,
+          stateDir,
+          platform: "darwin",
+          handler: () =>
+            envOutput({
+              PATH: "/opt/homebrew/bin:/usr/bin",
+              NO_PROXY: "localhost,127.0.0.1,internal.provider.local",
+              no_proxy: "localhost,127.0.0.1",
+            }),
+          use: (service) =>
+            Effect.gen(function* () {
+              yield* service.awaitDiscovery;
+              const snapshot = Option.getOrThrow(yield* Stream.runHead(service.updates));
+              assert.equal(
+                snapshot.environment.NO_PROXY,
+                "localhost,127.0.0.1,internal.provider.local",
+              );
+              assert.equal(snapshot.environment.no_proxy, "localhost,127.0.0.1");
+              return true;
+            }),
+        });
+        assert.equal(firstEnv.NO_PROXY, "localhost,127.0.0.1,internal.provider.local");
+        assert.equal(firstEnv.no_proxy, "localhost,127.0.0.1");
+        const cached = yield* fs.readFileString(cachePath).pipe(Effect.flatMap(decodeCache));
+        assert.equal(cached.environment.NO_PROXY, "localhost,127.0.0.1,internal.provider.local");
+        assert.equal(cached.environment.no_proxy, "localhost,127.0.0.1");
+
+        // Next launch replays cached proxy bypass immediately, then clears it if removed from shell.
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const secondEnv: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+        yield* runShellEnvironment({
+          env: secondEnv,
+          stateDir,
+          platform: "darwin",
+          handler: () => "",
+          processSpawner: ChildProcessSpawner.make(() =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(makeProcess(envOutput({ PATH: "/opt/homebrew/bin:/usr/bin" }))),
+            ),
+          ),
+          use: (service) =>
+            Effect.gen(function* () {
+              yield* service.installIntoProcess;
+              assert.equal(secondEnv.NO_PROXY, "localhost,127.0.0.1,internal.provider.local");
+              assert.equal(secondEnv.no_proxy, "localhost,127.0.0.1");
+              yield* Deferred.await(started);
+              yield* Deferred.succeed(release, undefined);
+              yield* service.awaitDiscovery;
+              assert.isUndefined(secondEnv.NO_PROXY);
+              assert.isUndefined(secondEnv.no_proxy);
+              const snapshot = Option.getOrThrow(yield* Stream.runHead(service.updates));
+              assert.isNull(snapshot.environment.NO_PROXY);
+              assert.isNull(snapshot.environment.no_proxy);
+              return true;
+            }),
+        });
+        const refreshed = yield* fs.readFileString(cachePath).pipe(Effect.flatMap(decodeCache));
+        assert.notProperty(refreshed.environment, "NO_PROXY");
+        assert.notProperty(refreshed.environment, "no_proxy");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "does not let a login shell or fallback no_proxy shadow an inherited or trusted NO_PROXY",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const cachePath = `${stateDir}/shell-environment-cache.json`;
+        yield* fs.writeFileString(
+          cachePath,
+          encodeCache({
+            version: 1,
+            key: JSON.stringify(["linux", "/test-home", "/usr/bin/fish", ""]),
+            environment: {
+              PATH: "/cached/bin",
+              NO_PROXY: "localhost,trusted.local",
+            },
+            fromUserShell: true,
+          }),
+        );
+
+        // Trusted cached NO_PROXY must not be shadowed by a fallback shell's no_proxy.
+        const fallbackEnv: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
+        yield* runShellEnvironment({
+          env: fallbackEnv,
+          stateDir,
+          platform: "linux",
+          handler: (command) =>
+            command._tag === "StandardCommand" && command.command === "/bin/bash"
+              ? envOutput({ PATH: "/fallback/bin", no_proxy: "localhost,fallback.local" })
+              : { output: "", exitCode: 7 },
+        }).pipe(Effect.provide(Logger.layer([])));
+        assert.equal(fallbackEnv.NO_PROXY, "localhost,trusted.local");
+        assert.isUndefined(fallbackEnv.no_proxy);
+
+        // Inherited NO_PROXY must not be shadowed by cached or shell no_proxy.
+        const inheritedEnv: NodeJS.ProcessEnv = {
+          SHELL: "/usr/bin/fish",
+          PATH: "/usr/bin",
+          NO_PROXY: "localhost,launcher.local",
+        };
+        yield* runShellEnvironment({
+          env: inheritedEnv,
+          stateDir,
+          platform: "linux",
+          handler: () =>
+            envOutput({
+              PATH: "/fish/bin:/usr/bin",
+              no_proxy: "localhost,shell.local",
+            }),
+        });
+        assert.equal(inheritedEnv.NO_PROXY, "localhost,launcher.local");
+        assert.isUndefined(inheritedEnv.no_proxy);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("retries the user's shell when only the fallback shell answered", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
@@ -979,6 +1108,49 @@ describe("DesktopShellEnvironment", () => {
 
       assert.equal(env.T3CODE_TELEMETRY_ENABLED, "false");
       assert.equal(env.DO_NOT_TRACK, "1");
+    }),
+  );
+
+  it.effect("hydrates Windows NO_PROXY from profile and preserves inherited case variants", () =>
+    Effect.gen(function* () {
+      const fromProfile: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\System32" };
+      yield* runShellEnvironment({
+        env: fromProfile,
+        platform: "win32",
+        handler: (command) =>
+          command._tag === "StandardCommand" && !command.args.includes("-NoProfile")
+            ? envOutput({
+                PATH: "C:\\Windows\\System32",
+                NO_PROXY: "localhost,127.0.0.1,internal.local",
+              })
+            : envOutput({ PATH: "C:\\Windows\\System32" }),
+        use: (service) =>
+          Effect.gen(function* () {
+            yield* service.awaitDiscovery;
+            const snapshot = Option.getOrThrow(yield* Stream.runHead(service.updates));
+            assert.equal(snapshot.environment.NO_PROXY, "localhost,127.0.0.1,internal.local");
+            assert.notProperty(snapshot.environment, "no_proxy");
+            return true;
+          }),
+      });
+      assert.equal(fromProfile.NO_PROXY, "localhost,127.0.0.1,internal.local");
+
+      const inheritedVariant: NodeJS.ProcessEnv = {
+        PATH: "C:\\Windows\\System32",
+        No_Proxy: "localhost,launcher.local",
+      };
+      yield* runShellEnvironment({
+        env: inheritedVariant,
+        platform: "win32",
+        handler: (command) =>
+          command._tag === "StandardCommand" && !command.args.includes("-NoProfile")
+            ? envOutput({ PATH: "C:\\Windows\\System32", NO_PROXY: "localhost,profile.local" })
+            : envOutput({ PATH: "C:\\Windows\\System32" }),
+      });
+      assert.deepEqual(inheritedVariant, {
+        PATH: "C:\\Windows\\System32",
+        NO_PROXY: "localhost,launcher.local",
+      });
     }),
   );
 

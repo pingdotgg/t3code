@@ -1,14 +1,18 @@
 // oxlint-disable effecttsgo/node-builtin-import -- inspects and restores Node's process-wide TLS CA list, which has no Effect service
 
 import { it } from "@effect/vitest";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Undici from "undici";
 import { describe, expect } from "vite-plus/test";
 
 import { makeApplyDesktopShellEnvironmentSnapshot } from "./DesktopTelemetryReceiver.ts";
@@ -127,5 +131,88 @@ describe("DesktopTelemetryReceiver", () => {
           ...(pending ? { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {}),
         });
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "applies NO_PROXY from desktop shell snapshots so EnvHttpProxyAgent bypasses the proxy",
+    () =>
+      Effect.gen(function* () {
+        const targetServer = yield* Effect.acquireRelease(
+          Effect.sync(() => NodeHttp.createServer((_req, res) => res.end("direct"))),
+          (server) =>
+            Effect.callback<void>((resume) => {
+              server.close(() => resume(Effect.void));
+            }),
+        );
+        const proxyServer = yield* Effect.acquireRelease(
+          Effect.sync(() => NodeHttp.createServer((_req, res) => res.end("proxied"))),
+          (server) =>
+            Effect.callback<void>((resume) => {
+              server.close(() => resume(Effect.void));
+            }),
+        );
+        yield* Effect.callback<void>((resume) => {
+          targetServer.listen(0, "127.0.0.1", () => resume(Effect.void));
+        });
+        yield* Effect.callback<void>((resume) => {
+          proxyServer.listen(0, "127.0.0.1", () => resume(Effect.void));
+        });
+        const targetPort = (targetServer.address() as NodeNet.AddressInfo).port;
+        const proxyPort = (proxyServer.address() as NodeNet.AddressInfo).port;
+        const agent = yield* Effect.acquireRelease(
+          Effect.sync(
+            () => new Undici.EnvHttpProxyAgent({ httpProxy: `http://127.0.0.1:${proxyPort}` }),
+          ),
+          (dispatcher) => Effect.promise(() => dispatcher.close()),
+        );
+
+        const environment = yield* HostProcess.Environment;
+        const previousNoProxy = environment.NO_PROXY;
+        const previousLowerNoProxy = environment.no_proxy;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previousNoProxy === undefined) delete environment.NO_PROXY;
+            else environment.NO_PROXY = previousNoProxy;
+            if (previousLowerNoProxy === undefined) delete environment.no_proxy;
+            else environment.no_proxy = previousLowerNoProxy;
+          }),
+        );
+        delete environment.NO_PROXY;
+        delete environment.no_proxy;
+
+        const fetchTarget = () =>
+          Effect.promise(async () =>
+            (
+              await Undici.request(`http://127.0.0.1:${targetPort}/`, { dispatcher: agent })
+            ).body.text(),
+          );
+
+        expect(yield* fetchTarget()).toBe("proxied");
+
+        const applySnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, "linux");
+        yield* applySnapshot({
+          version: 1,
+          type: "shellEnvironment",
+          platform: "linux",
+          discovered: true,
+          profileKnown: true,
+          environment: { NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1" },
+        });
+        expect(environment.NO_PROXY).toBe("localhost,127.0.0.1");
+        expect(environment.no_proxy).toBe("localhost,127.0.0.1");
+        expect(yield* fetchTarget()).toBe("direct");
+
+        yield* applySnapshot({
+          version: 1,
+          type: "shellEnvironment",
+          platform: "linux",
+          discovered: true,
+          profileKnown: true,
+          environment: { NO_PROXY: null, no_proxy: null },
+        });
+        expect(environment.NO_PROXY).toBeUndefined();
+        expect(environment.no_proxy).toBeUndefined();
+        expect(yield* fetchTarget()).toBe("proxied");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

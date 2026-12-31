@@ -10,6 +10,7 @@ import {
   mergePathValues,
   readUserLoginShell,
   readWindowsRegistryPath,
+  setWindowsEnvVariable,
   setWindowsPath,
   windowsEnvironmentValueCommand,
   WindowsPathRegistry,
@@ -131,6 +132,8 @@ const LOGIN_SHELL_ENV_NAMES = [
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
+  "NO_PROXY",
+  "no_proxy",
   "T3CODE_TELEMETRY_ENABLED",
   "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
@@ -147,12 +150,14 @@ const WINDOWS_PROFILE_ENV_NAMES = [
   "PATH",
   "FNM_DIR",
   "FNM_MULTISHELL_PATH",
+  "NO_PROXY",
   "T3CODE_TELEMETRY_ENABLED",
   "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
 ] as const;
 const LOCALE_ENV_NAMES = ["LANG", "LC_ALL", "LC_CTYPE"] as const;
 const ANDROID_SDK_ENV_NAMES = ["ANDROID_HOME", "ANDROID_SDK_ROOT"] as const;
+const NO_PROXY_ENV_NAMES = ["NO_PROXY", "no_proxy"] as const;
 const FALLBACK_LC_CTYPE = "en_US.UTF-8";
 const WINDOWS_SHELL_CANDIDATES = ["pwsh.exe", "powershell.exe"] as const;
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
@@ -196,6 +201,36 @@ const usableLocale = (value: string | null | undefined): Option.Option<string> =
 
 const readEnvPath = (env: NodeJS.ProcessEnv): Option.Option<string> =>
   nonEmptyPath(env.PATH ?? env.Path ?? env.path);
+
+const isNoProxyEnvName = (name: string): boolean => name === "NO_PROXY" || name === "no_proxy";
+
+const readWindowsNoProxyRaw = (env: NodeJS.ProcessEnv): string | undefined =>
+  env.no_proxy ??
+  env.NO_PROXY ??
+  Object.entries(env).find(
+    ([key, value]) => key.toUpperCase() === "NO_PROXY" && value !== undefined,
+  )?.[1];
+
+const hasInheritedNoProxy = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean =>
+  platform === "win32"
+    ? readWindowsNoProxyRaw(env) !== undefined
+    : NO_PROXY_ENV_NAMES.some((name) => env[name] !== undefined);
+
+const buildShellEnvironmentPatch = (
+  source: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): ShellEnvironmentPatch => {
+  const entries: Array<[string, string | null]> = [];
+  for (const name of Object.keys(ShellEnvironmentPatch.fields)) {
+    if (platform === "win32" && name === "no_proxy") continue;
+    if (platform === "win32" && name === "NO_PROXY") {
+      entries.push([name, readWindowsNoProxyRaw(source) ?? null]);
+      continue;
+    }
+    entries.push([name, source[name] ?? null]);
+  }
+  return Object.fromEntries(entries);
+};
 
 const normalizeRuntimeDir = (value: string): string => value.replace(/\/+$/u, "");
 
@@ -528,6 +563,15 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
     if (!config.env.FNM_MULTISHELL_PATH && profile.FNM_MULTISHELL_PATH) {
       config.env.FNM_MULTISHELL_PATH = profile.FNM_MULTISHELL_PATH;
     }
+    const inheritedNoProxy = readWindowsNoProxyRaw(config.env);
+    if (inheritedNoProxy !== undefined) {
+      setWindowsEnvVariable(config.env, "NO_PROXY", inheritedNoProxy);
+    } else {
+      const profileNoProxy = trimNonEmpty(profile.NO_PROXY);
+      if (Option.isSome(profileNoProxy)) {
+        setWindowsEnvVariable(config.env, "NO_PROXY", profileNoProxy.value);
+      }
+    }
     for (const name of [
       "T3CODE_TELEMETRY_ENABLED",
       "T3CODE_TELEMETRY_TIER",
@@ -662,6 +706,17 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       }
     }
 
+    // HTTP clients such as undici and curl check `no_proxy` before `NO_PROXY`, so a
+    // profile-only spelling must not shadow an inherited proxy bypass setting.
+    if (NO_PROXY_ENV_NAMES.every((name) => config.env[name] === undefined)) {
+      for (const name of NO_PROXY_ENV_NAMES) {
+        const value = trimNonEmpty(shellEnvironment[name]);
+        if (Option.isSome(value)) {
+          config.env[name] = value.value;
+        }
+      }
+    }
+
     // Hydrate locale variables together; inherited LC_ALL can override LANG or LC_CTYPE.
     if (
       config.platform === "darwin" &&
@@ -759,6 +814,8 @@ const CACHED_ENV_NAMES = [
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
+  "NO_PROXY",
+  "no_proxy",
   "T3CODE_TELEMETRY_ENABLED",
   "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
@@ -845,9 +902,7 @@ export const make = Effect.gen(function* () {
       const { prepared } = discovery;
       const final = settled(discovery);
       stripAppImagePaths(fresh);
-      const patch: ShellEnvironmentPatch = Object.fromEntries(
-        Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
-      );
+      const patch = buildShellEnvironmentPatch(fresh, environment.platform);
       const kept = final ? Option.none() : yield* Ref.get(trusted);
       if (final) yield* Ref.set(trusted, Option.some({ patch, pathTrusted: true }));
       let next = patch;
@@ -857,12 +912,20 @@ export const make = Effect.gen(function* () {
         const keptValues = Object.entries(kept.value.patch).filter(
           ([name, value]) => value != null && (pathTrusted || !PATH_ENV_NAMES.includes(name)),
         );
+        const keptHasNoProxy = NO_PROXY_ENV_NAMES.some((name) => kept.value.patch[name] != null);
+        const fallbackPatch: ShellEnvironmentPatch = keptHasNoProxy
+          ? {
+              ...patch,
+              NO_PROXY: null,
+              ...(environment.platform === "win32" ? {} : { no_proxy: null }),
+            }
+          : patch;
         const path = mergePaths(environment.platform, [
           pathTrusted ? nonEmptyPath(kept.value.patch.PATH) : Option.none(),
           nonEmptyPath(patch.PATH),
         ]);
         next = {
-          ...patch,
+          ...fallbackPatch,
           ...Object.fromEntries(keptValues),
           ...(Option.isSome(path) ? { PATH: path.value } : {}),
         };
@@ -929,9 +992,11 @@ export const make = Effect.gen(function* () {
         .readFileString(cachePath)
         .pipe(Effect.flatMap(decodeCache), Effect.option);
       if (Option.isSome(cache) && cache.value.key === key) {
+        const inheritedNoProxy = hasInheritedNoProxy(inherited, environment.platform);
         const cached = Object.fromEntries(
           CACHED_ENV_NAMES.flatMap((name) => {
             const value = cache.value.environment[name];
+            if (isNoProxyEnvName(name) && inheritedNoProxy) return [];
             // mise's metadata must describe the cached PATH entries restored alongside it.
             if (name !== "PATH" && name !== "__MISE_DIFF" && inherited[name] !== undefined)
               return [];
@@ -948,9 +1013,7 @@ export const make = Effect.gen(function* () {
           );
         }
         applyShellEnvironment(baseline, cached, environment.platform);
-        const restored: ShellEnvironmentPatch = Object.fromEntries(
-          Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
-        );
+        const restored = buildShellEnvironmentPatch(baseline, environment.platform);
         if (!cache.value.fromFallback) {
           // An older unmarked cache may hold a fallback shell's PATH, which a later fallback
           // answer must be able to replace.
