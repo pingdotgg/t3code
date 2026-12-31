@@ -897,25 +897,45 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     });
   });
 
+  const clearConfiguring = (configCancel: Deferred.Deferred<void>) =>
+    mutex.withPermits(1)(
+      SubscriptionRef.update(state, (latest) =>
+        Option.isSome(latest.configCancel) && latest.configCancel.value === configCancel
+          ? {
+              ...latest,
+              configuring: false,
+              configCancel: Option.none(),
+            }
+          : latest,
+      ),
+    );
+
   const startWith = (fromRestart: boolean): Effect.Effect<void> =>
-    Effect.suspend(() =>
-      Effect.gen(function* () {
-        const configCancel = yield* Deferred.make<void>();
-        const shouldResolve = yield* mutex.withPermits(1)(
+    Effect.suspend(() => {
+      const configCancel = Deferred.makeUnsafe<void>();
+      return Effect.gen(function* () {
+        const { shouldResolve, wasAlreadyRunning } = yield* mutex.withPermits(1)(
           Effect.gen(function* () {
             const current = yield* SubscriptionRef.get(state);
             // A stop that ran while this restart waited for the lock wins.
-            if (fromRestart && !current.desiredRunning) return false;
+            if (fromRestart && !current.desiredRunning) {
+              return { shouldResolve: false, wasAlreadyRunning: false };
+            }
             if (Option.isSome(current.active)) {
               if (!current.desiredRunning) {
                 yield* SubscriptionRef.update(state, (latest) => ({
                   ...latest,
                   desiredRunning: true,
+                  preflightFailureAttempt: 0,
                 }));
               }
-              return false;
+              return { shouldResolve: false, wasAlreadyRunning: current.desiredRunning };
             }
-            if (current.configuring) return false;
+            if (current.configuring) {
+              return { shouldResolve: false, wasAlreadyRunning: current.desiredRunning };
+            }
+
+            const wasAlreadyRunning = current.desiredRunning;
 
             if (current.ready) {
               yield* spec.onShutdown?.() ?? Effect.void;
@@ -928,8 +948,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               desiredRunning: true,
               configuring: true,
               configCancel: Option.some(configCancel),
+              preflightFailureAttempt: wasAlreadyRunning ? latest.preflightFailureAttempt : 0,
             }));
-            return true;
+            return { shouldResolve: true, wasAlreadyRunning };
           }),
         );
         if (!shouldResolve) return;
@@ -949,7 +970,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         yield* mutex.withPermits(1)(
           Effect.gen(function* () {
             const current = yield* SubscriptionRef.get(state);
-            if (!current.configuring) return;
+            if (
+              !current.configuring ||
+              Option.isNone(current.configCancel) ||
+              current.configCancel.value !== configCancel
+            ) {
+              return;
+            }
             yield* SubscriptionRef.update(state, (latest) => ({
               ...latest,
               configuring: false,
@@ -985,7 +1012,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 return;
               }
               // The limit can shrink between attempts without a fallback having run.
-              const previous = current.desiredRunning ? current.preflightFailureAttempt : 0;
+              const previous = wasAlreadyRunning ? current.preflightFailureAttempt : 0;
               if (previous === "fallback") {
                 yield* logInstanceError(
                   "backend preflight still failing after fallback; stopping",
@@ -1302,8 +1329,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             }));
           }),
         );
-      }),
-    ).pipe(Effect.withSpan("desktop.backendInstance.start", { attributes: { id: spec.id } }));
+      }).pipe(Effect.ensuring(clearConfiguring(configCancel)));
+    }).pipe(Effect.withSpan("desktop.backendInstance.start", { attributes: { id: spec.id } }));
   const start = startWith(false);
 
   const scheduleRestart = Effect.fn("desktop.backendInstance.scheduleRestart")(function* (

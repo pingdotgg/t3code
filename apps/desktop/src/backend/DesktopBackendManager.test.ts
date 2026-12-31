@@ -311,6 +311,67 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
+  it.effect("does not let a stopped configuration clear a subsequent start", () =>
+    Effect.gen(function* () {
+      const firstConfigStarted = yield* Deferred.make<void>();
+      const firstCleanupStarted = yield* Deferred.make<void>();
+      const releaseFirstCleanup = yield* Deferred.make<void>();
+      const spawned = yield* Deferred.make<void>();
+      const backendExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const attempts = yield* Ref.make(0);
+      let spawnCount = 0;
+      const instance = yield* makeTestInstance({
+        configResolve: Ref.updateAndGet(attempts, (count) => count + 1).pipe(
+          Effect.flatMap((attempt) =>
+            attempt === 1
+              ? Deferred.succeed(firstConfigStarted, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() =>
+                    Deferred.succeed(firstCleanupStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseFirstCleanup)),
+                    ),
+                  ),
+                )
+              : Effect.succeed(baseConfig),
+          ),
+        ),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => {
+            spawnCount += 1;
+            return Deferred.succeed(spawned, undefined).pipe(
+              Effect.andThen(
+                Effect.succeed(
+                  makeProcess({
+                    exitCode: Deferred.await(backendExit),
+                    kill: () =>
+                      Deferred.succeed(backendExit, ChildProcessSpawner.ExitCode(0)).pipe(
+                        Effect.asVoid,
+                      ),
+                  }),
+                ),
+              ),
+            );
+          }),
+        ),
+      });
+
+      const firstStart = yield* instance.start.pipe(Effect.forkChild);
+      yield* Deferred.await(firstConfigStarted);
+      yield* instance.stop();
+      yield* Deferred.await(firstCleanupStarted);
+
+      yield* instance.start;
+      yield* Deferred.await(spawned);
+      assert.equal(spawnCount, 1);
+
+      yield* Deferred.succeed(releaseFirstCleanup, undefined);
+      yield* Fiber.join(firstStart);
+      yield* Deferred.succeed(backendExit, ChildProcessSpawner.ExitCode(0));
+      yield* instance.stop();
+    }),
+  );
+
   it.effect("retries a configuration failure from the initial start", () =>
     Effect.gen(function* () {
       const attempts = yield* Ref.make(0);
