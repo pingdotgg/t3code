@@ -6929,7 +6929,9 @@ function rememberClaudeSubagentLaunch(
     if (requested === "inherit")
       return ownerToolUseId === null ? context.input.modelSelection.model : undefined;
     if (requested !== undefined) return canonicalClaudeSubagentModel(catalog, requested);
-    return ownerToolUseId !== null && firstStringInputField(input, ["subagent_type"]) !== undefined
+    const agent = firstStringInputField(input, ["subagent_type"]);
+    // The built-in general-purpose agent names no model, so it runs on its owner's.
+    return ownerToolUseId !== null && agent !== undefined && agent !== "general-purpose"
       ? null
       : undefined;
   })();
@@ -10922,7 +10924,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               parentNodeId: nodeId,
               activeProviderThreadId: null,
               providerInstanceId: input.context.input.modelSelection.instanceId,
-              modelSelection: task.modelSelection ?? input.context.input.modelSelection,
+              modelSelection:
+                task.modelSelection ??
+                input.owner?.task.modelSelection ??
+                input.context.input.modelSelection,
               title: subagentThreadTitle({
                 parentTitle: input.context.input.appThread.title,
                 prompt: task.prompt,
