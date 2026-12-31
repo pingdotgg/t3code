@@ -119,6 +119,9 @@ export function PullRequestDiffScreen() {
       { environmentId: pullRequest.environmentId, input: { reference: pullRequest.input } },
       { reportFailure: false },
     );
+    // Supersede a detail read that started before invalidation. `executeAtomQuery({ refresh: true })`
+    // preserves an already-waiting read, which could otherwise pin the diff to the old head.
+    appAtomRegistry.refresh(pullRequests.detail(pullRequest));
     const [detailResult] = await Promise.all([
       executeAtomQuery(appAtomRegistry, pullRequests.detail(pullRequest), {
         refresh: true,
