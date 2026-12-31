@@ -5,6 +5,7 @@ import {
   initialRaiseSelection,
   OFF_CONFIRMATION,
   planTelemetryChange,
+  telemetryChangeStep,
   TIER_DESCRIPTIONS,
   TIER_LABELS,
   TIERS,
@@ -15,6 +16,7 @@ import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
 
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useClientSettingsHydrationStatus } from "~/hooks/useSettings";
 import { primaryTelemetryLockAtom, telemetryFleet } from "~/lib/telemetryFleet";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -30,6 +32,7 @@ import {
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Spinner } from "../ui/spinner";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -196,7 +199,8 @@ function TelemetryChangeDialog({
           <AlertDialogClose disabled={saving} render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          <Button disabled={saving} onClick={confirm}>
+          <Button disabled={saving} aria-busy={saving} onClick={confirm}>
+            {saving ? <Spinner aria-hidden /> : null}
             {tier === "off" ? gt`Turn off` : gt`Use ${{ level: m(TIER_LABELS[tier]) }}`}
           </Button>
         </AlertDialogFooter>
@@ -212,6 +216,12 @@ export function TelemetrySettings() {
   const setting = useSearchableSetting();
   const failedNames = useFailedNames();
   const loaded = useLocalTelemetryTier();
+  // Saving a reduction clears the retry without changing the level already shown.
+  const unsaved = useSyncExternalStore(
+    telemetryFleet.subscribeLocalTier,
+    telemetryFleet.hasUnsavedReduction,
+    () => false,
+  );
   // Settings that cannot be read send nothing. The control shows Off and stays usable, so the
   // user can still lower their hosts.
   const unreadable = useClientSettingsHydrationStatus() === "failed";
@@ -223,17 +233,20 @@ export function TelemetrySettings() {
   const hosts = useAtomValue(telemetryFleet.hostsAtom);
   const [confirming, setConfirming] = useState<TelemetryTier | null>(null);
   const [failed, setFailed] = useState<ReadonlyArray<string>>([]);
+  const [saving, setSaving] = useState(false);
 
   const choose = (next: TelemetryTier) => {
     setFailed([]);
     const step = telemetryFleet.changeStep(next);
     if (step === "confirm_off" || step === "review") setConfirming(next);
     else if (step === "apply") {
+      setSaving(true);
       void telemetryFleet
         .apply(next, {
           selectedRaises: new Set(fullTelemetryTargets(hosts).map((host) => host.environmentId)),
         })
-        .then((result) => setFailed(failedNames(result)));
+        .then((result) => setFailed(failedNames(result)))
+        .finally(() => setSaving(false));
     }
   };
   // Only the computers that are not at this device's level need a line.
@@ -246,7 +259,10 @@ export function TelemetrySettings() {
   // The menu cannot pick the level it shows, so this applies it again: to a computer that still
   // differs, or to this device after a save that failed.
   const canApplyAgain =
-    lock === null && tier !== null && telemetryFleet.changeStep(tier) !== "none";
+    lock === null && tier !== null && telemetryChangeStep(tier, loaded, hosts, unsaved) !== "none";
+  // The device can show the new level before the host reports the same change.
+  const hasMismatch = differing.length > 0 || canApplyAgain;
+  const showMismatch = useDelayedStatus(tier ?? "", hasMismatch ? true : null);
 
   return (
     <SettingsRow
@@ -292,7 +308,7 @@ export function TelemetrySettings() {
         </div>
       }
     >
-      {failed.length > 0 || differing.length > 0 || canApplyAgain ? (
+      {failed.length > 0 || (hasMismatch && showMismatch) ? (
         <div className="flex flex-col items-start gap-1 pb-2">
           {failed.length > 0 ? (
             <p role="alert" className="text-xs text-destructive">
@@ -301,7 +317,14 @@ export function TelemetrySettings() {
           ) : null}
           {differing.length > 0 ? <HostList hosts={differing} /> : null}
           {canApplyAgain ? (
-            <Button variant="outline" size="xs" onClick={() => choose(tier)}>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={saving}
+              aria-busy={saving}
+              onClick={() => choose(tier)}
+            >
+              {saving ? <Spinner aria-hidden /> : null}
               <T>Apply everywhere</T>
             </Button>
           ) : null}
