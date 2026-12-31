@@ -60,9 +60,9 @@ declare global {
 }
 
 /**
- * On macOS a focused password field blocks other apps' shortcuts (Secure Event Input). Electron
+ * On macOS a focused password field blocks other apps' shortcuts (Secure Event Input). Chromium
  * keeps that on when the field's page goes away, until a text field takes focus. Focus one and go
- * back in the same task, so no key can land in it.
+ * back in the same task, so no key can land in it. Remove once https://crbug.com/567613584 is fixed.
  */
 function releaseSecureInput(webview: HTMLElement): void {
   const holder = webview.isConnected ? webview : document.body;
@@ -230,6 +230,7 @@ export function HostedBrowserWebview(props: {
         dismissHostPopups();
       }
     };
+    const guestNavigated = () => releaseSecureInput(webview);
     // A guest that dies before the desktop registers it gets no state event.
     const guestDestroyed = () => {
       if (registeredWebviewRef.current === webview) return;
@@ -264,7 +265,6 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("destroyed", guestDestroyed);
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestPointerDown);
-    const guestNavigated = () => releaseSecureInput(webview);
     webview.addEventListener("did-navigate", guestNavigated);
     register();
     return () => {
