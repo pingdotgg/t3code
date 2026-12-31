@@ -1065,6 +1065,24 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* Ref.set(usage, limits(98.76, 60, 100));
       expect(yield* resetAt("gemini-4-neon")).toBe(fiveHour);
       expect(yield* resetAt("claude-opus-5-5")).toBe(weekly);
+      // "Default" uses the pool of the model it stands for.
+      yield* harness.provider.onSessionStarted(
+        {
+          ...started,
+          sessionSetupResult: {
+            ...sessionSetupResult,
+            configOptions: [
+              {
+                ...modelConfig,
+                currentValue: "claude-opus-5-5",
+                options: [{ value: "claude-opus-5-5", name: "Claude Opus 5.5" }],
+              },
+            ],
+          },
+        },
+        "/workspace",
+      );
+      expect(yield* resetAt(ANTIGRAVITY_DEFAULT_MODEL)).toBe(weekly);
       expect(yield* Ref.get(reads)).toBe(2);
 
       yield* TestClock.adjust("6 minutes");

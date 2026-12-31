@@ -907,7 +907,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         );
         const { draft } = yield* SubscriptionRef.get(metadata);
         const now = yield* Clock.currentTimeMillis;
-        return antigravityLimitResetAt(draft.usageLimits?.windows ?? [], model, now);
+        const slug = draft.models.find(({ aliases }) => model && aliases?.includes(model))?.slug;
+        return antigravityLimitResetAt(draft.usageLimits?.windows ?? [], slug ?? model, now);
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,
