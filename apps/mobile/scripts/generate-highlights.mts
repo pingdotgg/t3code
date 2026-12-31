@@ -18,7 +18,11 @@ const THEMES = { light: "pierre-light", dark: "pierre-dark" } as const;
 
 const mobileRoot = NodePath.resolve(import.meta.dirname, "..");
 const moduleRoot = NodePath.join(mobileRoot, "modules/t3-highlights");
-const generatedDataPath = NodePath.join(mobileRoot, "src/lib/highlights.generated.ts");
+// Both apps link the same native lexer, so their tables must change together.
+const generatedDataPaths = [
+  NodePath.join(mobileRoot, "src/lib/highlights.generated.ts"),
+  NodePath.join(mobileRoot, "../mobile-nitro/src/lib/highlights.generated.ts"),
+];
 
 interface ThemeStyle {
   readonly color?: string;
@@ -180,8 +184,9 @@ async function generate() {
   }
 
   NodeFS.writeFileSync(NodePath.join(moduleRoot, "cpp/generated/id_ranges.inc"), renderIdRanges());
-  NodeFS.writeFileSync(generatedDataPath, renderHighlightsData(await computeHighlightsData()));
-  NodeChildProcess.execFileSync("vp", ["fmt", generatedDataPath], { stdio: "inherit" });
+  const highlightsData = renderHighlightsData(await computeHighlightsData());
+  for (const path of generatedDataPaths) NodeFS.writeFileSync(path, highlightsData);
+  NodeChildProcess.execFileSync("vp", ["fmt", ...generatedDataPaths], { stdio: "inherit" });
 }
 
 if (import.meta.main) {
