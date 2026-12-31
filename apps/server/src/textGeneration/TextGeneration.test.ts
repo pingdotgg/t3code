@@ -102,6 +102,8 @@ const PREFLIGHT_PRIMARY_STATES = [
   "disabled",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
+  "project disabled",
+  "project disabled, fallback disabled for project",
 ] as const;
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
@@ -194,7 +196,24 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
             },
           }
-        : {}),
+        : primaryState === "project disabled"
+          ? {
+              projectSettingsOverrides: {
+                [projectId]: { providerInstances: { [primary]: { enabled: false } } },
+              },
+            }
+          : primaryState === "project disabled, fallback disabled for project"
+            ? {
+                projectSettingsOverrides: {
+                  [projectId]: {
+                    providerInstances: {
+                      [primary]: { enabled: false },
+                      [fallback]: { enabled: false },
+                    },
+                  },
+                },
+              }
+            : {}),
     });
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
@@ -215,24 +234,26 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
-    const generated = yield* service
-      .generateThreadTitle({
-        cwd: "/tmp",
-        message: "hello",
-        linkedContext: "",
-        modelSelection:
-          primaryState === "disabled, thread default model cannot generate text"
-            ? threadDefault
-            : selection,
-        projectId,
-      })
-      .pipe(Effect.exit);
-    if (primaryState === "disabled, fallback disabled for project") {
-      expect(Exit.isFailure(generated)).toBe(true);
+    const run = service.generateThreadTitle({
+      cwd: "/tmp",
+      message: "hello",
+      linkedContext: "",
+      modelSelection:
+        primaryState === "disabled, thread default model cannot generate text"
+          ? threadDefault
+          : selection,
+      projectId,
+    });
+    if (
+      primaryState === "disabled, fallback disabled for project" ||
+      primaryState === "project disabled, fallback disabled for project"
+    ) {
+      const failure = yield* Effect.flip(run);
+      expect(failure.detail).toContain("No text generation provider is available.");
       expect(calls).toEqual([]);
       return;
     }
-    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    expect(yield* run.pipe(Effect.exit)).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
       primaryState === "ready" || primaryState === "pending"
         ? selection

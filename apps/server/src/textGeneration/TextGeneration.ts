@@ -99,7 +99,18 @@ export const make = Effect.gen(function* () {
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
-    const selectedDisabled = selected?.enabled === false;
+    const readSettings = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({ operation, detail: "Could not read model settings.", cause }),
+      ),
+    );
+    const projectSettings =
+      projectId != null && selected?.enabled === true ? yield* readSettings : undefined;
+    const selectedDisabled =
+      selected?.enabled === false ||
+      (projectSettings !== undefined &&
+        !resolveProjectProviderInstanceEnabled(projectSettings, projectId ?? null, rejectedId));
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
       operation === "generateReviewGuide" &&
@@ -116,16 +127,7 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
-      );
+      const settings = projectSettings ?? (yield* readSettings);
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -159,7 +161,7 @@ export const make = Effect.gen(function* () {
           "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues.",
       });
     }
-    if (selectedDisabled && selection.instanceId === selected.instanceId) {
+    if (selectedDisabled && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
         operation,
         detail:
