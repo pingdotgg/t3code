@@ -561,8 +561,8 @@ function ScheduledTaskEditor(props: {
     worktree.baseRef,
     automaticBaseRefs.branches,
   );
-  const automaticBaseRefLoading =
-    automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
+  // Until the project's refs load, the automatic base would save as `main`. A failed lookup is retried.
+  const automaticBaseRefLoading = automaticBaseRefCwd !== null && !automaticBaseRefs.loaded;
 
   const deliveryLabel = m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`);
   const deliveryMode = m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label);

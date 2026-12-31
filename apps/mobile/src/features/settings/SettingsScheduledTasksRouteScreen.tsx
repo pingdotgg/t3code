@@ -747,11 +747,8 @@ function TaskForm({
     query: "",
   });
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(worktree.baseRef, automaticBaseRefs.refs);
-  // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
-  const automaticBaseRefLoading =
-    automaticBaseRefCwd !== null &&
-    automaticBaseRefs.data === null &&
-    automaticBaseRefs.error === null;
+  // Until the project's refs load, the automatic base would save as `main`. A failed lookup is retried.
+  const automaticBaseRefLoading = automaticBaseRefCwd !== null && automaticBaseRefs.data === null;
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
   // Bound runs use the thread's current model, so the locked row shows that one.

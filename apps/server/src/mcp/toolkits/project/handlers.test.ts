@@ -585,6 +585,39 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
   ),
 );
 
+it.effect("a launch refusing a sent attachment says how to prepare a fresh upload", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+      });
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        modelSelection,
+        title: "Reuse",
+        message: "Look at this",
+        attachments: [
+          {
+            type: "image",
+            id: "thread-source-c4d0134a-3f9e-4384-bcc1-74a09c5eadc7",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 68,
+          },
+        ],
+      });
+
+      expect(launched).toHaveLength(0);
+      expect(result.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("t3_attachment_prepare_upload"),
+      });
+    }),
+  ),
+);
+
 it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
   Effect.scoped(
     Effect.gen(function* () {

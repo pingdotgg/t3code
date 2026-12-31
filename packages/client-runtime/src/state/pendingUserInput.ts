@@ -4,6 +4,7 @@ export interface PendingUserInputQuestion {
   readonly options: ReadonlyArray<{ readonly label: string; readonly value?: string | undefined }>;
   readonly multiSelect?: boolean | undefined;
   readonly minSelections?: number | undefined;
+  readonly maxSelections?: number | undefined;
   readonly allowCustomAnswer?: boolean | undefined;
   readonly initialAnswer?: string | undefined;
   readonly required?: boolean | undefined;
@@ -91,7 +92,8 @@ export function resolvePendingUserInputAnswer(
     if (selectedOptionValues.length === 0) {
       return selectionsRequired ? null : (fallback ?? (question.required ? null : []));
     }
-    return selectedOptionValues.length >= (question.minSelections ?? 1)
+    return selectedOptionValues.length >= (question.minSelections ?? 1) &&
+      selectedOptionValues.length <= (question.maxSelections ?? Infinity)
       ? selectedOptionValues
       : null;
   }

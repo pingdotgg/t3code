@@ -205,11 +205,25 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
 
+let threadFilesRestored = false;
+
+// An existing thread's unsent files, once: a later pass would bring back files a send has taken.
+function restoreThreadDraftFiles() {
+  if (threadFilesRestored) return;
+  threadFilesRestored = true;
+  for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
+    if (files && !newChat && readDraftAttachments(key).length === 0) {
+      restoreDraftAttachments(key, files.environmentId, files.attachments);
+    }
+  }
+}
+
 /** Gives each unsent new chat back the model, permissions and files it was saved with. */
 export async function restoreUnsentNewChats(): Promise<void> {
   const [outboxReady] = await Promise.all([
     startThreadOutbox(),
-    waitForComposerDraftsLoaded(),
+    // With the drafts' text, so a thread's draft is never shown without its files.
+    waitForComposerDraftsLoaded().then(restoreThreadDraftFiles),
     waitForReviewCommentsLoaded(),
   ]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
@@ -365,15 +379,19 @@ export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadG
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  appAtomRegistry.set(newChatDraftAtom, {
-    ...rest,
-    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+  const { pullRequestReference, ...next } = {
+    ...current,
+    ...(sameProject ? {} : { pullRequestReference: undefined }),
     ...patch,
+  };
+  // The saved draft's schema takes a missing key, not an undefined one.
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...next,
+    ...(pullRequestReference !== undefined ? { pullRequestReference } : {}),
   });
 }
 
