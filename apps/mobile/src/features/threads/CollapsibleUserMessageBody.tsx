@@ -93,7 +93,7 @@ export function CollapsibleUserMessageBody(props: {
   return (
     <View>
       {/* Measuring unclips this box right after it mounts. Android can then lose a flattened view and
-          crash when it clips again (react/react-native#60018, fixed in 0.89). */}
+          crash when it clips again (react/react-native#60018, still in 0.89.1). */}
       <View
         collapsable={false}
         style={clipped ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" } : undefined}
