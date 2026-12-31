@@ -6159,21 +6159,23 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       });
       const { folder, createThread } = yield* setup("workspace-move");
       const threadId = yield* createThread("main", folder);
-      const { task } = yield* tasks.upsert({
-        id: ScheduledTaskId.make("move-thread-bound"),
-        title: "Bound",
-        prompt: "Check in",
-        enabled: true,
-        schedule: { type: "interval", everyMs: 60_000 },
-        projectId: SCRATCH_PROJECT_ID,
-        threadId,
-        workspaceStrategy: { type: "root" },
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        createdBy: "user",
-        creationSource: "web",
-      });
+      const schedule = (threadId: ThreadId) =>
+        tasks.upsert({
+          id: ScheduledTaskId.make(`move-thread-bound-${threadId}`),
+          title: "Bound",
+          prompt: "Check in",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: SCRATCH_PROJECT_ID,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const { task } = yield* schedule(threadId);
       const target = { type: "project", projectId: newProjectId } as const;
       const sideId = ThreadId.make("workspace-move-side");
       yield* orchestrator.dispatch({
@@ -6186,6 +6188,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         createdBy: "user",
         creationSource: "web",
       });
+      const { task: sideTask } = yield* schedule(sideId);
       const refused = yield* workspace
         .moveWorkspace({ threadId: sideId, target })
         .pipe(Effect.flip);
@@ -6258,6 +6261,15 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.threadId, threadId);
       assert.equal(saved?.projectId, newProjectId);
+
+      // Reproduce a committed workspace move whose schedule update failed.
+      yield* tasks.moveThreadTasks({
+        threadIds: [threadId, sideId],
+        projectId: SCRATCH_PROJECT_ID,
+      });
+      yield* workspace.moveWorkspace({ threadId, target });
+      const retried = (yield* tasks.list()).tasks;
+      assert.equal(retried.find((item) => item.id === sideTask.id)?.projectId, newProjectId);
 
       const scratch = yield* workspace.moveWorkspace({ threadId, target: { type: "scratch" } });
       for (const id of [threadId, sideId, childId]) {

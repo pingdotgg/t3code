@@ -380,13 +380,22 @@ const make = Effect.gen(function* () {
               expectedWorktreePath: thread.worktreePath,
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
+          const threadIds = storedEvents.flatMap(({ event }) =>
+            event.type === "thread.metadata-updated" ? [event.threadId] : [],
+          );
+          // A retry after a failed schedule update emits only the parent's event.
+          if (thread.projectId === projectId && thread.worktreePath === worktreePath) {
+            const readFailure = fail("Could not read attached threads. Retry the move.");
+            const descendants = yield* threads
+              .liveDescendantIds(threadId)
+              .pipe(Effect.mapError(readFailure));
+            for (const id of descendants) {
+              const child = yield* threads.getThreadShell(id).pipe(Effect.mapError(readFailure));
+              if (child?.projectId === projectId) threadIds.push(id);
+            }
+          }
           yield* scheduledTasks
-            .moveThreadTasks({
-              threadIds: storedEvents.flatMap(({ event }) =>
-                event.type === "thread.metadata-updated" ? [event.threadId] : [],
-              ),
-              projectId,
-            })
+            .moveThreadTasks({ threadIds, projectId })
             .pipe(
               Effect.mapError(
                 fail(
