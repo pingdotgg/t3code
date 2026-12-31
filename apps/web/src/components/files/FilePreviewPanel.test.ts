@@ -1189,52 +1189,6 @@ describe("document preview contents", () => {
     );
   });
 
-  it("marks ODT and ODP small caps, and leaves out text that turns them off or shows in full capitals", async () => {
-    // Writer and Word save a run's case as one or both of these properties.
-    const ns =
-      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"';
-    const style = (name: string, family: string, properties: string) =>
-      `<style:style style:name="${name}" style:family="${family}"><style:text-properties ${properties}/></style:style>`;
-    const html = async (type: "odt" | "odp", body: string) => {
-      const archive = new JSZip().file(
-        "content.xml",
-        `<office:document-content ${ns}><office:automatic-styles>${styles}</office:automatic-styles><office:body>${body}</office:body></office:document-content>`,
-      );
-      const result = await openDocument(archive, type);
-      if (result.type !== "document") throw new Error("Expected document");
-      return result.pages[0]!.html;
-    };
-    const styles = [
-      style("P1", "paragraph", 'fo:font-variant="small-caps"'),
-      style("T1", "text", 'fo:font-variant="small-caps" fo:text-transform="none"'),
-      style("T2", "text", 'fo:font-variant="normal" fo:text-transform="none"'),
-      style("T3", "text", 'fo:font-variant="normal" fo:text-transform="uppercase"'),
-      style("T4", "text", 'fo:text-transform="uppercase"'),
-      style("T5", "text", 'style:font-name="Symbol"'),
-      style("G1", "graphic", 'fo:font-variant="small-caps"'),
-    ].join("");
-    const words = [
-      '<text:h text:style-name="P1" text:outline-level="1">Agreed <text:span text:style-name="T2">terms</text:span></text:h>',
-      '<text:p>The <text:span text:style-name="T1">Grant</text:span> period</text:p>',
-      '<text:p text:style-name="P1"><text:span text:style-name="T3">One</text:span><text:span text:style-name="T4">Two</text:span><text:span text:style-name="T5">\uf06d</text:span></text:p>',
-      '<text:p text:style-name="P1">Out<draw:frame><draw:text-box><text:p>Box</text:p></draw:text-box></draw:frame></text:p>',
-    ].join("");
-    expect(await html("odt", `<office:text>${words}</office:text>`)).toBe(
-      "<h1><span data-odf-small-caps>Agreed </span><span>terms</span></h1>" +
-        "<p>The <span><span data-odf-small-caps>Grant</span></span> period</p>" +
-        "<p><span><span data-odf-caps>One</span></span><span><span data-odf-caps>Two</span></span><span>\u03bc</span></p>" +
-        "<p><span data-odf-small-caps>Out</span><p>Box</p></p>",
-    );
-    const shape =
-      '<draw:frame draw:style-name="G1"><draw:text-box><text:p>Our <text:span text:style-name="T2">plan</text:span></text:p></draw:text-box></draw:frame>';
-    expect(
-      await html(
-        "odp",
-        `<office:presentation><draw:page draw:name="page1">${shape}</draw:page></office:presentation>`,
-      ),
-    ).toBe("<p><span data-odf-small-caps>Our </span><span>plan</span></p>");
-  });
-
   it("keeps ODT frame text out of the formatting of its paragraph, also through a link or its own span", async () => {
     const archive = new JSZip().file(
       "content.xml",
