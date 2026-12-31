@@ -277,6 +277,8 @@ export function threadRemovalLookup(
 
 // The shell can report new work before cached details catch up. Only local app-owned tasks block Archive.
 function archivesWithParent(id: ThreadId, chat: RemovalTarget) {
+  // Active runs can omit child IDs. Only a newer zero count rules out local work.
+  if (chat.staleTasks) return chat.runningSubagentCount === 0;
   const children = new Set<string>();
   let unlinked = 0;
   for (const task of chat.subagents ?? []) {
@@ -287,8 +289,6 @@ function archivesWithParent(id: ThreadId, chat: RemovalTarget) {
     else unlinked++;
   }
   if (!chat.runningSubagentCount) return true;
-  // Active runs omit pending child IDs, so an older task list cannot explain the count.
-  if (chat.staleTasks) return false;
   for (const agent of chat.environmentThreads?.() ?? []) {
     if (agent.lineage.parentThreadId !== id || !agent.activityRunStatus) continue;
     if (agent.lineage.relationshipToParent !== "subagent") continue;

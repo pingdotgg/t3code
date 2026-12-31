@@ -233,6 +233,15 @@ it("leaves the removed thread and its pages without losing independent forks", (
   expect(archive()).toEqual([]);
   registry.set(tasks, [task]);
   expect(archive()).toEqual([child, inherited]);
+  registry.set(
+    threads,
+    rows.map((row) =>
+      row.id === side && row.runningSubagentCount != null
+        ? { ...row, source: newerShell, runningSubagentCount: 0, pendingBackgroundTasks }
+        : row,
+    ),
+  );
+  expect(archive()).toEqual([]);
   const remove = () =>
     routesAfterThreadRemoval([nested, child, parent], parent.params, "delete", lookup);
   expect(remove()).toEqual([]);
