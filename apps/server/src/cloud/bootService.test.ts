@@ -24,6 +24,7 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
   disabledServiceTask,
+  LIST_SCHEDULED_TASKS_SCRIPT,
   parseServiceState,
   serviceTaskIsDisabled,
   SERVICE_ENV_FILE,
@@ -227,7 +228,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       return {
         stdout:
           input.command === POWERSHELL
-            ? JSON.stringify(control.processes ?? [])
+            ? input.args.includes(LIST_SCHEDULED_TASKS_SCRIPT)
+              ? `${control.registeredTaskName ?? ""}\r\n`
+              : JSON.stringify(control.processes ?? [])
             : input.command === "busctl"
               ? JSON.stringify({
                   type: "as",
@@ -251,20 +254,15 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   ? control.task?.enabled === false
                     ? disabledServiceTask(control.task.xml)
                     : (control.task?.xml ?? "")
-                  : input.command === SCHTASKS &&
-                      input.args[0] === "/Query" &&
-                      !input.args.includes("/TN") &&
-                      control.registeredTaskName !== undefined
-                    ? `"\\${control.registeredTaskName}","N/A","Ready"\r\n`
-                    : input.command === "loginctl" && input.args[0] === "show-user"
-                      ? `${control.linger ?? ""}\n`
-                      : input.command === "launchctl" && input.args[0] === "print-disabled"
-                        ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
-                        : input.args[1] === "is-enabled"
-                          ? control.enabled
-                            ? "enabled\n"
-                            : "disabled\n"
-                          : "",
+                  : input.command === "loginctl" && input.args[0] === "show-user"
+                    ? `${control.linger ?? ""}\n`
+                    : input.command === "launchctl" && input.args[0] === "print-disabled"
+                      ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
+                      : input.args[1] === "is-enabled"
+                        ? control.enabled
+                          ? "enabled\n"
+                          : "disabled\n"
+                        : "",
         stderr: "",
         code: ChildProcessSpawner.ExitCode(
           taskMissing && input.args.includes("/HRESULT")
