@@ -8,6 +8,12 @@ Threads in one checkout share files and a branch. Choose **New worktree** for is
 
 Press `Cmd/Ctrl+Enter` to send and open another draft or, from an idle thread, advance to the next thread. Add Shift if that's already your send shortcut.
 
+### Multi-model runs
+
+On web or desktop, click `+` or Shift-click models in the picker. **Compare** starts a separate thread and worktree for each model in a Git project. **Team** puts their replies in one conversation, with a parallel first pass and a shared review round. Click a speaker to open their private chat.
+
+Choose **Turns** to have the first model drive and the others review in one workspace. Set a turn limit or choose **Unlimited** to continue until approval or Stop. **Driver timer** is off by default. Set it to give each Driver turn a time limit. The Reviewer then checks the work so far. Send a new request while the room is busy to start it after the current peer finishes.
+
 ### Start without a project
 
 Pick **No project** (`mod+alt+n` on web or desktop). **Turn into project** keeps the scratch folder in place. Use [Git actions](./source-control.md#show-git-actions) → **Initialize Git** for version control. Deleting the thread leaves its folder under `~/.t3/scratch`. Scratch threads aren't available inside a Git-managed T3 data directory.

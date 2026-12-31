@@ -2,6 +2,7 @@ import * as NodeUtil from "node:util";
 
 import {
   CommandId,
+  EventId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -24,6 +25,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { PeerAdmission } from "./PeerRoomDispatch.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -165,6 +167,8 @@ export interface EventSinkV2Shape {
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    readonly expectedRootNodeId?: NodeId;
+    readonly closePeerReplies?: boolean;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
@@ -831,6 +835,42 @@ const layerBase: Layer.Layer<
       return rows.length > 0;
     });
 
+    // Read inside the terminal write transaction. A peer may have started or
+    // finished streaming after Stop planned the command.
+    const closePeerReplies = Effect.fn("EventSink.closePeerReplies")(function* (
+      events: readonly OrchestrationV2DomainEvent[],
+    ) {
+      const closed: OrchestrationV2DomainEvent[] = [];
+      for (const event of events) {
+        if (
+          event.type !== "run.updated" ||
+          !["failed", "interrupted", "completed"].includes(event.payload.status)
+        )
+          continue;
+        const { turnItems } = yield* projectionStore.getThreadRecords(
+          event.threadId,
+          ["turnItems"],
+          { turnItemRunId: event.payload.id, turnItemTypes: ["assistant_message"] },
+        );
+        for (const item of turnItems) {
+          if (item.type !== "assistant_message" || !item.teamPeer || !item.streaming) continue;
+          closed.push({
+            ...event,
+            id: EventId.make(`${event.id}:close:${item.id}`),
+            type: "turn-item.updated",
+            payload: {
+              ...item,
+              streaming: false,
+              status: event.payload.status === "failed" ? "failed" : "interrupted",
+              updatedAt: event.occurredAt,
+              completedAt: event.occurredAt,
+            },
+          });
+        }
+      }
+      return closed.length ? [...events, ...closed] : events;
+    });
+
     const runOrdinalsIn = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
       new Map(
         events.flatMap((event) =>
@@ -1279,9 +1319,11 @@ const layerBase: Layer.Layer<
             const runQuery = sql<{
               readonly status: string;
               readonly active_attempt_id: string | null;
+              readonly root_node_id: string;
             }>`
               SELECT
                 status,
+                json_extract(payload_json, '$.rootNodeId') AS root_node_id,
                 json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
               FROM orchestration_v2_projection_runs
               WHERE run_id = ${input.runId}
@@ -1320,11 +1362,14 @@ const layerBase: Layer.Layer<
               guardResults[0] as ReadonlyArray<{
                 readonly status: string;
                 readonly active_attempt_id: string | null;
+                readonly root_node_id: string;
               }>
             )[0];
             if (
               current === undefined ||
               current.status !== input.expectedStatus ||
+              (input.expectedRootNodeId !== undefined &&
+                current.root_node_id !== input.expectedRootNodeId) ||
               current.active_attempt_id !== input.activeAttemptId
             ) {
               return {
@@ -1375,7 +1420,9 @@ const layerBase: Layer.Layer<
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
                 ? yield* guardRequestCancellations(events)
-                : events,
+                : input.closePeerReplies
+                  ? yield* closePeerReplies(events)
+                  : events,
               undefined,
               input.keepStoredContextUsage,
             );
@@ -1663,7 +1710,13 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
+      const room = yield* PeerAdmission;
+      const interruptsRoom = input.effects.some(
+        (effect) => effect.request.type === "team-room.interrupt",
+      );
       if (
+        !room &&
+        !interruptsRoom &&
         input.commandType !== "thread.fork" &&
         input.commandType !== "thread.merge_back" &&
         input.commandType !== "thread.background-work.settle" &&
@@ -1740,6 +1793,56 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          const reject = Effect.fn("EventSink.rejectCommand")(function* (error: string) {
+            const receipt: CommandReceiptStore.CommandReceiptV2 = {
+              commandId: input.commandId,
+              threadId: input.threadId,
+              commandType: input.commandType,
+              acceptedAt: input.acceptedAt,
+              resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+              status: "rejected",
+              error,
+            };
+            yield* commandReceipts.upsert(receipt);
+            return {
+              receipt,
+              storedEvents: [],
+              committed: false as const,
+              cancelledEffectIds: [],
+            };
+          });
+          // Stop and peer admission must be ordered by the same database write transaction.
+          if (
+            room &&
+            (input.commandType === "message.dispatch" ||
+              input.commandType === "thread.create" ||
+              input.commandType === "prepared-run.release" ||
+              input.commandType === "thread.tool-overrides.set" ||
+              input.commandType === "thread.runtime-mode.set" ||
+              input.commandType === "thread.interaction-mode.set" ||
+              (input.commandType === "thread.metadata.update" && input.threadId === room.threadId))
+          ) {
+            const current = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_runs AS r
+              JOIN orchestration_v2_projection_threads AS t ON t.thread_id = r.thread_id
+              WHERE r.thread_id = ${room.threadId} AND r.run_id = ${room.runId}
+                AND r.status = 'running' AND json_extract(r.payload_json, '$.activeAttemptId') = ${room.activeAttemptId}
+                AND t.deleted_at IS NULL AND t.project_id = ${room.projectId}
+                AND json_extract(t.payload_json, '$.worktreePath') IS ${room.worktreePath}
+                AND json_extract(t.payload_json, '$.branch') IS ${room.branch}
+            `;
+            if (!current.length) return yield* reject("Peer room is no longer current.");
+            if (room.childPath !== undefined) {
+              const child = yield* sql`
+                SELECT 1 FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${input.threadId} AND project_id = ${room.projectId}
+                  AND deleted_at IS NULL AND archived_at IS NULL
+                  AND json_extract(payload_json, '$.worktreePath') IS ${room.childPath}
+              `;
+              if (!child.length) return yield* reject("Peer workspace is no longer current.");
+            }
+          }
+
           // Maintenance can purge a deleted source. Only a fork can reuse a run
           // still shown by another live fork. A merge-back needs a live source.
           if (input.commandType === "thread.fork" || input.commandType === "thread.merge_back") {
@@ -1768,25 +1871,11 @@ const layerBase: Layer.Layer<
                 (forkRunId === undefined ||
                   !(yield* projectionStore.isRunShownByLiveFork(sourceId, forkRunId)))
               ) {
-                const receipt: CommandReceiptStore.CommandReceiptV2 = {
-                  commandId: input.commandId,
-                  threadId: input.threadId,
-                  commandType: input.commandType,
-                  acceptedAt: input.acceptedAt,
-                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
-                  status: "rejected",
-                  error:
-                    input.commandType === "thread.fork"
-                      ? "Cannot fork a missing or deleted thread."
-                      : "Cannot merge back from a missing or deleted thread.",
-                };
-                yield* commandReceipts.upsert(receipt);
-                return {
-                  receipt,
-                  storedEvents: [],
-                  committed: false as const,
-                  cancelledEffectIds: [],
-                };
+                return yield* reject(
+                  input.commandType === "thread.fork"
+                    ? "Cannot fork a missing or deleted thread."
+                    : "Cannot merge back from a missing or deleted thread.",
+                );
               }
             }
           }
@@ -1797,9 +1886,11 @@ const layerBase: Layer.Layer<
               ? yield* Effect.forEach(input.events, keepStoredGoal)
               : input.events;
           const normalized = yield* normalizeEvents(
-            runId === undefined
-              ? events
-              : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
+            interruptsRoom
+              ? yield* closePeerReplies(events)
+              : runId === undefined
+                ? events
+                : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

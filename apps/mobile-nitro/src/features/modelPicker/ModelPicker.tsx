@@ -1,3 +1,14 @@
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import {
+  roomSummary,
+  roomOptionMember,
+  roomFromThread,
+  roomActions,
+  toggleRoomMember,
+  teamModelKey,
+  type RoomSettings,
+} from "@t3tools/client-runtime/state/team-roster";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   withRememberedModelOptions,
@@ -66,7 +77,7 @@ import {
   newChatDraftAtom,
   rememberModelPick,
 } from "../../state/newChat.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, environmentSession, sessionHasScope } from "../../state/server.ts";
 import {
   isQueuedRunEditSaving,
   selectComposerModel,
@@ -77,6 +88,7 @@ import {
   composerSettingsAtom,
   environmentProjects,
   environmentThreadShells,
+  threadEnvironment,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -165,7 +177,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const selection: ModelSelection | null =
     (queuedEdit
       ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
-      : settings.modelSelection) ??
+      : ((shell ? shell.teamMembers?.[0] : settings.room?.teamMembers[0]) ??
+        settings.modelSelection)) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
           defaultNewThreadModel(config, project, null),
@@ -175,6 +188,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {
+    shell,
+    queuedEdit,
+    draftProjectId,
+    settings,
     config,
     projectId,
     options,
@@ -812,9 +829,68 @@ function ModelPickerContent() {
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;
-  const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
-  const current = draftTarget ? draftCurrent : threadPicks.current;
+  const soloSelection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
+  const { shell, queuedEdit, draftProjectId } = threadPicks;
+  const saved = shell ? roomFromThread(shell) : threadPicks.settings.room;
+  const [pendingRoom, setPendingRoom] = useState<{ key: string; room: RoomSettings }>();
+  const [saving, setSaving] = useState(false);
+  const roomKey = JSON.stringify([threadTarget?.environmentId, threadTarget?.threadId, saved]);
+  const editing = pendingRoom?.key === roomKey ? pendingRoom.room : undefined;
+  const edit = (room: RoomSettings) => setPendingRoom({ key: roomKey, room });
+  const [optionKey, setOptionKey] = useState<string>();
+  const teams = config?.environment.capabilities.threadTeams === true;
+  const optionMember = roomOptionMember(editing ?? saved, optionKey);
+  const actions =
+    threadTarget &&
+    !queuedEdit &&
+    (shell
+      ? !threadRuntimeIsActive(shell.runtime) &&
+        sessionHasScope(
+          appAtomRegistry.get(environmentSession.sessionStateAtom(threadTarget.environmentId)),
+          AuthOrchestrationOperateScope,
+        )
+      : draftProjectId !== null)
+      ? roomActions({
+          saved,
+          editing,
+          primary: soloSelection,
+          teams,
+          optionMember,
+          selectOptions: setOptionKey,
+          turns: config?.environment.capabilities.threadTeamTurns === true,
+          edit,
+          m,
+          apply: async (next) => {
+            if (saving) return;
+            if (shell) {
+              setSaving(true);
+              const result = await runAtomCommand(
+                appAtomRegistry,
+                threadEnvironment.setTeam,
+                {
+                  environmentId: threadTarget.environmentId,
+                  input: { threadId: threadTarget.threadId, ...(next ?? { teamMembers: [] }) },
+                },
+                { label: "set room", reportFailure: true },
+              ).finally(() => setSaving(false));
+              if (result._tag === "Failure") return;
+            } else {
+              const atom = composerSettingsAtom(threadTarget);
+              const { room: _previous, ...rest } = appAtomRegistry.get(atom);
+              appAtomRegistry.set(atom, next ? { ...rest, room: next } : rest);
+            }
+            uikit().dismissSheet();
+          },
+        })
+      : [];
+  const room = actions.length && teams ? (editing ?? saved) : undefined;
+  const selection = room ? (optionMember ?? null) : soloSelection;
+  const current = room
+    ? findModelOption(config, options, selection)
+    : draftTarget
+      ? draftCurrent
+      : threadPicks.current;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
@@ -911,6 +987,11 @@ function ModelPickerContent() {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
         if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
+        if (saving) return;
+        if (room) {
+          edit(toggleRoomMember(room, restoreOptions(option)));
+          return;
+        }
         if (key !== current?.key) {
           applySelection(restoreOptions(option));
         }
@@ -945,7 +1026,16 @@ function ModelPickerContent() {
         });
       },
       setOption: (id, value) => {
-        if (selection) applySelection(withOption(selection, id, value));
+        if (!selection || saving) return;
+        const next = withOption(selection, id, value);
+        if (room) {
+          edit({
+            ...room,
+            teamMembers: room.teamMembers.map((member) =>
+              teamModelKey(member) === teamModelKey(selection) ? next : member,
+            ),
+          });
+        } else applySelection(next);
       },
       setRuntimeMode: (mode) => {
         if (target === null) return;
@@ -1033,7 +1123,7 @@ function ModelPickerContent() {
     runtimeMode,
     runtimeModes,
     currentModelLabel: current?.shortName ?? selection?.model ?? null,
-    showModelSubtitle: !currentInVisibleRail,
+    showModelSubtitle: Boolean(room) || !currentInVisibleRail,
   };
 
   const railItems = [
@@ -1130,7 +1220,9 @@ function ModelPickerContent() {
         key: `model:${option.key}`,
         data: {
           option,
-          selected: option.key === current?.key,
+          selected: room
+            ? room.teamMembers.some((p) => teamModelKey(p) === teamModelKey(option.selection))
+            : option.key === current?.key,
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
           reserveBadge,
@@ -1168,6 +1260,34 @@ function ModelPickerContent() {
   return (
     <ActionsContext.Provider value={actionsRef}>
       <OptionsContext.Provider value={optionsState}>
+        {actions.length ? (
+          <View layout={{ paddingLeft: 12, paddingRight: 12 }}>
+            <View layout={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
+              {actions.map((action) => (
+                <Pressable
+                  key={action.label}
+                  onPress={() => {
+                    if (!saving) action.press();
+                  }}
+                  layout={{ minHeight: 44, justifyContent: "center" }}
+                >
+                  <Text
+                    fontSize={14}
+                    fontWeight="medium"
+                    color={action.active ? theme.foreground : theme.secondary}
+                  >
+                    {action.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {room ? (
+              <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
+                {roomSummary(room, m)}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
         <View
           layout={{
             flex: 1,

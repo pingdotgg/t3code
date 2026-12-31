@@ -85,6 +85,7 @@ import {
   dispatchedCommands,
   installFakeEnvironment,
   pushThreadEvent,
+  projectionOf,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
@@ -2115,4 +2116,96 @@ it("keeps an unused side chat with an unsent draft when closing its tab", async 
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
   );
+});
+
+it("returns from a private peer chat to its named team room", async () => {
+  await page.viewport(900, 700);
+  const room = { ...threadWithHistory("design-review", 1), title: "Design review" };
+  const peer = { ...threadWithHistory("reviewer", 1), peerOf: room.id };
+  using _environment = installFakeEnvironment([room, peer]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${peer.id}`);
+  await expect.element(page.getByText(/Private chat with .+ only.*Design review/)).toBeVisible();
+  await page.getByRole("button", { name: "Back to room" }).click();
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${room.id}`),
+  );
+  await expect.element(page.getByText(/Private chat with/)).not.toBeInTheDocument();
+});
+
+it("changes effort in an existing room without changing the solo model or other members", async () => {
+  await page.viewport(1200, 800);
+  const instanceId = ProviderInstanceId.make("codex");
+  const member = {
+    instanceId,
+    model: "gpt-5.4",
+    options: [
+      { id: "reasoningEffort", value: "low" },
+      { id: "custom", value: true },
+    ],
+  };
+  const other = {
+    instanceId,
+    model: "gpt-5.5",
+    options: [{ id: "reasoningEffort", value: "low" }],
+  };
+  const room = { ...threadWithHistory("effort-room", 1), teamMembers: [member, other] };
+  const provider = {
+    ...CODEX_PROVIDER,
+    models: CODEX_PROVIDER.models.map((model) => ({
+      ...model,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "reasoningEffort",
+            type: "select",
+            label: "Reasoning effort",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High" },
+            ],
+          },
+        ],
+      },
+    })),
+  };
+  using _environment = installFakeEnvironment([room], {
+    acceptCommands: true,
+    providers: [provider],
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${room.id}`);
+  const trigger = page.getByRole("button", { name: /GPT-5\.4, GPT-5\.5/ });
+  await trigger.click();
+  await expect
+    .element(page.getByRole("radio", { name: /Low/ }))
+    .toHaveAttribute("aria-checked", "true");
+  await page.getByRole("radio", { name: /High/ }).click();
+  const teamMembers = [
+    {
+      ...member,
+      options: [
+        { id: "custom", value: true },
+        { id: "reasoningEffort", value: "high" },
+      ],
+    },
+    other,
+  ];
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.team.set", threadId: room.id, teamMembers }),
+    ),
+  );
+  pushThreadEvent({
+    id: EventId.make("room-effort"),
+    threadId: room.id,
+    type: "thread.metadata-updated",
+    occurredAt: DateTime.nowUnsafe(),
+    payload: projectionOf({ ...room, teamMembers }).thread,
+  });
+  await expect.element(trigger).toHaveAccessibleName(/High/i);
+  expect(
+    dispatchedCommands().some(
+      (command) =>
+        command.type === "thread.model-selection.set" || command.type === "provider.switch",
+    ),
+  ).toBe(false);
 });

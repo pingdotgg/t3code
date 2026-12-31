@@ -76,6 +76,7 @@ const descriptor = {
     worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
     threadStop: true,
+    threadTeams: true,
   },
 };
 const auth = {
@@ -239,6 +240,8 @@ function run(
 export interface FakeThread {
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
+  readonly peerOf?: ThreadId;
+  readonly teamMembers?: readonly ModelSelection[];
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
   readonly providerSubagentOf?: ThreadId;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
@@ -291,7 +294,8 @@ export function threadWithHistory(
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
 }
 
-const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
+const parentOf = (thread: FakeThread) =>
+  thread.sideChatOf ?? thread.peerOf ?? thread.providerSubagentOf;
 
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
@@ -302,6 +306,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
+    ...(thread.teamMembers ? { teamMembers: thread.teamMembers } : {}),
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",
@@ -317,7 +322,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lineage: {
       rootThreadId: parentOf(thread) ?? thread.id,
       parentThreadId: parentOf(thread) ?? null,
-      relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
+      relationshipToParent: thread.peerOf ? "peer" : thread.providerSubagentOf ? "subagent" : null,
       ...(thread.sideChatOf ? { sideChat: true } : {}),
     },
     forkedFrom: null,
@@ -344,7 +349,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   };
 }
 
-function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
+export function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
   const shell = shellOf(thread);
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = thread.items.map(
     (item, position) => ({
@@ -362,6 +367,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       title: shell.title,
       providerInstanceId: shell.providerInstanceId,
       modelSelection: shell.modelSelection,
+      ...(shell.teamMembers ? { teamMembers: shell.teamMembers } : {}),
       runtimeMode: shell.runtimeMode,
       interactionMode: shell.interactionMode,
       branch: shell.branch,

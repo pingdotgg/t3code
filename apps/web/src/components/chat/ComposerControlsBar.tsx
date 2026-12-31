@@ -6,6 +6,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
+import type { MultiModelSendMode } from "./chatViewSend";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -15,9 +16,8 @@ import {
 } from "./ComposerFooterControls";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerProvider } from "@t3tools/contracts/server";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
@@ -28,7 +28,6 @@ import {
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
-import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 
 /**
@@ -45,12 +44,12 @@ export function ComposerControlsBar(props: {
   routeKind: ChatComposerProps["routeKind"];
   routeThreadRef: ChatComposerProps["routeThreadRef"];
   draftId: ChatComposerProps["draftId"];
-  selectedProvider: ProviderDriverKind;
   selectedInstanceId: ProviderInstanceId;
-  selectedModel: string;
-  selectedProviderModels: ServerProvider["models"];
-  composerModelOptions: ReturnType<typeof useComposerProviderModel>["composerModelOptions"];
-  reportedModelSelection: ChatComposerProps["reportedModelSelection"];
+  effortTarget: Pick<
+    Parameters<typeof resolveComposerTraitsInput>[0],
+    "provider" | "instanceId" | "model" | "models" | "modelOptions" | "reportedModelSelection"
+  >;
+  onRoomOptionsChange: ((options: ModelSelection["options"]) => void) | undefined;
   promptUltrathink: PromptUltrathink;
   onPromptEdit: (edit: (prompt: string) => string) => void;
   effortDisplay: EffortDisplay;
@@ -73,6 +72,15 @@ export function ComposerControlsBar(props: {
   multipleModelsEnabled: boolean;
   multipleModelSelections: ChatComposerProps["multipleModelSelections"];
   onMultipleModelSelectionsChange: ChatComposerProps["onMultipleModelSelectionsChange"];
+  multiModelMode: MultiModelSendMode;
+  onMultiModelModeChange: (mode: MultiModelSendMode) => void;
+  teamMaxTurns: number;
+  onTeamMaxTurnsChange: (maxTurns: number) => void;
+  teamDriverMinutes: number;
+  onTeamDriverMinutesChange: (driverMinutes: number) => void;
+  teamDisabledReason: string | null;
+  turnsDisabledReason: string | null;
+  compareDisabledReason: string | null;
   selectedModelSelection: ModelSelection;
   onProviderModelSelect: ChatComposerProps["onProviderModelSelect"];
   activeThreadModelSelection: ChatComposerProps["activeThreadModelSelection"];
@@ -92,12 +100,9 @@ export function ComposerControlsBar(props: {
     routeKind,
     routeThreadRef,
     draftId,
-    selectedProvider,
     selectedInstanceId,
-    selectedModel,
-    selectedProviderModels,
-    composerModelOptions,
-    reportedModelSelection,
+    effortTarget,
+    onRoomOptionsChange,
     promptUltrathink,
     onPromptEdit,
     compatibleRuntimeMode,
@@ -117,6 +122,15 @@ export function ComposerControlsBar(props: {
     multipleModelsEnabled,
     multipleModelSelections,
     onMultipleModelSelectionsChange,
+    multiModelMode,
+    onMultiModelModeChange,
+    teamMaxTurns,
+    onTeamMaxTurnsChange,
+    teamDriverMinutes,
+    onTeamDriverMinutesChange,
+    teamDisabledReason,
+    turnsDisabledReason,
+    compareDisabledReason,
     selectedModelSelection,
     onProviderModelSelect,
     activeThreadModelSelection,
@@ -155,16 +169,13 @@ export function ComposerControlsBar(props: {
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
-    provider: selectedProvider,
-    instanceId: selectedInstanceId,
+    ...effortTarget,
+    onRoomOptionsChange,
     ...(routeKind === "server"
       ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
       : {}),
     ...(routeKind === "draft" && draftId ? { draftId } : {}),
-    model: selectedModel,
-    models: selectedProviderModels,
-    modelOptions: composerModelOptions?.[selectedInstanceId],
-    reportedModelSelection,
+
     promptUltrathink,
     onPromptEdit,
   });
@@ -190,6 +201,7 @@ export function ComposerControlsBar(props: {
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
+      serverRoster={routeKind === "server"}
       environmentId={environmentId}
       workspaceCwd={props.workspaceCwd}
       compact={false}
@@ -200,6 +212,15 @@ export function ComposerControlsBar(props: {
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}
       onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
+      multiModelMode={multiModelMode}
+      onMultiModelModeChange={onMultiModelModeChange}
+      teamMaxTurns={teamMaxTurns}
+      onTeamMaxTurnsChange={onTeamMaxTurnsChange}
+      teamDriverMinutes={teamDriverMinutes}
+      onTeamDriverMinutesChange={onTeamDriverMinutesChange}
+      teamDisabledReason={teamDisabledReason}
+      turnsDisabledReason={turnsDisabledReason}
+      compareDisabledReason={compareDisabledReason}
       selectedModelSelection={selectedModelSelection}
       onProviderModelSelect={onProviderModelSelect}
       activeInstanceId={

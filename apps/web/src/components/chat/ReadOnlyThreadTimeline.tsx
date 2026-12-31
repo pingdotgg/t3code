@@ -123,6 +123,7 @@ export function ReadOnlyThreadTimeline(props: {
             turnDiffSummaries={NO_TURN_DIFFS}
             runs={projection.runs}
             routeThreadKey={threadKey}
+            canOpenPeerThread={false}
             onOpenThread={ignore}
             supportsConversationRollback={false}
             onRevertToTurnCount={ignore}

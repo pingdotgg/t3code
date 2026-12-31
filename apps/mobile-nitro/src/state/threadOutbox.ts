@@ -1,3 +1,5 @@
+import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
+import { RoomSettings, roomLaunchError } from "@t3tools/client-runtime/state/team-roster";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -67,6 +69,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 const OUTBOX_FILE = "thread-outbox.json";
 
 const QueuedNewChat = Schema.Struct({
+  room: Schema.optionalKey(RoomSettings),
   environmentId: EnvironmentId,
   pairingId: Schema.optional(Schema.String),
   threadId: ThreadId,
@@ -379,6 +382,23 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
+    if (chat.room) {
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(chat.environmentId));
+      if (!config) {
+        scheduleRetry(chat);
+        return;
+      }
+      const unavailable = roomLaunchError(
+        chat.room,
+        config.environment.capabilities,
+        buildModelOptions(config, null, chat.projectId),
+        mNow,
+      );
+      if (unavailable) {
+        await fail(chat, unavailable);
+        return;
+      }
+    }
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
@@ -405,15 +425,16 @@ async function deliver(chat: QueuedNewChat) {
             attachments: uploaded.references,
             ...(chat.context ? { context: chat.context } : {}),
           },
-          modelSelection: chat.modelSelection,
+          modelSelection: chat.room?.teamMembers[0] ?? chat.modelSelection,
           titleSeed: chat.title,
           runtimeMode: chat.runtimeMode,
           interactionMode: chat.interactionMode,
           bootstrap: {
             createThread: {
+              ...chat.room,
               projectId: chat.projectId,
               title: chat.title,
-              modelSelection: chat.modelSelection,
+              modelSelection: chat.room?.teamMembers[0] ?? chat.modelSelection,
               runtimeMode: chat.runtimeMode,
               interactionMode: chat.interactionMode,
               branch: workspace.branch,

@@ -99,6 +99,69 @@ describe("multipleModelSendBlock", () => {
   ])("needs a new Git thread with a branch and models (%o)", (override) => {
     expect(multipleModelSendBlock({ ...ready, ...override })).toBe("needs-new-git-thread");
   });
+
+  it("allows Team mode outside Git repos when server supports threadTeams", () => {
+    expect(
+      multipleModelSendBlock({
+        mode: "team",
+        selectionCount: 2,
+        serverSupportsThreadTeams: true,
+        serverSupportsWorktreeBootstrap: false,
+        isLocalDraftThread: true,
+        isGitRepo: false,
+        branch: null,
+      }),
+    ).toBeNull();
+    expect(
+      multipleModelSendBlock({
+        mode: "team",
+        selectionCount: 2,
+        serverSupportsThreadTeams: false,
+        serverSupportsWorktreeBootstrap: true,
+        isLocalDraftThread: true,
+        isGitRepo: true,
+        branch: "main",
+      }),
+    ).toBe("server-outdated");
+    expect(
+      multipleModelSendBlock({
+        mode: "team",
+        selectionCount: 1,
+        serverSupportsThreadTeams: true,
+        serverSupportsWorktreeBootstrap: true,
+        isLocalDraftThread: true,
+        isGitRepo: true,
+        branch: "main",
+      }),
+    ).toBe("needs-team-draft");
+  });
+
+  it("gates Turns mode on threadTeams and threadTeamTurns capabilities", () => {
+    expect(
+      multipleModelSendBlock({
+        mode: "turns",
+        selectionCount: 2,
+        serverSupportsThreadTeams: true,
+        serverSupportsThreadTeamTurns: true,
+        serverSupportsWorktreeBootstrap: false,
+        isLocalDraftThread: true,
+        isGitRepo: false,
+        branch: null,
+      }),
+    ).toBeNull();
+    expect(
+      multipleModelSendBlock({
+        mode: "turns",
+        selectionCount: 2,
+        serverSupportsThreadTeams: true,
+        serverSupportsThreadTeamTurns: false,
+        serverSupportsWorktreeBootstrap: true,
+        isLocalDraftThread: true,
+        isGitRepo: true,
+        branch: "main",
+      }),
+    ).toBe("server-outdated");
+  });
 });
 
 describe("environmentsReadingEveryThread", () => {

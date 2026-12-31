@@ -1,3 +1,4 @@
+import { DriverTimer } from "./DriverTimer";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -26,7 +27,19 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { DEFAULT_TURNS_MAX_STEPS, UNLIMITED_TURNS } from "@t3tools/contracts/orchestrationV2";
+import {
+  ArrowLeftRightIcon,
+  ChevronRightIcon,
+  Columns2Icon,
+  RepeatIcon,
+  UsersIcon,
+  XIcon,
+} from "lucide-react";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { getTriggerDisplayModelName } from "./providerIconUtils";
+import type { MultiModelSendMode } from "./chatViewSend";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -65,7 +78,8 @@ import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
-import { InlineButton } from "../ui/button";
+import { Toggle } from "../ui/toggle";
+import { Button, InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
 import {
   isProviderInstancePickerReady,
@@ -94,6 +108,8 @@ type ModelPickerItem = {
   notice?: string;
   isUnavailable?: boolean | undefined;
 };
+
+export const TURN_LIMIT_PRESETS = [UNLIMITED_TURNS, 4, 6, 8, 12, 16] as const;
 
 export function resolveModelPickerSelectedModel(input: {
   driverKind: ProviderDriverKind | undefined;
@@ -131,7 +147,7 @@ function shouldIncludeModelPickerOption(input: {
   );
 }
 
-function shouldOfferModelPickerSetup(
+export function shouldOfferModelPickerSetup(
   entry: ProviderInstanceEntry,
   options: ReadonlyArray<ModelEsque>,
 ): boolean {
@@ -358,6 +374,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  onPromoteDriver?: (instanceId: ProviderInstanceId, model: string) => void;
+  multiModelMode?: MultiModelSendMode;
+  onMultiModelModeChange?: (mode: MultiModelSendMode) => void;
+  teamMaxTurns?: number;
+  onTeamMaxTurnsChange?: (maxTurns: number) => void;
+  teamDriverMinutes?: number;
+  onTeamDriverMinutesChange?: (driverMinutes: number) => void;
+  teamDisabledReason?: string | null;
+  turnsDisabledReason?: string | null;
+  compareDisabledReason?: string | null;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -389,6 +415,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     getModelDisabledReason,
     onInstanceModelChange,
     onToggleModel,
+    onPromoteDriver,
+    multiModelMode = "compare",
+    onMultiModelModeChange,
+    teamMaxTurns = DEFAULT_TURNS_MAX_STEPS,
+    onTeamMaxTurnsChange,
+    teamDriverMinutes = 0,
+    onTeamDriverMinutesChange,
+    teamDisabledReason,
+    turnsDisabledReason,
+    compareDisabledReason,
     onRequestClose,
     onOpenProviderSetup,
   } = props;
@@ -428,6 +464,27 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const selectedModelKeySet = new Set(
     selectedModelKeys ?? (activeModelKey ? [activeModelKey] : []),
   );
+  const isMultiSelectActive = props.selectedModels !== undefined && props.selectedModels.length > 1;
+  const selectedTeamEntries = isMultiSelectActive
+    ? (props.selectedModels ?? []).map((selection) => {
+        const entry = instanceEntries.find(
+          (candidate) => candidate.instanceId === selection.instanceId,
+        );
+        const resolved = resolveModelPickerSelectedModel({
+          driverKind: entry?.driverKind,
+          model: selection.model,
+          options: modelOptionsByInstance.get(selection.instanceId) ?? [],
+        });
+        return {
+          ...selection,
+          resolvedSlug: resolved?.slug ?? selection.model,
+          entry,
+          label: resolved
+            ? getTriggerDisplayModelName(resolved, entry?.driverKind)
+            : selection.model,
+        };
+      })
+    : [];
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
     (modelOptionsByInstance.get(props.activeInstanceId) ?? []).some((option) =>
@@ -1179,6 +1236,208 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
+            {isMultiSelectActive ? (
+              <div
+                data-model-picker-team-bar="true"
+                className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/70 bg-background/60 px-2.5 py-1.5"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <div className="flex min-w-0 flex-auto flex-wrap items-center gap-1">
+                  {selectedTeamEntries.map((item, index) => {
+                    const isTurns = multiModelMode === "turns";
+                    const isDriver = isTurns && index === 0;
+                    const isReviewer = isTurns && index > 0;
+                    return (
+                      <span
+                        key={`${item.instanceId}:${item.resolvedSlug}`}
+                        data-model-picker-role={
+                          isDriver ? "driver" : isReviewer ? "reviewer" : "peer"
+                        }
+                        className="inline-flex min-w-32 max-w-full shrink-0 items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 text-xs leading-none text-foreground"
+                      >
+                        {item.entry ? (
+                          <ProviderInstanceIcon
+                            driverKind={item.entry.driverKind}
+                            displayName={item.entry.displayName}
+                            accentColor={item.entry.accentColor}
+                            acpRegistryAgentId={item.entry.acpRegistryAgentId}
+                            acpRegistryIconUrl={item.entry.acpRegistryIconUrl}
+                            className="size-3 shrink-0"
+                            iconClassName="size-3"
+                          />
+                        ) : null}
+                        <SharedTooltipTrigger
+                          label={item.label}
+                          render={<span className="max-w-36 truncate" />}
+                        >
+                          {item.label}
+                        </SharedTooltipTrigger>
+                        {isDriver ? (
+                          <span className="shrink-0 rounded bg-primary/15 px-1 py-px text-3xs font-semibold uppercase tracking-wide text-primary">
+                            {gt`Driver`}
+                          </span>
+                        ) : isReviewer ? (
+                          <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs font-medium uppercase tracking-wide text-muted-foreground">
+                            {gt`Reviewer`}
+                          </span>
+                        ) : null}
+                        {isReviewer && onPromoteDriver ? (
+                          <SharedTooltipTrigger
+                            label={gt`Make ${{ model: item.label }} driver`}
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon-tiny"
+                                type="button"
+                                aria-label={gt`Make ${{ model: item.label }} driver`}
+                                onClick={() => onPromoteDriver(item.instanceId, item.resolvedSlug)}
+                              >
+                                <ArrowLeftRightIcon className="size-2.5" />
+                              </Button>
+                            }
+                          />
+                        ) : null}
+                        {onToggleModel ? (
+                          <Button
+                            variant="ghost"
+                            size="icon-tiny"
+                            type="button"
+                            className="ml-0.5"
+                            aria-label={gt`Remove ${{ model: item.label }}`}
+                            onClick={() => onToggleModel(item.instanceId, item.resolvedSlug)}
+                          >
+                            <XIcon className="size-2.5" />
+                          </Button>
+                        ) : null}
+                      </span>
+                    );
+                  })}
+                </div>
+                <div className="flex max-w-full flex-wrap items-center gap-1.5">
+                  {multiModelMode === "turns" &&
+                  (onTeamMaxTurnsChange || onTeamDriverMinutesChange) ? (
+                    <div className="flex max-w-full flex-col items-start gap-1">
+                      {onTeamMaxTurnsChange ? (
+                        <SharedTooltipTrigger
+                          label={gt`Maximum alternating turns before pausing (click to adjust)`}
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              type="button"
+                              data-turns-max-steps={teamMaxTurns}
+                              onClick={() => {
+                                const next =
+                                  TURN_LIMIT_PRESETS.find((value) => value > teamMaxTurns) ??
+                                  UNLIMITED_TURNS;
+                                onTeamMaxTurnsChange(next);
+                              }}
+                            >
+                              {teamMaxTurns === UNLIMITED_TURNS
+                                ? gt`Unlimited`
+                                : gt`Max ${{ count: teamMaxTurns }}`}
+                            </Button>
+                          }
+                        />
+                      ) : null}
+                      {onTeamDriverMinutesChange ? (
+                        <DriverTimer
+                          minutes={teamDriverMinutes}
+                          onChange={onTeamDriverMinutesChange}
+                        />
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {onMultiModelModeChange ? (
+                    <div
+                      role="group"
+                      aria-label={gt`Multi-agent mode`}
+                      className="inline-flex shrink-0 items-center rounded-md border border-border/80 bg-muted/70 p-0.5 text-2xs"
+                    >
+                      <SharedTooltipTrigger
+                        label={compareDisabledReason ?? gt`Run each model in its own worktree`}
+                        align="center"
+                        render={
+                          <span
+                            className="inline-flex"
+                            tabIndex={compareDisabledReason ? 0 : undefined}
+                          />
+                        }
+                      >
+                        <Toggle
+                          variant="segmented"
+                          size="segmented"
+                          type="button"
+                          data-multi-model-mode-option="compare"
+                          pressed={multiModelMode === "compare"}
+                          disabled={Boolean(compareDisabledReason)}
+                          onClick={() => {
+                            if (!compareDisabledReason) onMultiModelModeChange("compare");
+                          }}
+                        >
+                          <Columns2Icon className="size-3" />
+                          {gt`Compare`}
+                        </Toggle>
+                      </SharedTooltipTrigger>
+                      <SharedTooltipTrigger
+                        label={teamDisabledReason ?? gt`Collaborate together in one thread`}
+                        align="center"
+                        render={
+                          <span
+                            className="inline-flex"
+                            tabIndex={teamDisabledReason ? 0 : undefined}
+                          />
+                        }
+                      >
+                        <Toggle
+                          variant="segmented"
+                          size="segmented"
+                          type="button"
+                          data-multi-model-mode-option="team"
+                          pressed={multiModelMode === "team"}
+                          disabled={Boolean(teamDisabledReason)}
+                          onClick={() => {
+                            if (!teamDisabledReason) onMultiModelModeChange("team");
+                          }}
+                        >
+                          <UsersIcon className="size-3" />
+                          {gt`Team`}
+                        </Toggle>
+                      </SharedTooltipTrigger>
+                      <SharedTooltipTrigger
+                        label={
+                          turnsDisabledReason ??
+                          gt`Alternate Driver edits and Reviewer checks until approved`
+                        }
+                        align="center"
+                        render={
+                          <span
+                            className="inline-flex"
+                            tabIndex={turnsDisabledReason ? 0 : undefined}
+                          />
+                        }
+                      >
+                        <Toggle
+                          variant="segmented"
+                          size="segmented"
+                          type="button"
+                          data-multi-model-mode-option="turns"
+                          pressed={multiModelMode === "turns"}
+                          disabled={Boolean(turnsDisabledReason)}
+                          onClick={() => {
+                            if (!turnsDisabledReason) onMultiModelModeChange("turns");
+                          }}
+                        >
+                          <RepeatIcon className="size-3" />
+                          {gt`Turns`}
+                        </Toggle>
+                      </SharedTooltipTrigger>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
@@ -1277,6 +1536,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         ? selectedModelKeySet.has(modelKey)
                         : modelKey === activeModelKey
                     }
+                    canMultiSelect={onToggleModel !== undefined}
+                    isMultiSelectActive={isMultiSelectActive}
                     favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}
@@ -1286,6 +1547,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}
+                    {...(onToggleModel
+                      ? {
+                          onToggleMultiSelect: (
+                            targetInstanceId: ProviderInstanceId,
+                            targetSlug: string,
+                          ) => {
+                            handleModelSelect(targetSlug, targetInstanceId, true);
+                          },
+                        }
+                      : {})}
                   />
                 );
               }}

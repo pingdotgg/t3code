@@ -34,6 +34,7 @@ import {
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
+  type OrchestratorMcpCreateThreadRequest,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
@@ -186,6 +187,7 @@ import {
   interactionModeRank,
   refuseAgentModePick,
   resolveInteractionMode,
+  resolveLaunchRuntimeMode,
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
@@ -608,6 +610,29 @@ export const withWorkspaceModels = (
         )?.models;
         return models === undefined ? provider : { ...provider, models };
       });
+
+export function roomInputError(
+  input: Pick<
+    OrchestratorMcpCreateThreadRequest,
+    "teamMembers" | "teamMode" | "teamMaxTurns" | "teamDriverMinutes"
+  >,
+) {
+  if (
+    (!input.teamMembers && input.teamMode !== undefined) ||
+    ((input.teamMaxTurns !== undefined || input.teamDriverMinutes !== undefined) &&
+      input.teamMode !== "turns")
+  )
+    return "Room options require teamMembers; turn limits require turns mode.";
+  const members = input.teamMembers;
+  if (
+    members &&
+    new Set(
+      members.map((pick) => JSON.stringify([pick.instanceId, pick.model.trim().toLowerCase()])),
+    ).size !== members.length
+  )
+    return "Room members must be distinct.";
+  return undefined;
+}
 
 /** The selection for work an agent starts on a model it named or took from the project's default. */
 export function agentStartedSelection(
@@ -1296,6 +1321,12 @@ const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["st
   "waiting",
 ]);
 
+// The MCP wire contract only describes forks and delegated tasks. Keep the
+// room parent ID without advertising a peer as a delegated task.
+function mcpRelationship(lineage: OrchestrationV2ThreadShell["lineage"]) {
+  return lineage.relationshipToParent === "peer" ? null : lineage.relationshipToParent;
+}
+
 function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
@@ -1326,7 +1357,7 @@ function listItemFromShell(
     ...threadBackgroundWork(shell),
     waitingForInput: shell.pendingRuntimeRequest !== null,
     parentThreadId: shell.lineage.parentThreadId,
-    relationshipToParent: shell.lineage.relationshipToParent,
+    relationshipToParent: mcpRelationship(shell.lineage),
     ...orchestratorMcpThreadReadOnly(shell),
     ...orchestratorMcpThreadMovedTo(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
@@ -1522,7 +1553,7 @@ function threadDetail(
     branch: projection.thread.branch,
     worktreePath: projection.thread.worktreePath,
     parentThreadId: projection.thread.lineage.parentThreadId,
-    relationshipToParent: projection.thread.lineage.relationshipToParent,
+    relationshipToParent: mcpRelationship(projection.thread.lineage),
     ...orchestratorMcpThreadReadOnly(projection.thread),
     ...orchestratorMcpThreadMovedTo(projection.thread),
     ...(projection.thread.delegatedFrom == null
@@ -4242,18 +4273,46 @@ const make = Effect.gen(function* () {
               });
               const isRetryOfAcceptedCreation =
                 yield* threadManagement.hasAcceptedReceipt(commandId);
+              const invalidRoom = roomInputError(request);
+              if (invalidRoom) return yield* failure("invalid_request", invalidRoom);
+              const peers =
+                !isRetryOfAcceptedCreation && request.teamMembers
+                  ? yield* Effect.forEach(request.teamMembers, (member) =>
+                      Effect.gen(function* () {
+                        const peer = yield* resolveTargetRechecking({
+                          parent,
+                          providers,
+                          cwd,
+                          target: {
+                            providerInstanceId: member.instanceId,
+                            model: member.model,
+                            ...(member.options ? { options: member.options } : {}),
+                          },
+                        });
+                        yield* assertTargetEnabledForProject(parent, commandId, peer);
+                        return peer;
+                      }),
+                    )
+                  : undefined;
               const target = isRetryOfAcceptedCreation
                 ? undefined
-                : yield* resolveTargetRechecking({
-                    parent,
-                    target: request.target,
-                    providers,
-                    cwd,
-                  });
-              const runtimeMode = yield* resolveRuntimeMode(
+                : !request.target && peers?.[0]
+                  ? peers[0]
+                  : yield* resolveTargetRechecking({
+                      parent,
+                      target: request.target,
+                      providers,
+                      cwd,
+                    });
+              const resolvedMembers = peers?.map((peer) => peer.modelSelection);
+              if (resolvedMembers) {
+                const error = roomInputError({ ...request, teamMembers: resolvedMembers });
+                if (error) return yield* failure("invalid_request", error);
+              }
+              const runtimeMode = yield* resolveLaunchRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,
-                target,
+                target ? [target, ...(peers ?? [])] : [],
               );
               const interactionMode = yield* resolveInteractionMode(
                 parent.thread.interactionMode,
@@ -4297,6 +4356,16 @@ const make = Effect.gen(function* () {
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection,
+                  ...(resolvedMembers ? { teamMembers: resolvedMembers } : {}),
+                  ...(peers && request.teamMode !== undefined
+                    ? { teamMode: request.teamMode }
+                    : {}),
+                  ...(peers && request.teamMaxTurns !== undefined
+                    ? { teamMaxTurns: request.teamMaxTurns }
+                    : {}),
+                  ...(peers && request.teamDriverMinutes !== undefined
+                    ? { teamDriverMinutes: request.teamDriverMinutes }
+                    : {}),
                   runtimeMode,
                   interactionMode,
                   branch: parent.thread.branch,

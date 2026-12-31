@@ -16,6 +16,7 @@ import type { MessageResolver } from "../i18n/messages";
 import type { UploadedMobileAttachment } from "./attachmentUpload";
 
 export interface ProjectThreadStartTurnSpec {
+  readonly room?: import("@t3tools/client-runtime/state/team-roster").RoomSettings;
   readonly projectId: ProjectId;
   readonly projectCwd: string;
   readonly threadId: string;
@@ -48,6 +49,7 @@ export function buildProjectThreadStartTurnInput(
     resolve,
   );
   const isWorktree = spec.workspaceMode === "worktree";
+  const modelSelection = spec.room?.teamMembers[0] ?? spec.modelSelection;
   return {
     commandId: CommandId.make(spec.commandId),
     creationSource: "mobile" as const,
@@ -59,15 +61,16 @@ export function buildProjectThreadStartTurnInput(
       ...(spec.context ? { context: spec.context } : {}),
       attachments: spec.uploadedAttachments,
     },
-    modelSelection: spec.modelSelection,
+    modelSelection,
     titleSeed: title,
     runtimeMode: spec.runtimeMode,
     interactionMode: spec.interactionMode,
     bootstrap: {
       createThread: {
+        ...spec.room,
         projectId: spec.projectId,
         title,
-        modelSelection: spec.modelSelection,
+        modelSelection,
         runtimeMode: spec.runtimeMode,
         interactionMode: spec.interactionMode,
         branch: spec.branch,

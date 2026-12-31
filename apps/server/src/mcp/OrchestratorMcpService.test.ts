@@ -4891,6 +4891,40 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ],
           },
         ];
+        // Distinct suffixes select options, not distinct models. A room must not collapse to solo.
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const error = yield* service
+            .createThreads(scope, {
+              clientRequestId: "duplicate-resolved-peers",
+              threads: [
+                {
+                  teamMembers: ["medium", "high"].map((effort) => ({
+                    instanceId: antigravityId,
+                    model: "gemini-4-neon-" + effort,
+                  })),
+                },
+              ],
+            })
+            .pipe(Effect.flip);
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, "distinct");
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers,
+              adapterInstanceIds: [codexInstanceId, peerId, antigravityId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadRecords: () => Effect.succeed(parentProjection([], inherited)),
+                  hasAcceptedReceipt: () => Effect.succeed(false),
+                  assertProviderInstanceEnabled: () => Effect.void,
+                  dispatch: () => Effect.die("must reject before dispatch"),
+                }),
+            }),
+          ),
+        );
         for (const testCase of cases) {
           const commands: Array<OrchestrationV2ServerCommand> = [];
           const parent: ModelSelection = "parent" in testCase ? testCase.parent : inherited;

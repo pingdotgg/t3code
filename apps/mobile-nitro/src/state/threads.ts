@@ -302,6 +302,7 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
 export type ComposerSettings = {
+  readonly room?: import("@t3tools/client-runtime/state/team-roster").RoomSettings;
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
 };

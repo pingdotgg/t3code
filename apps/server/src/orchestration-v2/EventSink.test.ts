@@ -1771,6 +1771,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       const runId = RunId.make("run:foundation-stale-provider-start");
       const attemptId = RunAttemptId.make("run-attempt:foundation-stale-provider-start");
       const startingRun = makeRun(threadId, runId, now, {
+        rootNodeId: NodeId.make("current-room-root"),
         activeAttemptId: attemptId,
         status: "starting",
       });
@@ -1807,6 +1808,28 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       assert.isTrue(Option.isSome(yield* outbox.get(captureEffect.id)));
       yield* outbox.awaitAvailable("housekeeping");
 
+      for (const guard of [
+        {
+          activeAttemptId: RunAttemptId.make("stale-attempt"),
+          expectedRootNodeId: NodeId.make("current-room-root"),
+        },
+        { activeAttemptId: attemptId, expectedRootNodeId: NodeId.make("stale-root") },
+      ]) {
+        const result = yield* eventSink.writeIfRunCurrent({
+          threadId,
+          runId,
+          ...guard,
+          expectedStatus: "starting",
+          events: [
+            runEvent("event:stale-room-failure", "run.updated", {
+              ...startingRun,
+              status: "failed",
+              completedAt: now,
+            }),
+          ],
+        });
+        assert.isFalse(result.committed);
+      }
       const staleCaptureEffect = { ...captureEffect, id: "effect:foundation-stale-capture" };
       const reachedPrecommitGap = yield* Deferred.make<void>();
       const releaseStaleStart = yield* Deferred.make<void>();

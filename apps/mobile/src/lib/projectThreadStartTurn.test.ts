@@ -56,6 +56,40 @@ describe("project thread title", () => {
     expect(relaunched.message.attachments).toEqual(uploadedAttachments);
   });
 
+  it("uses the first peer and its options for both launch selections on a restored task", () => {
+    const first = {
+      instanceId: ProviderInstanceId.make("primary"),
+      model: "driver",
+      options: [{ id: "effort", value: "high" }],
+    };
+    const room = {
+      teamMode: "turns" as const,
+      teamMaxTurns: 0,
+      teamDriverMinutes: 5,
+      teamMembers: [first, { ...first, model: "reviewer" }],
+    };
+    const input = buildProjectThreadStartTurnInput({
+      room,
+      projectId: ProjectId.make("project"),
+      projectCwd: "/workspace",
+      threadId: "thread",
+      commandId: "command",
+      messageId: "message",
+      createdAt: "2026-09-04T00:00:00Z",
+      text: "Review",
+      uploadedAttachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("disabled"), model: "old" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      workspaceMode: "local",
+      branch: null,
+      worktreePath: null,
+      startFromOrigin: false,
+    });
+    expect(input.modelSelection).toEqual(first);
+    expect(input.bootstrap.createThread).toMatchObject({ ...room, modelSelection: first });
+  });
+
   it("starts a worktree of a plain project folder from each repository's default branch", () => {
     const input = buildProjectThreadStartTurnInput({
       projectId: ProjectId.make("project"),

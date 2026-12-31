@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { roomLaunchError } from "@t3tools/client-runtime/state/team-roster";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -509,8 +510,19 @@ export async function startNewChat(input: {
     composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
   const lastModel = readPreferences().lastModelSelection;
+  if (settings.room && config) {
+    const failure = roomLaunchError(
+      settings.room,
+      config.environment.capabilities,
+      buildModelOptions(config, null, project.id),
+      mNow,
+    );
+    if (failure) return { failure };
+  }
   const modelSelection =
-    settings.modelSelection ?? defaultNewThreadModel(config, project, lastModel);
+    settings.room?.teamMembers[0] ??
+    settings.modelSelection ??
+    defaultNewThreadModel(config, project, lastModel);
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
@@ -551,6 +563,7 @@ export async function startNewChat(input: {
     ...(draft.group ? { group: draft.group } : {}),
     attachments: input.attachments,
     title,
+    ...(settings.room ? { room: settings.room } : {}),
     modelSelection,
     runtimeMode,
     interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,

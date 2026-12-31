@@ -367,6 +367,32 @@ const layerStartupDependencies = (options: {
     }),
   );
 
+  const layerThreadLaunch = Layer.succeed(
+    ThreadLaunch.ThreadLaunchService,
+    ThreadLaunch.ThreadLaunchService.of({
+      launch:
+        options.launchThread ??
+        ((input) =>
+          Effect.fail(
+            new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+              projectId: input.projectId,
+              instanceId: input.modelSelection.instanceId,
+            }),
+          )),
+      checkWorktreeBase: () => Effect.void,
+      isNonGitProject: () => Effect.succeed(false),
+      childWorktreeRepositories: () => Effect.undefined,
+      resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
+      retryPreparation: () =>
+        Effect.fail(
+          new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+            projectId: ProjectId.make("bootstrap-project"),
+            instanceId: ProviderInstanceId.make("codex"),
+          }),
+        ),
+      prepareRun: () => Effect.void,
+    }),
+  );
   return Layer.mergeAll(
     layerCoreBase,
     layerProjectService,
@@ -410,32 +436,6 @@ const layerStartupDependencies = (options: {
       Layer.provide(layerCoreBase),
     ),
     Layer.succeed(
-      ThreadLaunch.ThreadLaunchService,
-      ThreadLaunch.ThreadLaunchService.of({
-        launch:
-          options.launchThread ??
-          ((input) =>
-            Effect.fail(
-              new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
-                projectId: input.projectId,
-                instanceId: input.modelSelection.instanceId,
-              }),
-            )),
-        checkWorktreeBase: () => Effect.void,
-        isNonGitProject: () => Effect.succeed(false),
-        childWorktreeRepositories: () => Effect.undefined,
-        resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
-        retryPreparation: () =>
-          Effect.fail(
-            new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
-              projectId: ProjectId.make("bootstrap-project"),
-              instanceId: ProviderInstanceId.make("codex"),
-            }),
-          ),
-        prepareRun: () => Effect.void,
-      }),
-    ),
-    Layer.succeed(
       ServiceLauncherClient.ServiceLauncherClient,
       options.launcherClient ??
         ServiceLauncherClient.ServiceLauncherClient.of({
@@ -461,7 +461,7 @@ const layerStartupDependencies = (options: {
         serve: () => Effect.void,
       }),
     ),
-  );
+  ).pipe(Layer.provideMerge(layerThreadLaunch));
 };
 
 it.effect.each([

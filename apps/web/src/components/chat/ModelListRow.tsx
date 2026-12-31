@@ -1,7 +1,7 @@
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { CheckIcon, StarIcon } from "lucide-react";
+import { CheckIcon, PlusIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
 import { Button } from "../ui/button";
@@ -30,6 +30,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
   /** In Favorites every row is starred, so the star shows only on hover. */
   favoriteStarOnHover?: boolean;
   isSelected: boolean;
+  /** Whether multi-model additive selection is available on this picker. */
+  canMultiSelect?: boolean;
+  /** True when 2+ models are currently selected (keeps toggle checkboxes visible). */
+  isMultiSelectActive?: boolean;
   /** Marks this instance apart from another of the same provider. */
   showInstanceBadge: boolean;
   providerBadgeText?: string | undefined;
@@ -39,6 +43,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
+  onToggleMultiSelect?: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
   const model = {
@@ -46,6 +51,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
     name: props.name,
     subProvider: props.subProvider,
   };
+  const displayName = getDisplayModelName(model);
 
   const row = (
     <ComboboxItem
@@ -91,7 +97,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
               {props.subProvider && !props.showSubProvider ? `, ${props.subProvider}` : null}
             </span>
           </div>
-          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+          {props.isSelected && !props.isMultiSelectActive ? (
+            <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : null}
           {props.showNewBadge ? (
             <span
               className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
@@ -121,7 +129,60 @@ export const ModelListRow = memo(function ModelListRow(props: {
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
+        {props.canMultiSelect &&
+        props.onToggleMultiSelect &&
+        (!props.isSelected || props.isMultiSelectActive) ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                data-model-row-multi-toggle="true"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onToggleMultiSelect?.(props.instanceId, props.slug);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") event.stopPropagation();
+                }}
+                disabled={Boolean(props.disabledReason)}
+                aria-pressed={props.isMultiSelectActive ? props.isSelected : false}
+                aria-label={
+                  props.isMultiSelectActive && props.isSelected
+                    ? gt`Remove ${{ model: displayName }} from team`
+                    : gt`Add ${{ model: displayName }} to team`
+                }
+              >
+                <span
+                  className={cn(
+                    "flex size-3.5 items-center justify-center rounded border transition-opacity",
+                    props.isMultiSelectActive && props.isSelected
+                      ? "border-primary bg-primary text-primary-foreground opacity-100"
+                      : cn(
+                          "border-muted-foreground/40 text-muted-foreground hover:border-foreground/60 hover:text-foreground",
+                          props.isMultiSelectActive
+                            ? "opacity-80 group-hover:opacity-100"
+                            : "opacity-40 group-hover:opacity-100 group-data-highlighted:opacity-100 in-focus-visible:opacity-100 pointer-coarse:opacity-100",
+                        ),
+                  )}
+                >
+                  {props.isMultiSelectActive && props.isSelected ? (
+                    <CheckIcon className="size-2.5 stroke-2 text-primary-foreground" />
+                  ) : (
+                    <PlusIcon className="size-2.5" />
+                  )}
+                </span>
+              </Button>
+            }
+            label={
+              props.isMultiSelectActive && props.isSelected
+                ? gt`Remove from team`
+                : gt`Add another agent (Shift+Click)`
+            }
+            align="center"
+          />
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button

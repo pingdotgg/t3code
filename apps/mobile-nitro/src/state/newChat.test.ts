@@ -310,6 +310,54 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   await expect(failing).rejects.toThrow("disk full");
 });
 
+it("uses the first peer instead of a stale solo model and blocks a missing destination peer", async () => {
+  const driver = {
+    instanceId: "codex",
+    model: "driver",
+    options: [{ id: "effort", value: "high" }],
+  };
+  const room = {
+    teamMode: "turns",
+    teamMaxTurns: 0,
+    teamDriverMinutes: 5,
+    teamMembers: [driver, { instanceId: "codex", model: "reviewer" }],
+  };
+  const config = (slugs: string[]) => ({
+    settings: DEFAULT_SERVER_SETTINGS,
+    environment: { capabilities: { threadTeams: true, threadTeamTurns: true } },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: slugs.map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          isDefault: false,
+          capabilities: null,
+        })),
+      },
+    ],
+  });
+  const previous = saved.config;
+  const original = appAtomRegistry.get(unsentSettings);
+  try {
+    appAtomRegistry.set(unsentSettings, { room, modelSelection: lastUsed });
+    saved.config = config(["driver"]);
+    expect((await send({ threadId: "unsent" })).failure).toContain("reviewer");
+    expect(enqueueNewChat).not.toHaveBeenCalled();
+    saved.config = config(["driver", "reviewer"]);
+    expect((await send({ threadId: "unsent" })).failure).toBeNull();
+    expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ room, modelSelection: driver });
+  } finally {
+    saved.config = previous;
+    appAtomRegistry.set(unsentSettings, original);
+  }
+});
+
 it("starts a new chat on the model and options the last one was sent with", async () => {
   const provider = (instanceId: string, model: string) => ({
     instanceId,

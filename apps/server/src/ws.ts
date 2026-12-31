@@ -3908,6 +3908,18 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.teamMembers === undefined || input.teamMembers.length === 0
+                          ? {}
+                          : {
+                              teamMembers: input.teamMembers,
+                              ...(input.teamMode === undefined ? {} : { teamMode: input.teamMode }),
+                              ...(input.teamMaxTurns === undefined
+                                ? {}
+                                : { teamMaxTurns: input.teamMaxTurns }),
+                              ...(input.teamDriverMinutes === undefined
+                                ? {}
+                                : { teamDriverMinutes: input.teamDriverMinutes }),
+                            }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {

@@ -2,6 +2,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { getAppModelOptionsForInstance } from "../modelSelection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -366,6 +367,7 @@ import {
   useThreadHistory,
   useDescendantSubagentShells,
   useExcludedSubagentIds,
+  useThreadRelationshipShells,
   useQuietThreadShell,
   useQuietThreadShellSelector,
   useReopenedRemoteTasks,
@@ -496,7 +498,21 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftMultiModelModeAtom,
+  draftTeamMaxTurnsAtom,
+  draftTeamDriverMinutesAtom,
+  draftSendState,
+  type MultiModelSendMode,
+} from "./chat/chatViewSend";
+import { Button } from "./ui/button";
+import { ThreadTeamStrip } from "./chat/ThreadTeamStrip";
+import { promoteTeamDriver, teamModelKey } from "@t3tools/client-runtime/state/team-roster";
+import {
+  DEFAULT_TURNS_MAX_STEPS,
+  type OrchestrationV2TeamMode,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
@@ -665,6 +681,9 @@ export default function ChatView(props: ChatViewProps) {
   });
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
+  });
+  const setThreadTeam = useOrchestrationCommand(threadEnvironment.setTeam, {
+    reportFailure: true,
   });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
@@ -1012,8 +1031,14 @@ export default function ChatView(props: ChatViewProps) {
   const composerExpandedHeightRef = useRef(0);
   const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
+  const multiModelModeAtom = draftMultiModelModeAtom(routeThreadKey);
+  const teamMaxTurnsAtom = draftTeamMaxTurnsAtom(routeThreadKey);
+  const teamDriverMinutesAtom = draftTeamDriverMinutesAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
+  const multiModelMode = useAtomValue(multiModelModeAtom);
+  const draftTeamMaxTurns = useAtomValue(teamMaxTurnsAtom);
+  const draftTeamDriverMinutes = useAtomValue(teamDriverMinutesAtom);
   const setMultipleModelSelections = (
     selections: SetStateAction<ReadonlyArray<ModelSelection> | null>,
   ) => {
@@ -1021,7 +1046,6 @@ export default function ChatView(props: ChatViewProps) {
       typeof selections === "function" ? selections(current) : selections,
     );
   };
-  const setMultipleModelSelectionsStable = useStableCallback(setMultipleModelSelections);
   const feedbackUploadsInFlightRef = useRef(new Set<string>());
 
   const terminalUiState = useTerminalUiStateStore((state) =>
@@ -2174,7 +2198,7 @@ export default function ChatView(props: ChatViewProps) {
   const providerSubagentCatalogModel = providerSubagentModels.find(
     (model) => model.slug === providerSubagentModelSlug,
   );
-  const providerSubagentModelLabel = providerSubagentCatalogModel
+  const threadModelLabel = providerSubagentCatalogModel
     ? getTriggerDisplayModelName(providerSubagentCatalogModel, selectedProviderEntry?.driverKind)
     : formatModelSlugName(activeThread?.modelSelection.model ?? "");
   const providerSubagentEffortLabel =
@@ -2412,6 +2436,14 @@ export default function ChatView(props: ChatViewProps) {
   const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
   const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
   const excludedChildIds = useExcludedSubagentIds(subagentsOwnerRef);
+  const relationshipThreadShells = useThreadRelationshipShells(routeThreadRef);
+  const peerThreadShellsById = new Map(
+    relationshipThreadShells.map((shell) => [shell.id, shell] as const),
+  );
+  const teamParentId =
+    activeThread?.lineage.relationshipToParent === "peer"
+      ? activeThread.lineage.parentThreadId
+      : null;
   const childSubagentShells = filterNonRolledBackSubagentShells(
     rawChildSubagentShells,
     rolledBackOnlyChildThreadIds,
@@ -4007,6 +4039,140 @@ export default function ChatView(props: ChatViewProps) {
     ]
       .filter((part) => part !== null)
       .join(" · ") || null;
+  const supportsThreadTeams = serverConfig?.environment.capabilities.threadTeams === true;
+  const supportsThreadTeamTurns =
+    supportsThreadTeams && serverConfig?.environment.capabilities.threadTeamTurns === true;
+  const supportsWorktreeCompare =
+    serverConfig?.environment.capabilities.requiredWorktreeBootstrap === true;
+  const serverTeamThread = isServerThread ? (serverProjection?.thread ?? activeThreadShell) : null;
+  const serverTeamMembers = serverTeamThread?.teamMembers ?? [];
+  const serverTeamMode: OrchestrationV2TeamMode = serverTeamThread?.teamMode ?? "team";
+  const serverTeamMaxTurns = serverTeamThread?.teamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS;
+  const serverTeamDriverMinutes = serverTeamThread?.teamDriverMinutes ?? 0;
+  const serverTeamPeers = isServerThread
+    ? (serverProjection?.thread.teamPeers ?? activeThreadShell?.teamPeers ?? [])
+    : [];
+  const composerMultipleModelSelections: ReadonlyArray<ModelSelection> | null = isServerThread
+    ? serverTeamMembers.length >= 2
+      ? serverTeamMembers
+      : null
+    : multipleModelSelections;
+  // Serialize both editing surfaces until the authoritative roster catches up.
+  const [pendingTeam, setPendingTeam] = useState<{
+    key: string;
+    rosterKey: string;
+  } | null>(null);
+  const rosterKey = JSON.stringify([
+    serverTeamMode,
+    serverTeamMaxTurns,
+    serverTeamDriverMinutes,
+    serverTeamMembers,
+  ]);
+  const pendingHere = pendingTeam?.key === routeThreadKey && pendingTeam.rosterKey === rosterKey;
+  const canEditTeam = supportsThreadTeams && canOperateThread && !isWorking && !pendingHere;
+  if (pendingTeam && !pendingHere) setPendingTeam(null);
+  const submitServerTeamUpdate = (input: {
+    readonly teamMembers: ReadonlyArray<ModelSelection>;
+    readonly teamMode?: OrchestrationV2TeamMode;
+    readonly teamMaxTurns?: number;
+    readonly teamDriverMinutes?: number;
+  }) => {
+    if (activeThreadId === null || !canEditTeam) return;
+    const nextMode = input.teamMode ?? serverTeamMode;
+    const nextMaxTurns = input.teamMaxTurns ?? serverTeamMaxTurns;
+    const nextDriverMinutes = input.teamDriverMinutes ?? serverTeamDriverMinutes;
+    const nextKey = JSON.stringify([nextMode, nextMaxTurns, nextDriverMinutes, input.teamMembers]);
+    if (nextKey === rosterKey || (input.teamMembers.length < 2 && !serverTeamMembers.length))
+      return;
+    const pending = { key: routeThreadKey, rosterKey };
+    setPendingTeam(pending);
+    void setThreadTeam({
+      environmentId,
+      input: {
+        threadId: activeThreadId,
+        teamMembers: input.teamMembers,
+        ...(input.teamMode !== undefined ? { teamMode: input.teamMode } : {}),
+        ...(input.teamMaxTurns !== undefined ? { teamMaxTurns: input.teamMaxTurns } : {}),
+        ...(input.teamDriverMinutes !== undefined
+          ? { teamDriverMinutes: input.teamDriverMinutes }
+          : {}),
+      },
+    }).then((result) => {
+      if (result._tag === "Failure") {
+        setPendingTeam((current) => (current === pending ? null : current));
+      }
+    });
+  };
+  const handleComposerMultipleModelSelectionsChangeStable = useStableCallback(
+    (selections: SetStateAction<ReadonlyArray<ModelSelection> | null>) => {
+      if (!isServerThread) {
+        setMultipleModelSelections(selections);
+        return;
+      }
+      const next =
+        (typeof selections === "function"
+          ? selections(composerMultipleModelSelections)
+          : selections) ?? [];
+      submitServerTeamUpdate({ teamMembers: next });
+    },
+  );
+  const handleMultiModelModeChangeStable = useStableCallback((mode: MultiModelSendMode) => {
+    if (!isServerThread) {
+      appAtomRegistry.set(multiModelModeAtom, mode);
+      return;
+    }
+    if (mode === "compare" || serverTeamMembers.length < 2) return;
+    if (mode === "turns" && !supportsThreadTeamTurns) return;
+    submitServerTeamUpdate({ teamMembers: serverTeamMembers, teamMode: mode });
+  });
+  const handleTeamMaxTurnsChangeStable = useStableCallback((maxTurns: number) => {
+    if (!isServerThread) {
+      appAtomRegistry.set(teamMaxTurnsAtom, maxTurns);
+      return;
+    }
+    if (serverTeamMembers.length < 2 || !supportsThreadTeamTurns) return;
+    submitServerTeamUpdate({
+      teamMembers: serverTeamMembers,
+      teamMode: "turns",
+      teamMaxTurns: maxTurns,
+    });
+  });
+  const handleTeamDriverMinutesChangeStable = useStableCallback((driverMinutes: number) => {
+    if (!isServerThread) {
+      appAtomRegistry.set(teamDriverMinutesAtom, driverMinutes);
+      return;
+    }
+    if (serverTeamMembers.length < 2 || !supportsThreadTeamTurns) return;
+    submitServerTeamUpdate({
+      teamMembers: serverTeamMembers,
+      teamMode: "turns",
+      teamDriverMinutes: driverMinutes,
+    });
+  });
+  const teamDisabledReason = !supportsThreadTeams
+    ? gt`Update this server to collaborate with a team of models.`
+    : null;
+  const turnsDisabledReason = !supportsThreadTeamTurns
+    ? gt`Update this server to run alternating Driver and Reviewer turns.`
+    : null;
+  const compareDisabledReason = isServerThread
+    ? gt`Compare needs a new draft thread in a Git project.`
+    : !supportsWorktreeCompare
+      ? gt`Update this server to compare models in separate worktrees.`
+      : !isGitRepo || !activeThreadBranch
+        ? gt`Compare needs a Git project with a base branch.`
+        : null;
+  // Never silently override an explicit user choice; pick a sensible initial default per server.
+  const effectiveMultiModelMode: MultiModelSendMode = isServerThread
+    ? serverTeamMode
+    : (multiModelMode ?? "compare");
+  const effectiveTeamMaxTurns = isServerThread
+    ? serverTeamMaxTurns
+    : (draftTeamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS);
+  const effectiveTeamDriverMinutes = isServerThread
+    ? serverTeamDriverMinutes
+    : (draftTeamDriverMinutes ?? 0);
+
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
@@ -4447,6 +4613,7 @@ export default function ChatView(props: ChatViewProps) {
                   timestampFormat={timestampFormat}
                   workspaceRoot={activeWorkspaceRoot}
                   skills={timelineSkills}
+                  providerInstanceEntries={providerInstanceEntries}
                   anchorMessageId={timelineAnchorMessageId}
                   onAnchorReady={onTimelineAnchorReadyStable}
                   onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
@@ -4525,6 +4692,69 @@ export default function ChatView(props: ChatViewProps) {
                         "in-data-[mobile-composer-route-transition=true]:[view-transition-name:t3-mobile-composer]",
                     )}
                   >
+                    {teamParentId ? (
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-1 rounded-lg bg-muted/60 px-3 py-1 text-xs">
+                        <span className="min-w-0 wrap-anywhere">
+                          {gt`Private chat with ${{ model: threadModelLabel }} only. Team room: ${{ room: peerThreadShellsById.get(teamParentId)?.title ?? gt`Team` }}`}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          type="button"
+                          onClick={() => void onOpenRelatedThreadStable(teamParentId)}
+                        >
+                          {gt`Back to room`}
+                        </Button>
+                      </div>
+                    ) : null}
+                    <ThreadTeamStrip
+                      teamMembers={isServerThread ? serverTeamMembers : undefined}
+                      {...(isServerThread
+                        ? {
+                            teamMode: serverTeamMode,
+                            teamMaxTurns: serverTeamMaxTurns,
+                            teamDriverMinutes: serverTeamDriverMinutes,
+                          }
+                        : {})}
+                      teamPeers={isServerThread ? serverTeamPeers : undefined}
+                      threadShellsById={peerThreadShellsById}
+                      instanceEntries={providerInstanceEntries}
+                      supportsTurns={supportsThreadTeamTurns}
+                      onOpenThread={(childThreadId) =>
+                        void onOpenRelatedThreadStable(childThreadId)
+                      }
+                      {...(canEditTeam
+                        ? {
+                            modelOptionsFor: (entry) =>
+                              getAppModelOptionsForInstance(settings, entry),
+                            onAddMember: (member: ModelSelection) =>
+                              handleComposerMultipleModelSelectionsChangeStable([
+                                ...serverTeamMembers,
+                                member,
+                              ]),
+                            onRemoveMember: (member: ModelSelection) =>
+                              handleComposerMultipleModelSelectionsChangeStable(
+                                serverTeamMembers.filter(
+                                  (candidate) => teamModelKey(candidate) !== teamModelKey(member),
+                                ),
+                              ),
+                            onPromoteDriver: (member: ModelSelection) =>
+                              handleComposerMultipleModelSelectionsChangeStable(
+                                promoteTeamDriver(serverTeamMembers, member),
+                              ),
+                            onSwapDriver: () =>
+                              handleComposerMultipleModelSelectionsChangeStable(
+                                promoteTeamDriver(serverTeamMembers),
+                              ),
+                            onTeamModeChange: (mode: OrchestrationV2TeamMode) =>
+                              handleMultiModelModeChangeStable(mode),
+                            onTeamMaxTurnsChange: handleTeamMaxTurnsChangeStable,
+                            onTeamDriverMinutesChange: handleTeamDriverMinutesChangeStable,
+                            onClearTeam: () =>
+                              handleComposerMultipleModelSelectionsChangeStable(null),
+                          }
+                        : {})}
+                    />
                     <ChildThreadApprovals
                       threadRef={activeThreadRef}
                       onOpenThread={onOpenRelatedThreadStable}
@@ -4546,7 +4776,7 @@ export default function ChatView(props: ChatViewProps) {
                                     providerInstanceEntries,
                                   )
                                 }
-                                modelLabel={providerSubagentModelLabel}
+                                modelLabel={threadModelLabel}
                                 effortLabel={providerSubagentEffortLabel}
                                 environmentId={environmentId}
                                 status={providerSubagentStatus}
@@ -4569,12 +4799,24 @@ export default function ChatView(props: ChatViewProps) {
                                 onPromptEdit={prepareWorktreeOnEdit}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
-                                multipleModelSelections={multipleModelSelections}
+                                multipleModelSelections={composerMultipleModelSelections}
+                                multiModelMode={effectiveMultiModelMode}
+                                onMultiModelModeChange={handleMultiModelModeChangeStable}
+                                teamMaxTurns={effectiveTeamMaxTurns}
+                                onTeamMaxTurnsChange={handleTeamMaxTurnsChangeStable}
+                                teamDriverMinutes={effectiveTeamDriverMinutes}
+                                onTeamDriverMinutesChange={handleTeamDriverMinutesChangeStable}
+                                teamDisabledReason={teamDisabledReason}
+                                turnsDisabledReason={turnsDisabledReason}
+                                compareDisabledReason={compareDisabledReason}
                                 supportsMultipleModels={
-                                  serverConfig?.environment.capabilities
-                                    .requiredWorktreeBootstrap === true
+                                  isServerThread
+                                    ? canEditTeam
+                                    : supportsThreadTeams || supportsWorktreeCompare
                                 }
-                                onMultipleModelSelectionsChange={setMultipleModelSelectionsStable}
+                                onMultipleModelSelectionsChange={
+                                  handleComposerMultipleModelSelectionsChangeStable
+                                }
                                 composerRef={composerRef}
                                 composerDraftTarget={composerDraftTarget}
                                 environmentId={environmentId}
@@ -4752,7 +4994,10 @@ export default function ChatView(props: ChatViewProps) {
                             {showComposerContextStrip && (
                               <div className="pointer-events-auto">
                                 <BranchToolbar
-                                  forceNewWorktree={multipleModelSelections !== null}
+                                  forceNewWorktree={
+                                    multipleModelSelections !== null &&
+                                    effectiveMultiModelMode === "compare"
+                                  }
                                   ref={branchToolbarRef}
                                   environmentId={activeThread.environmentId}
                                   threadId={activeThread.id}
@@ -4859,7 +5104,9 @@ export default function ChatView(props: ChatViewProps) {
                 <ThreadDetailsPanelHost
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
-                  forceNewWorktree={multipleModelSelections !== null}
+                  forceNewWorktree={
+                    multipleModelSelections !== null && effectiveMultiModelMode === "compare"
+                  }
                   environmentId={detailsEnvironmentId}
                   threadId={detailsThreadId}
                   projectId={detailsProjectId}

@@ -1,3 +1,5 @@
+import { layerPeerLaunch } from "./PeerLaunch.ts";
+import type { ThreadLaunchService } from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -196,6 +198,7 @@ export interface ProviderReplayLayerOptions {
   >;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
+  readonly peerLaunch?: ThreadLaunchService["Service"]["launch"];
   readonly recoverOnStartup?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
@@ -408,7 +411,7 @@ export function layerWithRegistry<Error>(
         ).pipe(Layer.provide(layerThreadWorktreeRestore)),
   );
   const layerReplayRuntime = Layer.mergeAll(
-    RuntimeLayer.layerCore,
+    RuntimeLayer.layerCore.pipe(Layer.provide(layerPeerLaunch(options.peerLaunch))),
     RuntimeLayer.layerEventSink,
     EffectOutbox.layer,
     // The same memoized instances the orchestrator and run execution service use.

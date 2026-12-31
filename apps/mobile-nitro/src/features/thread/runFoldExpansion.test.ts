@@ -4,6 +4,8 @@ import {
   deriveThreadFeedPresentation,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { teamSpeakerLabel } from "@t3tools/client-runtime/state/team-roster";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
@@ -109,6 +111,31 @@ function makeFoldEntry(
     ...(options.deferredWorkItemIds ? { deferredWorkItemIds: options.deferredWorkItemIds } : {}),
   };
 }
+
+it("keeps same-model speakers distinct in Nitro assistant entries", () => {
+  const last = deferredTurnFeedItems().at(-1)!;
+  if (last.item.type !== "assistant_message") throw new Error("missing reply");
+  const item = last.item;
+  const labels = (["driver", "reviewer"] as const).map((role, index) => {
+    const peer = {
+      role,
+      round: index + 1,
+      childThreadId: ThreadId.make("peer-" + index),
+      modelSelection: {
+        model: "same-model",
+        instanceId: ProviderInstanceId.make("instance-" + index),
+      },
+    };
+    const row = buildThreadFeed([{ ...last, item: { ...item, teamPeer: peer } }])[0];
+    const reply = row?.type === "message" ? row.message.projectedItem?.item : undefined;
+    if (reply?.type !== "assistant_message" || !reply.teamPeer) throw new Error("missing peer");
+    return teamSpeakerLabel(reply.teamPeer, { driver: "Driver", reviewer: "Reviewer" });
+  });
+  expect(labels).toEqual([
+    "same-model · instance-0 · Driver",
+    "same-model · instance-1 · Reviewer",
+  ]);
+});
 
 describe("runFoldExpansion", () => {
   it("hydrates deferredTurn run-fold anchors on expand and clears failure on retry", async () => {

@@ -265,7 +265,7 @@ export type OrchestrationV2ProviderRef = typeof OrchestrationV2ProviderRef.Type;
 
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
-  relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
+  relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent", "peer"])),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
   /** On a regular fork of a side chat, the thread that supplied the side chat's context. */
@@ -278,14 +278,78 @@ export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLin
 export const sideChatContextThreadId = (lineage: OrchestrationV2AppThreadLineage) =>
   lineage.sideChat === true ? lineage.parentThreadId : (lineage.sideChatContextThreadId ?? null);
 
+// Shell snapshots and patches are broadcast to mixed client versions. Keep the
+// legacy hidden-child relationship on the wire. Peer-aware decoders restore the
+// precise relationship from the additive marker, including on compact streams.
+const ShellLineage = Schema.Struct({
+  ...OrchestrationV2AppThreadLineage.fields,
+  teamPeer: Schema.optionalKey(Schema.Boolean),
+}).pipe(
+  Schema.decodeTo(Schema.toType(OrchestrationV2AppThreadLineage), {
+    decode: SchemaGetter.transform(({ teamPeer, ...lineage }) =>
+      teamPeer && lineage.relationshipToParent === "subagent"
+        ? { ...lineage, relationshipToParent: "peer" as const }
+        : lineage,
+    ),
+    encode: SchemaGetter.transform((lineage) =>
+      lineage.relationshipToParent === "peer"
+        ? { ...lineage, relationshipToParent: "subagent" as const, teamPeer: true }
+        : lineage,
+    ),
+  }),
+);
+
 /**
- * Subagents and side chats live inside their parent's view, and a workflow run's agent steps
- * inside the run's, never in thread lists.
+ * Subagents, equal team peers, and side chats live inside their parent's view, and a workflow
+ * run's agent steps inside the run's, never in thread lists.
  */
 export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
   lineage.relationshipToParent !== "subagent" &&
+  lineage.relationshipToParent !== "peer" &&
   lineage.sideChat !== true &&
   lineage.workflowStep !== true;
+
+/** Maximum collaborating models allowed in one Team or Turns room. */
+export const MAX_TEAM_MEMBERS = 6;
+/** Alternating turn-step bounds for Turns (Driver/Reviewer) rooms. */
+export const UNLIMITED_TURNS = 0;
+export const MIN_TURNS_MAX_STEPS = 2;
+export const DEFAULT_TURNS_MAX_STEPS = 8;
+export const MAX_TURNS_MAX_STEPS = 20;
+
+export const OrchestrationV2TeamMode = Schema.Literals(["team", "turns"]);
+export type OrchestrationV2TeamMode = typeof OrchestrationV2TeamMode.Type;
+
+export const OrchestrationV2TeamMembers = Schema.Array(ModelSelection).pipe(
+  Schema.check(Schema.isMaxLength(MAX_TEAM_MEMBERS)),
+);
+export const OrchestrationV2TeamDriverMinutes = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: 60 }),
+);
+export const OrchestrationV2TeamMaxTurns = Schema.Union([
+  Schema.Literal(UNLIMITED_TURNS),
+  Schema.Int.check(
+    Schema.isBetween({ minimum: MIN_TURNS_MAX_STEPS, maximum: MAX_TURNS_MAX_STEPS }),
+  ),
+]);
+
+/** Persistent backing thread for one equal peer inside a multi-agent Team room. */
+export const OrchestrationV2TeamPeerBinding = Schema.Struct({
+  worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  modelSelection: ModelSelection,
+  threadId: ThreadId,
+});
+export type OrchestrationV2TeamPeerBinding = typeof OrchestrationV2TeamPeerBinding.Type;
+
+/** Peer speaker attribution carried on Team and Turns room assistant messages. */
+export const OrchestrationV2TeamPeerSpeaker = Schema.Struct({
+  modelSelection: ModelSelection,
+  childThreadId: ThreadId,
+  round: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  role: Schema.optional(Schema.Literals(["driver", "reviewer"])),
+  verdict: Schema.optional(Schema.Literals(["approved", "changes_requested"])),
+});
+export type OrchestrationV2TeamPeerSpeaker = typeof OrchestrationV2TeamPeerSpeaker.Type;
 
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",
@@ -691,6 +755,15 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
   lastResultAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Equal peer models collaborating in this Team or Turns room (in Turns, index 0 is Driver). */
+  teamMembers: Schema.optional(OrchestrationV2TeamMembers),
+  /** Collaboration mode for a multi-agent room; absent defaults to "team". */
+  teamMode: Schema.optional(OrchestrationV2TeamMode),
+  /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
+  teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+  teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
+  /** Persistent backing peer child threads owned by this Team room. */
+  teamPeers: Schema.optional(Schema.Array(OrchestrationV2TeamPeerBinding)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2362,6 +2435,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       attachments: Schema.optional(Schema.Array(ChatAttachment)),
       mediaSizes: OrchestrationV2ConversationMessage.fields.mediaSizes,
       streaming: Schema.Boolean,
+      /** Present when this message was authored by an equal peer inside a Team room turn. */
+      teamPeer: Schema.optional(OrchestrationV2TeamPeerSpeaker),
     }),
     Schema.Struct({
       ...base,
@@ -2644,42 +2719,53 @@ const OrchestrationV2EventBase = Schema.Struct({
   occurredAt: Schema.DateTimeUtc,
 });
 
-export const OrchestrationV2DomainEvent = Schema.Union([
-  Schema.Struct({
-    ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("thread.created"),
-    payload: OrchestrationV2AppThread,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2EventBase.fields,
-    type: Schema.Literals([
-      "thread.archived",
-      "thread.unarchived",
-      "thread.deleted",
-      "thread.settled",
-      "thread.unsettled",
-      "thread.snoozed",
-      "thread.unsnoozed",
-      "thread.pinned",
-      "thread.auto-settle-set",
-      "thread.unpinned",
-      "thread.pin-reordered",
-      "thread.active-reordered",
-      "thread.tags-updated",
-      "thread.tool-overrides-updated",
-      "thread.visited",
-      "thread.marked-unread",
-      "thread.metadata-updated",
-      "thread.pull-request-synced",
-      "thread.issue-synced",
-      "thread.runtime-mode-updated",
-      "thread.interaction-mode-updated",
-      "thread.model-selection-updated",
-      "thread.provider-switched",
-      "thread.guest-share-updated",
-    ]),
-    payload: OrchestrationV2AppThread,
-  }),
+const WireAppThread = Schema.Struct({
+  ...OrchestrationV2AppThread.fields,
+  lineage: ShellLineage,
+});
+
+const threadEventMembers = <T extends typeof OrchestrationV2AppThread | typeof WireAppThread>(
+  thread: T,
+) =>
+  [
+    Schema.Struct({
+      ...OrchestrationV2EventBase.fields,
+      type: Schema.Literal("thread.created"),
+      payload: thread,
+    }),
+    Schema.Struct({
+      ...OrchestrationV2EventBase.fields,
+      type: Schema.Literals([
+        "thread.archived",
+        "thread.unarchived",
+        "thread.deleted",
+        "thread.settled",
+        "thread.unsettled",
+        "thread.snoozed",
+        "thread.unsnoozed",
+        "thread.pinned",
+        "thread.auto-settle-set",
+        "thread.unpinned",
+        "thread.pin-reordered",
+        "thread.active-reordered",
+        "thread.tags-updated",
+        "thread.tool-overrides-updated",
+        "thread.visited",
+        "thread.marked-unread",
+        "thread.metadata-updated",
+        "thread.pull-request-synced",
+        "thread.issue-synced",
+        "thread.runtime-mode-updated",
+        "thread.interaction-mode-updated",
+        "thread.model-selection-updated",
+        "thread.provider-switched",
+        "thread.guest-share-updated",
+      ]),
+      payload: thread,
+    }),
+  ] as const;
+
+const otherEventMembers = [
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("thread.pull-request-link-updated"),
@@ -2800,11 +2886,19 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     type: Schema.Literal("context-transfer.updated"),
     payload: OrchestrationV2ContextTransfer,
   }),
+] as const;
+
+export const OrchestrationV2DomainEvent = Schema.Union([
+  ...threadEventMembers(OrchestrationV2AppThread),
+  ...otherEventMembers,
 ]);
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
+// Keep persisted events native. Live events must use the same lineage encoding as snapshots.
+const WireDomainEvent = Schema.Union([...threadEventMembers(WireAppThread), ...otherEventMembers]);
+
 export const OrchestrationV2ThreadProjection = Schema.Struct({
-  thread: OrchestrationV2AppThread,
+  thread: WireAppThread,
   runs: Schema.Array(OrchestrationV2Run),
   attempts: Schema.Array(OrchestrationV2RunAttempt),
   nodes: Schema.Array(OrchestrationV2ExecutionNode),
@@ -2882,7 +2976,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
-  lineage: OrchestrationV2AppThreadLineage,
+  lineage: ShellLineage,
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
@@ -2955,6 +3049,15 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** The result a quiet latest run leaves unread. Absent from older servers. */
   lastResultAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Equal peer models collaborating in this Team or Turns room (in Turns, index 0 is Driver). */
+  teamMembers: Schema.optional(OrchestrationV2TeamMembers),
+  /** Collaboration mode for a multi-agent room; absent defaults to "team". */
+  teamMode: Schema.optional(OrchestrationV2TeamMode),
+  /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
+  teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+  teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
+  /** Persistent backing peer child threads owned by this Team room. */
+  teamPeers: Schema.optional(Schema.Array(OrchestrationV2TeamPeerBinding)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -3056,6 +3159,11 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastResultAt: OrchestrationV2ThreadShell.fields.lastResultAt,
+  teamMembers: OrchestrationV2ThreadShell.fields.teamMembers,
+  teamMode: OrchestrationV2ThreadShell.fields.teamMode,
+  teamMaxTurns: OrchestrationV2ThreadShell.fields.teamMaxTurns,
+  teamDriverMinutes: OrchestrationV2ThreadShell.fields.teamDriverMinutes,
+  teamPeers: OrchestrationV2ThreadShell.fields.teamPeers,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
@@ -3749,6 +3857,13 @@ export const OrchestrationV2Command = Schema.Union([
         url: TrimmedNonEmptyString,
       }),
     ),
+    /** Equal peer models collaborating in this Team or Turns room (in Turns, index 0 is Driver). */
+    teamMembers: Schema.optional(OrchestrationV2TeamMembers),
+    /** Collaboration mode for a multi-agent room; absent defaults to "team". */
+    teamMode: Schema.optional(OrchestrationV2TeamMode),
+    /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
+    teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+    teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
     /** Only the server sets this; a client's thread.create never carries one. */
@@ -3891,6 +4006,16 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
+  }),
+  Schema.Struct({
+    /** Replaces the thread's collaborating models and optional room mode; empty array clears the room. */
+    type: Schema.Literal("thread.team.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    teamMembers: OrchestrationV2TeamMembers,
+    teamMode: Schema.optional(OrchestrationV2TeamMode),
+    teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+    teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),
@@ -4742,6 +4867,13 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** Equal peer models collaborating in this Team or Turns room (in Turns, index 0 is Driver). */
+  teamMembers: Schema.optional(OrchestrationV2TeamMembers),
+  /** Collaboration mode for a multi-agent room; absent defaults to "team". */
+  teamMode: Schema.optional(OrchestrationV2TeamMode),
+  /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
+  teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
+  teamDriverMinutes: Schema.optional(OrchestrationV2TeamDriverMinutes),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),
@@ -5143,7 +5275,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
     Schema.Struct({
       kind: Schema.Literal("event"),
       sequence: NonNegativeInt,
-      event: OrchestrationV2DomainEvent,
+      event: WireDomainEvent,
     }),
     ...OrchestrationV2ThreadTextDelta.members,
     OrchestrationV2UnknownThreadStreamEvent,

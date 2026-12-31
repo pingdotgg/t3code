@@ -1,3 +1,4 @@
+import { roomLaunchError } from "@t3tools/client-runtime/state/team-roster";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -45,6 +46,8 @@ import { serializeComposerMessageForServer, uploadedComposerContext } from "../l
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import {
   describeUnavailableModelSelection,
+  buildModelOptions,
+  serverConfigForCwd,
   isModelSelectionUnavailable,
 } from "../lib/modelOptions";
 import {
@@ -437,6 +440,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         { restore: true },
       );
       updateComposerDraftSettings(draftKey, {
+        ...(kept.creation?.room ? { room: kept.creation.room } : {}),
         ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
@@ -554,6 +558,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
+        ...(queuedMessage.creation?.room ? { room: queuedMessage.creation.room } : {}),
         ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
@@ -1136,7 +1141,7 @@ export function createThreadOutboxDelivery(): {
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
     if (!hasAccess()) return;
-    const modelSelection = queuedMessage.modelSelection;
+    const modelSelection = creation.room?.teamMembers[0] ?? queuedMessage.modelSelection;
     if (modelSelection === undefined) {
       return yield* retryDelivery;
     }
@@ -1202,6 +1207,20 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!currentConfig) return yield* retryDelivery;
+    if (creation.room) {
+      const unavailable = roomLaunchError(
+        creation.room,
+        currentConfig.environment.capabilities,
+        buildModelOptions(
+          serverConfigForCwd(currentConfig, creation.worktreePath ?? projectCwd),
+          null,
+          undefined,
+          creation.projectId,
+        ),
+        m,
+      );
+      if (unavailable) return yield* restoreQueuedMessage(persistedMessage, unavailable);
+    }
     if (isModelSelectionUnavailable(currentConfig, settings.modelSelection, creation.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
         currentConfig,
@@ -1276,6 +1295,7 @@ export function createThreadOutboxDelivery(): {
       input: buildProjectThreadStartTurnInput(
         {
           projectId: creation.projectId,
+          ...(creation.room ? { room: creation.room } : {}),
           projectCwd,
           threadId: queuedMessage.threadId,
           commandId: queuedMessage.commandId,

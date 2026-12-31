@@ -66,10 +66,21 @@ import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 
+export type MultiModelSendMode = "team" | "turns" | "compare";
+
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
+);
+export const draftMultiModelModeAtom = Atom.family((_routeKey: string) =>
+  Atom.make<MultiModelSendMode | null>(null).pipe(Atom.keepAlive),
+);
+export const draftTeamMaxTurnsAtom = Atom.family((_routeKey: string) =>
+  Atom.make<number | null>(null).pipe(Atom.keepAlive),
+);
+export const draftTeamDriverMinutesAtom = Atom.family((_routeKey: string) =>
+  Atom.make<number | null>(null).pipe(Atom.keepAlive),
 );
 const draftSendStateByRouteKey = new Map<
   string,

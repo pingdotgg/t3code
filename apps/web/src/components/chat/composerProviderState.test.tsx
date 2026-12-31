@@ -1,8 +1,14 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { describe, expect, it } from "vite-plus/test";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
+import { updateTeamMemberOptions } from "@t3tools/client-runtime/state/team-roster";
+import {
+  resolveComposerTraitsInput,
+  getComposerProviderState,
+  getComposerReasoningStep,
+} from "./composerProviderState";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -158,6 +164,38 @@ describe("getComposerReasoningStep", () => {
       ...input,
     });
   }
+
+  it("stores room effort on the dispatched member and displays it without touching solo options", () => {
+    const member = {
+      model: MODEL,
+      instanceId: INSTANCE,
+      options: selections(["reasoningEffort", "medium"], ["custom", true]),
+    };
+    const other = { ...member, instanceId: ProviderInstanceId.make("other") };
+    let roster: readonly ModelSelection[] = [member, other];
+    const traits = () =>
+      resolveComposerTraitsInput({
+        provider: PROVIDER,
+        instanceId: INSTANCE,
+        model: MODEL,
+        models: modelWith([selectDescriptor("reasoningEffort", LEVELS)]),
+        modelOptions: roster[0]!.options,
+        promptUltrathink: "none",
+        onPromptEdit: () => {},
+        onDraftModelOptionsChange: () => {
+          throw new Error("solo mutation");
+        },
+        onRoomOptionsChange: (options) => {
+          roster = updateTeamMemberOptions(roster, member, options);
+        },
+      });
+    const current = traits()!;
+    current.onModelOptionsChange!(step({ modelOptions: current.modelOptions })!.modelOptions);
+    expect(traits()?.modelOptions).toEqual(
+      selections(["custom", true], ["reasoningEffort", "high"]),
+    );
+    expect(roster[1]).toEqual(other);
+  });
 
   it("walks the catalog order, wrapping at both ends and keeping the other traits", () => {
     const models = modelWith([

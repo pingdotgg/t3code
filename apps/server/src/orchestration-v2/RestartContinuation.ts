@@ -150,6 +150,12 @@ export function restartContinuationRun(
     undefined,
   );
   if (!run) return;
+  // Direct user messages in a peer thread can resume independently of the room.
+  if (
+    projection.thread.lineage.relationshipToParent === "peer" &&
+    /^(?:peer:.+:[12]|turns:.+:[1-9]\d*):\d+$/.test(run.userMessageId)
+  )
+    return;
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
   const settled = run.status === "completed" || run.status === "waiting";

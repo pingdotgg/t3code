@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
+import { EventId, ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
   OrchestrationV2ArchivedShellSnapshot,
@@ -11,12 +11,19 @@ import {
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2DomainEventJson,
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadShellPatch,
 } from "./orchestrationV2.ts";
 import { PROJECT_SHELL_WIRE_POLICY, THREAD_SHELL_WIRE_POLICY } from "./orchestrationV2ShellWire.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
+const threadStream = Schema.toCodecJson(OrchestrationV2ThreadStreamItem);
+const encodeThreadEvent = Schema.encodeSync(threadStream);
+const decodeThreadEvent = Schema.decodeSync(threadStream);
+const encodeStoredEvent = Schema.encodeSync(OrchestrationV2DomainEventJson);
 const encodeHttp = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 const decodeHttp = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 const encodeStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
@@ -251,13 +258,23 @@ describe("compact shell wire codec", () => {
         schemaVersion: 1,
         snapshotSequence: 12,
         projects: [project],
-        threads: [thread, makeFullThreadShell("thread:stream-2")],
+        threads: [
+          thread,
+          makeFullThreadShell("thread:stream-2", {
+            lineage: {
+              parentThreadId: thread.id,
+              rootThreadId: thread.id,
+              relationshipToParent: "peer",
+            },
+          }),
+        ],
         archivedThreads: [],
       },
     } as const satisfies OrchestrationV2ShellStreamItem;
     const encodedSnapshot = JSON.parse(
       JSON.stringify(encodeStreamItem({ ...streamSnapshot, compactShell: true, idTable: true })),
     );
+    expect(JSON.stringify(encodedSnapshot)).toContain('"relationshipToParent":"subagent"');
     expect(decodeStreamItem(encodedSnapshot)).toEqual(streamSnapshot);
 
     const threadUpdated = {
@@ -609,5 +626,114 @@ describe("compact shell wire codec", () => {
     if (decodedUpdated.kind === "thread.updated") {
       expect(decodedUpdated.thread.pullRequests).toBeUndefined();
     }
+  });
+
+  it("encodes peer lineage compatibly on thread snapshots and preserves teamMode/teamMaxTurns", () => {
+    const parentId = ThreadId.make("thread:turns-room");
+    const peerId = ThreadId.make("thread:turns-peer");
+    const encodeProjection = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadProjection));
+    const decodeProjection = Schema.decodeUnknownSync(
+      Schema.toCodecJson(OrchestrationV2ThreadProjection),
+    );
+    const peerProjection: OrchestrationV2ThreadProjection = {
+      thread: {
+        id: peerId,
+        projectId: projectA,
+        title: "Peer",
+        providerInstanceId: codexInstance,
+        modelSelection: { instanceId: codexInstance, model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        lineage: {
+          parentThreadId: parentId,
+          relationshipToParent: "peer",
+          rootThreadId: parentId,
+        },
+        forkedFrom: null,
+        activeProviderThreadId: null,
+        pullRequests: [],
+        createdBy: "agent",
+        creationSource: "server",
+        createdAt: t0,
+        updatedAt: t1,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+      runs: [],
+      attempts: [],
+      nodes: [],
+      subagents: [],
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: [],
+      plans: [],
+      turnItems: [],
+      checkpointScopes: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      contextTransfers: [],
+      visibleTurnItems: [],
+      updatedAt: t1,
+    };
+    const wire = JSON.parse(JSON.stringify(encodeProjection(peerProjection))) as {
+      readonly thread: { readonly lineage: Record<string, unknown> };
+    };
+    expect(wire.thread.lineage.relationshipToParent).toBe("subagent");
+    expect(wire.thread.lineage.teamPeer).toBe(true);
+    expect(decodeProjection(wire).thread.lineage.relationshipToParent).toBe("peer");
+
+    for (const type of ["thread.created", "thread.metadata-updated"] as const) {
+      const event = {
+        id: EventId.make("peer-event"),
+        threadId: peerId,
+        occurredAt: t1,
+        type,
+        payload: peerProjection.thread,
+      };
+      const encoded = encodeThreadEvent({ kind: "event", sequence: 1, event });
+      expect(encoded).toMatchObject({
+        event: { payload: { lineage: { relationshipToParent: "subagent", teamPeer: true } } },
+      });
+      expect(decodeThreadEvent(encoded)).toMatchObject({
+        event: { payload: { lineage: { relationshipToParent: "peer" } } },
+      });
+      expect(encodeStoredEvent(event)).toMatchObject({
+        payload: { lineage: { relationshipToParent: "peer" } },
+      });
+    }
+
+    const turnsRoom = makeFullThreadShell(parentId, {
+      teamMembers: [
+        { instanceId: codexInstance, model: "gpt-5.4" },
+        { instanceId: claudeInstance, model: "claude-opus-4-6" },
+      ],
+      teamMode: "turns",
+      teamMaxTurns: 6,
+      teamDriverMinutes: 5,
+    });
+    const decodedRoom = decodeHttp(
+      JSON.parse(
+        JSON.stringify(
+          encodeHttp({
+            schemaVersion: 1,
+            snapshotSequence: 13,
+            projects: [makeProjectShell(projectA)],
+            threads: [turnsRoom],
+            archivedThreads: [],
+            compactShell: true,
+          }),
+        ),
+      ),
+    );
+    expect(decodedRoom.threads[0]?.teamMode).toBe("turns");
+    expect(decodedRoom.threads[0]?.teamDriverMinutes).toBe(5);
+    expect(decodedRoom.threads[0]?.teamMaxTurns).toBe(6);
   });
 });

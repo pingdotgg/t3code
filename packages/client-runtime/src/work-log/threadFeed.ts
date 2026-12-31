@@ -1271,6 +1271,10 @@ function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, re
 function isEmptyMessage(entry: RawThreadFeedEntry): boolean {
   return (
     entry.type === "message" &&
+    !(
+      entry.message.projectedItem?.item.type === "assistant_message" &&
+      entry.message.projectedItem.item.teamPeer
+    ) &&
     entry.message.text.trim().length === 0 &&
     entry.message.attachments.length === 0
   );
@@ -1590,7 +1594,8 @@ function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<Messa
       entry.type === "message" &&
       entry.message.role === "assistant" &&
       entry.message.projectedItem?.item.type === "assistant_message" &&
-      entry.message.projectedItem.item.phase === "final_answer"
+      (entry.message.projectedItem.item.phase === "final_answer" ||
+        entry.message.projectedItem.item.teamPeer !== undefined)
     ) {
       ids.add(entry.message.id);
     }
