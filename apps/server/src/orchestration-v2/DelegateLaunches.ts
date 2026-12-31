@@ -41,6 +41,7 @@ const BACKOFF_MS = 2_000;
 // A short reset can wait with the other retries. Longer waits belong to the
 // usage-limit recovery worker, where the user can see and cancel the resume.
 const MAX_QUOTA_WAIT_MS = 5 * 60_000;
+const UNDATED_QUOTA_COOLDOWN_MS = 5 * 60_000;
 
 class DelegateQuotaExceeded extends Schema.TaggedError<DelegateQuotaExceeded>()(
   "DelegateQuotaExceeded",
@@ -425,7 +426,7 @@ export class DelegateLaunches extends Context.Service<
     readonly quotaFor: (
       provider: ServerProvider,
       cwd: Effect.Effect<string | undefined>,
-    ) => Effect.Effect<((model: string) => DelegateQuotaBlock | undefined) | undefined>;
+    ) => Effect.Effect<((model?: string) => DelegateQuotaBlock | undefined) | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -759,6 +760,32 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const reconcileAccount = (account: Account, reports: readonly UsageReport[], now: number) => {
+    for (const report of reports) updateLogin(account, report);
+    const hold = account.quota;
+    reconcileModels(account, reports, now, hold?.at ?? Infinity);
+    if (!hold) return;
+    const quota = reconcileQuota(hold, reports, now);
+    if (quota === hold) return;
+    if (quota) {
+      account.quota = quota;
+      if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
+    } else {
+      delete account.quota;
+      account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+    }
+  };
+
+  const refreshWorkspaceQuota = Effect.fn("DelegateLaunches.refreshWorkspaceQuota")(function* (
+    scope: Effect.Success<ReturnType<typeof accountKey>>,
+  ) {
+    const account = "workspaceKey" in scope ? accounts.get(scope.key) : undefined;
+    if (account && scope.provider) {
+      reconcileAccount(account, usageReports(scope.provider), yield* Clock.currentTimeMillis);
+      yield* signal;
+    }
+  });
+
   // A credit redemption or new sign-in can release a quota hold early. The
   // provider's retry delay remains independent of its quota window.
   if (providers)
@@ -771,20 +798,7 @@ const make = Effect.gen(function* () {
           yield* movePending((id) => sources.get(id)?.key);
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
-            if (!account) continue;
-            for (const report of reports) updateLogin(account, report);
-            const hold = account.quota;
-            reconcileModels(account, reports, now, hold?.at ?? Infinity);
-            if (!hold) continue;
-            const quota = reconcileQuota(hold, reports, now);
-            if (quota === hold) continue;
-            if (quota) {
-              account.quota = quota;
-              if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
-            } else {
-              delete account.quota;
-              account.pressure = transition(account.pressure, now, { type: "quota-opened" });
-            }
+            if (account) reconcileAccount(account, reports, now);
           }
           yield* signal;
         }),
@@ -978,13 +992,18 @@ const make = Effect.gen(function* () {
       const instance = yield* instances.getInstance(instanceId);
       const directory = instance?.usageLimitKeyForCwd ? yield* cwd : undefined;
       if (instance?.usageLimitKeyForCwd && directory === undefined) return undefined;
-      const { key } = yield* accountKey(
+      const scope = yield* accountKey(
         instanceId,
         snapshot,
         directory === undefined ? undefined : Effect.succeed(directory),
       );
-      return (requested: string) => {
-        const model = driver === "antigravity" ? resolveModelAlias(snapshot, requested) : requested;
+      yield* refreshWorkspaceQuota(scope);
+      const { key } = scope;
+      return (requested?: string) => {
+        const model =
+          requested !== undefined && driver === "antigravity"
+            ? resolveModelAlias(snapshot, requested)
+            : requested;
         const account = accounts.get(launchKey(key, model));
         if (account === undefined) return;
         const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, model));
@@ -1000,7 +1019,9 @@ const make = Effect.gen(function* () {
         const model = yield* meteredModel(instanceId, requestedModel);
         const ready = yield* Deferred.make<number | undefined>();
         const waitUntil = (yield* Clock.currentTimeMillis) + MAX_QUOTA_WAIT_MS;
-        const lookup = accountKey(instanceId, undefined, slot.cwd);
+        const lookup = accountKey(instanceId, undefined, slot.cwd).pipe(
+          Effect.tap(refreshWorkspaceQuota),
+        );
         const { key, provider } = yield* lookup;
         yield* movePending((id) => (id === instanceId ? key : undefined));
         const job = yield* Effect.acquireRelease(
@@ -1114,11 +1135,17 @@ const make = Effect.gen(function* () {
       if (!timing) return;
       const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
-      const reset = modelCooldown
+      const reportedReset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
       const now = yield* Clock.currentTimeMillis;
       const restoring = "resetAt" in item;
+      const refused = !restoring && item.failure.class === "usage_limit";
+      const fallbackReset = at + UNDATED_QUOTA_COOLDOWN_MS;
+      const reset =
+        refused && !modelCooldown && (!Number.isFinite(reportedReset) || reportedReset === 0)
+          ? fallbackReset
+          : reportedReset;
       const instance = restoring ? yield* instances.getInstance(instanceId) : undefined;
       // Claude can report a known account limit alongside an undated model limit.
       if (restoring && !item.resetAt && instance?.driverKind !== "claudeAgent") return;
@@ -1126,7 +1153,7 @@ const make = Effect.gen(function* () {
         restoring ||
         reset > now ||
         modelCooldown?.accountResetAt === null ||
-        (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
+        (!modelCooldown && refused);
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source =
@@ -1191,9 +1218,10 @@ const make = Effect.gen(function* () {
             : next,
         );
       };
-      if (modelCooldown?.resetAt) {
+      if (modelCooldown) {
         const { model, resetAt, windowId } = modelCooldown;
-        const end = Date.parse(resetAt);
+        const dated = Date.parse(resetAt ?? "");
+        const end = Number.isFinite(dated) ? dated : refused && reset <= now ? fallbackReset : 0;
         const id = windowId ?? model;
         recordModel(id, {
           model: windowId ? { id } : model,
@@ -1213,9 +1241,7 @@ const make = Effect.gen(function* () {
         source.provider?.driver === "antigravity" &&
         antigravityModelPool(model) !== undefined;
       const scopedHold = pooled ? { ...hold, model } : hold;
-      const reported = current ? reconcileQuota(scopedHold, current, now) : scopedHold;
-      // Without a reset yet, keep when it was refused: the next usage report scopes and dates it.
-      const quota = pooled && reported?.reset === 0 ? hold : reported;
+      const quota = current ? reconcileQuota(scopedHold, current, now) : scopedHold;
       // A gateway refusal identifies one route. Other models can use different upstreams.
       if (pooled && quota?.reset) {
         recordModel(model, quota);

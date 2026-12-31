@@ -20,6 +20,7 @@ import {
   type ResolvedProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -657,6 +658,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       });
       for (const instance of yield* registry.listInstances) yield* instance.snapshot.refresh;
       const saved = (yield* registry.getInstance(savedLogin))!;
+      let workspaceRefill: ServerProvider["usageLimits"];
+      const savedWithWorkspaceReport = {
+        ...saved,
+        usageLimitKeyForCwd: (directory: string) =>
+          saved.usageLimitKeyForCwd!(directory).pipe(
+            Effect.map((scope) =>
+              scope && workspaceRefill ? { ...scope, usageLimits: workspaceRefill } : scope,
+            ),
+          ),
+      };
       const reports = Layer.effect(
         ProviderRegistry.ProviderRegistry,
         Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
@@ -777,6 +788,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(yield* quota(project)).toMatchObject({ queues: false });
         expect(yield* quota(cwd)).toBeUndefined();
         expect(yield* quota(undefined)).toBeUndefined();
+        yield* TestClock.adjust("1 second");
+        workspaceRefill = {
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 10 }],
+        };
+        expect(yield* quota(project)).toBeUndefined();
+        expect(yield* canStart(savedLogin, project)).toBe(true);
+        workspaceRefill = undefined;
         // A nested checkout uses root-local settings only when Claude trusts their owner.
         const nested = path.join(project, "nested");
         yield* fs.makeDirectory(nested);
@@ -846,7 +865,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(yield* canStart(sameToken)).toBe(true);
       }).pipe(
         Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(reports))),
-        Effect.provideService(ProviderInstanceRegistry, registry),
+        Effect.provideService(ProviderInstanceRegistry, {
+          ...registry,
+          getInstance: (id) =>
+            id === savedLogin ? Effect.succeed(savedWithWorkspaceReport) : registry.getInstance(id),
+        }),
       );
     }).pipe(Effect.provide(layerTest)),
   );

@@ -689,7 +689,7 @@ export const delegateQuotaRefusals = Effect.fn("delegateQuotaRefusals")(function
 ) {
   const quotaFor = yield* (yield* DelegateLaunches.DelegateLaunches).quotaFor(provider, cwd);
   if (quotaFor === undefined) return undefined;
-  return (model: string) => {
+  return (model?: string) => {
     const quota = quotaFor(model);
     return quota === undefined || quota.queues ? undefined : quota.resetAt;
   };
@@ -3781,7 +3781,12 @@ const make = Effect.gen(function* () {
                 ? []
                 : provider.models.map((model) => modelRefusedUntil(model.slug));
             // The instance is out only when every model is. It is usable again at the first reset.
-            const firstReset = resets.includes(undefined) ? undefined : resets.toSorted()[0];
+            const firstReset =
+              provider.models.length === 0
+                ? modelRefusedUntil?.()
+                : resets.includes(undefined)
+                  ? undefined
+                  : resets.toSorted()[0];
             if (firstReset !== undefined) constraints.push(quotaConstraintMessage(firstReset));
             const isFavorite = (model: ServerProviderModel) =>
               (settings.favorites ?? []).some(

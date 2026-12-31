@@ -496,6 +496,12 @@ it.effect(
           { model: "claude-opus-5-5", timedRetries: new Map() },
         );
         yield* TestClock.adjust("5 seconds");
+        const provisional = yield* launches.quotaFor(provider, Effect.undefined);
+        assert.deepEqual(provisional?.("claude-opus-5-5"), {
+          resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
+          queues: true,
+        });
+        assert.isUndefined(provisional?.("gemini-4-neon"));
         const report: ServerProvider = {
           ...provider,
           usageLimits: {

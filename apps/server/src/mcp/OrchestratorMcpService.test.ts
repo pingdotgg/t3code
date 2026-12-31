@@ -405,7 +405,7 @@ interface McpServiceOverrides {
   /** What the launch queue holds for a model. */
   readonly quotaFor?: (
     provider: ServerProvider,
-    model: string,
+    model: string | undefined,
     now: DateTime.Utc,
   ) => DelegateLaunches.DelegateQuotaBlock | undefined;
   readonly settings?: TestServerSettingsInput;
@@ -461,7 +461,7 @@ const layerOrchestratorMcp = (
           Effect.map(DelegateLaunches.DelegateLaunches, (real) => ({
             ...real,
             quotaFor: (provider: ServerProvider) =>
-              Effect.map(DateTime.now, (now) => (model: string) => quotaFor(provider, model, now)),
+              Effect.map(DateTime.now, (now) => (model?: string) => quotaFor(provider, model, now)),
           })),
         ),
       ),
@@ -6374,7 +6374,7 @@ describe("OrchestratorMcpService thread stop", () => {
           status: "ready",
           auth: { status: "authenticated" },
           checkedAt,
-          models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+          models: [],
           slashCommands: [],
           skills: [],
         };
@@ -6483,7 +6483,7 @@ describe("OrchestratorMcpService thread stop", () => {
             layerOrchestratorMcp({
               providers: [codexExhausted, antigravityPartial],
               quotaFor: ({ instanceId }, model, at) =>
-                (instanceId === codexInstanceId || model.startsWith("claude-")) &&
+                (instanceId === codexInstanceId || model?.startsWith("claude-")) &&
                 DateTime.isLessThan(at, DateTime.makeUnsafe(resetAt))
                   ? { resetAt, queues: false }
                   : undefined,
