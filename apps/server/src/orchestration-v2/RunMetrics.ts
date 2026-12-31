@@ -52,7 +52,9 @@ export const makeRunOutcomeRecorder = <E>(
   const counted = new Set<string>();
   // Untraced: both run for every committed batch inside the EventSink operation's span.
   // Never reads or writes `counted`, so a transaction that rolls back reserves nothing.
-  const prepare = Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
+  const prepare = Effect.fnUntraced(function* (
+    events: ReadonlyArray<Pick<OrchestrationV2StoredEvent, "event">>,
+  ) {
     const outcomes: Array<RunOutcome> = [];
     // Every finished run is prepared, in order, even one already counted: an earlier outcome in
     // this batch may evict it before `record` reaches it, so only `record` decides what counts.
