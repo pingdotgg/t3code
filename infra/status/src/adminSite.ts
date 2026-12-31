@@ -1,6 +1,9 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as UrlParams from "effect/http/UrlParams";
 
 import { clock, css, html, mark, moment, page, pageHeaders } from "./html.ts";
 import * as Incidents from "./Incidents.ts";
@@ -194,12 +197,15 @@ const levels = (selected: typeof Incidents.Level.Type) =>
     </div>
   </fieldset>`;
 
-const written = (draft: FormData | undefined, name: string) => {
-  const value = draft?.get(name);
+/** The fields of a submitted form, as typed. */
+type Draft = ReturnType<typeof UrlParams.toReadonlyRecord>;
+
+const written = (draft: Draft | undefined, name: string) => {
+  const value = draft?.[name];
   return typeof value === "string" ? value : "";
 };
 
-const levelIn = (draft: FormData | undefined, fallback: typeof Incidents.Level.Type) =>
+const levelIn = (draft: Draft | undefined, fallback: typeof Incidents.Level.Type) =>
   written(draft, "level") === "problems"
     ? "problems"
     : written(draft, "level") === "down"
@@ -207,7 +213,7 @@ const levelIn = (draft: FormData | undefined, fallback: typeof Incidents.Level.T
       : fallback;
 
 /** `draft` is a refused report about this incident; it opens the update form with it filled in. */
-const incidentPanel = (incident: Incidents.Incident, now: number, draft: FormData | undefined) =>
+const incidentPanel = (incident: Incidents.Incident, now: number, draft: Draft | undefined) =>
   html` <section class="incident">
     <h1 class="now">${mark(incident.level)}<span>${incident.title}</span></h1>
     <p class="quiet">Started ${moment(incident.startedAt, now)} UTC</p>
@@ -245,7 +251,7 @@ ${written(draft, "body")}</textarea>
   </section>`;
 
 /** A refused report comes back as `draft`, so nobody retypes it in the middle of an outage. */
-const reportForm = (open: ReadonlyArray<Incidents.Incident>, draft: FormData | undefined) => {
+const reportForm = (open: ReadonlyArray<Incidents.Incident>, draft: Draft | undefined) => {
   const isMain = open.length === 0;
   const connectIsOpen = open.some((incident) => incident.service === "connect");
   const other = written(draft, "service") === "other";
@@ -296,14 +302,14 @@ const adminPage = (input: {
   readonly now: number;
   readonly author: string;
   readonly problem?: string | undefined;
-  readonly draft?: FormData | undefined;
+  readonly draft?: Draft | undefined;
 }) => {
   const open = input.incidents.filter(({ resolvedAt }) => resolvedAt === null);
   // Someone else reported T3 Connect first, so what this person typed becomes an update to that.
   const isUpdate = (incident: Incidents.Incident) =>
     incident.service === "connect" && written(input.draft, "service") === "connect";
   return page({
-    title: "T3 Code status admin",
+    title: "T3 Code Status admin",
     head: html`<style>
       ${STYLE}
     </style>`,
@@ -327,14 +333,14 @@ const adminPage = (input: {
   });
 };
 
-const decodeForm = <A, I>(schema: Schema.Codec<A, I>, form: FormData, problem: string) =>
-  Schema.decodeUnknownEffect(schema)(Object.fromEntries(form)).pipe(
+const decodeForm = <A, I>(schema: Schema.Codec<A, I>, form: Draft, problem: string) =>
+  Schema.decodeUnknownEffect(schema)(form).pipe(
     Effect.mapError((cause) => new InvalidForm({ problem, cause })),
   );
 
 const write = Effect.fn("StatusAdmin.write")(function* (
   action: string,
-  form: FormData,
+  form: Draft,
   author: string,
 ) {
   const incidents = yield* Incidents.Incidents;
@@ -372,15 +378,15 @@ const ACTIONS = new Set(["/report", "/post", "/resolve"]);
  * Cloudflare Access already stopped everyone who isn't on the maintainer list. `author` is who it
  * says is calling, or undefined when the request did not come through Access.
  */
-export const handle = Effect.fn("StatusAdmin.handle")(function* (
-  request: Request,
-  author: string | undefined,
-) {
-  if (author === undefined) return new Response("Sign in required", { status: 403 });
-  const url = new URL(request.url);
+export const handle = Effect.fn("StatusAdmin.handle")(function* (author: string | undefined) {
+  if (author === undefined) {
+    return HttpServerResponse.text("Sign in required", { status: 403 });
+  }
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const { origin, pathname } = new URL(request.originalUrl);
   const respond = Effect.fnUntraced(function* (
     status: number,
-    refused?: { readonly problem: string; readonly draft?: FormData | undefined },
+    refused?: { readonly problem: string; readonly draft?: Draft | undefined },
   ) {
     const incidents = yield* Incidents.Incidents;
     const markup = adminPage({
@@ -389,25 +395,25 @@ export const handle = Effect.fn("StatusAdmin.handle")(function* (
       author,
       ...refused,
     });
-    return new Response(markup, {
+    return HttpServerResponse.text(markup, {
       status,
       headers: { ...pageHeaders("'self'"), "cache-control": "no-store" },
     });
   });
 
   const answer = Effect.gen(function* () {
-    if (request.method === "GET" && url.pathname === "/") return yield* respond(200);
-    if (request.method !== "POST" || !ACTIONS.has(url.pathname)) {
-      return new Response("Not found", { status: 404 });
+    if (request.method === "GET" && pathname === "/") return yield* respond(200);
+    if (request.method !== "POST" || !ACTIONS.has(pathname)) {
+      return HttpServerResponse.text("Not found", { status: 404 });
     }
     // The sign-in cookie comes along with a form another site submits, so only accept our own.
-    if (request.headers.get("origin") !== url.origin) {
-      return new Response("Cross-site request refused", { status: 403 });
+    if (request.headers.origin !== origin) {
+      return HttpServerResponse.text("Cross-site request refused", { status: 403 });
     }
-    const form = yield* Effect.promise(() => request.formData());
-    const draft = url.pathname === "/report" ? form : undefined;
-    return yield* write(url.pathname, form, author).pipe(
-      Effect.as(new Response(null, { status: 303, headers: { location: "/" } })),
+    const form = UrlParams.toReadonlyRecord(yield* request.urlParamsBody);
+    const draft = pathname === "/report" ? form : undefined;
+    return yield* write(pathname, form, author).pipe(
+      Effect.as(HttpServerResponse.redirect("/", { status: 303 })),
       Effect.catchTags({
         InvalidForm: (error) => respond(400, { problem: error.message, draft }),
         IncidentAlreadyOpen: (error) => respond(409, { problem: error.message, draft }),
@@ -418,9 +424,11 @@ export const handle = Effect.fn("StatusAdmin.handle")(function* (
   return yield* answer.pipe(
     Effect.tapError((error) => Effect.logError(error.message, { cause: error.cause })),
     Effect.catchTags({
+      HttpServerError: () =>
+        Effect.succeed(HttpServerResponse.text("Could not read that form.", { status: 400 })),
       IncidentsStorageError: () =>
         Effect.succeed(
-          new Response(
+          HttpServerResponse.text(
             "The status database isn't answering, so nothing was saved. Try again, or pin a GitHub issue instead.",
             { status: 503, headers: { "cache-control": "no-store" } },
           ),

@@ -65,12 +65,17 @@ const MARKS: Record<Mark, Html> = {
 export const mark = (name: Mark) =>
   html`<svg class="mark ${name}" viewBox="0 0 20 20" aria-hidden="true">${MARKS[name]}</svg>`;
 
-const LOGO = html`<svg class="logo" viewBox="0 0 128 128" aria-hidden="true">
-  <path
-    fill="#fff"
-    d="M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z"
-  />
+const T3_PATH =
+  "M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z";
+
+const WORDMARK = html`<svg viewBox="15.5309 37 94.3941 56.96" aria-hidden="true">
+  <path fill="currentColor" d="${T3_PATH}" />
 </svg>`;
+
+/** `assets/prod/logo.svg`, inline because the page may load nothing else. */
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="10"/><path fill="#fff" d="${T3_PATH}"/></svg>`,
+)}`;
 
 const STYLE = css`
   * {
@@ -115,16 +120,15 @@ const STYLE = css`
   }
   .brand {
     display: flex;
-    align-items: center;
-    gap: 10px;
-    font-weight: 600;
-    font-size: 15px;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 18px;
+    line-height: 1.2;
+    font-weight: 500;
+    letter-spacing: -0.015em;
   }
-  .logo {
-    width: 26px;
-    height: 26px;
-    border: 1px solid #333;
-    border-radius: 6px;
+  .brand svg {
+    height: 13px;
   }
   .mark {
     width: 1em;
@@ -219,10 +223,7 @@ export const page = (input: {
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>${input.title}</title>
-        <link
-          rel="icon"
-          href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' rx='4'/%3E%3Cpath d='M4 10h3l2-4 3 8 2-4h2' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E"
-        />
+        <link rel="icon" href="${FAVICON}" />
         <style>
           ${STYLE}
         </style>
@@ -230,7 +231,9 @@ export const page = (input: {
       </head>
       <body>
         <main>
-          <div class="brand">${LOGO}T3 Code status</div>
+          <div class="brand" role="img" aria-label="T3 Code Status">
+            ${WORDMARK}<span>Code Status</span>
+          </div>
           ${input.body}
         </main>
       </body>

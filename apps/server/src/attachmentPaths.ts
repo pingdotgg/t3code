@@ -3,9 +3,9 @@ import * as NodePath from "node:path";
 
 // Bump only the formats whose extracted text changed. The original .txt sidecar has no version suffix.
 const TEXT_VERSIONS = new Map([
-  [".docx", 37],
-  [".pptx", 30],
-  [".xlsx", 9],
+  [".docx", 38],
+  [".pptx", 31],
+  [".xlsx", 10],
 ]);
 
 // Agents read these formats themselves. Extracts from earlier releases still go with their attachment.

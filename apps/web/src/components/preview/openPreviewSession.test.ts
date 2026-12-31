@@ -6,11 +6,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as browserDefaults from "~/browser/browserDefaults";
-import {
-  BrowserSettingsReadError,
-  openFileInPreview,
-  openUrlInPreview,
-} from "~/browser/openFileInPreview";
+import { BrowserSettingsReadError, openUrlInPreview } from "~/browser/openFileInPreview";
 import * as previewRuntime from "~/browser/previewRuntime";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import {
@@ -153,46 +149,29 @@ describe("openPreviewSession", () => {
 });
 
 describe("openUrlInPreview from a link", () => {
-  it.each(["link"] as const)(
-    "opens a side chat's %s in the parent's browser panel after the pane unmounts",
-    async (entryPoint) => {
-      const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
-      const unhost = hostRightPanel(sideChatRef, threadRef);
-      const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
-      vi.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
-      vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockImplementation(async () => {
-        unhost();
-        return browserDefaults.getBrowserDefaults();
-      });
+  it("opens a side chat's link in the parent's browser panel after the pane unmounts", async () => {
+    const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
+    const unhost = hostRightPanel(sideChatRef, threadRef);
+    const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
+    vi.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
+    vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockImplementation(async () => {
+      unhost();
+      return browserDefaults.getBrowserDefaults();
+    });
 
-      if (entryPoint === "link") {
-        await openUrlInPreview({ openPreview, threadRef: sideChatRef, url: "https://t3.chat/" });
-      } else {
-        await openFileInPreview({
-          threadRef: sideChatRef,
-          filePath: "/repo/index.html",
-          workspaceRoot: "/repo",
-          httpBaseUrl: "http://localhost:3000",
-          createAssetUrl: async () => {
-            unhost();
-            return AsyncResult.success({ relativeUrl: "/assets/index.html", expiresAt: 0 });
-          },
-          openPreview,
-        });
-      }
+    await openUrlInPreview({ openPreview, threadRef: sideChatRef, url: "https://t3.chat/" });
 
-      expect(openPreview).toHaveBeenCalledWith(
-        expect.objectContaining({
-          input: expect.objectContaining({ threadId: threadRef.threadId }),
-        }),
-      );
-      expect(readThreadPreviewState(threadRef).activeTabId).toBe(snapshot.tabId);
-      expect(readThreadPreviewState(sideChatRef).sessions).toEqual({});
-      expect(
-        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
-      ).toBe("preview");
-    },
-  );
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ threadId: threadRef.threadId }),
+      }),
+    );
+    expect(readThreadPreviewState(threadRef).activeTabId).toBe(snapshot.tabId);
+    expect(readThreadPreviewState(sideChatRef).sessions).toEqual({});
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
+    ).toBe("preview");
+  });
 
   // regression: #16961 a background link open switched the active preview tab
   it("keeps the current tab active for a background open", async () => {
