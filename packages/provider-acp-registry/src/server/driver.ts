@@ -1044,20 +1044,24 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           );
         }
       });
+      // Only the first publish clears the old runtime's state; a later one would clear what
+      // discovery has read from the new runtime since.
+      const runtimeCleanup = yield* Ref.make(runtimeChanged);
       const {
         provider: enriched,
         modelsFromModelSelect,
         settled,
       } = yield* enrichProvider((provider, fromSelect) =>
         remember(provider, false).pipe(
-          Effect.andThen(
+          Effect.andThen(Ref.getAndSet(runtimeCleanup, false)),
+          Effect.flatMap((clearsRuntime) =>
             publish({
               provider,
               generation: cacheState.generation,
               fresh: true,
               probeStartLiveRevision,
               modelsFromModelSelect: fromSelect,
-              runtimeChanged,
+              runtimeChanged: clearsRuntime,
             }),
           ),
         ),
@@ -1069,7 +1073,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         fresh: true,
         probeStartLiveRevision,
         modelsFromModelSelect,
-        runtimeChanged,
+        runtimeChanged: yield* Ref.get(runtimeCleanup),
       };
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);

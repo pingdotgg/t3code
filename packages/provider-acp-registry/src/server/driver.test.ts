@@ -772,82 +772,6 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("probes a settled agent again only when a background check finds a new version", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
-      const agentPath = path.join(directory, "agent.mjs");
-      const modelsPath = path.join(directory, "models.json");
-      yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
-      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["old-model", "other-model"]));
-      let version = "1.0.0";
-      const instance = yield* AcpRegistryDriver.create({
-        instanceId: ProviderInstanceId.make("acpRegistry_settled"),
-        displayName: identity.displayName,
-        enabled: true,
-        environment: [],
-        config: decodeSettings({ agentId: "test-agent" }),
-      }).pipe(
-        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-          ...catalogWithInspection({ status: "unconfigured" }),
-          inspect: () =>
-            Effect.sync(() => ({
-              status: "ready" as const,
-              agentId: "test-agent",
-              version,
-              distribution: "npx" as const,
-            })),
-          resolve: () =>
-            Effect.succeed({
-              distribution: "npx" as const,
-              spawn: { command: process.execPath, args: [agentPath, modelsPath] },
-            }),
-        }),
-      );
-      const waitForModel = (slug: string) =>
-        instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === slug)),
-          Stream.runHead,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-      yield* Fiber.join(yield* waitForModel("old-model"));
-      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["new-model", "other-model"]));
-
-      // Readiness, then the enrichment of the same check.
-      const checked = yield* instance.snapshot.streamChanges.pipe(
-        Stream.take(2),
-        Stream.runDrain,
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* TestClock.adjust("20 minutes");
-      yield* Fiber.join(checked);
-      expect((yield* instance.snapshot.getSnapshot).models[0]?.slug).toBe("old-model");
-
-      version = "2.0.0";
-      const upgraded = yield* waitForModel("new-model");
-      yield* TestClock.adjust("20 minutes");
-      expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          TestClock.layer(),
-          TestProviderHost.layer({
-            settings: {
-              ...DEFAULT_SERVER_SETTINGS,
-              // One check, after the 15-minute probe cache has expired.
-              backgroundActivity: {
-                ...DEFAULT_SERVER_SETTINGS.backgroundActivity,
-                profile: "custom",
-                overrides: { providerHealthRefreshInterval: Duration.minutes(20) },
-              },
-            },
-          }),
-        ),
-      ),
-    ),
-  );
-
   it.effect("keeps options learned for each model across a refresh", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1114,6 +1038,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     yield* fileSystem.writeFileString(logPath, "");
     yield* fileSystem.writeFileString(modelsPath, JSON.stringify(levels));
     return {
+      modelsPath,
       spawn: { command: process.execPath, args: [agentPath, logPath, modelsPath] },
       modelSwitches: fileSystem
         .readFileString(logPath)
@@ -1123,7 +1048,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
   const createRegistryInstance = (
     instanceId: ProviderInstanceId,
     spawn: { readonly command: string; readonly args: ReadonlyArray<string> },
-    version: string,
+    version: () => string,
   ) =>
     AcpRegistryDriver.create({
       instanceId,
@@ -1133,12 +1058,14 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       config: decodeSettings({ agentId: "test-agent" }),
     }).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-        ...catalogWithInspection({
-          status: "ready",
-          agentId: "test-agent",
-          version,
-          distribution: "npx",
-        }),
+        ...catalogWithInspection({ status: "unconfigured" }),
+        inspect: () =>
+          Effect.sync(() => ({
+            status: "ready" as const,
+            agentId: "test-agent",
+            version: version(),
+            distribution: "npx" as const,
+          })),
         resolve: () => Effect.succeed({ distribution: "npx" as const, spawn }),
       }),
     );
@@ -1206,7 +1133,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         hidden: ["low"],
         fav: ["none", "max"],
       });
-      const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
+      const instance = yield* createRegistryInstance(instanceId, agent.spawn, () => "1.0.0");
 
       yield* refreshUntilEffortLevels(
         instance,
@@ -1236,6 +1163,62 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       );
       expect(Option.isSome(yield* Fiber.join(live))).toBe(true);
     }),
+  );
+
+  it.effect("probes a settled agent again only when a background check finds a new version", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const agent = yield* makePerModelEffortAgent({ default: ["low"], other: ["low"] });
+      let version = "1.0.0";
+      const instance = yield* createRegistryInstance(
+        ProviderInstanceId.make("acpRegistry_settled"),
+        agent.spawn,
+        () => version,
+      );
+      const waitForLevels = (expected: string) =>
+        instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => effortLevels(snapshot) === expected),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* Fiber.join(yield* waitForLevels("default:low,other:low"));
+      yield* fileSystem.writeFileString(
+        agent.modelsPath,
+        JSON.stringify({ default: ["high"], other: ["high"] }),
+      );
+
+      // Readiness, then the enrichment of the same check.
+      const checked = yield* instance.snapshot.streamChanges.pipe(
+        Stream.take(2),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("20 minutes");
+      yield* Fiber.join(checked);
+      expect(effortLevels(yield* instance.snapshot.getSnapshot)).toBe("default:low,other:low");
+
+      version = "2.0.0";
+      const upgraded = yield* waitForLevels("default:high,other:high");
+      yield* TestClock.adjust("20 minutes");
+      expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestClock.layer(),
+          TestProviderHost.layer({
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              // One check, after the 15-minute probe cache has expired.
+              backgroundActivity: {
+                ...DEFAULT_SERVER_SETTINGS.backgroundActivity,
+                profile: "custom",
+                overrides: { providerHealthRefreshInterval: Duration.minutes(20) },
+              },
+            },
+          }),
+        ),
+      ),
+    ),
   );
 
   it.effect(
