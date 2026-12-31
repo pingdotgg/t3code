@@ -1500,6 +1500,11 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           errSt("sleep 60", "Interrupted", 5, { interrupted: true }),
           errSt("sleep 90", "Tool execution aborted", 6),
         ];
+        const endNotes = [
+          "<bash_metadata>\nbash tool terminated command after exceeding timeout 500 ms. If this command is expected to take longer, retry.\n</bash_metadata>",
+          "<shell_metadata>\nshell tool terminated command after exceeding timeout 500 ms. If this command is expected to take longer, retry.\n</shell_metadata>",
+          "<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+        ];
         yield* push(
           ...states.map((s) =>
             ev.tool(
@@ -1540,6 +1545,23 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             "late-asst",
             "part-exit",
           ),
+          ...endNotes.map((note, index) =>
+            ev.tool(
+              `call-note-${index}`,
+              "bash",
+              {
+                status: "completed",
+                input: { command: "sleep 5" },
+                output: `(no output)\n\n${note}`,
+                title: "Sleep",
+                metadata: { output: "", exit: null, truncated: false },
+                time: { start: 5, end: 6 },
+              },
+              "root",
+              "late-asst",
+              `part-note-${index}`,
+            ),
+          ),
           ev.tool(
             "call-read",
             "read",
@@ -1560,11 +1582,31 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         const cmds = items.filter((i) => i.type === "command_execution");
         assert.deepEqual(
           cmds.map((i) => i.status),
-          ["pending", "running", "completed", "failed", "interrupted", "interrupted", "failed"],
+          [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "interrupted",
+            "interrupted",
+            "failed",
+            "failed",
+            "failed",
+            "interrupted",
+          ],
         );
         assert.deepEqual(
           cmds.map((i) => i.input),
-          ["pwd", "pwd", "pwd", "pwd", "sleep 60", "sleep 90", "vp test"],
+          [
+            "pwd",
+            "pwd",
+            "pwd",
+            "pwd",
+            "sleep 60",
+            "sleep 90",
+            "vp test",
+            ...endNotes.map(() => "sleep 5"),
+          ],
         );
         assert.equal(cmds[2]?.output, "/repo\n");
         assert.equal(cmds[3]?.output, "Command failed");

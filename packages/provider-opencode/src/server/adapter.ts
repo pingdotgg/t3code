@@ -1009,6 +1009,11 @@ export function openCodeBoundaryAfterProviderTurn(
     .find((nativeId): nativeId is string => nativeId !== null && nativeId !== undefined);
 }
 
+// OpenCode 1 completes a timed-out or aborted command with a null exit and says why only in this
+// closing note. The tag and tool name changed from "bash" to "shell" during 1.14.
+const OPENCODE_BASH_END_NOTE =
+  /\n\n<(bash|shell)_metadata>\n(?:\1 tool terminated command after exceeding timeout \d+ ms[^\n]*|(?<aborted>User aborted the command))\n<\/\1_metadata>$/;
+
 function toolStatus(part: ToolPart): {
   readonly node: OrchestrationV2ExecutionNode["status"];
   readonly item: OrchestrationV2TurnItem["status"];
@@ -1019,20 +1024,10 @@ function toolStatus(part: ToolPart): {
     case "running":
       return { node: "running", item: "running" };
     case "completed":
-      // OpenCode 1 returns a completed Bash part with a null exit for both timeout and abort.
       if (part.tool === "bash" && part.state.metadata["exit"] === null) {
-        const output = part.state.output;
-        if (output.endsWith("\n\n<bash_metadata>\nUser aborted the command\n</bash_metadata>")) {
-          return { node: "interrupted", item: "interrupted" };
-        }
-        if (
-          output.endsWith(" ms\n</bash_metadata>") &&
-          output.includes(
-            "\n\n<bash_metadata>\nbash tool terminated command after exceeding timeout ",
-          )
-        ) {
-          return { node: "failed", item: "failed" };
-        }
+        const note = OPENCODE_BASH_END_NOTE.exec(part.state.output);
+        if (note?.groups?.["aborted"]) return { node: "interrupted", item: "interrupted" };
+        if (note) return { node: "failed", item: "failed" };
       }
       return openCodeCommandFailed(part.tool, part.state.metadata)
         ? { node: "failed", item: "failed" }
