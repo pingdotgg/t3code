@@ -4217,12 +4217,24 @@ function claudeKeptBudgetCounter(recount: ClaudeAttachmentRecount) {
   };
 }
 
+/** The count without any recount, for history that can start before the compaction. */
+const claudeBudgetBeforeRecounts = ({
+  bytesUsed,
+  pagesUsed,
+  removed,
+}: ClaudeAttachmentBudgetUsed): ClaudeAttachmentBudgetUsed => ({
+  bytesUsed: bytesUsed + (removed?.bytes ?? 0),
+  pagesUsed: pagesUsed + (removed?.pages ?? 0),
+});
+
 const makeClaudeAttachmentBudget = (used?: ClaudeAttachmentBudgetUsed) => ({
   committed: { pages: used?.pagesUsed ?? 0, bytes: used?.bytesUsed ?? 0 },
   pending: { pages: 0, bytes: 0 },
   compacting: null as { pages: number; bytes: number } | null,
   /** A partial compaction whose removed files are still in `committed`. */
   recount: used?.recount,
+  /** What recounts took out of `committed`. History from before those compactions still has it. */
+  removed: { pages: used?.removed?.pages ?? 0, bytes: used?.removed?.bytes ?? 0 },
   get remainingPages() {
     return CLAUDE_ATTACHMENT_MAX_PAGES - this.committed.pages - this.pending.pages;
   },
@@ -8687,6 +8699,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       bytesUsed: budget.committed.bytes,
                       pagesUsed: budget.committed.pages,
                       ...(budget.recount === undefined ? {} : { recount: budget.recount }),
+                      ...(budget.removed.bytes === 0 && budget.removed.pages === 0
+                        ? {}
+                        : { removed: { ...budget.removed } }),
                     },
                   }),
               // A cleared title makes the next turn after a restart retry a rename that failed.
@@ -15059,6 +15074,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 budget.committed.pages -= compacted.pages;
                 budget.committed.bytes -= compacted.bytes;
                 budget.recount = undefined;
+                budget.removed = { pages: 0, bytes: 0 };
               } else {
                 // What the kept messages hold is only in the transcript. `recountAttachments` reads
                 // it when a later file does not fit, so no turn waits for it here.
@@ -19225,6 +19241,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const bytes = Math.max(0, recount.bytes - kept.bytesUsed);
             budget.committed.pages -= pages;
             budget.committed.bytes -= bytes;
+            budget.removed.pages += pages;
+            budget.removed.bytes += bytes;
             // A compaction running now subtracts its snapshot, which still holds these files.
             if (budget.compacting !== null) {
               budget.compacting.pages -= pages;
@@ -20624,10 +20642,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // Rewinding past a compaction brings back what it removed, so count all of it.
               if (resumeSessionAt !== null) {
                 const budget = pdfBudgets.get(resolveAdoptedNativeThreadId(nativeThreadId));
-                if (budget !== undefined) budget.recount = undefined;
+                if (budget !== undefined) {
+                  budget.committed.pages += budget.removed.pages;
+                  budget.committed.bytes += budget.removed.bytes;
+                  budget.removed = { pages: 0, bytes: 0 };
+                  budget.recount = undefined;
+                }
                 if (nativeMetadata.claudeAttachmentBudget !== undefined) {
-                  const { recount: _recount, ...used } = nativeMetadata.claudeAttachmentBudget;
-                  nativeMetadata.claudeAttachmentBudget = used;
+                  nativeMetadata.claudeAttachmentBudget = claudeBudgetBeforeRecounts(
+                    nativeMetadata.claudeAttachmentBudget,
+                  );
                 }
               }
               return {
@@ -20730,8 +20754,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const now = yield* DateTime.now;
               // Native forks retain document/image history. Inherit full current
               // usage even at an earlier fork point; this is conservative.
-              const claudeAttachmentBudget =
+              const sourceBudget =
                 forkInput.sourceProviderThread.nativeMetadata?.claudeAttachmentBudget;
+              // A pending recount stays: it applies only if the fork's transcript has the boundary.
+              const claudeAttachmentBudget =
+                sourceBudget === undefined || upToMessageId === undefined
+                  ? sourceBudget
+                  : {
+                      ...claudeBudgetBeforeRecounts(sourceBudget),
+                      ...(sourceBudget.recount === undefined
+                        ? {}
+                        : { recount: sourceBudget.recount }),
+                    };
               return makeProviderThread({
                 idAllocator,
                 providerInstanceId: adapterOptions.instanceId,

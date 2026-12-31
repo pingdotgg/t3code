@@ -1463,6 +1463,8 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
           turnUuid: Schema.optional(TrimmedNonEmptyString),
         }),
       ),
+      /** Already taken out of the counts above, but still in history from before the compaction. */
+      removed: Schema.optional(Schema.Struct({ bytes: NonNegativeInt, pages: NonNegativeInt })),
     }),
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */

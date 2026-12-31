@@ -3459,9 +3459,17 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           assert.equal(imagesSent(), 1);
           yield* h.finishTurn("Seen.");
         }
-        const seenTurn = h.lastProviderTurn();
+        const lastSeenTurn = h.lastProviderTurn();
         yield* h.startTurn(trigger === "manual" ? "/compact" : "Continue.");
         const reply = { type: "assistant", uuid: "00000000-0000-4000-8000-000000000803" };
+        const earlierTurn = {
+          ...lastSeenTurn,
+          nativeTurnRef: {
+            driver: ClaudeAdapter.CLAUDE_PROVIDER,
+            nativeId: reply.uuid,
+            strength: "weak",
+          },
+        } as const;
         const [first, kept] = h.claude
           .offers()
           .map(({ uuid, message }) => ({ type: "user", uuid, message }));
@@ -3505,22 +3513,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         yield* writeTranscript([first!, reply, kept!, boundaryRow]);
         const compactedThread = h.lastProviderThread();
 
-        // A rewind can bring back what the compaction removed.
+        const rewindTo = {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint-before-compaction"),
+          appRunOrdinal: 1,
+          providerTurn: earlierTurn,
+        } as const;
         const rewound = yield* h.runtime.rollbackThread({
           providerThread: compactedThread,
-          target: {
-            type: "provider_turn",
-            checkpointId: CheckpointId.make("checkpoint-before-compaction"),
-            appRunOrdinal: 1,
-            providerTurn: {
-              ...seenTurn,
-              nativeTurnRef: {
-                driver: ClaudeAdapter.CLAUDE_PROVIDER,
-                nativeId: reply.uuid,
-                strength: "weak",
-              },
-            },
-          },
+          target: rewindTo,
           providerThreadTurns: [],
         });
         const { recount, ...used } = compactedThread.nativeMetadata!.claudeAttachmentBudget!;
@@ -3528,7 +3529,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         assert.deepEqual(rewound.providerThread.nativeMetadata?.claudeAttachmentBudget, used);
 
         // The pending recount survives a new provider session.
-        const resumed = yield* makeClaudeHarness({ environment });
+        const resumed = yield* makeClaudeHarness({
+          environment,
+          query: { onForkSession: () => Effect.succeed({ sessionId: "earlier-fork" }) },
+        });
         yield* fileSystem.writeFile(
           path.join(resumed.attachmentsDir, attachmentRelativePath(image)!),
           Buffer.alloc(image.sizeBytes, 1),
@@ -3557,7 +3561,46 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           yield* resumed.finishTurn("Done.");
           const left = resumed.lastProviderThread().nativeMetadata?.claudeAttachmentBudget;
           assert.isAbove(left?.bytesUsed ?? 0, image.sizeBytes);
+          return;
         }
+        yield* resumed.finishTurn("Seen.");
+
+        // History from before the compaction still holds all three images sent so far.
+        const recounted = resumed.lastProviderThread();
+        assert.isBelow(
+          recounted.nativeMetadata!.claudeAttachmentBudget!.bytesUsed,
+          3 * image.sizeBytes,
+        );
+        // The fake fork writes no file, so leave the adapter none to move.
+        yield* writeTranscript([]);
+        const forked = yield* resumed.runtime.forkThread({
+          sourceProviderThread: recounted,
+          sourceProviderTurns: [{ ...earlierTurn, providerThreadId: recounted.id }],
+          providerTurnId: earlierTurn.id,
+          targetThreadId: resumed.threadId,
+        });
+        const rewoundLater = yield* resumed.runtime.rollbackThread({
+          providerThread: recounted,
+          target: rewindTo,
+          providerThreadTurns: [],
+        });
+        for (const thread of [forked, rewoundLater.providerThread]) {
+          assert.isAbove(
+            thread.nativeMetadata?.claudeAttachmentBudget?.bytesUsed ?? 0,
+            3 * image.sizeBytes,
+          );
+        }
+        // The live session counts them too, so the next image goes by path.
+        yield* resumed.startTurn("Once more?", {
+          providerThread: rewoundLater.providerThread,
+          nativeThreadHasTurns: true,
+          attachments: [image],
+        });
+        yield* resumed.finishTurn("Cannot see it.");
+        assert.isAbove(
+          resumed.lastProviderThread().nativeMetadata?.claudeAttachmentBudget?.bytesUsed ?? 0,
+          3 * image.sizeBytes,
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
