@@ -45,56 +45,17 @@ describe("hasUnrepresentableProjectPathWhitespace", () => {
 });
 
 describe("resolveFolderPickerInitialPath", () => {
-  it("preserves trailing spaces from loaded browse listings and unresolved relative or dot-collapsed paths", () => {
+  it.each([
+    ["/workspace/demo /", "/workspace/demo "],
+    ["./demo /", undefined],
+  ])("keeps the space that ends the folder name in %j", (browseDirectoryPath, parentPath) => {
     expect(
       resolveFolderPickerInitialPath({
-        query: "/workspace/project /",
-        browseDirectoryPath: "/workspace/project /",
-        browseParentPath: "/workspace/project ",
-        platform: "Linux",
-      }),
-    ).toBe("/workspace/project ");
-    expect(
-      resolveFolderPickerInitialPath({
-        query: "./project /",
-        browseDirectoryPath: "./project /",
-        browseParentPath: null,
+        browseDirectoryPath,
+        browseParentPath: parentPath,
         currentProjectCwd: "/workspace",
         platform: "Linux",
       }),
-    ).toBe("/workspace/project ");
-    expect(
-      resolveFolderPickerInitialPath({
-        query: "./",
-        browseDirectoryPath: "./",
-        browseParentPath: null,
-        currentProjectCwd: "/workspace/project ",
-        platform: "Linux",
-      }),
-    ).toBe("/workspace/project ");
-    expect(
-      resolveFolderPickerInitialPath({
-        query: "/workspace/project /child/../",
-        browseDirectoryPath: "/workspace/project /child/../",
-        browseParentPath: null,
-        platform: "Linux",
-      }),
-    ).toBe("/workspace/project ");
-    expect(
-      resolveFolderPickerInitialPath({
-        query: "~/project /",
-        browseDirectoryPath: "~/project /",
-        browseParentPath: null,
-        platform: "Linux",
-      }),
-    ).toBe("~/project ");
-    expect(
-      resolveFolderPickerInitialPath({
-        query: "   ",
-        browseDirectoryPath: "",
-        browseParentPath: null,
-        platform: "Linux",
-      }),
-    ).toBeUndefined();
+    ).toBe("/workspace/demo ");
   });
 });

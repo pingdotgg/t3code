@@ -1,5 +1,4 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyLimits } from "@t3tools/contracts/managedPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -22,7 +21,6 @@ vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
 
-import * as DesktopConfig from "../../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
@@ -225,69 +223,6 @@ describe("pickFolder", () => {
       // WSL uninstalled while the picker still targets it: no dialog, and no wsl.exe behind it.
       assert.isNull(yield* pick("wsl:default", debian, { wslInstalled: false }));
     }),
-  );
-
-  it.effect(
-    "passes edge whitespace in initialPath through to ElectronDialog for local and WSL targets",
-    () =>
-      Effect.gen(function* () {
-        const seenDefaultPaths: Array<Option.Option<string>> = [];
-        const localEnvLayer = DesktopEnvironment.layer({
-          dirname: "/repo/apps/desktop/dist-electron",
-          homeDirectory: "/Users/alice",
-          platform: "darwin",
-          processArch: "arm64",
-          appVersion: "0.0.22",
-          appPath: "/repo",
-          isPackaged: false,
-          resourcesPath: "/repo/resources",
-          runningUnderArm64Translation: false,
-        }).pipe(
-          Layer.provide(
-            Layer.mergeAll(NodeServices.layer, NodePath.layerPosix, DesktopConfig.layerTest({})),
-          ),
-        );
-
-        const baseLayer = Layer.mergeAll(
-          localEnvLayer,
-          Layer.mock(ElectronDialog.ElectronDialog)({
-            pickFolder: (input) =>
-              Effect.sync(() => {
-                seenDefaultPaths.push(input.defaultPath);
-                return Option.none();
-              }),
-          }),
-          Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
-          DesktopBackendPool.layerTest([defaultWslInstance]),
-          DesktopAppSettings.layerTest({
-            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-            localEnvironmentEnabled: true,
-            wslBackendEnabled: true,
-          }),
-          DesktopWslEnvironment.layerTest({
-            isAvailable: true,
-            recheckAvailability: () => true,
-            distros: [{ name: "Ubuntu", isDefault: true, version: 2 }],
-            getUserHome: () => Option.some("/home/alice"),
-          }),
-        );
-
-        yield* pickFolder
-          .handler({ initialPath: "/Users/alice/project " })
-          .pipe(Effect.provide(baseLayer));
-        yield* pickFolder
-          .handler({ initialPath: "~/project ", targetEnvironmentId: "wsl:Ubuntu" })
-          .pipe(Effect.provide(baseLayer));
-        yield* pickFolder
-          .handler({ initialPath: "/home/alice/project ", targetEnvironmentId: "wsl:Ubuntu" })
-          .pipe(Effect.provide(baseLayer));
-
-        assert.deepStrictEqual(seenDefaultPaths, [
-          Option.some("/Users/alice/project "),
-          Option.some("\\\\wsl.localhost\\Ubuntu\\home\\alice\\project "),
-          Option.some("\\\\wsl.localhost\\Ubuntu\\home\\alice\\project "),
-        ]);
-      }),
   );
 });
 

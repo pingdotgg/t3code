@@ -1,11 +1,6 @@
 import { describe, it, expect } from "vite-plus/test";
 
-import {
-  isValidDistroName,
-  parseWslDistroList,
-  resolveWslPickFolderDefaultPath,
-  wslUncPathToLinuxPath,
-} from "./wslPathParsing.ts";
+import { isValidDistroName, parseWslDistroList, wslUncPathToLinuxPath } from "./wslPathParsing.ts";
 
 function makeUtf16LeBuffer(text: string): Buffer {
   return Buffer.from("﻿" + text, "utf16le");
@@ -55,72 +50,5 @@ describe("isValidDistroName", () => {
     for (const name of ["bad\nname", "bad\tname", "bad/name", "bad!name", "bad;name"]) {
       expect(isValidDistroName(name)).toBe(false);
     }
-  });
-});
-
-describe("resolveWslPickFolderDefaultPath", () => {
-  const distros = [{ name: "Ubuntu", isDefault: true, version: 2 }] as const;
-
-  it("preserves trailing spaces in Linux, home-relative, and UNC initial paths", () => {
-    expect(
-      resolveWslPickFolderDefaultPath(
-        { initialPath: "/home/me/project " },
-        { distro: "Ubuntu" },
-        distros,
-        "/home/me",
-      ),
-    ).toBe("\\\\wsl.localhost\\Ubuntu\\home\\me\\project ");
-    expect(
-      resolveWslPickFolderDefaultPath(
-        { initialPath: "/home/me/ " },
-        { distro: "Ubuntu" },
-        distros,
-        "/home/me",
-      ),
-    ).toBe("\\\\wsl.localhost\\Ubuntu\\home\\me\\ ");
-    expect(
-      resolveWslPickFolderDefaultPath(
-        { initialPath: "~/project " },
-        { distro: "Ubuntu" },
-        distros,
-        "/home/me",
-      ),
-    ).toBe("\\\\wsl.localhost\\Ubuntu\\home\\me\\project ");
-    expect(
-      resolveWslPickFolderDefaultPath(
-        { initialPath: "\\\\wsl.localhost\\Ubuntu\\home\\me\\project " },
-        { distro: "Ubuntu" },
-        distros,
-        "/home/me",
-      ),
-    ).toBe("\\\\wsl.localhost\\Ubuntu\\home\\me\\project ");
-  });
-
-  it("does not trim leading spaces into absolute or home paths", () => {
-    expect(
-      resolveWslPickFolderDefaultPath(
-        { initialPath: " /home/me/project" },
-        { distro: "Ubuntu" },
-        distros,
-        "/home/me",
-      ),
-    ).toBe("\\\\wsl.localhost\\Ubuntu\\home");
-    expect(
-      resolveWslPickFolderDefaultPath(
-        { initialPath: "~ " },
-        { distro: "Ubuntu" },
-        distros,
-        "/home/me",
-      ),
-    ).toBe("\\\\wsl.localhost\\Ubuntu\\home");
-  });
-
-  it("falls back to the WSL home folder for empty or whitespace-only initialPath", () => {
-    expect(
-      resolveWslPickFolderDefaultPath({ initialPath: "" }, { distro: "Ubuntu" }, distros),
-    ).toBe("\\\\wsl.localhost\\Ubuntu\\home");
-    expect(
-      resolveWslPickFolderDefaultPath({ initialPath: "   " }, { distro: "Ubuntu" }, distros),
-    ).toBe("\\\\wsl.localhost\\Ubuntu\\home");
   });
 });

@@ -3186,7 +3186,6 @@ function OpenCommandPaletteDialog(props: {
     window.desktopBridge !== undefined;
   const fileManagerInitialPath = canOpenProjectFromFileManager
     ? resolveFolderPickerInitialPath({
-        query,
         browseDirectoryPath,
         browseParentPath: browseResult?.parentPath,
         currentProjectCwd: currentProjectCwdForBrowse,

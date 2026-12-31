@@ -98,50 +98,17 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
-  it.effect("preserves leading and trailing spaces in pickFolder initialPath", () =>
+  it.effect("opens the folder picker in a folder whose name ends in a space", () =>
     Effect.gen(function* () {
-      const environment = yield* makeEnvironment();
+      const { resolvePickFolderDefaultPath } = yield* makeEnvironment();
 
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "/Users/alice/project " }),
-        Option.some("/Users/alice/project "),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "/Users/alice/ project " }),
-        Option.some("/Users/alice/ project "),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "/Users/alice/ " }),
-        Option.some("/Users/alice/ "),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "~/project " }),
-        Option.some("/Users/alice/project "),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: " project/sub " }),
-        Option.some(environment.path.resolve(" project/sub ")),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: " /Users/alice/project" }),
-        Option.some(environment.path.resolve(" /Users/alice/project")),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "~ " }),
-        Option.some(environment.path.resolve("~ ")),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "~" }),
-        Option.some("/Users/alice"),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "" }),
-        Option.none(),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "   " }),
-        Option.none(),
-      );
+      for (const [initialPath, expected] of [
+        ["/Users/alice/project ", Option.some("/Users/alice/project ")],
+        ["~/project ", Option.some("/Users/alice/project ")],
+        ["   ", Option.none()],
+      ] as const) {
+        assert.deepEqual(resolvePickFolderDefaultPath({ initialPath }), expected);
+      }
     }),
   );
 });

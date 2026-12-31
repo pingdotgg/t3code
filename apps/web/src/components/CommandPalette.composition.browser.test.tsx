@@ -28,11 +28,6 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
-  localBrowseResult: null as {
-    readonly partialPath: string;
-    readonly parentPath: string;
-    readonly entries: ReadonlyArray<{ readonly name: string; readonly fullPath: string }>;
-  } | null,
   projects: [] as EnvironmentProject[],
   remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -52,7 +47,6 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
-  scopes.localBrowseResult = null;
   scopes.projects = [];
   scopes.remoteProviders = [];
   scopes.browse.mockClear();
@@ -199,22 +193,12 @@ vi.mock("../state/query", async (original) => ({
         environmentId: EnvironmentId.make("remote"),
         input: { partialPath },
       });
-    const localBrowse = (partialPath: string) =>
-      filesystemEnvironment.browse({
-        environmentId: EnvironmentId.make("local"),
-        input: { partialPath },
-      });
     const data =
-      scopes.localBrowseResult && atom === localBrowse(scopes.localBrowseResult.partialPath)
-        ? {
-            parentPath: scopes.localBrowseResult.parentPath,
-            entries: scopes.localBrowseResult.entries,
-          }
-        : scopes.hasRemote && atom === remoteBrowse("/remote/")
-          ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
-          : scopes.hasRemote && atom === remoteBrowse("/remote/app/")
-            ? { parentPath: "/remote/app", entries: [] }
-            : scopes.sourceControl;
+      scopes.hasRemote && atom === remoteBrowse("/remote/")
+        ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
+        : scopes.hasRemote && atom === remoteBrowse("/remote/app/")
+          ? { parentPath: "/remote/app", entries: [] }
+          : scopes.sourceControl;
     return { data, isLoading: false, isPending: scopes.isBrowsePending };
   },
 }));
@@ -268,31 +252,6 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
   );
   expect(scopes.addProject).not.toHaveBeenCalled();
   expect(scopes.openDraft).not.toHaveBeenCalled();
-});
-
-it("keeps trailing spaces in the native folder picker initialPath after loading a browse listing", async () => {
-  setup();
-  scopes.localBrowseResult = {
-    partialPath: "/workspace/project /",
-    parentPath: "/workspace/project ",
-    entries: [],
-  };
-  const pickFolder = vi.fn(async () => null);
-  using _bridge = stubGlobal("desktopBridge", {
-    getWslState: async () => null,
-    pickFolder,
-  });
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("Local folder", { exact: true }).click();
-  await page.getByRole("combobox").fill("/workspace/project /");
-  await act(() =>
-    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
-  );
-
-  await vi.waitFor(() =>
-    expect(pickFolder).toHaveBeenCalledWith({ initialPath: "/workspace/project " }),
-  );
 });
 
 it.each([

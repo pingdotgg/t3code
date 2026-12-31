@@ -98,31 +98,17 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
+/** Unlike a project root, the folder a native picker opens in keeps whitespace at the end of its name. */
 export function resolveFolderPickerInitialPath(input: {
-  readonly query: string;
   readonly browseDirectoryPath: string;
-  readonly browseParentPath?: string | null | undefined;
-  readonly currentProjectCwd?: string | null | undefined;
+  readonly browseParentPath: string | undefined;
+  readonly currentProjectCwd: string | null;
   readonly platform: string;
-}): string | undefined {
-  const trimmedQuery = input.query.trim();
-  if (trimmedQuery.length === 0) {
-    return undefined;
-  }
-
-  // The server's `parentPath` is already resolved without a trailing separator;
-  // dispatching it through `.trim()` drops trailing spaces from a folder's name.
-  if (input.browseParentPath && input.browseParentPath.trim().length > 0) {
-    return input.browseParentPath;
-  }
-
-  const initialPath = hasTrailingPathSeparator(input.query)
-    ? input.query
-    : input.browseDirectoryPath || trimmedQuery;
-  const resolvedPath = trimTrailingPathSeparators(
-    resolveProjectPath(initialPath, input.currentProjectCwd, input.platform),
+}): string {
+  return trimTrailingPathSeparators(
+    input.browseParentPath ??
+      resolveProjectPath(input.browseDirectoryPath, input.currentProjectCwd, input.platform),
   );
-  return resolvedPath.length > 0 ? resolvedPath : undefined;
 }
 
 export function resolveProjectPathForDispatch(
@@ -148,11 +134,7 @@ function resolveProjectPath(
           separator: "/" as const,
           segments: splitPathSegments(trimmedValue.slice(2), "/"),
         }
-      : splitAbsolutePath(
-          relativeTo
-            ? trimTrailingPathSeparators(relativeTo)
-            : normalizeProjectPathForDispatch(trimmedValue),
-        );
+      : splitAbsolutePath(normalizeProjectPathForDispatch(relativeTo || trimmedValue));
   if (!base) {
     return trimmedValue;
   }
