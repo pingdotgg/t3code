@@ -718,7 +718,7 @@ const stoppedReport = subagentReport("msg_report", "Subagent cancelled", { state
 const stoppedWake = [stoppedReport, execStart(), ...interruptSeq(), execInt()];
 const reconnected = (
   active: Record<string, unknown>,
-  ended?: "succeeded",
+  ended?: "succeeded" | "failed",
   asst: Record<string, unknown> = {},
   steers: ReadonlyArray<string> = [],
   inventory: ReadonlyArray<ProviderReplayEntry> = [],
@@ -729,7 +729,7 @@ const reconnected = (
   ...activeSeq(active),
   ...msgList(
     [
-      ...(ended ? [idleMsg("msg_idle_gap", ended, 3)] : []),
+      ...(ended ? [{ ...idleMsg("msg_idle_gap", ended, 3), error: asst.error }] : []),
       {
         id: "msg_assistant_gap",
         time: { created: 2 },
@@ -3534,6 +3534,33 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .findLast((t) => t.completedAt !== null)?.turnTokenUsage;
         assert.deepInclude(usage, { usageStatus: "partial", inputTokens: 100, outputTokens: 10 });
         assert.notProperty(usage, "models");
+      }),
+  );
+
+  it.effect(
+    "keeps the usage limit and its reset time when the turn failed while disconnected",
+    () =>
+      Effect.gen(function* () {
+        const error = {
+          type: "provider.quota",
+          message: "The usage limit has been reached",
+          status: 429,
+          response: {
+            body: JSON.stringify({ error: { type: "usage_limit_reached", resets_at: 1793114741 } }),
+          },
+        };
+        const { thread } = yield* openResumed([
+          ...promptSeq("<any>", PROMPT_ID),
+          ...reconnected({}, "failed", { content: [], finish: "error", error }),
+        ]);
+        const { terminal } = yield* thread.turn("hi");
+        assert.equal(terminal.status, "failed");
+        assert.deepInclude(terminal.failure, {
+          class: "usage_limit",
+          message: error.message,
+          code: error.type,
+          resetAt: "2026-10-27T15:25:41.000Z",
+        });
       }),
   );
 
