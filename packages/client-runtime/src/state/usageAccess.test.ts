@@ -91,4 +91,19 @@ describe("unansweredUsageAccessRequests", () => {
       ),
     ).toEqual([custom]);
   });
+
+  it("does not ask about an agent whose settings a managed policy locks", () => {
+    const managed = {
+      ...config({ codex: { driver: "codex" } }, live),
+      managedPolicy: {
+        organization: "Example Corp",
+        lockedSettings: ["providerInstances.codex"],
+      },
+    } as unknown as ServerConfig;
+    expect(
+      unansweredUsageAccessRequests({ canAnswer: true, summary, config: managed }).map(
+        (entry) => entry.instanceId,
+      ),
+    ).toEqual([custom]);
+  });
 });
