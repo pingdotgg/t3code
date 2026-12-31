@@ -552,15 +552,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 /* Formulas take the find tint whole; a text highlight through their SVG hides glyphs. Highlight
    selectors never match the dark variant, so these keep the colours text matches really show. */
 [data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="match"],
-[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="match"] > svg {
+[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="match"] > svg,
+[data-file-find-highlights] [data-markdown-math="inline"][data-file-find-match="match"],
+[data-file-find-highlights] [data-markdown-math="display"][data-file-find-match="match"] > svg {
   color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
 }
 
 [data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="active"],
-[data-thread-find-highlights]
-  [data-markdown-math="display"][data-thread-find-match="active"]
-  > svg {
+[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="active"] > svg,
+[data-file-find-highlights] [data-markdown-math="inline"][data-file-find-match="active"],
+[data-file-find-highlights] [data-markdown-math="display"][data-file-find-match="active"] > svg {
   color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(
     --app-theme-search-match-active-background,
@@ -858,7 +860,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transparent
     );
   }
-  body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
+  [data-citation-comment-highlights]::highlight(t3-assistant-citation-comment),
+  [data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(
       in oklab,
       var(--assistant-citation-highlight-color) var(--assistant-citation-highlight-peak),
@@ -2939,6 +2942,12 @@ code {
   flex: none;
   height: 1lh;
   cursor: pointer;
+}
+
+/* Otherwise Shift+Up on a first line with a checkbox selects nothing. Not while the pointer is
+   down, so a drag that ends on a checkbox still selects its line. */
+.composer-tiptap:not(:active) li[data-checked] > label {
+  user-select: none;
 }
 
 .composer-tiptap li[data-checked] > label input[type="checkbox"] {

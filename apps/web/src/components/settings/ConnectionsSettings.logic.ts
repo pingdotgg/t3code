@@ -5,6 +5,7 @@ import { mSource, msg } from "gt-react";
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
+import { ipcErrorMessage } from "../../lib/ipcError";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import type { AuthClientMetadata, ServerAuthPolicy } from "@t3tools/contracts/auth";
 import type {
@@ -246,12 +247,7 @@ export function formatDesktopSshConnectionError(
   const fallback = resolve(msg("Failed to connect SSH host."));
   const rawMessage =
     error instanceof Error ? (thrownErrorMessage(error, resolve) ?? error.message) : fallback;
-  const withoutIpcPrefix = rawMessage.replace(
-    /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
-    "",
-  );
-  const withoutTaggedErrorPrefix = withoutIpcPrefix.replace(/^Ssh[A-Za-z]+Error:\s*/u, "");
-  return withoutTaggedErrorPrefix.trim() || fallback;
+  return ipcErrorMessage(rawMessage).trim() || fallback;
 }
 
 /** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */
