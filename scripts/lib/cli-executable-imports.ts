@@ -12,7 +12,9 @@ export function findEsmImportsOfExternalPackages(source: string): ReadonlyArray<
     false,
     ts.ScriptKind.JS,
   );
-  const visit = (node: ts.Node): void => {
+  // Minified bundles nest thousands of nodes deep, which overflows a recursive walk.
+  const pending: ts.Node[] = [module];
+  for (const node of pending) {
     const dynamic =
       ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword;
     const specifierNode =
@@ -30,8 +32,7 @@ export function findEsmImportsOfExternalPackages(source: string): ReadonlyArray<
         specifiers.add(specifier);
       }
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(module);
+    ts.forEachChild(node, (child) => void pending.push(child));
+  }
   return [...specifiers].sort();
 }

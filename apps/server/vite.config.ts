@@ -127,6 +127,19 @@ export default mergeConfig(
               ),
             }),
           },
+          // An optional font pack that only rendering asks for. An executable cannot import it, so
+          // the bundle reports it missing as Node would.
+          resolveId: {
+            filter: { id: /^@betteroffice\/fonts-intl$/ },
+            handler: (id) => `\0${id}`,
+          },
+          load: {
+            filter: { id: /^\0@betteroffice\/fonts-intl$/ },
+            handler: (id) => ({
+              code: `throw new Error("Cannot find package '${id.slice(1)}'");`,
+              moduleType: "js",
+            }),
+          },
           buildEnd() {
             if (!packBootstrap && bundledOfficeEngines.size !== 3)
               this.error("BetterOffice changed how it locates its engines.");

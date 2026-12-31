@@ -243,6 +243,11 @@ describe("findEsmImportsOfExternalPackages", () => {
     );
   });
 
+  it("finds an import behind a deeply nested expression", () => {
+    const source = `const sum = ${"1+".repeat(20_000)}1;\nimport("real-package");`;
+    assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), ["real-package"]);
+  });
+
   it("does not mistake createRequire calls for imports", () => {
     const source = 'const { FileFinder } = createRequire(import.meta.url)("@ff-labs/fff-node");';
     assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), []);
