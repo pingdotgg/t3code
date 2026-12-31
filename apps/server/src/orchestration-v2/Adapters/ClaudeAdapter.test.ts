@@ -10116,9 +10116,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     ),
   ];
 
-  const startScheduleWakeupTurn = Effect.fnUntraced(function* (h: ClaudeHarness) {
+  const startScheduleWakeupTurn = Effect.fnUntraced(function* (
+    h: ClaudeHarness,
+    options?: ClaudeTurnOptions,
+  ) {
     const now = yield* DateTime.now;
-    yield* h.startTurn("Wake up in a minute.");
+    yield* h.startTurn("Wake up in a minute.", options);
     yield* h.claude.emitAll([
       ...scheduleWakeupFrames({
         toolUseId: "toolu_schedule_wakeup_1",
@@ -11164,6 +11167,96 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           }
           yield* h.finishTurn();
         }
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #69772 a tool switch refused every message until the scheduled work ended
+  it.effect.each([
+    { work: "wakeup", skills: ["grill-me"], servers: [] },
+    { work: "wakeup", skills: [], servers: ["vercel"] },
+    { work: "session cron", skills: ["grill-me"], servers: [] },
+    { work: "background shell", skills: ["grill-me"], servers: [] },
+  ] as const)(
+    "a tool switch waits for pending work instead of refusing messages ($work, skills=$skills, servers=$servers)",
+    ({ work, skills, servers }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set(makeMcpSession(h.threadId, { tools: agentTools([], []) }));
+        const withToken = (token: string) => ({
+          runtimePolicy: {
+            environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+          },
+        });
+        if (work === "wakeup") {
+          yield* startScheduleWakeupTurn(h, withToken("first-token"));
+        } else {
+          yield* h.startTurn("Start it.", withToken("first-token"));
+          if (work === "background shell") {
+            yield* h.claude.emitAndWait(wakeTaskStarted);
+          } else {
+            yield* Effect.forEach(
+              (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
+              (hook) =>
+                Effect.promise((signal) =>
+                  hook(
+                    {
+                      hook_event_name: "Stop",
+                      session_id: NATIVE_SESSION,
+                      transcript_path: "/tmp/transcript.jsonl",
+                      cwd: "/tmp",
+                      stop_hook_active: false,
+                      session_crons: [
+                        {
+                          id: "35f28405",
+                          schedule: "*/5 * * * *",
+                          recurring: true,
+                          prompt: "Check.",
+                        },
+                      ],
+                    },
+                    undefined,
+                    { signal },
+                  ),
+                ),
+              { concurrency: "unbounded", discard: true },
+            );
+          }
+          yield* h.finishTurn("Started.");
+        }
+        const originalOpts = h.claude.latestOptions();
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        // The token renews for the same account in the same send: neither change may cancel the work.
+        yield* sessions.set(makeMcpSession(h.threadId, { tools: agentTools([], skills, servers) }));
+        yield* h.startTurn("What time is it?", {
+          providerTurnOrdinal: 2,
+          ...withToken("renewed-token"),
+        });
+        yield* h.finishTurn("Noon.");
+        assert.strictEqual(h.claude.latestOptions(), originalOpts);
+        assert.equal(h.claude.closeCount(), 0);
+        assert.lengthOf(h.claude.offers(), 2);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        if (work !== "wakeup") return;
+
+        yield* TestClock.adjust("60 seconds");
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.awaitContinuation(1);
+        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 3 });
+        yield* h.claude.emitAndWait(F.assistantText("WOKE"));
+        yield* h.finishTurn("WOKE");
+        assert.equal(h.harness.terminals()[2]?.status, "completed");
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+
+        // With the work over, the next message starts the process that has the switch.
+        yield* h.startTurn("Go on.", { providerTurnOrdinal: 4, ...withToken("renewed-token") });
+        assert.equal(h.claude.processCount(), 2);
+        assert.deepInclude(h.claude.latestOptions()?.settings, {
+          ...(skills.length > 0 && { skillOverrides: { "grill-me": "off" } }),
+          ...(servers.length > 0 && { deniedMcpServers: [{ serverName: "vercel" }] }),
+        });
+        yield* h.finishTurn();
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

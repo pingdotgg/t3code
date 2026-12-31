@@ -3532,6 +3532,13 @@ function claudeToolSwitchSettings(tools: McpProviderSession.McpProviderSessionTo
   };
 }
 
+function sameClaudeToolSwitches(
+  left: ClaudeSdkSettings | undefined,
+  right: ClaudeSdkSettings | undefined,
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 function claudeUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
 ): NonNullable<ClaudeQueryOptions["mcpServers"]> {
@@ -6737,8 +6744,10 @@ interface ClaudeLiveQueryContext {
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
-  /** Leaves out what may change without ending background work: folders and renewed tokens. */
+  /** Leaves out what may change without ending pending work: folders, renewed tokens and tool switches. */
   readonly backgroundWorkPolicyKey: string;
+  /** The skill and denied-server switches the process started with. */
+  readonly toolSwitches: ClaudeSdkSettings | undefined;
   readonly mcpToolsFingerprint: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
@@ -17418,8 +17427,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { ...mcpOverrides, environmentKey },
             turnInput.runtimePolicy.workspace,
           );
+          const { sdkSettings: toolSwitches, ...fixedOverrides } = mcpOverrides;
           const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
-            ...mcpOverrides,
+            ...fixedOverrides,
             environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
               turnInput.runtimePolicy,
             ),
@@ -17450,19 +17460,34 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
-          // A changed folder list or a renewed token alone must not end background work, including a
-          // finished task whose notification has not arrived yet; a later process picks them up.
-          const queryPolicyKey =
+          // A changed folder list, a renewed token or a tool switch alone must not end background
+          // work, including a finished task whose notification has not arrived yet; a later
+          // process picks them up.
+          let queryPolicyKey = openedQueryPolicyKey;
+          let keptForToolSwitch = false;
+          if (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
-            existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
+            existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey
+          ) {
+            const toolSwitchChanged = !sameClaudeToolSwitches(existing.toolSwitches, toolSwitches);
+            // A tool switch also waits for scheduled work, which the guard below would refuse to
+            // cancel. A folder or token change alone does not: a recurring job would hold it forever.
+            if (
+              (toolSwitchChanged &&
+                (scheduledWakeupsByNativeThread.has(nativeThreadId) ||
+                  sessionCronsByNativeThread.has(nativeThreadId) ||
+                  heldTurnNotificationsByNativeThread.has(nativeThreadId))) ||
+              (yield* liveProcessRunsBackgroundWork(existing)) ||
               openAppToolCalls.size > 0 ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
-              ? existing.queryPolicyKey
-              : openedQueryPolicyKey;
+              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0
+            ) {
+              queryPolicyKey = existing.queryPolicyKey;
+              keptForToolSwitch = toolSwitchChanged;
+            }
+          }
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
           const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
           let replaceIdleProcess = false;
@@ -17477,6 +17502,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             // Decided before the transcript read: with no pending wakeup then, none can fire during it.
             const keepsWork =
+              keptForToolSwitch ||
               (yield* liveProcessRunsBackgroundWork(existing)) ||
               openAppToolCalls.size > 0 ||
               scheduledWakeupsByNativeThread.has(nativeThreadId) ||
@@ -17497,7 +17523,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !(yield* existing.query.hasListeningServer)
             ) {
               replaceIdleProcess = true;
-            } else if (yield* transcriptGoesPast(existing, existing.emittedMessageUuids)) {
+            } else if (
+              // Kept for its work either way, so the read would decide nothing.
+              !keptForToolSwitch &&
+              (yield* transcriptGoesPast(existing, existing.emittedMessageUuids))
+            ) {
               if (keepsWork) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
@@ -17537,6 +17567,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
             !hasClaudeQueryEnded(existing) &&
+            !keptForToolSwitch &&
             existing.startedWithApiModelId !== compiledSelection.apiModelId &&
             claudeProgramWasReplaced(existing.program, yield* readProgram) &&
             !(yield* liveProcessRunsBackgroundWork(existing)) &&
@@ -17869,6 +17900,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
+            toolSwitches,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             selection: compiledSelection,
             pendingSelection: undefined,
