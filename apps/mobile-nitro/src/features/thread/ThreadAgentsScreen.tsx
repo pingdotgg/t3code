@@ -11,7 +11,6 @@ import {
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
@@ -83,10 +82,7 @@ function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolea
 export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
   useAtomMount(threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, "badge"));
   const m = useMessages();
-  const familySettled = useAtomValue(
-    threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId),
-    (result) => threadFamilyRead(result) === "settled",
-  );
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
   const hasRunningSubagent = useAtomValue(
@@ -98,14 +94,21 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
       currentThreadId: threadRef.threadId,
       projection: subagentsSource,
       shells: descendantShells,
-      childShellsComplete: familySettled,
+      excludedChildIds,
     };
     const hasSubagents = hasRunningSubagent || hasAnyThreadSubagents(family);
     return {
       hasSubagents,
       agentsSegment: hasSubagents ? resolveThreadSubagentsPillSegment(family, m) : null,
     };
-  }, [descendantShells, familySettled, hasRunningSubagent, m, subagentsSource, threadRef.threadId]);
+  }, [
+    descendantShells,
+    excludedChildIds,
+    hasRunningSubagent,
+    m,
+    subagentsSource,
+    threadRef.threadId,
+  ]);
   // Progress updates with the same pill text must not invalidate the composer accessory.
   const { label, accessibilityLabel, liveCount, settledRunId } = agentsSegment ?? {};
   return useMemo(
@@ -426,9 +429,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   }));
 
   useAtomMount(threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, "sheet"));
-  const familyReadState = threadFamilyRead(
-    useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
-  );
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
@@ -462,10 +463,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
-        childShellsComplete: familyReadState === "settled",
+        excludedChildIds,
         resolve: m,
       }),
-    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+    [descendantShells, excludedChildIds, m, subagentsSource, threadRef.threadId],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(

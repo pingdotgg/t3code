@@ -96,6 +96,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -1144,6 +1145,7 @@ const RunFold = memo(function RunFold(props: {
             layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
           >
             <Text
+              {...(working ? { font: TABULAR_FONT } : {})}
               fontSize={14}
               fontWeight="medium"
               color={theme.muted}
