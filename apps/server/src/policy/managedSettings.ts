@@ -3,6 +3,7 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySetting } from "@t3tools/contracts/managedPolicy";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
+  BuiltInToolGroup,
   DEFAULT_SERVER_SETTINGS,
   ProjectSettingsOverrides,
   ServerSettings,
@@ -17,6 +18,7 @@ import { mapSettingsSecrets } from "../settingsSecrets.ts";
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeSettingsExit = Schema.decodeUnknownExit(ServerSettings);
+const isBuiltInToolGroup = Schema.is(BuiltInToolGroup);
 
 /** Project overrides mirror these top-level keys, so a lock on one applies inside each project. */
 const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
@@ -425,6 +427,12 @@ export function makeManagedSettings(
   const decoded = decodeSettingsExit(applied);
   if (Exit.isFailure(decoded)) {
     return { _tag: "Invalid", reason: "a managed setting has a value of the wrong type" };
+  }
+  if (!decoded.value.disabledBuiltInToolGroups.every(isBuiltInToolGroup)) {
+    return {
+      _tag: "Invalid",
+      reason: "disabledBuiltInToolGroups contains a group this version does not know",
+    };
   }
   const roundTrip = encodeSettings(decoded.value);
   const lost = all.find(

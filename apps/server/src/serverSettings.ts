@@ -860,6 +860,7 @@ const unreadableSettings = (
   sidebarAutoSettleOnMerge: false,
   promptSuggestionsEnabled: false,
   telemetryTier: "off",
+  disabledBuiltInToolGroups: ["all"],
 });
 
 /**

@@ -173,6 +173,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   callerThread,
   clientModeCeiling,
+  linkedDelegationFollowUpRefusal,
   type McpInvocationScope,
   type McpThreadInvocationScope,
   requireThreadScope,
@@ -4787,6 +4788,8 @@ const make = Effect.gen(function* () {
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
+      const followUpRefusal = linkedDelegationFollowUpRefusal(scope, target.thread.delegatedFrom);
+      if (followUpRefusal !== undefined) return yield* followUpRefusal;
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);

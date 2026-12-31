@@ -4094,6 +4094,37 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect.each(["first/0", "first/0/correct/0"])(
+  "does not retry a blocked structured-output turn at %s",
+  (blockedTurn) =>
+    Effect.gen(function* () {
+      const { boot, agents } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start(
+            "fallback",
+            { project: "p1" },
+            { idempotencyKey: `blocked-${blockedTurn}` },
+          );
+          if (blockedTurn !== "first/0") yield* agents.end(runId, "first/0", {});
+          yield* agents.end(runId, blockedTurn, {
+            ending: "failed",
+            detail: "Structured output is disabled. Turn on Structured output in Settings > Tools.",
+            refused: true,
+          });
+          // An unintended retry would finish the step with this answer instead.
+          yield* agents.end(runId, "first/1", { output: { head: "retried" } });
+          yield* agents.end(runId, "second/0", { output: { head: "fallback" } });
+          const done = yield* workflows.waitFor(runId, status("completed", "paused"));
+          assert.include(done.result as string, "fallback after:");
+          assert.include(done.result as string, "Structured output is disabled.");
+          assert.equal(agents.interrupted.length, 1);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a pool lets in as many as it holds, in the order they came, through cancels and restarts",
   () =>

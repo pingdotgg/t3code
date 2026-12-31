@@ -489,6 +489,9 @@ const RESUME_PROMPT = "Continue where you left off.";
 const START_GAVE_UP_MESSAGE =
   "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
+const STRUCTURED_OUTPUT_DISABLED_MESSAGE =
+  "Structured output is disabled. Turn on Structured output in Settings > Tools to run this request.";
+
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
   return (
@@ -1781,6 +1784,27 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      const structuredOutputDisabled =
+        run.outputSchema !== undefined &&
+        !isProviderCommand(providerMessage) &&
+        (yield* serverSettings.getSettings.pipe(
+          Effect.map(
+            ({ disabledBuiltInToolGroups }) =>
+              disabledBuiltInToolGroups.includes("all") ||
+              disabledBuiltInToolGroups.includes("structuredOutput"),
+          ),
+          Effect.orElseSucceed(() => true),
+        ));
+      if (structuredOutputDisabled) {
+        yield* settleStartFailure({
+          signal: "structured-output-disabled",
+          title: "Structured output is disabled",
+          error: new Error(STRUCTURED_OUTPUT_DISABLED_MESSAGE),
+          message: STRUCTURED_OUTPUT_DISABLED_MESSAGE,
+          code: "refusal",
+        });
+        return;
+      }
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );

@@ -29,6 +29,7 @@ import {
   textGeneratorForSelection,
   ProjectSettingsOverrides,
   ServerSettings,
+  BuiltInToolGroup,
   withIdleCompaction,
 } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -51,6 +52,7 @@ const ServerObservabilitySettingsJson = fromLenientJson(
 const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
+const isBuiltInToolGroup = Schema.is(BuiltInToolGroup);
 
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
@@ -424,7 +426,7 @@ export function setProjectMcpServer(
   };
 }
 
-function setMembership<T extends string>(names: readonly T[], name: T, include: boolean) {
+function setMembership(names: readonly string[], name: string, include: boolean) {
   if (names.includes(name) === include) return names;
   return include ? [...names, name] : names.filter((entry) => entry !== name);
 }
@@ -461,6 +463,7 @@ export function applyServerSettingsPatch(
     setAgentMcpServerOff,
     setBuiltInToolGroupOff,
     setMcpServerEager,
+    disabledBuiltInToolGroups: _disabledBuiltInToolGroups,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -569,6 +572,15 @@ export function applyServerSettingsPatch(
     };
   }
   const next = deepMerge(current, patchForMerge);
+  const disabledBuiltInToolGroups =
+    patch.disabledBuiltInToolGroups === undefined
+      ? next.disabledBuiltInToolGroups
+      : [
+          ...new Set([
+            ...patch.disabledBuiltInToolGroups,
+            ...current.disabledBuiltInToolGroups.filter((id) => !isBuiltInToolGroup(id)),
+          ]),
+        ];
   const nextWithReplacementsBase = {
     ...next,
     disabledAgentMcpServers: setAgentMcpServerOff
@@ -580,11 +592,11 @@ export function applyServerSettingsPatch(
       : next.disabledAgentMcpServers,
     disabledBuiltInToolGroups: setBuiltInToolGroupOff
       ? setMembership(
-          next.disabledBuiltInToolGroups,
+          disabledBuiltInToolGroups,
           setBuiltInToolGroupOff.group,
           setBuiltInToolGroupOff.off,
         )
-      : next.disabledBuiltInToolGroups,
+      : disabledBuiltInToolGroups,
     eagerMcpServers: setMcpServerEager
       ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
       : next.eagerMcpServers,

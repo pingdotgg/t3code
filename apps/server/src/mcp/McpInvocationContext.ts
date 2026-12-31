@@ -157,6 +157,45 @@ export const withRuntimeModeCeiling = (
   };
 };
 
+/**
+ * Remote delegation needs Thread management to observe and stop its task and Thread messages to
+ * start or answer its runs. Refuse work the origin environment could not track.
+ */
+export const linkedDelegationGroupRefusal = (
+  scope: Pick<McpInvocationScope, "allBuiltInToolsDisabled" | "disabledBuiltInToolGroups">,
+): OrchestratorMcpFailure | undefined =>
+  scope.allBuiltInToolsDisabled === true ||
+  scope.disabledBuiltInToolGroups?.some(
+    (group) => group === "all" || group === "threads" || group === "threadMessages",
+  ) === true
+    ? new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message:
+          "Remote delegation needs both Thread management and Thread messages. Check both groups and the Disable all switch in Settings > Tools in the linked environment.",
+      })
+    : undefined;
+
+/** Refuse a linked agent's follow-up on its own delegated thread when its groups are off here. */
+export const linkedDelegationFollowUpRefusal = (
+  scope: Pick<
+    McpInvocationScope,
+    "client" | "allBuiltInToolsDisabled" | "disabledBuiltInToolGroups"
+  >,
+  delegatedFrom:
+    | { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
+    | null
+    | undefined,
+): OrchestratorMcpFailure | undefined => {
+  const sender = scope.client?.senderThread;
+  return scope.client?.linked === true &&
+    sender !== undefined &&
+    delegatedFrom != null &&
+    delegatedFrom.environmentId === sender.environmentId &&
+    delegatedFrom.threadId === sender.threadId
+    ? linkedDelegationGroupRefusal(scope)
+    : undefined;
+};
+
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
   /** HTTP requests can defer work until the server finishes writing the reply. */
@@ -179,7 +218,9 @@ export interface McpInvocationScope {
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
   /** Built-in tool groups turned off here; `/mcp` reads it per request. Unset is none. */
-  readonly disabledBuiltInToolGroups?: ReadonlyArray<BuiltInToolGroup> | undefined;
+  readonly disabledBuiltInToolGroups?: ReadonlyArray<string> | undefined;
+  /** The environment disabled all built-in tools for agents on this request. */
+  readonly allBuiltInToolsDisabled?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -284,13 +325,16 @@ export const hiddenWhileThreadGroupsOff = (): boolean => {
 };
 
 /** `McpSchema.EnabledWhen` for built-in tools an agent thread's settings turned off. */
-export const hiddenWhileBuiltInToolGroupDisabled = (group: BuiltInToolGroup): boolean => {
+export const hiddenWhileBuiltInToolGroupDisabled = (
+  group: BuiltInToolGroup | undefined,
+): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return (
     scope === undefined ||
     callerThread(scope) === undefined ||
-    !scope.disabledBuiltInToolGroups?.includes(group)
+    (scope.allBuiltInToolsDisabled !== true &&
+      (group === undefined || !scope.disabledBuiltInToolGroups?.includes(group)))
   );
 };
 

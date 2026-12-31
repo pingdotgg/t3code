@@ -7,6 +7,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -16,7 +17,7 @@ import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHo
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
-import { agentMessageId, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { type AgentTurn, agentMessageId, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -1224,7 +1225,7 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
 );
@@ -5197,6 +5198,94 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
 );
 
 it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
+  it.effect(
+    "rejects schema requests before provider startup when structured output is disabled",
+    () =>
+      Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const workspaceRoot = "/tmp/workflow-output-disabled";
+        const projectId = ProjectId.make("workflow-output-disabled");
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}:project`),
+          projectId,
+          title: "Workflow output",
+          workspaceRoot,
+        });
+        yield* Effect.addFinalizer(() =>
+          settings.updateSettings({ disabledBuiltInToolGroups: [] }).pipe(Effect.ignore),
+        );
+        const open = vi
+          .spyOn(sessions, "open")
+          .mockImplementation(({ threadId }) =>
+            Effect.fail(new ProviderWorkspaceMissingError({ threadId, cwd: workspaceRoot })),
+          );
+        yield* Effect.addFinalizer(() => Effect.sync(() => open.mockRestore()));
+        const outputSchema = { type: "object" } as const;
+        const input = {
+          origin: { runId: "workflow-output-disabled", workflow: "output", step: "step" },
+          title: "Step",
+          prompt: "Produce the requested result.",
+          outputSchema,
+          model: modelSelection,
+          project: projectId,
+          environment: undefined,
+          thread: undefined,
+        };
+        const waitStarting = (turn: AgentTurn) =>
+          eventSink.stream({ threadId: ThreadId.make(turn.threadId), afterSequence: 0 }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                (event.type === "run.created" || event.type === "run.updated") &&
+                event.payload.id === turn.turnId &&
+                event.payload.status === "starting",
+            ),
+            Stream.runHead,
+            Effect.asVoid,
+          );
+        const checkBlocked = Effect.fn(function* (turn: AgentTurn) {
+          yield* waitStarting(turn);
+          yield* worker.drain();
+          assert.equal(open.mock.calls.length, 0);
+          const projection = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
+          const run = projection.runs.find((candidate) => candidate.id === turn.turnId);
+          assert.deepInclude(run, { status: "failed", startedAt: null, outputSchema });
+          assert.isEmpty(projection.providerTurns);
+          const result = yield* agents.result(turn);
+          assert.include(result, { ending: "failed", refused: true });
+          assert.include(result.detail, "Settings > Tools");
+        });
+        const first = yield* agents.start({ ...input, key: `${projectId}/step/0` });
+        yield* settings.updateSettings({ disabledBuiltInToolGroups: ["structuredOutput"] });
+        yield* checkBlocked(first);
+
+        yield* settings.updateSettings({ disabledBuiltInToolGroups: ["all"] });
+        const next = yield* agents.start({
+          ...input,
+          key: `${projectId}/step/0/correct/0`,
+          project: undefined,
+          thread: first.threadId,
+        });
+        yield* checkBlocked(next);
+
+        const plain = yield* agents.start({
+          ...input,
+          key: `${projectId}/plain/0`,
+          outputSchema: undefined,
+          project: undefined,
+          thread: first.threadId,
+        });
+        yield* waitStarting(plain);
+        yield* worker.drain();
+        assert.equal(open.mock.calls.length, 1);
+      }).pipe(Effect.provide(layerWorkflowAgentThreads)),
+  );
+
   it.effect.each([
     { name: "new", outcome: "starting", cancelled: false, recorded: true },
     { name: "continued", outcome: "starting", cancelled: false, recorded: true },

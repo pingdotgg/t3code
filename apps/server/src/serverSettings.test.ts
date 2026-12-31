@@ -166,6 +166,47 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps unknown built-in tool group IDs when toggling known groups", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ disabledBuiltInToolGroups: ["futureGroup", "ci"] }),
+      );
+
+      assert.deepEqual((yield* service.getSettings).disabledBuiltInToolGroups, [
+        "futureGroup",
+        "ci",
+      ]);
+      const toggled = yield* service.updateSettings({
+        setBuiltInToolGroupOff: { group: "ci", off: false },
+      });
+      assert.deepEqual(toggled.disabledBuiltInToolGroups, ["futureGroup"]);
+      yield* service.updateSettings({
+        setBuiltInToolGroupOff: { group: "issues", off: true },
+      });
+      const raw = yield* fs.readFileString(config.settingsPath);
+      assert.include(raw, "futureGroup");
+      const saved = yield* decodeServerSettingsJson(raw);
+      assert.deepEqual(saved.disabledBuiltInToolGroups, ["futureGroup", "issues"]);
+
+      const allOff = yield* service.updateSettings({
+        setBuiltInToolGroupOff: { group: "all", off: true },
+      });
+      assert.deepEqual(allOff.disabledBuiltInToolGroups, ["futureGroup", "issues", "all"]);
+      const restored = yield* service.updateSettings({
+        setBuiltInToolGroupOff: { group: "all", off: false },
+      });
+      assert.deepEqual(restored.disabledBuiltInToolGroups, ["futureGroup", "issues"]);
+      const restoredRaw = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.deepEqual(restoredRaw.disabledBuiltInToolGroups, ["futureGroup", "issues"]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -257,24 +298,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("reads telemetry as off from a settings file that exists but cannot be read", () =>
+  it.effect("uses first-run defaults only when the settings file is missing", () =>
     Effect.gen(function* () {
       const { settingsPath } = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
-      const savedTier = Effect.map(
-        ServerSettingsModule.readServerSettingsFromDisk,
-        (settings) => settings.telemetryTier,
-      );
-      // No file is a first run.
-      assert.equal(yield* savedTier, "minimal");
+      const readSettings = ServerSettingsModule.readServerSettingsFromDisk;
+      assert.deepInclude(yield* readSettings, {
+        telemetryTier: "minimal",
+        disabledBuiltInToolGroups: DEFAULT_SERVER_SETTINGS.disabledBuiltInToolGroups,
+      });
       yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "full" }`);
-      assert.equal(yield* savedTier, "full");
+      assert.equal((yield* readSettings).telemetryTier, "full");
       yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "off"`);
-      assert.equal(yield* savedTier, "off");
-      // A read error is not a missing file: a directory stands in for a file that cannot be read.
+      assert.deepInclude(yield* readSettings, {
+        telemetryTier: "off",
+        disabledBuiltInToolGroups: ["all"],
+      });
+      // A directory at the settings path causes a read error.
       yield* fs.remove(settingsPath);
       yield* fs.makeDirectory(settingsPath);
-      assert.equal(yield* savedTier, "off");
+      assert.deepInclude(yield* readSettings, {
+        telemetryTier: "off",
+        disabledBuiltInToolGroups: ["all"],
+      });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -2021,6 +2067,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isFalse(settings.enableAgentBrowserAccess);
       assert.isFalse(settings.promptSuggestionsEnabled);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
+      assert.deepEqual(settings.disabledBuiltInToolGroups, ["all"]);
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
@@ -2060,14 +2107,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     );
 
     it.effect("vets built-in tool group toggles against the lock, not the stored list", () => {
-      const layer = layerServerSettings({
+      const toolGroupPolicy: ManagedPolicyDocument = {
         ...policy,
         settings: { disabledBuiltInToolGroups: { value: ["issues"], locked: true } },
-      });
+      };
       return Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
         const { settingsPath } = yield* ServerConfig.ServerConfig;
         const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(settingsPath, '{"disabledBuiltInToolGroups":');
+        const unreadable = yield* ServerSettingsModule.readServerSettingsFromDisk.pipe(
+          Effect.provide(ManagedPolicy.layerTest(toolGroupPolicy)),
+        );
+        assert.deepEqual(unreadable.disabledBuiltInToolGroups, ["issues"]);
+
         yield* fs.writeFileString(settingsPath, '{"disabledBuiltInToolGroups":["ci","themes"]}');
 
         const rejected = yield* service
@@ -2075,13 +2128,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           .pipe(Effect.flip);
         assert.equal(rejected.operation, "write-managed-setting");
         assert.equal(rejected.managedSetting, "disabledBuiltInToolGroups");
+        const allRejected = yield* service
+          .updateSettings({ setBuiltInToolGroupOff: { group: "all", off: true } })
+          .pipe(Effect.flip);
+        assert.equal(allRejected.managedSetting, "disabledBuiltInToolGroups");
+
         const allowed = yield* service.updateSettings({
           setBuiltInToolGroupOff: { group: "ci", off: false },
         });
         assert.deepEqual(allowed.disabledBuiltInToolGroups, ["issues"]);
         const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
         assert.deepEqual(saved.disabledBuiltInToolGroups, ["ci", "themes"]);
-      }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(layerServerSettings(toolGroupPolicy)));
     });
 
     it.effect("lays locks over the user's own and per-project values without persisting them", () =>

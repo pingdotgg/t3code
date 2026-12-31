@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import { effectiveAgentFeedbackMode } from "@t3tools/contracts/settings";
 import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -679,11 +680,7 @@ export const layerWithOptions = (
       const agentFeedbackMode = Option.isNone(serverSettings)
         ? Effect.succeed("off" as const)
         : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) =>
-              settings.disabledBuiltInToolGroups.includes("feedback")
-                ? ("off" as const)
-                : settings.agentFeedback.mode,
-            ),
+            Effect.map((settings) => effectiveAgentFeedbackMode(settings)),
             Effect.orElseSucceed(() => "off" as const),
           );
       const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) => ({

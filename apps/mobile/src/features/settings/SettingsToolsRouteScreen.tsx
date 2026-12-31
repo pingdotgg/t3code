@@ -8,9 +8,9 @@ import {
   type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
 import {
-  BUILT_IN_TOOLS_DESCRIPTION,
   BUILT_IN_TOOLS_TITLE,
-  builtInToolGroupRows,
+  builtInToolsFooter,
+  builtInToolsSettings,
 } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
@@ -31,6 +31,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { ScopedSettingSwitch } from "./components/ScopedSettingSwitch";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
 import { toolCommands, useTools, useToolsEnvironment } from "./tools";
@@ -127,23 +128,44 @@ function BuiltInToolsSection(props: {
   readonly projectSelected: boolean;
 }) {
   const m = useMessages();
-  const rows = builtInToolGroupRows(props.environments, props.projectSelected);
-  if (rows.length === 0) return null;
+  const builtInTools = builtInToolsSettings(props.environments, props.projectSelected);
+  if (builtInTools === null) return null;
+  const { master, groupsDisabled, groupNote, sections } = builtInTools;
+  const renderSwitch = (row: typeof master) => (
+    <ScopedSettingSwitch
+      key={row.key}
+      label={m(row.label)}
+      {...(row.description === null ? {} : { description: m(row.description) })}
+      targets={row.targets}
+      write={(environment, checked) =>
+        toolCommands(environment.environmentId).save(row.patch(checked))
+      }
+    />
+  );
   return (
-    <SettingsSection
-      separated
-      title={m(BUILT_IN_TOOLS_TITLE)}
-      footer={m(BUILT_IN_TOOLS_DESCRIPTION)}
-    >
-      {rows.map((row) => (
-        <ScopedSettingSwitch
-          key={row.group}
-          label={m(row.label)}
-          targets={row.targets}
-          write={(environment, on) => toolCommands(environment.environmentId).save(row.patch(on))}
-        />
+    <>
+      <SettingsSection title={m(BUILT_IN_TOOLS_TITLE)} footer={builtInToolsFooter(groupNote, m)}>
+        {renderSwitch(master)}
+      </SettingsSection>
+      {sections.map(({ id, title, rows }) => (
+        <SettingsSection key={id} separated title={m(title)}>
+          {rows.map((row) =>
+            groupsDisabled ? (
+              <SettingsSwitchRow
+                key={row.key}
+                label={m(row.label)}
+                {...(row.description === null ? {} : { subtitle: m(row.description) })}
+                value={false}
+                disabled
+                onValueChange={() => {}}
+              />
+            ) : (
+              renderSwitch(row)
+            ),
+          )}
+        </SettingsSection>
       ))}
-    </SettingsSection>
+    </>
   );
 }
 

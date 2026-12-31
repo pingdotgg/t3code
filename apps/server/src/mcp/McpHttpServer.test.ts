@@ -9,6 +9,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { BUILT_IN_TOOL_GROUPS, ServerSettingsError } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -1553,6 +1554,11 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
+            ...(token === "linked"
+              ? {
+                  [McpInvocationContext.SENDER_THREAD_HEADER]: "peer/remote-thread/Remote%20thread",
+                }
+              : {}),
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -2023,7 +2029,7 @@ it("lists t3_submit_output to a proxying client before any search", () => {
   expect(exposure.isListed("session", "t3_submit_output", "deferred-proxy")).toBe(true);
 });
 
-it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
+it.effect("loads deferred tools on search and applies tool settings on every request", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const registryContext = yield* Layer.build(layerSessionRegistry);
@@ -2113,6 +2119,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           }),
         ),
       ).pipe(Layer.provide(DeviceService.layer.pipe(Layer.provide(NetService.layer))));
+      const support = yield* Layer.build(makeLayerMcpSupport("t3-mcp-proxy-test-"));
+      const settings = Context.get(support, ServerSettings.ServerSettingsService);
+      let settingsUnavailable = false;
+      const clientToken = "linked-client-token";
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
           McpHttpServer.toolkitRegistration(
@@ -2132,19 +2142,55 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ).pipe(
         Layer.provide(layerDevice),
         Layer.provide(layerLiveThreadShell),
-        Layer.provide(makeLayerMcpSupport("t3-mcp-proxy-test-")),
+        Layer.provide(
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            ...settings,
+            getSettings: Effect.suspend(() =>
+              settingsUnavailable
+                ? Effect.fail(
+                    new ServerSettingsError({ settingsPath: "test", operation: "read-file" }),
+                  )
+                : settings.getSettings,
+            ),
+          }),
+        ),
+        Layer.provide(Layer.succeedContext(support)),
         Layer.provide(Layer.succeedContext(registryContext)),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: (request) =>
+              Effect.succeed(
+                request.headers.authorization === `Bearer ${clientToken}`
+                  ? {
+                      ...invocation,
+                      thread: undefined,
+                      client: {
+                        sessionId: "linked",
+                        label: "Peer",
+                        access: "read-only",
+                        linked: true,
+                      },
+                    }
+                  : undefined,
+              ),
+          }),
+        ),
       );
       yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
+      const session = (
+        token: string,
+        exposure?: "deferred" | "deferred-proxy",
+        extraHeaders?: Record<string, string>,
+      ) =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
             ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
+            ...extraHeaders,
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -2214,7 +2260,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const other = yield* session(otherToken);
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
-      expect(yield* other.listed).toEqual([
+      const expectedDirectTools = [
         "delegate_task",
         "device_close",
         "device_list",
@@ -2224,7 +2270,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
-      ]);
+      ];
+      expect(yield* other.listed).toEqual(expectedDirectTools);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,
@@ -2335,17 +2382,218 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(unknownToolCallArg.error?.message).toContain('Unknown argument "args"');
       expect(unknownToolCallArg.error?.message).toContain("Accepted arguments: name, arguments.");
-      expect(yield* other.listed).toEqual([
-        "delegate_task",
-        "device_close",
-        "device_list",
-        "device_open",
-        "device_screenshot",
-        "oversized_budget_tool",
-        "preview_open",
-        "schedule_task",
-        "small_budget_tool",
-      ]);
+      expect(yield* other.listed).toEqual(expectedDirectTools);
+
+      const linked = yield* session(clientToken, undefined, {
+        [McpInvocationContext.SENDER_THREAD_HEADER]: "peer/remote-thread/Remote%20thread",
+      });
+      const outside = yield* session(clientToken);
+      expect(yield* linked.listed).toContain("preview_open");
+      const outsideTools = yield* outside.listed;
+      expect(outsideTools).toContain("preview_open");
+
+      yield* settings.updateSettings({ disabledBuiltInToolGroups: ["previews", "devices"] });
+      expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
+      expect(yield* linked.listed).not.toContain("preview_open");
+      for (const client of [deferring, proxying]) {
+        expect(
+          (yield* client.call("tool_search", { query: "preview_open" })).result?.structuredContent,
+        ).toEqual({ tools: [] });
+      }
+      expect(
+        (yield* proxying.call("tool_call", { name: "device_screenshot" })).error?.message,
+      ).toContain("Tool 'device_screenshot' not found");
+      expect((yield* other.call("device_screenshot", {})).error?.message).toContain(
+        "Tool 'device_screenshot' not found",
+      );
+
+      for (const disabled of [["all"] as const, BUILT_IN_TOOL_GROUPS, undefined]) {
+        if (disabled === undefined) settingsUnavailable = true;
+        else yield* settings.updateSettings({ disabledBuiltInToolGroups: disabled });
+        for (const client of [other, deferring, proxying, linked]) {
+          expect(yield* client.listed).toEqual([]);
+        }
+        expect(yield* outside.listed).toEqual(outsideTools);
+        expect((yield* linked.call("preview_open", {})).error?.message).toContain(
+          "Tool 'preview_open' not found",
+        );
+        expect((yield* other.call("small_budget_tool", {})).error?.message).toContain(
+          "Tool 'small_budget_tool' not found",
+        );
+        expect(
+          (yield* deferring.call("tool_search", { query: "budget" })).error?.message,
+        ).toContain("Tool 'tool_search' not found");
+        expect(
+          (yield* proxying.call("tool_call", { name: "small_budget_tool" })).error?.message,
+        ).toContain("Tool 'tool_call' not found");
+      }
+
+      settingsUnavailable = false;
+      yield* settings.updateSettings({ disabledBuiltInToolGroups: [] });
+      expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
+      expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      expect(
+        (yield* proxying.call("tool_call", { name: "small_budget_tool" })).result
+          ?.structuredContent,
+      ).toEqual({ ok: true });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "a linked sender gets a terminal refusal when a disabled thread tool is called by name",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const registryContext = yield* Layer.build(layerSessionRegistry);
+        const support = yield* Layer.build(makeLayerMcpSupport("t3-mcp-linked-refusal-"));
+        const settings = Context.get(support, ServerSettings.ServerSettingsService);
+        yield* settings.updateSettings({
+          disabledBuiltInToolGroups: ["threads", "threadMessages"],
+        });
+        const LinkedThreadTools = Toolkit.make(
+          Tool.make("t3_thread_read", {
+            description: "Read a thread.",
+            parameters: Schema.Struct({ threadId: Schema.String }),
+            success: Schema.Struct({ ok: Schema.Boolean }),
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+          Tool.make("t3_thread_wait", {
+            description: "Wait for a thread.",
+            parameters: Schema.Struct({
+              threadId: Schema.String,
+              timeoutMs: Schema.optional(Schema.Number),
+            }),
+            success: Schema.Struct({ ok: Schema.Boolean }),
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+          Tool.make("t3_thread_interrupt", {
+            description: "Interrupt a thread.",
+            parameters: Schema.Struct({ threadId: Schema.String }),
+            success: Schema.Struct({ ok: Schema.Boolean }),
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
+        );
+        const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(
+            McpHttpServer.toolkitRegistration(
+              LinkedThreadTools,
+              McpToolAccess.toLayer(LinkedThreadTools, {
+                t3_thread_read: reads,
+                t3_thread_wait: reads,
+                t3_thread_interrupt: reads,
+              }),
+            ),
+            McpHttpServer.layerToolSearch,
+          ),
+        ).pipe(
+          Layer.provide(layerLiveThreadShell),
+          Layer.provide(Layer.succeedContext(support)),
+          Layer.provide(Layer.succeedContext(registryContext)),
+          Layer.provide(
+            Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+              authenticate: (request) =>
+                Effect.succeed(
+                  request.headers.authorization === "Bearer linked"
+                    ? {
+                        ...invocation,
+                        thread: undefined,
+                        client: {
+                          sessionId: "linked",
+                          label: "Peer",
+                          access: "read-only",
+                          linked: true,
+                        },
+                      }
+                    : request.headers.authorization === "Bearer direct"
+                      ? invocation
+                      : undefined,
+                ),
+            }),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const rpc = (token: string, method: "tools/list" | "tools/call", params: object) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+              ...(token === "linked"
+                ? {
+                    [McpInvocationContext.SENDER_THREAD_HEADER]:
+                      "peer/remote-thread/Remote%20thread",
+                  }
+                : {}),
+            };
+            const initialize = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const text = yield* httpClient
+              .post("/mcp", {
+                headers: {
+                  ...headers,
+                  "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                  "mcp-protocol-version": "2025-06-18",
+                },
+                body: HttpBody.text(
+                  JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+                  "application/json",
+                ),
+              })
+              .pipe(Effect.flatMap((response) => response.text));
+            return text
+              .split("\n")
+              .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
+              .map((line) => JSON.parse(line.replace(/^data: /u, "")))
+              .find((message) => message.id === 2);
+          });
+        const linked = yield* rpc("linked", "tools/list", {}).pipe(
+          Effect.map((body) =>
+            (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools.map(
+              (tool) => tool.name,
+            ),
+          ),
+        );
+        expect(linked).not.toContain("t3_thread_wait");
+        expect(linked).not.toContain("t3_thread_read");
+        expect(linked).not.toContain("t3_thread_interrupt");
+
+        const refusal = yield* rpc("linked", "tools/call", {
+          name: "t3_thread_wait",
+          arguments: { threadId: "remote-thread", timeoutMs: 1 },
+        });
+        expect((refusal as { result: { isError: boolean } }).result.isError).toBe(true);
+        const text =
+          (refusal as { result: { content: ReadonlyArray<{ text: string }> } }).result?.content[0]
+            ?.text ?? "";
+        expect(JSON.parse(text)).toMatchObject({ code: "capability_denied" });
+        expect(JSON.parse(text)).toMatchObject({
+          message: expect.stringContaining("may still be running"),
+        });
+        expect(JSON.parse(text)).toMatchObject({
+          message: expect.stringContaining("Thread messages"),
+        });
+
+        const direct = yield* rpc("direct", "tools/list", {});
+        expect(direct).toMatchObject({ result: { tools: [] } });
+        const directCall = yield* rpc("direct", "tools/call", {
+          name: "t3_thread_wait",
+          arguments: { threadId: "thread-mcp-test", timeoutMs: 1 },
+        });
+        expect(directCall).toMatchObject({
+          error: { message: expect.stringContaining("not found") },
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

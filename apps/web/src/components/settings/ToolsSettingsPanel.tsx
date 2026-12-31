@@ -22,6 +22,7 @@ import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucid
 import { type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { textDirection } from "../../textDirection";
 import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
@@ -52,6 +53,7 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
+import { SETTINGS_ROW_DIVIDERS } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -80,7 +82,7 @@ import {
   saveMcpServerPatch,
   BUILT_IN_TOOLS_DESCRIPTION,
   BUILT_IN_TOOLS_TITLE,
-  builtInToolGroupRows,
+  builtInToolsSettings,
   type McpServerNote,
   type McpServerNoteTone,
   type McpServerSource,
@@ -422,48 +424,79 @@ function BuiltInToolGroupsSection({
   readonly canWriteSettings: boolean;
   readonly projectScoped: boolean;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const rows = builtInToolGroupRows(
-    [{ settings, builtInToolGroups, policy, canWriteSettings }],
+  const builtInTools = builtInToolsSettings(
+    [{ environmentId, settings, builtInToolGroups, policy, canWriteSettings }],
     projectScoped,
   );
-  if (rows.length === 0) return null;
+  if (builtInTools === null) return null;
+  const { master, groupsDisabled, groupNote, sections } = builtInTools;
+  const footer = m(BUILT_IN_TOOLS_DESCRIPTION);
+  const renderRow = (row: typeof master, isMaster = false) => {
+    const target = row.targets[0];
+    if (!target) return null;
+    const reason = target.blocked.on === null ? undefined : m(target.blocked.on);
+    const label = m(row.label);
+    const description = row.description === null ? undefined : m(row.description);
+    const status = isMaster && groupNote !== null ? m(groupNote) : undefined;
+    const control = (
+      <Switch
+        checked={target.on}
+        disabled={reason !== undefined}
+        onCheckedChange={(checked) =>
+          void updateSettings({ environmentId, input: { patch: row.patch(checked) } })
+        }
+        aria-label={label}
+      />
+    );
+    return (
+      <SettingsRow
+        key={row.key}
+        title={label}
+        description={
+          description === undefined ? undefined : (
+            <span dir={textDirection(description)}>{description}</span>
+          )
+        }
+        status={
+          status === undefined ? undefined : <span dir={textDirection(status)}>{status}</span>
+        }
+        control={
+          !isMaster && groupsDisabled ? (
+            control
+          ) : (
+            <EditControl
+              lockedReason={target.managed ? reason : undefined}
+              disabledReason={target.managed ? undefined : reason}
+            >
+              {control}
+            </EditControl>
+          )
+        }
+      />
+    );
+  };
   return (
     <FoldedSettingsSection id="built-in-tools" title={m(BUILT_IN_TOOLS_TITLE)}>
-      <p className="px-3 py-3 text-xs leading-normal text-muted-foreground sm:px-4">
-        {m(BUILT_IN_TOOLS_DESCRIPTION)}
-      </p>
-      {rows.map((row) => {
-        const target = row.targets[0];
-        if (!target) return null;
-        const reasonRaw = target.blocked.on;
-        const reason = reasonRaw === undefined || reasonRaw === null ? undefined : m(reasonRaw);
-        const lockedReason = target.managed ? reason : undefined;
-        const disabledReason = target.managed ? undefined : reason;
+      {renderRow(master, true)}
+      {sections.map(({ id, title, rows }) => {
+        const heading = m(title);
         return (
-          <SettingsRow
-            key={row.group}
-            title={m(row.label)}
-            control={
-              <EditControl lockedReason={lockedReason} disabledReason={disabledReason}>
-                <Switch
-                  checked={target.on}
-                  disabled={reason !== undefined}
-                  onCheckedChange={(checked) =>
-                    void updateSettings({
-                      environmentId,
-                      input: { patch: row.patch(checked) },
-                    })
-                  }
-                  aria-label={gt`Enable ${{ toolGroup: m(row.label) }}`}
-                />
-              </EditControl>
-            }
-          />
+          <div key={id}>
+            <h3
+              className="px-3 pt-2.5 pb-1 text-xs font-medium text-muted-foreground sm:px-4"
+              dir={textDirection(heading)}
+            >
+              {heading}
+            </h3>
+            <div className={SETTINGS_ROW_DIVIDERS}>{rows.map((row) => renderRow(row))}</div>
+          </div>
         );
       })}
+      <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4" dir={textDirection(footer)}>
+        {footer}
+      </p>
     </FoldedSettingsSection>
   );
 }
@@ -527,7 +560,10 @@ function McpServerRows({
   );
   const notice =
     editDisabledReason === undefined ? null : (
-      <p className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl">
+      <p
+        className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl"
+        dir={textDirection(editDisabledReason)}
+      >
         {editDisabledReason}
       </p>
     );
@@ -580,15 +616,19 @@ function McpServerRows({
   }
 
   const offImpact = gatewayOffImpact(query.data.enabled, query.data.servers);
+  const offImpactMessage = offImpact === null ? null : m(GATEWAY_OFF_MESSAGES[offImpact]);
   const { groups, showGroupHeaders } = groupMcpServers(query.data.servers);
   const gridCols = canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY;
   const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
 
   return section(
     <>
-      {offImpact !== null ? (
-        <p className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl">
-          {m(GATEWAY_OFF_MESSAGES[offImpact])}
+      {offImpactMessage !== null ? (
+        <p
+          className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl"
+          dir={textDirection(offImpactMessage)}
+        >
+          {offImpactMessage}
         </p>
       ) : null}
       {notice}

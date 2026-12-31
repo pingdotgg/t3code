@@ -35,6 +35,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
@@ -61,6 +62,10 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
+import {
+  isPeerToolUnavailable as isToolUnavailable,
+  PeerToolUnavailable,
+} from "./PeerMcpClient.ts";
 import {
   REMOTE_QUESTION_MESSAGE_PREFIX,
   remoteQuestionNotice,
@@ -158,20 +163,28 @@ export class RemoteDelegation extends Context.Service<
   }
 >()("t3/peer/RemoteDelegation") {}
 
+const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
+
 /** The other side refused because the thread there runs above this caller's modes. */
 const isModeRefusal = (error: OrchestratorMcpFailure) =>
   error.code === "runtime_mode_escalation_denied" ||
   error.code === "interaction_mode_escalation_denied";
 
 /**
- * Refusals that following again cannot change: the link was revoked, expired
- * or forgotten, or the thread or run there is gone. Anything else (the other
- * machine asleep, a dropped route) is worth retrying.
+ * Refusals that leave no reachable work to stop: the link is revoked or expired,
+ * or the thread or run is gone.
  */
 const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "capability_denied" ||
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
+
+const asSentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+const stopUnavailable = (error: PeerToolUnavailable, remote: OrchestrationV2RemoteTaskChild) => {
+  const group = error.tool === "t3_thread_read" ? "Thread management" : "Thread messages";
+  return `${asSentence(error.message)} Check that ${group} is enabled in Settings → Tools in ${remote.label}. Open thread ${remote.threadId} there to stop it.`;
+};
 
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
@@ -1038,9 +1051,9 @@ const make = Effect.gen(function* () {
 
   /**
    * Waits for the task's run there to end, completes the task here, and stops it there if it
-   * ended here first. A revoked, expired or forgotten link, or a thread or run gone there,
-   * fails the task with nothing left to stop; repeated defects here fail it too. Anything else
-   * (the other machine asleep, a dropped route) is retried with back-off, and so is completing.
+   * ended here first. A refused tool fails the task without assuming the remote run stopped.
+   * A revoked, expired or forgotten link, a missing thread or run, and repeated defects also
+   * fail the task. An offline peer or dropped route is retried with backoff.
    */
   const follow = (
     parentThreadId: ThreadId,
@@ -1053,6 +1066,24 @@ const make = Effect.gen(function* () {
         defects = 0;
       });
       return followOnce(parentThreadId, taskId, questions).pipe(
+        Effect.catchIf(isToolUnavailable, (error) =>
+          Effect.gen(function* () {
+            const { task } = yield* readTask(parentThreadId, taskId);
+            if (task?.remoteChild === undefined) return true;
+            const remote = task.remoteChild;
+            if (task.result === null) {
+              yield* complete(
+                parentThreadId,
+                taskId,
+                "failed",
+                `Unable to follow the delegated task. ${stopUnavailable(error, remote)}`,
+                undefined,
+              );
+            }
+            // Re-read in case a concurrent Stop still needs to be sent.
+            return false;
+          }),
+        ),
         Effect.tap(noDefect),
         // `false` means it is still running there: follow again straight away.
         Effect.repeat({ while: (done) => !done }),
@@ -1130,13 +1161,14 @@ const make = Effect.gen(function* () {
         // Named for its run too: a follow-up task shares the thread there and counts its own stops.
         const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
         yield* stopTaskThere(scope, remote, key).pipe(
-          // Its thread there now runs above what this side may touch, say
-          // because the parent here was lowered since; no retry changes that.
-          Effect.catchIf(isModeRefusal, (error) =>
-            Effect.logWarning("A linked environment refused to stop a delegated task", {
-              taskId,
-              reason: error.message,
-            }),
+          // An explicit refusal is not an offline peer. Do not keep retrying a stop it rejected.
+          Effect.catchIf(
+            (error) => isModeRefusal(error) || isToolUnavailable(error),
+            (error) =>
+              Effect.logWarning("A linked environment refused to stop a delegated task", {
+                taskId,
+                reason: isToolUnavailable(error) ? stopUnavailable(error, remote) : error.message,
+              }),
           ),
         );
         yield* complete(
@@ -1365,7 +1397,7 @@ const make = Effect.gen(function* () {
         input.clientRequestId ?? (yield* random.uuidV4())
       }`;
       if (task.result !== null) {
-        // Best effort: the result stands whether or not the stop gets there.
+        // Best effort: the result stands whether or not the stop gets there, unless the peer refuses.
         yield* stopThere(there, remote, key, reason).pipe(
           Effect.andThen(
             complete(
@@ -1377,7 +1409,22 @@ const make = Effect.gen(function* () {
               remote.stopCount,
             ),
           ),
-          Effect.ignoreCause({ log: true }),
+          Effect.catchCause((cause) => {
+            const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+            if (error !== undefined && isToolUnavailable(error)) {
+              return Effect.fail(
+                new PeerToolUnavailable({
+                  code: error.code,
+                  message: stopUnavailable(error, remote),
+                  tool: error.tool,
+                }),
+              );
+            }
+            if (error !== undefined && isOrchestratorFailure(error) && isModeRefusal(error)) {
+              return Effect.fail(error);
+            }
+            return Effect.failCause(cause).pipe(Effect.ignoreCause({ log: true }));
+          }),
         );
         return {
           taskId: task.id,
@@ -1391,7 +1438,9 @@ const make = Effect.gen(function* () {
       // here; its follower keeps trying to stop it there, across restarts.
       const unstopped = yield* stopTaskThere(there, remote, key, reason).pipe(
         Effect.as(undefined),
-        Effect.catch((error) => Effect.succeed(error.message)),
+        Effect.catch((error) =>
+          Effect.succeed(isToolUnavailable(error) ? stopUnavailable(error, remote) : error.message),
+        ),
       );
       const cancelled = reason === undefined ? "Cancelled." : `Cancelled: ${reason}`;
       yield* complete(

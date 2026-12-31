@@ -2,6 +2,7 @@ import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { effectiveAgentFeedbackMode } from "@t3tools/contracts/settings";
 import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderFailure,
@@ -2306,11 +2307,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           { agent: "copilot", cwd: threadCwd, environment },
         );
         const agentFeedback = yield* host.settings.get.pipe(
-          Effect.map((settings) =>
-            settings.disabledBuiltInToolGroups.includes("feedback")
-              ? ("off" as const)
-              : settings.agentFeedback.mode,
-          ),
+          Effect.map((settings) => effectiveAgentFeedbackMode(settings)),
           Effect.orElseSucceed(() => "off" as const),
         );
         const config: SessionConfig = {

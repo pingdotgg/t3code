@@ -6,10 +6,20 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
+
+it("keeps the secret ban when T3 tools are still absent", () => {
+  for (const text of [
+    T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+    t3CodeOrchestrationSections().join("\n\n"),
+  ]) {
+    assert.include(text, "Never ask for secrets in chat.");
+  }
+});
 
 describe("T3 device instructions", () => {
   it.each([

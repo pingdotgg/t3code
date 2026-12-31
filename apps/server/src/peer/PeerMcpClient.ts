@@ -54,6 +54,19 @@ export class PeerMcpClient extends Context.Service<
   }
 >()("t3/peer/PeerMcpClient") {}
 
+/** MCP reports hidden and unknown tools alike as invalid params. */
+export class PeerToolUnavailable extends OrchestratorMcpFailure.extend<PeerToolUnavailable>(
+  "PeerToolUnavailable",
+)({ tool: Schema.String }) {}
+export const isPeerToolUnavailable = Schema.is(PeerToolUnavailable);
+
+/** Thread tools a destination refuses as a result when the calling thread disabled their group there. */
+const REFUSED_THREAD_TOOLS: ReadonlySet<string> = new Set([
+  "t3_thread_read",
+  "t3_thread_wait",
+  "t3_thread_interrupt",
+]);
+
 const ToolCallResponse = Schema.Struct({
   result: Schema.optional(
     Schema.Struct({
@@ -389,8 +402,11 @@ const make = Effect.gen(function* () {
         ),
       );
       if (body.error !== undefined) {
+        const { code, message } = body.error;
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          code === -32602 && message === `Tool '${input.tool}' not found`
+            ? new PeerToolUnavailable({ code: "invalid_request", message, tool: input.tool })
+            : new OrchestratorMcpFailure({ code: "invalid_request", message }),
         );
       }
       if (body.result === undefined) {
@@ -403,19 +419,22 @@ const make = Effect.gen(function* () {
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
+        if (refused._tag === "Some") {
+          const { code, message } = refused.value;
+          return Result.fail(
+            ToolFailures.atStage(
+              code === "capability_denied" && REFUSED_THREAD_TOOLS.has(input.tool)
+                ? new PeerToolUnavailable({ code, message, tool: input.tool })
+                : new OrchestratorMcpFailure({ code, message }),
+              "peer_refusal",
+            ),
+          );
+        }
         return Result.fail(
-          refused._tag === "Some"
-            ? ToolFailures.atStage(
-                new OrchestratorMcpFailure({
-                  code: refused.value.code,
-                  message: refused.value.message,
-                }),
-                "peer_refusal",
-              )
-            : ToolFailures.orchestrationFailure(
-                "peer_refusal",
-                text || "The linked environment refused the call.",
-              ),
+          ToolFailures.orchestrationFailure(
+            "peer_refusal",
+            text || "The linked environment refused the call.",
+          ),
         );
       }
       const success = Schema.fromJsonString(input.success);

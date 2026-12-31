@@ -11,9 +11,9 @@ import {
 } from "@t3tools/client-runtime/tools-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  BUILT_IN_TOOLS_DESCRIPTION,
   BUILT_IN_TOOLS_TITLE,
-  builtInToolGroupRows,
+  builtInToolsFooter,
+  builtInToolsSettings,
 } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
@@ -29,7 +29,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { McpServerIcon } from "../../ui/McpServerIcon.tsx";
 import { isMcpSignInSheetOpen, openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
-import { ActionRow, Note, SettingsPage } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
@@ -46,6 +46,7 @@ export function ToolsScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { environments, online, rows, projectSelected } = useTools();
+  const builtInTools = builtInToolsSettings(online, projectSelected);
   const addable = online.filter(
     (environment) => toolAddLock(environment, projectSelected) === null,
   );
@@ -66,13 +67,7 @@ export function ToolsScreen() {
             {m(msg("Use the filter above to select a connected environment."))}
           </Note>
         ) : null}
-        {online.length === 0 ? null : (
-          <BuiltInToolsSection
-            key="built-in"
-            environments={online}
-            projectSelected={projectSelected}
-          />
-        )}
+        {builtInTools === null ? null : renderBuiltInToolsSections(builtInTools, m)}
         {unreadToolsEnvironments(environments).length > 0 ? (
           <UnreadToolsSection key="unread" environments={environments} />
         ) : null}
@@ -118,28 +113,50 @@ export function ToolsScreen() {
   );
 }
 
-function BuiltInToolsSection(props: {
-  readonly environments: ReadonlyArray<ToolsEnvironment>;
-  readonly projectSelected: boolean;
-}) {
-  const m = useMessages();
-  const rows = builtInToolGroupRows(props.environments, props.projectSelected);
-  if (rows.length === 0) return null;
+function renderBuiltInToolsSections(
+  {
+    master,
+    groupsDisabled,
+    groupNote,
+    sections,
+  }: NonNullable<ReturnType<typeof builtInToolsSettings<ToolsEnvironment>>>,
+  m: ReturnType<typeof useMessages>,
+) {
+  const renderSwitch = (row: typeof master) => (
+    <ScopedSettingSwitch
+      key={row.key}
+      title={m(row.label)}
+      {...(row.description === null ? {} : { description: m(row.description) })}
+      targets={row.targets}
+      write={(environment, checked) =>
+        toolCommands(environment.environmentId).save(row.patch(checked))
+      }
+    />
+  );
   return (
-    <GroupedSection
-      separated
-      title={m(BUILT_IN_TOOLS_TITLE)}
-      footer={m(BUILT_IN_TOOLS_DESCRIPTION)}
-    >
-      {rows.map((row) => (
-        <ScopedSettingSwitch
-          key={row.group}
-          title={m(row.label)}
-          targets={row.targets}
-          write={(environment, on) => toolCommands(environment.environmentId).save(row.patch(on))}
-        />
+    <>
+      <GroupedSection title={m(BUILT_IN_TOOLS_TITLE)} footer={builtInToolsFooter(groupNote, m)}>
+        {renderSwitch(master)}
+      </GroupedSection>
+      {sections.map(({ id, title, rows }) => (
+        <GroupedSection key={id} separated title={m(title)}>
+          {rows.map((row) =>
+            groupsDisabled ? (
+              <ToggleRow
+                key={row.key}
+                title={m(row.label)}
+                {...(row.description === null ? {} : { description: m(row.description) })}
+                value={false}
+                disabled
+                onChange={() => {}}
+              />
+            ) : (
+              renderSwitch(row)
+            ),
+          )}
+        </GroupedSection>
       ))}
-    </GroupedSection>
+    </>
   );
 }
 

@@ -1288,15 +1288,56 @@ export const BUILT_IN_TOOL_GROUPS = [
   "pullRequests",
   "ci",
   "issues",
-  "devices",
-  "themes",
   "projects",
-  "mcpServers",
-  "feedback",
+  "worktrees",
+  "delegation",
+  "threads",
+  "threadMessages",
+  "workflows",
   "scheduledTasks",
+  "messages",
+  "secrets",
+  "attachments",
+  "structuredOutput",
+  "previews",
+  "html",
+  "devices",
+  "widgets",
+  "environments",
+  "mcpServers",
+  "themes",
+  "feedback",
 ] as const;
-export const BuiltInToolGroup = Schema.Literals(BUILT_IN_TOOL_GROUPS);
+/**
+ * Every individual group plus the independent `all` override.
+ * `all` is not part of `BUILT_IN_TOOL_GROUPS`; clearing it restores the individual choices.
+ */
+export const BuiltInToolGroup = Schema.Literals([...BUILT_IN_TOOL_GROUPS, "all"]);
 export type BuiltInToolGroup = typeof BuiltInToolGroup.Type;
+
+/**
+ * True when `all` is set or every individual group is disabled. Duplicates and unknown IDs
+ * do not change the result.
+ */
+export function allBuiltInToolsDisabled(disabled: readonly string[]): boolean {
+  if (disabled.includes("all")) return true;
+  const present = new Set(disabled);
+  return BUILT_IN_TOOL_GROUPS.every((group) => present.has(group));
+}
+
+/**
+ * Feedback mode after built-in tool group disables apply. `all` or `feedback` turns it off;
+ * otherwise the stored mode applies.
+ */
+export function effectiveAgentFeedbackMode(settings: {
+  readonly disabledBuiltInToolGroups: readonly string[];
+  readonly agentFeedback: { readonly mode: AgentFeedbackMode };
+}): AgentFeedbackMode {
+  return allBuiltInToolsDisabled(settings.disabledBuiltInToolGroups) ||
+    settings.disabledBuiltInToolGroups.includes("feedback")
+    ? "off"
+    : settings.agentFeedback.mode;
+}
 
 const StorageRetentionDays = Schema.NullOr(
   Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 })),
@@ -1718,8 +1759,11 @@ export const ServerSettings = Schema.Struct({
   disabledAgentMcpServers: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
-  /** Built-in tool groups hidden from agent threads on this environment. */
-  disabledBuiltInToolGroups: Schema.Array(BuiltInToolGroup).pipe(
+  /**
+   * Built-in tool groups hidden from agent threads on this environment. Unknown IDs from newer
+   * servers stay so writes here do not drop them; patches accept only known groups.
+   */
+  disabledBuiltInToolGroups: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2492,7 +2536,10 @@ export const ServerSettingsPatch = Schema.Struct({
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledBuiltInToolGroups: Schema.optionalKey(Schema.Array(BuiltInToolGroup)),
-  /** Toggle one built-in tool group against the latest settings, preserving concurrent edits to others. */
+  /**
+   * Toggle one built-in tool group against the latest settings, preserving concurrent edits to others.
+   * User-only security boundary: agents must not restore their own tools, a deliberate exception to MCP parity.
+   */
   setBuiltInToolGroupOff: Schema.optionalKey(
     Schema.Struct({ group: BuiltInToolGroup, off: Schema.Boolean }),
   ),

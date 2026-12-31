@@ -44,7 +44,7 @@ import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2"
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { BUILT_IN_TOOL_GROUPS } from "@t3tools/contracts/settings";
+import { allBuiltInToolsDisabled } from "@t3tools/contracts/settings";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
@@ -392,12 +392,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows: settings.workflowsEnabled,
       threadGroups: settings.threadGroupsEnabled,
       disabledBuiltInToolGroups: settings.disabledBuiltInToolGroups,
+      allBuiltInToolsDisabled: allBuiltInToolsDisabled(settings.disabledBuiltInToolGroups),
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
       workflows: false,
       threadGroups: false,
-      disabledBuiltInToolGroups: BUILT_IN_TOOL_GROUPS,
+      allBuiltInToolsDisabled: true,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -1690,6 +1691,26 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, advertisingServer));
 });
 
+/** A linked sender's disabled thread tools must refuse the call with a terminal result, not hide the call. */
+const LINKED_DISABLED_REFUSAL: ReadonlySet<string> = new Set([
+  "t3_thread_read",
+  "t3_thread_wait",
+  "t3_thread_interrupt",
+]);
+
+const linkedSender = (scope: McpInvocationContext.McpInvocationScope | undefined): boolean =>
+  scope?.client?.linked === true && scope?.client?.senderThread !== undefined;
+
+const currentInvocationScope = (): McpInvocationContext.McpInvocationScope | undefined => {
+  const fiber = Fiber.getCurrent();
+  return fiber === undefined
+    ? undefined
+    : Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+};
+
+const disabledThreadToolsLabel = (group: ReturnType<typeof builtInToolGroupOf>): string =>
+  group === "threadMessages" ? "Thread messages" : "Thread management";
+
 /** Hides built-in agent tools whose group the calling thread disabled, for list and call alike. */
 const withBuiltInToolGroupGate = Effect.fn("McpHttpServer.withBuiltInToolGroupGate")(function* <
   A,
@@ -1700,8 +1721,11 @@ const withBuiltInToolGroupGate = Effect.fn("McpHttpServer.withBuiltInToolGroupGa
   const gatingServer = McpServer.McpServer.of({
     ...server,
     addTool(options) {
-      const group = builtInToolGroupOf(options.tool.name);
-      if (group === undefined) return server.addTool(options);
+      const special = LINKED_DISABLED_REFUSAL.has(options.tool.name);
+      const group = special
+        ? (builtInToolGroupOf(options.tool.name) ??
+          (options.tool.name === "t3_thread_read" ? "threads" : "threadMessages"))
+        : builtInToolGroupOf(options.tool.name);
       const enabledWhen = Context.getOrUndefined(options.annotations, McpSchema.EnabledWhen);
       return server.addTool({
         ...options,
@@ -1709,9 +1733,33 @@ const withBuiltInToolGroupGate = Effect.fn("McpHttpServer.withBuiltInToolGroupGa
           options.annotations,
           McpSchema.EnabledWhen,
           (profile) =>
-            (enabledWhen === undefined || enabledWhen(profile)) &&
-            McpInvocationContext.hiddenWhileBuiltInToolGroupDisabled(group),
+            (special && linkedSender(currentInvocationScope())
+              ? true
+              : McpInvocationContext.hiddenWhileBuiltInToolGroupDisabled(group)) &&
+            (enabledWhen === undefined || enabledWhen(profile)),
         ),
+        handle: special
+          ? (payload) =>
+              Effect.gen(function* () {
+                const scope = currentInvocationScope();
+                if (
+                  linkedSender(scope) &&
+                  (scope?.allBuiltInToolsDisabled === true ||
+                    (group !== undefined &&
+                      scope?.disabledBuiltInToolGroups?.includes(group) === true))
+                ) {
+                  const failure = new OrchestratorMcpFailure({
+                    code: "capability_denied",
+                    message: `${disabledThreadToolsLabel(group)} is disabled on the destination. The task may still be running. Check the delegated thread there.`,
+                  });
+                  return new McpSchema.CallToolResult({
+                    isError: true,
+                    content: [{ type: "text", text: encodeJsonText(failure) }],
+                  });
+                }
+                return yield* options.handle(payload);
+              })
+          : options.handle,
       });
     },
   });
@@ -1965,7 +2013,19 @@ const layerToolExposure = Layer.effect(
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
+          isEnabled: () => {
+            const scope = currentInvocationScope();
+            return (
+              isToolRegistrationEnabled(annotations) &&
+              !(
+                LINKED_DISABLED_REFUSAL.has(tool.name) &&
+                linkedSender(scope) &&
+                !McpInvocationContext.hiddenWhileBuiltInToolGroupDisabled(
+                  builtInToolGroupOf(tool.name),
+                )
+              )
+            );
+          },
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
@@ -2136,7 +2196,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 /**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
- * Calls are never gated, and every other client lists everything except `tool_search`/`tool_call`.
+ * This listing rule does not restrict calls. Other clients list neither `tool_search` nor `tool_call`.
  */
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
@@ -2146,6 +2206,16 @@ const layerDeferredListing = McpServer.visibility(
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      const sender =
+        Option.getOrUndefined(scope)?.client?.linked === true &&
+        Option.getOrUndefined(scope)?.client?.senderThread !== undefined;
+      if (
+        LINKED_DISABLED_REFUSAL.has(target) &&
+        sender &&
+        !McpInvocationContext.hiddenWhileBuiltInToolGroupDisabled(builtInToolGroupOf(target))
+      ) {
+        return false;
+      }
       if (
         providerSessionId !== undefined &&
         headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
@@ -2166,7 +2236,7 @@ const layerDeferredListing = McpServer.visibility(
 /** Outside layerTools: the clients its budget measures never list `tool_search` or `tool_call`. */
 export const layerToolSearch = Layer.mergeAll(
   servedToolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
-  Layer.effectDiscard(registerToolCall()),
+  Layer.effectDiscard(withBuiltInToolGroupGate(registerToolCall())),
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 
