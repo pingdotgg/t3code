@@ -93,7 +93,7 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
     environmentThreadShells.quietThreadShellAtom(threadRef),
     selectHasRunningSubagents,
   );
-  return useMemo(() => {
+  const { hasSubagents, agentsSegment } = useMemo(() => {
     const family = {
       currentThreadId: threadRef.threadId,
       projection: subagentsSource,
@@ -106,6 +106,18 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
       agentsSegment: hasSubagents ? resolveThreadSubagentsPillSegment(family, m) : null,
     };
   }, [descendantShells, familySettled, hasRunningSubagent, m, subagentsSource, threadRef.threadId]);
+  // Progress updates with the same pill text must not invalidate the composer accessory.
+  const { label, accessibilityLabel, liveCount } = agentsSegment ?? {};
+  return useMemo(
+    () => ({
+      hasSubagents,
+      agentsSegment:
+        label !== undefined && accessibilityLabel !== undefined && liveCount !== undefined
+          ? { label, accessibilityLabel, liveCount }
+          : null,
+    }),
+    [hasSubagents, label, accessibilityLabel, liveCount],
+  );
 }
 
 /**

@@ -154,7 +154,9 @@ export function deriveThreadTurnSubagents(
   let liveCount = 0;
   let settledCount = 0;
   for (const subagent of counted) {
-    const live = isActiveSubagentStatus(subagent.status) ? liveAgentCount(subagent) : 0;
+    const active = isActiveSubagentStatus(subagent.status);
+    if (!active && !isTerminalSubagentStatus(subagent.status)) continue;
+    const live = active ? liveAgentCount(subagent) : 0;
     liveCount += live;
     settledCount += Math.max(1, subagent.workflow?.agents.length ?? 0) - live;
   }
@@ -183,6 +185,7 @@ export function resolveSubagentPillSegment(
     return null;
   }
   const total = turn.liveCount + turn.settledCount;
+  if (total === 0) return null;
   const count = turn.liveCount > 0 ? turn.liveCount : total;
   const label = subagentCountLabel(count, resolve);
   if (turn.liveCount > 0) {
@@ -968,20 +971,20 @@ export function deriveThreadSubagentsOverview(input: {
     return buildNode({ ...entry, depth, parentThreadId: input.currentThreadId });
   };
 
-  const activeWorkflowMemberStatus = (
-    group: SubagentWorkflowGroup,
-  ): OrchestrationV2TurnItemStatus | null => {
+  const activeWorkflowMembers = (group: SubagentWorkflowGroup) => {
+    let count = 0;
     let best: OrchestrationV2TurnItemStatus | null = null;
     for (const member of workflowMembers(group)) {
       if (member.childThreadId === null) continue;
       const shell = shellsById.get(member.childThreadId as ThreadId);
       if (shell === undefined || !isSubagentShellActive(shell)) continue;
+      count += 1;
       const status = shellSubagentStatus(shell);
       if (best === null || remoteSubagentRank(status) > remoteSubagentRank(best)) {
         best = status;
       }
     }
-    return best;
+    return best === null ? null : { status: best, count };
   };
 
   const hasActiveNativeDescendant = (
@@ -1011,7 +1014,7 @@ export function deriveThreadSubagentsOverview(input: {
     if (workflowGroup !== null) {
       if (
         isOrchestrationV2WorkActive(normalizeSubagentStatus(workflowGroup.workflow.status)) ||
-        activeWorkflowMemberStatus(workflowGroup) !== null ||
+        activeWorkflowMembers(workflowGroup) !== null ||
         workflowMembers(workflowGroup).some(
           (member) =>
             member.childThreadId !== null &&
@@ -1194,7 +1197,7 @@ export function deriveThreadSubagentsOverview(input: {
     const { workflowGroup } = node.row;
     if (workflowGroup === null || node.row.subtreeActive) return node;
     const memberActive =
-      activeWorkflowMemberStatus(workflowGroup) !== null ||
+      activeWorkflowMembers(workflowGroup) !== null ||
       workflowMembers(workflowGroup).some(
         (member) =>
           member.childThreadId !== null &&
@@ -1214,13 +1217,14 @@ export function deriveThreadSubagentsOverview(input: {
   let liveCount = 0;
   let settledCount = 0;
   const countRow = (row: ThreadSubagentOverviewRow) => {
-    const effectiveStatus =
-      row.workflowGroup !== null && !row.active
-        ? (activeWorkflowMemberStatus(row.workflowGroup) ?? row.status)
-        : row.status;
+    // Finished workflows can retain stale progress. Only a live child thread revives a member.
+    const resumed =
+      row.workflowGroup !== null && !row.active ? activeWorkflowMembers(row.workflowGroup) : null;
+    const effectiveStatus = resumed?.status ?? row.status;
     totalCount += 1;
     statuses.push(effectiveStatus);
-    if (isActiveSubagentStatus(effectiveStatus)) liveCount += liveAgentCount(row.rawSubagent ?? {});
+    if (isActiveSubagentStatus(effectiveStatus))
+      liveCount += resumed?.count ?? liveAgentCount(row.rawSubagent ?? {});
     else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
   };
   for (const row of rows) countRow(row);

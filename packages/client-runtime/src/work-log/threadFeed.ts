@@ -3067,7 +3067,7 @@ function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadF
   return next;
 }
 
-/** A fold's agents link. An open fold lists its own agents, so it only counts ones running elsewhere. */
+/** Keep the link on an open fold when its entries don't cover the live count, including workflow members. */
 export function runFoldAgentsLink(
   fold: ThreadFeedRunFoldRow,
   resolve: M,

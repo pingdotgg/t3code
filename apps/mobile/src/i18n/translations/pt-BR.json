@@ -6897,7 +6897,6 @@
   "19884bc2089327b0": "Este projeto é um subdiretório do repositório. Escolha outro branch ou adicione a raiz do repositório como projeto para reutilizar este worktree.",
   "3d99040e64e890ed": "Mostra o status completo do Pi",
   "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
-  "da53e8b2e6b0f117": "Abre os subagentes deste turno",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Abrir fila, ", ["count"], " mensagem"], "other": ["Abrir fila, ", ["count"], " mensagens"] }]],
   "ae8b77333f48483d": "Abre as mensagens da fila para enviar agora, editar ou remover",
   "17b875b68b15c9d7": "Rolar até o fim",

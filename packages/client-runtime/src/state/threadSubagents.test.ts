@@ -240,6 +240,14 @@ describe("deriveThreadTurnSubagents", () => {
     ).toBe("2 agents");
   });
 
+  it("does not announce an idle agent as finished", () => {
+    const turn = deriveThreadTurnSubagents({
+      runs: [finishedRun],
+      subagents: [subagent({ id: "parked", status: "idle" })],
+    });
+    expect(resolveSubagentPillSegment(turn)).toBeNull();
+  });
+
   it("counts a second delegated thread as another agent", () => {
     expect(pillWithNextTask("writer")).toBe("1 of 2 agents working");
   });
@@ -579,8 +587,9 @@ describe("deriveThreadSubagentsOverview", () => {
               index: 1,
               childThreadId: workflowMemberId,
               label: "Phase worker",
-              state: "completed",
+              state: "running",
             },
+            { index: 2, label: "Stale worker", state: "queued" },
           ],
         },
         startedAt: at("2026-06-20T00:01:00.000Z"),
@@ -630,6 +639,14 @@ describe("deriveThreadSubagentsOverview", () => {
     });
     expect(overview.totalCount).toBe(4);
     expect(overview.settledCount).toBe(3);
+
+    const resumed = deriveThreadSubagentsOverview({
+      currentThreadId: parentId,
+      projection: { runs, subagents },
+      shells: [...shells, { ...shells[0]!, id: workflowMemberId, activityRunStatus: "running" }],
+    });
+    // Only the resumed member and current worker are live, despite the stale queue.
+    expect(resumed.liveCount).toBe(2);
 
     const remoteChild = {
       environmentId: EnvironmentId.make("linked"),
