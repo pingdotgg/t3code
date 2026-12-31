@@ -81,7 +81,7 @@ GIT AND INTEGRATION
 - Commit only task-owned changes and preserve unrelated/user edits.
 - Commit all source/configuration used by consequential runs before launching them; record the revision in results.
 - Use Git commits, branches, worktrees, and diffs for reproducibility. Hashes are supplementary.
-- Use worktrees when they help isolate concurrent work: pass `workspace: "worktree"` to `spawn` and base-layer creates one under this project's ignored .worktrees/<task>; pass `workspace: "root"` to work in the project folder. base-layer never removes a worktree.
+- Use worktrees when they help isolate concurrent work: pass `workspace: "worktree"` to `spawn` and base-layer creates a T3-managed worktree (under `~/.base-layer-t3/worktrees/`); pass `workspace: "root"` to work in the project folder. base-layer never removes a worktree automatically on settle.
 - Store large artifacts under established project storage or .artifacts/<task>.
 - Each task lands as one pull request: the specialist pushes its branch and opens the PR with T3's native `pull_request_*` tools. Review it and merge it into the designated main branch as part of completion, respecting explicit requests to keep research branches isolated.
 - Reconcile overlapping implementations thoughtfully. Do not use ancestry-only merges or blanket conflict choices that discard useful work.

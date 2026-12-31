@@ -71,7 +71,7 @@ GIT AND WORKSPACE HYGIENE
 - Source and configuration used for consequential runs must be committed first; record the revision in results.
 - Git history, branches, and diffs are the source of truth. Hashes supplement them.
 - Worktrees are temporary isolation, not permanent homes for completed features.
-- Prefer project-contained .worktrees/<task> and .artifacts/<task>, or established project output directories.
+- Use T3-managed worktrees (created via `spawn` with `workspace: "worktree"`, under `~/.base-layer-t3/worktrees/`) and project-contained `.artifacts/<task>` or established project output directories.
 - Each task lands as one pull request: the specialist pushes its branch and opens the PR with T3's native `pull_request_*` tools, and the project agent reviews and merges it.
 - Integration into the project's designated main branch should be an explicit part of the completion workflow. Review overlapping work and preserve required variants, fixes, and evidence.
 - Before removing merged worktrees, migrate consumers and preserve ignored files, recordings, checkpoints, source pins, and runtime dependencies.
