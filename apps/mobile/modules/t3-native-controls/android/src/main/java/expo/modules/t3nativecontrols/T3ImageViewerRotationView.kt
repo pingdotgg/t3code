@@ -61,11 +61,14 @@ class T3ImageViewerRotationView(context: Context, appContext: AppContext) :
       setAppSize(activity, MATCH_PARENT, MATCH_PARENT)
       return
     }
+    val close = ++latestClose
     val release = object : Runnable, View.OnLayoutChangeListener {
       override fun run() {
         content.removeOnLayoutChangeListener(this)
         content.removeCallbacks(this)
-        if (openViewers == 0) setAppSize(activity, MATCH_PARENT, MATCH_PARENT)
+        if (openViewers == 0 && close == latestClose) {
+          setAppSize(activity, MATCH_PARENT, MATCH_PARENT)
+        }
       }
 
       override fun onLayoutChange(
@@ -102,5 +105,6 @@ class T3ImageViewerRotationView(context: Context, appContext: AppContext) :
     const val TABLET_MIN_WIDTH_DP = 600
     const val RELEASE_TIMEOUT_MS = 2_000L
     var openViewers = 0
+    var latestClose = 0
   }
 }
