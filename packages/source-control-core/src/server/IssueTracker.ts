@@ -187,6 +187,8 @@ export interface IssueTrackerApi {
       readonly body?: string | undefined;
       readonly labels?: ReadonlyArray<string> | undefined;
       readonly assignees?: ReadonlyArray<string> | undefined;
+      /** How many of `assignees`, from the start, are logins the issue holds, not candidate ids. */
+      readonly heldAssignees?: number | undefined;
     },
   ) => Effect.Effect<void, IssueTrackerError>;
 

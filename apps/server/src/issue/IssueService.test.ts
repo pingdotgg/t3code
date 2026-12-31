@@ -517,7 +517,7 @@ describe("IssueService", () => {
       const held = {
         ...issue("42"),
         labels: [label("bug"), label("needs-triage")],
-        assignees: [actor("Sam"), actor("robin"), actor("1234"), actor("Alex")],
+        assignees: [actor("Sam"), actor("4321"), actor("1234"), actor("Alex")],
       };
       const writes: Array<Parameters<NonNullable<IssueTrackerApi["update"]>>[0]> = [];
       const service = yield* makeService({
@@ -548,9 +548,19 @@ describe("IssueService", () => {
       });
       // A request without changes still replaces the set, as an older client means it to.
       yield* service.update({ ...ref, labels: ["bug"] });
-      expect(writes.map(({ labels, assignees }) => ({ labels, assignees }))).toEqual([
-        { labels: ["bug", "needs-triage", "area:web"], assignees: ["robin", "88", "7"] },
-        { labels: ["bug"], assignees: undefined },
+      const sent = writes.map(({ labels, assignees, heldAssignees }) => ({
+        labels,
+        assignees,
+        heldAssignees,
+      }));
+      // "4321" was assigned on the tracker meanwhile: it is kept, and marked as a login.
+      expect(sent).toEqual([
+        {
+          labels: ["bug", "needs-triage", "area:web"],
+          assignees: ["4321", "88", "7"],
+          heldAssignees: 1,
+        },
+        { labels: ["bug"], assignees: undefined, heldAssignees: undefined },
       ]);
     }).pipe(Effect.scoped),
   );

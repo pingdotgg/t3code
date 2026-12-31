@@ -310,15 +310,17 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
 
     /**
      * GitLab writes assignees by numeric id, which is what the candidates carry as `id`. An issue
-     * names the people it already has by username, so a kept assignee is looked up.
+     * names the people it already has by username, so a kept assignee is looked up. The first
+     * `held` are known to be usernames, which may be all digits themselves.
      */
     const assigneeIds = (
       input: { readonly cwd: string; readonly host: string },
       operation: string,
       assignees: ReadonlyArray<string>,
+      held = 0,
     ): Effect.Effect<ReadonlyArray<number>, IssueTrackerError> =>
-      Effect.forEach(assignees, (assignee) =>
-        /^[1-9]\d*$/.test(assignee)
+      Effect.forEach(assignees, (assignee, index) =>
+        index >= held && /^[1-9]\d*$/.test(assignee)
           ? Effect.succeed(Number(assignee))
           : read({
               cwd: input.cwd,
@@ -780,7 +782,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           issuePath(input, "update"),
           input.assignees === undefined
             ? Effect.void
-            : assigneeIds(input, "update", input.assignees),
+            : assigneeIds(input, "update", input.assignees, input.heldAssignees),
         ]).pipe(
           Effect.flatMap(([{ path }, assignee_ids]) =>
             write({

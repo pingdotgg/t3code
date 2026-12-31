@@ -503,6 +503,7 @@ describe("GitLabIssueTracker", () => {
         calls.push(path);
         if (input.stdin !== undefined) bodies.push(input.stdin);
         if (path === "users?username=theo") return encode([{ id: 2, username: "theo" }]);
+        if (path === "users?username=1234") return encode([{ id: 88, username: "1234" }]);
         if (path.startsWith("users?username=")) return "[]";
         return "{}";
       });
@@ -511,6 +512,10 @@ describe("GitLabIssueTracker", () => {
       yield* api.update!({ ...target, assignees: ["theo", "7"] });
       expect(calls).toEqual(["users?username=theo", "projects/acme%2Fweb/issues/42"]);
       expect(JSON.parse(bodies.at(-1)!)).toEqual({ assignee_ids: [2, 7] });
+      // A username of digits the issue holds is not the id it spells; a picked "1234" is.
+      yield* api.update!({ ...target, assignees: ["1234", "7", "1234"], heldAssignees: 1 });
+      expect(calls.slice(2)).toEqual(["users?username=1234", "projects/acme%2Fweb/issues/42"]);
+      expect(JSON.parse(bodies.at(-1)!)).toEqual({ assignee_ids: [88, 7, 1234] });
       const error = yield* Effect.flip(api.update!({ ...target, assignees: ["nobody"] }));
       expect(error.reason).toBe("failed");
     }),

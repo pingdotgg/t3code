@@ -920,6 +920,12 @@ const make = Effect.gen(function* () {
             const names = issue?.labels.map((label) => label.name) ?? [];
             const logins = issue?.assignees.map((actor) => actor.login) ?? [];
             const sameLogin = (a: string) => (b: string) => a.toLowerCase() === b.toLowerCase();
+            const kept = logins.filter(
+              (login) =>
+                assigneeChanges !== undefined &&
+                !assigneeChanges.remove.some(sameLogin(login)) &&
+                !assigneeChanges.add.some((person) => sameLogin(login)(person.login)),
+            );
             return write({
               ...target,
               title: input.title,
@@ -931,19 +937,15 @@ const make = Effect.gen(function* () {
                       ...names.filter((name) => !labelChanges.remove.includes(name)),
                       ...labelChanges.add.filter((name) => !names.includes(name)),
                     ],
-              // A kept assignee goes by login and a picked one by the id it was picked with, as a
-              // whole set names them, also when the tracker has gained that person since.
-              assignees:
-                assigneeChanges === undefined
-                  ? input.assignees
-                  : [
-                      ...logins.filter(
-                        (login) =>
-                          !assigneeChanges.remove.some(sameLogin(login)) &&
-                          !assigneeChanges.add.some((person) => sameLogin(login)(person.login)),
-                      ),
-                      ...assigneeChanges.add.map((person) => person.id),
-                    ],
+              // A kept assignee goes by login and a picked one by the id it was picked with, also
+              // when the tracker has gained that person since. The tracker is told which are
+              // which: a login can read as an id.
+              ...(assigneeChanges === undefined
+                ? { assignees: input.assignees }
+                : {
+                    assignees: [...kept, ...assigneeChanges.add.map((person) => person.id)],
+                    heldAssignees: kept.length,
+                  }),
             });
           }),
           Effect.mapError(toIssueError("update")),
