@@ -400,7 +400,7 @@ describe("merging the environments' own listings", () => {
     const newer = entry({
       projectId: "worktree-101" as ProjectId,
       number: 4,
-      updatedAt: "2026-07-02T00:00:00Z",
+      updatedAt: "2026-07-01T00:00:00.500Z",
     });
     const rows = reverse ? [newer, older] : [older, newer];
     const merged = mergePullRequestLists([

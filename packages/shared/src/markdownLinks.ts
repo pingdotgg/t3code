@@ -74,7 +74,7 @@ const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
 // Inline code with spaces is a file only when it is absolute and every word is a plain name:
 // `/Users/me/Mobile Documents/a - b.md` is, `/usr/bin/python3 -m venv .venv` (a flag) is not.
 // A space only in the last segment reads as a command (`/usr/local/bin/node server.js`), so it
-// must sit under a user root, and nothing after a bin folder counts.
+// must sit under a user root or name an app bundle. Nothing after a bin folder counts.
 const SPACED_ABSOLUTE_PATH_ROOT_PATTERN = /^(?:\/|~\/|[A-Za-z]:[\\/]|\\\\)/;
 const SPACED_PATH_BODY_PATTERN =
   /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +(?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?:[\\/]|$))+$/u;
@@ -89,7 +89,9 @@ function isSpacedAbsoluteFilePath(text: string): boolean {
   if (foldersBeforeSpace.some((folder) => folder === "bin" || folder === "sbin")) return false;
   const spaceInFolder = PATH_SEPARATOR_PATTERN.test(body.slice(firstSpace));
   if (root === "\\\\" && foldersBeforeSpace.length < (spaceInFolder ? 1 : 2)) return false;
-  if (!spaceInFolder && root === "/" && !/^(?:Users|home)[\\/]/.test(body)) return false;
+  if (!spaceInFolder && root === "/" && !/^(?:Users|home)[\\/]/.test(body)) {
+    return body.startsWith("Applications/") && /\.app$/i.test(body);
+  }
   if (PATH_SEPARATOR_PATTERN.test(body.at(-1) ?? "")) return true;
   const basename = body.split(PATH_SEPARATOR_PATTERN).at(-1) ?? "";
   return hasExtensionOrIsDotfile(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
@@ -224,9 +226,11 @@ const INLINE_CODE_HOST_WITH_POSITION = String.raw`(?!\d+(?:\.\d+)+[:#]|[^.\s:#][
   .map((tld) => [...tld].map((char) => `[${char}${char.toUpperCase()}]`).join(""))
   .join("|")})[:#])`;
 
+const INLINE_CODE_MAC_APP = String.raw`\/Applications\/[^\s\x60#?*]+\.[aA][pP][pP]\/?`;
+
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?*]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?!\S*${VERSION_SUFFIX_PATTERN_SOURCE}$)(?:(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}))$`,
+    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:${INLINE_CODE_MAC_APP}|(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?*]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?!\S*${VERSION_SUFFIX_PATTERN_SOURCE}$)(?:(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}))$`,
     "u",
   );
 
@@ -667,7 +671,11 @@ function parseFilePathLink(path: string, hash: string, isFileUrl = false): FileP
 
 const BACKTICK_RUN_PATTERN = /`+/g;
 
-function collectLineCodeSpans(line: string, spans: string[]) {
+/** `open` and `close` are where the span's two backtick runs start. */
+function visitLineCodeSpans(
+  line: string,
+  visit: (open: number, close: number, ticks: number) => void,
+) {
   const runs = line.includes("`") ? [...line.matchAll(BACKTICK_RUN_PATTERN)] : [];
   if (runs.length < 2) return;
   const runsByLength = new Map<number, number[]>();
@@ -692,8 +700,7 @@ function collectLineCodeSpans(line: string, spans: string[]) {
     cursorByLength.set(length, cursor);
     const close = candidates[cursor];
     if (length === 0 || close === undefined) continue;
-    const span = line.slice(run.index + run[0].length, runs[close]!.index).trim();
-    if (span) spans.push(span);
+    visit(run.index, runs[close]!.index, run[0].length);
     i = close;
     textStart = runs[close]!.index + runs[close]![0].length;
   }
@@ -835,9 +842,29 @@ export function extractInlineCodeSpans(text: string): string[] {
   const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
   visitMarkdownLines(markdown, (line, start, code) => {
     if (code) return;
-    collectLineCodeSpans(inlineMarkdown?.slice(start, start + line.length) ?? line, spans);
+    const source = inlineMarkdown?.slice(start, start + line.length) ?? line;
+    visitLineCodeSpans(source, (open, close, ticks) => {
+      const span = source.slice(open + ticks, close).trim();
+      if (span) spans.push(span);
+    });
   });
   return spans;
+}
+
+/** Fenced and indented code lines, and inline code that closes on its own line, in text order. */
+export function markdownCodeRanges(text: string) {
+  const ranges: Array<{ start: number; end: number }> = [];
+  if (!/`|~~~| {4}|\t/.test(text)) return ranges;
+  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, start, code) => {
+    if (code) {
+      ranges.push({ start, end: start + line.length });
+      return;
+    }
+    visitLineCodeSpans(line, (open, close, ticks) => {
+      ranges.push({ start: start + open, end: start + close + ticks });
+    });
+  });
+  return ranges;
 }
 
 /**
@@ -856,7 +883,7 @@ export function visitMarkdownLines(
     containerLine?: number,
   ) => void,
   blankHtmlComments = false,
-) {
+): boolean {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
   let fence: { marker: string; indented: boolean } | null = null;
@@ -1074,6 +1101,7 @@ export function visitMarkdownLines(
       break;
     }
   }
+  return fence !== null || comment;
 }
 
 function markdownRunEndFinder(markdown: string, delimiter: RegExp) {
@@ -1116,7 +1144,7 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+export function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
   const delimiter = /[\x01-\x20\x7f()\\]/g;
   delimiter.lastIndex = start;
@@ -1194,6 +1222,7 @@ function visitLinkTails(
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
+  skipQuotedComments = false,
 ) {
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
@@ -1205,8 +1234,9 @@ function visitLinkTails(
     closers.ends.push(run.index + run[0].length);
     closersByLength.set(run[0].length, closers);
   }
+  const quotedComment = skipQuotedComments ? `|=\\s*(?:"[^"\`<\n]*|'[^'\`<\n]*)<!--` : "";
   const bracket = new RegExp(
-    skipComments ? `${INLINE_TOKEN_PATTERN.source}|<!--` : INLINE_TOKEN_PATTERN,
+    skipComments ? `${INLINE_TOKEN_PATTERN.source}|<!--${quotedComment}` : INLINE_TOKEN_PATTERN,
     "g",
   );
   const openers: Array<{ start: number; generation?: number }> = [];
@@ -1218,7 +1248,7 @@ function visitLinkTails(
       boundaryIndex++;
     }
     const nextBoundary = boundaries[boundaryIndex] ?? markdown.length;
-    if (match[0].startsWith("\\")) continue;
+    if (match[0].startsWith("\\") || match[0].startsWith("=")) continue;
     if (match[0] === "<!--") {
       // `<!-->` closes itself, so the closer is searched from just after `<!`.
       const end = commentEnd(match.index + 2);
@@ -1255,17 +1285,21 @@ function visitLinkTails(
   }
 }
 
-/** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
-export function maskMultilineCodeSpans(text: string): string {
+/**
+ * Preserve offsets, quote markers and list indentation for line-based Markdown scans. With
+ * `skipComments`, no backtick in an HTML comment opens or closes a span.
+ */
+export function maskMultilineCodeSpans(text: string, skipComments = false): string {
   if (!text.includes("`") || !text.includes("\n")) return text;
   let masked = "";
   let cursor = 0;
-  visitLinkTails(text, undefined, (start, end) => {
+  const visitCode = (start: number, end: number) => {
     const span = text.slice(start, end);
     if (!span.includes("\n")) return;
     masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
     cursor = end;
-  });
+  };
+  visitLinkTails(text, undefined, visitCode, linkScanSource(text, skipComments), skipComments);
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
