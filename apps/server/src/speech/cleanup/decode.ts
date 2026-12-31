@@ -63,13 +63,14 @@ function casing(raw: string, edit: number): string {
 }
 
 const QUOTE_CLOSERS = "\"'”’)]}";
-const PUNCT_MARKS = ["", "", ",", ".", "?", "!", ":"];
+const WORD_WITH_COMMA = /^[\p{L}\p{M}\p{N}'’]+\.?,$/u;
+const INITIALS_WITH_COMMA = /^(?:\p{L}\.){2,},$/u;
 
 function punctuation(core: string, sep: string, edit: number, next: string | undefined) {
   if (edit === 0 || (next === undefined && (edit === 7 || edit === 8))) return { core, sep };
   const end = trimEndChars(core, QUOTE_CLOSERS).length;
   const bare = trimEndChars(core.slice(0, end), ",.?!;:" + DASHES);
-  const mark = PUNCT_MARKS[edit] ?? "";
+  const mark = ["", "", ",", ".", "?", "!", ":"][edit] ?? "";
   const out = `${bare}${mark}${core.slice(end)}`;
   let gap = chars(sep)
     .filter((ch) => !DASHES.includes(ch) && ch !== "-")
@@ -323,18 +324,6 @@ function render(
       danglingNonseamTerminal(atom.core, prevEndedSentence, nextCore, clauseHasWh)
     )
       punct = 0;
-    // A deleted final filler leaves its sentence mark and takes its comma: "test it, uh." is
-    // "test it."
-    if (
-      next === undefined &&
-      seam &&
-      punct < 3 &&
-      actions.slice(i + 1).every((action) => action === "filler") &&
-      !endsWithAny(trimEndChars(core, QUOTE_CLOSERS), ".?!;:…")
-    ) {
-      const ending = lastChar(trimEndChars(items.at(-1)!.core, QUOTE_CLOSERS)) ?? "";
-      punct = Math.max(1, PUNCT_MARKS.indexOf(ending, 3));
-    }
     let caseEdit = 0;
     if (!caseLocked(core) && !run.some((a) => caseLocked(a.core) || terms.contains(a.core))) {
       caseEdit = winner(logits[start]!.case, decode.minCaseEditProb);
@@ -349,6 +338,21 @@ function render(
         items.slice(deletedFrom, start).some((a) => startsUppercaseLetter(a.core))
       )
         caseEdit = 1;
+    }
+    // Final fillers take the comma before them along and leave their end mark: "test it, uh." is
+    // "test it."
+    if (
+      next === undefined &&
+      seam &&
+      (punct === 0 || punct === 2) &&
+      (INITIALS_WITH_COMMA.test(core) || (!locked && WORD_WITH_COMMA.test(core))) &&
+      actions.slice(i + 1).every((action) => action === "filler")
+    ) {
+      const fillers = items.slice(i + 1).map((filler) => filler.core);
+      const mark = fillers.join("").match(/[.?!]/g)?.at(-1) ?? "";
+      core = core.slice(0, -1);
+      if (mark !== "." || !core.endsWith(".")) core += mark;
+      punct = 0;
     }
     const trailing = next === undefined && seam ? items.at(-1)!.trailingSep : atom.trailingSep;
     const edited = punctuation(casing(core, caseEdit), trailing, punct, nextCore);
