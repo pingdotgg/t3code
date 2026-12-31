@@ -137,6 +137,21 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/**
+ * Dum-E with its cap off, at rest. The shapes are copied from components/brand, because a chunk
+ * shared with the app may be what failed to load.
+ */
+function failedMascot() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.id = "boot-error-mascot";
+  svg.setAttribute("viewBox", "-34 -22 228 228");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = `<rect x="-34" y="-22" width="228" height="228" rx="50" fill="#0B3B36"/>
+<g transform="translate(-16)"><path fill="#fff" d="M10 60H54A60 60 0 0 1 54 180H10A10 10 0 0 1 0 170V70A10 10 0 0 1 10 60Z"/><rect x="28" y="93" width="54" height="54" rx="27" fill="#0B3B36"/></g>
+<path fill="#FFD23F" transform="translate(118 154) rotate(110) scale(.9)" d="M-30 -2L-5 -70Q0 -80 5 -70L30 -2Q0 9 -30 -2Z"/>`;
+  return svg;
+}
+
 function selectContents(target: HTMLElement) {
   const range = document.createRange();
   range.selectNodeContents(target);
@@ -243,6 +258,7 @@ export function showBootError(error: unknown) {
   };
 
   const message = element("div", {}, [
+    failedMascot(),
     element("h1", { textContent: "Dum-E failed to start" }),
     element("p", {
       textContent: offline

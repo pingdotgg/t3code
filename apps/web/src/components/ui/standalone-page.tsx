@@ -12,10 +12,13 @@ export function StandalonePage({ children }: { readonly children: ReactNode }) {
 }
 
 export function StandalonePageHeader({
+  media = <DumeLogo className="h-7 w-auto shrink-0 text-foreground" />,
   context,
   title,
   description,
 }: {
+  /** Replaces the logo. */
+  readonly media?: ReactNode;
   readonly context?: ReactNode;
   readonly title: ReactNode;
   readonly description: ReactNode;
@@ -23,7 +26,7 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-center justify-between gap-3 text-muted-foreground">
-        <DumeLogo className="h-7 w-auto shrink-0 text-foreground" />
+        {media}
         {context ? <span className="text-sm">{context}</span> : null}
       </div>
       <h1 className="mt-6 text-xl leading-tight font-semibold">{title}</h1>

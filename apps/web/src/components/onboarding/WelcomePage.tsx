@@ -114,6 +114,7 @@ import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { cn } from "../../lib/utils";
 import { formatCompactRelativeTime } from "@dume/client-runtime/relative-time";
+import { Mascot } from "../brand/Mascot";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const AGENT_ONBOARDING_THREAD_ID = ThreadId.make("onboarding-agent-setup");
@@ -301,7 +302,13 @@ export function WelcomePage({
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-8 pb-8 sm:pt-12">
+            <div className="mb-6 flex items-center gap-4">
+              <Mascot pose="ready" playOnMount className="size-24 shrink-0" />
+              <p className="text-lg font-semibold text-foreground">
+                <T>Smart agents. Dumb simple.</T>
+              </p>
+            </div>
             <AgentsSection
               environmentId={environmentId}
               label={label}

@@ -42,6 +42,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Mascot } from "../brand/Mascot";
 import { textDirection } from "~/textDirection";
 
 const ARCHIVE_ACTIONS = [
@@ -398,7 +399,7 @@ export function ArchivedThreadsPanel() {
           className="flex flex-1 flex-col justify-center pt-20"
         >
           <PageEmptyState
-            icon={<ArchiveIcon />}
+            media={<Mascot pose="asleep" className="size-24" />}
             title={gt`No archived threads`}
             description={gt`Threads you archive stay here and can be restored at any time.`}
           >

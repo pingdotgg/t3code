@@ -6,12 +6,15 @@ import { EmptyMedia } from "./ui/empty";
 /** A page's empty state: icon, title and line, with hint tiles or actions under them. */
 export function PageEmptyState({
   icon,
+  media = <EmptyMedia variant="icon">{icon}</EmptyMedia>,
   title,
   description,
   children,
   className,
 }: {
-  icon: ReactNode;
+  icon?: ReactNode;
+  /** Replaces the icon tile. */
+  media?: ReactNode;
   title: ReactNode;
   description: ReactNode;
   children?: ReactNode;
@@ -24,7 +27,7 @@ export function PageEmptyState({
         className,
       )}
     >
-      <EmptyMedia variant="icon">{icon}</EmptyMedia>
+      {media}
       <div className="flex max-w-120 flex-col gap-1.5">
         <h2 className="text-sm font-semibold text-foreground">{title}</h2>
         <p className="text-balance text-sm text-muted-foreground">{description}</p>
