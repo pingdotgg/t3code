@@ -1439,7 +1439,7 @@ export const Composer = memo(function Composer(props: {
         setError(
           m(
             msg(
-              "This request was already answered, so your message wasn't sent. Send it again if you still want to.",
+              "This request is no longer open, so your message wasn't sent. Send it again if you still want to.",
             ),
           ),
         );

@@ -5720,7 +5720,7 @@
   "6526628c1a28d2a6": "Le brouillon a changé pendant la préparation de ce message. Relisez-le et renvoyez-le.",
   "513b28420718a6d7": "Sélectionnez une branche de base avant d’envoyer en mode Nouveau worktree.",
   "6a9c2e98a1163321": "Relancez ou retirez les envois en échec avant d’envoyer.",
-  "31338037e55185c9": "Cette demande a déjà reçu une réponse, votre message n’a donc pas été envoyé. Renvoyez-le si vous le souhaitez toujours.",
+  "e77e680466411205": "Cette demande n’est plus ouverte, votre message n’a donc pas été envoyé. Renvoyez-le si vous le souhaitez toujours.",
   "95954cda3130bded": "Envoyez votre réponse à l’approbation sans pièces jointes ni contexte ajouté.",
   "71ee8b6390cd3633": "Renvoyez quand ce sera prêt.",
   "a5437760533707ed": "Impossible d’ouvrir une nouvelle zone de saisie",

@@ -5186,7 +5186,7 @@
   "6526628c1a28d2a6": "Draft changed while preparing this message. Review it and send again.",
   "513b28420718a6d7": "Select a base branch before sending in New worktree mode.",
   "6a9c2e98a1163321": "Retry or remove failed uploads before sending.",
-  "31338037e55185c9": "This request was already answered, so your message wasn't sent. Send it again if you still want to.",
+  "e77e680466411205": "This request is no longer open, so your message wasn't sent. Send it again if you still want to.",
   "95954cda3130bded": "Send approval feedback without attachments or added context.",
   "71ee8b6390cd3633": "Send again when it's ready.",
   "a5437760533707ed": "Could not open a fresh composer",
