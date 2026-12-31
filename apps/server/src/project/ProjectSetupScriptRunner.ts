@@ -247,6 +247,7 @@ function wrapCommandForCompletion(
   command: string,
   shell: CompletionShell,
   sentinel: string,
+  platform: NodeJS.Platform,
 ): string {
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
@@ -262,7 +263,7 @@ function wrapCommandForCompletion(
         "try { $__t3a = [scriptblock]::Create($__t3s).Ast; $__t3e = @($__t3a.EndBlock, $__t3a.ProcessBlock, $__t3a.BeginBlock) | Where-Object { $_ } | Select-Object -First 1; if ($__t3e) { $__t3s = $__t3s.Insert($__t3e.Extent.EndOffset - [int](-not $__t3e.Unnamed), [char]13 + '$global:__t3ok = $?' + [char]13) };\r" +
           // On macOS the terminal holds a line over 1,023 bytes until the shell reads raw. PowerShell then
           // waits for a cursor reply and garbles the line when no viewer sends one, so keep each line shorter.
-          "$__t3q = $__t3s -replace '[''\\u2018-\\u201b]', '$0$0'; if ($__t3q.Length -lt (10000, 45000)[$IsLinux -or $IsMacOS] -and $__t3a.Find({ $args[0] -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) { & (Get-Process -Id $PID).Path -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$global:LASTEXITCODE = $null; try { & ([scriptblock]::Create(''' + $__t3q + ''')) } catch { $_ | Out-Host; exit 1 }; exit $(if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $global:__t3ok) { 1 } else { 0 })'))) } else { & ([scriptblock]::Create($__t3s)) }; $__t3c = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__t3ok) { 1 } else { 0 } } catch { $_ | Out-Host; $__t3c = 1 }",
+          `$__t3q = $__t3s -replace '[''\\u2018-\\u201b]', '$0$0'; if ($__t3q.Length -lt ${platform === "win32" ? 10000 : 45000} -and $__t3a.Find({ $args[0] -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) { & (Get-Process -Id $PID).Path -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$global:LASTEXITCODE = $null; try { & ([scriptblock]::Create(''' + $__t3q + ''')) } catch { $_ | Out-Host; exit 1 }; exit $(if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $global:__t3ok) { 1 } else { 0 })'))) } else { & ([scriptblock]::Create($__t3s)) }; $__t3c = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__t3ok) { 1 } else { 0 } } catch { $_ | Out-Host; $__t3c = 1 }`,
         `Write-Host "${sentinel}$__t3c"`,
       ].join("; ");
     }
@@ -599,7 +600,12 @@ export const make = Effect.gen(function* () {
     const wrapFor = (shell: CompletionShell) =>
       completionToken === null
         ? script.command
-        : wrapCommandForCompletion(script.command, shell, completionSentinel(completionToken));
+        : wrapCommandForCompletion(
+            script.command,
+            shell,
+            completionSentinel(completionToken),
+            platform,
+          );
     // PowerShell runs a script file itself once its profile is done. Typed on Linux or macOS, the
     // script can reach a program the profile started, and Enter before the prompt does not run it.
     // A settle script needs its permission checked when the shell is ready, so it is still typed.
