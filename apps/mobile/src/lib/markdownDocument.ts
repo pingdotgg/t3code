@@ -321,7 +321,8 @@ export function markdownHtmlContent(
     /** Where the source continues after `content`. */
     readonly following?: { text: string; index: number };
     readonly inTableCell?: boolean;
-    readonly plainText?: boolean;
+    /** Converts only numeric `<sup>` and `<sub>` pairs; every other tag stays. */
+    readonly scriptsOnly?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
   } = {},
@@ -356,7 +357,8 @@ export function markdownHtmlContent(
       index += 1;
       continue;
     }
-    if (options.plainText) {
+    if (options.scriptsOnly) {
+      append(match[0]);
       end = match.index + match[0].length;
       continue;
     }

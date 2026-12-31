@@ -1199,7 +1199,7 @@ function visitLinkTails(
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
-  visitComment?: (start: number, end: number) => void,
+  skipQuotedComments = false,
 ) {
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
@@ -1211,11 +1211,9 @@ function visitLinkTails(
     closers.ends.push(run.index + run[0].length);
     closersByLength.set(run[0].length, closers);
   }
-  // `<!--` inside a quoted attribute, as in `title="<!--"`, opens no comment.
+  const quotedComment = skipQuotedComments ? `|=(?:"[^"\`<\n]*|'[^'\`<\n]*)<!--` : "";
   const bracket = new RegExp(
-    skipComments
-      ? `${INLINE_TOKEN_PATTERN.source}|<!--|=(?:"[^"\`<\n]*|'[^'\`<\n]*)<!--`
-      : INLINE_TOKEN_PATTERN,
+    skipComments ? `${INLINE_TOKEN_PATTERN.source}|<!--${quotedComment}` : INLINE_TOKEN_PATTERN,
     "g",
   );
   const openers: Array<{ start: number; generation?: number }> = [];
@@ -1231,10 +1229,7 @@ function visitLinkTails(
     if (match[0] === "<!--") {
       // `<!-->` closes itself, so the closer is searched from just after `<!`.
       const end = commentEnd(match.index + 2);
-      if (end < nextBoundary && markdown.startsWith("-->", end)) {
-        visitComment?.(match.index, end);
-        bracket.lastIndex = end + 3;
-      }
+      if (end < nextBoundary && markdown.startsWith("-->", end)) bracket.lastIndex = end + 3;
     } else if (match[0].startsWith("`")) {
       const length = match[0].length;
       const closers = closersByLength.get(length) ?? { ends: [], next: 0 };
@@ -1267,8 +1262,11 @@ function visitLinkTails(
   }
 }
 
-/** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
-export function maskMultilineCodeSpans(text: string): string {
+/**
+ * Preserve offsets, quote markers and list indentation for line-based Markdown scans. With
+ * `skipComments`, no backtick in an HTML comment opens or closes a span.
+ */
+export function maskMultilineCodeSpans(text: string, skipComments = false): string {
   if (!text.includes("`") || !text.includes("\n")) return text;
   let masked = "";
   let cursor = 0;
@@ -1278,13 +1276,7 @@ export function maskMultilineCodeSpans(text: string): string {
     masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
     cursor = end;
   };
-  // A comment keeps its own code spans, but no backtick pairs across its edge.
-  const visitComment = (start: number, end: number) =>
-    visitLinkTails(text.slice(start, end), undefined, (from, to) =>
-      visitCode(start + from, start + to),
-    );
-  const source = { ...linkScanSource(text), skipComments: true };
-  visitLinkTails(text, undefined, visitCode, source, visitComment);
+  visitLinkTails(text, undefined, visitCode, linkScanSource(text, skipComments), skipComments);
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 

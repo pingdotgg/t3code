@@ -1346,7 +1346,7 @@ function htmlScriptNumbers(markdown: string): {
           !markdown.includes("~~~")),
     };
   }
-  const scan = mediaScanSource(markdown);
+  const scan = maskMultilineCodeSpans(markdown, true);
   const scanDestination = scan.includes("](") ? markdownLinkDestinationScanner(scan) : null;
   const isInlineDestinationAt = (index: number) =>
     scanDestination !== null && scan[index] === "(" && scanDestination(index) !== null;
