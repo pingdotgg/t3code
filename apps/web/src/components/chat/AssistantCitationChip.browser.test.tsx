@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { createRef, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -385,7 +385,9 @@ describe("citation comment voice persistence across thread switches", () => {
       <>
         <GlobalVoiceInputIndicator />
         <div role="dialog">
-          <button type="button">Outside</button>
+          <button type="button" style={{ position: "fixed", right: 0, bottom: 0 }}>
+            Outside
+          </button>
         </div>
         <HiddenThreadContext value={hidden}>
           <ComposerContextActionsContext value={composerActions}>
@@ -427,7 +429,7 @@ describe("citation comment voice persistence across thread switches", () => {
     const finishTranscript = deferTranscript();
     const storedPrompts: Record<string, string> = {
       "thread-a": `See ${serializeAssistantCitation(citation)} `,
-      "thread-b": "Thread B draft",
+      "thread-b": `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "Thread B draft"))} `,
     };
     const editorRef = createRef<ComposerPromptEditorHandle>();
 
@@ -450,6 +452,7 @@ describe("citation comment voice persistence across thread switches", () => {
     await typeComment("Prefix");
     await startDictation();
     await stopDictation();
+    await page.getByRole("button", { name: "Outside", exact: true }).click();
 
     // Switch to thread B while transcription is still pending.
     await screen.rerender(
@@ -461,6 +464,16 @@ describe("citation comment voice persistence across thread switches", () => {
     );
     expect(textarea()).toBeNull();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Thread A"));
+    await act(async () =>
+      editorRef.current?.requestCitationComment({
+        previousValue: "See ",
+        value: storedPrompts["thread-b"]!,
+        citationStart: "See ".length,
+        sourceAnchor: source.sourceAnchor,
+        insertedSpaces: { before: false, after: true },
+      }),
+    );
+    await typeComment("Thread B edit");
 
     await finishTranscript("dictated comment");
     await vi.waitFor(() =>
@@ -468,7 +481,10 @@ describe("citation comment voice persistence across thread switches", () => {
         `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "Prefix dictated comment"))} `,
       ),
     );
-    expect(storedPrompts["thread-b"]).toBe("Thread B draft");
+    expect(storedPrompts["thread-b"]).toBe(
+      `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "Thread B draft"))} `,
+    );
+    expect(textarea()?.value).toBe("Thread B edit");
   });
 
   it("saves typed text and keeps transcribing when a KeepAlive thread hides, while Cancel and Escape discard dictation", async () => {

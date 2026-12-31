@@ -3,6 +3,7 @@ import {
   htmlRenderCitation,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
+import { goToCitedMessage } from "./AssistantCitationSheet.tsx";
 import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -414,14 +415,15 @@ export function HtmlRenderScreen() {
           uri={page.uri}
           onCite={
             params.citeItemId && !locked
-              ? (text) => {
-                  const inserted = insertComposerCitation(
+              ? (text) =>
+                  insertComposerCitation(
                     params,
                     htmlRenderCitation(params, params.citeItemId!, text),
-                  );
-                  if (inserted) navigation.goBack();
-                  return inserted;
-                }
+                    (citation) => {
+                      navigation.goBack();
+                      goToCitedMessage(navigation, params, citation);
+                    },
+                  )
               : undefined
           }
           nested={false}

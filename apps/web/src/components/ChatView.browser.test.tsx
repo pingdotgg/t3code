@@ -1,4 +1,5 @@
 import { recordServerClock } from "@t3tools/client-runtime/clock";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -1971,9 +1972,9 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
-it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
-  await page.viewport(1400, 900);
-  const thread = threadWithHistory("cite-preview", 1);
+/** A thread whose reply rendered an HTML page titled "Chart" that says "Revenue". */
+function installHtmlPreview(threadId: string) {
+  const thread = threadWithHistory(threadId, 1);
   const reply = thread.items[1]!;
   const html =
     injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;font:20px sans-serif"><span>Revenue</span><script>
@@ -1982,14 +1983,14 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
       if (data.params?.shortcuts?.some(({ key }) => key === "u")) parent.postMessage({ canCite: true }, "*");
     });
   </script></body></html>`);
-  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+  const asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
     Effect.succeed({
       // The open comment swallows the query the app adds to the URL.
       relativeUrl: `data:text/html,${encodeURIComponent(`${html}${HTML_RENDER_SELECTION_SCRIPT}<!--`)}`,
       expiresAt: Number.MAX_SAFE_INTEGER,
     }),
   );
-  using _environment = installFakeEnvironment(
+  const environment = installFakeEnvironment(
     [
       {
         ...thread,
@@ -2041,6 +2042,18 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
       ],
     },
   );
+  return {
+    path: `/${ENVIRONMENT_ID}/${thread.id}`,
+    [Symbol.dispose]: () => {
+      environment[Symbol.dispose]();
+      asset[Symbol.dispose]();
+    },
+  };
+}
+
+it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
+  await page.viewport(1400, 900);
+  using preview = installHtmlPreview("cite-preview");
   let loaded = false;
   let canCite = false;
   const listener = new AbortController();
@@ -2053,7 +2066,7 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
     },
     { signal: listener.signal },
   );
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using _app = await openApp(preview.path);
   const chart = page.getByTitle("Chart");
   await expect.element(chart).toBeInTheDocument();
   // The frame loads lazily, once it is on screen.
@@ -2085,6 +2098,34 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+});
+
+it("citing in a full-screen HTML preview keeps it open and its comment survives closing it", async () => {
+  await page.viewport(1400, 900);
+  // The comment has to stack above the preview to be clickable.
+  await import("~/index.css");
+  using fixture = installHtmlPreview("cite-full-screen-preview");
+  await using _app = await openApp(fixture.path);
+  await page.getByRole("button", { name: "Open full screen", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Expanded Chart preview" });
+  const chart = preview.getByTitle("Chart");
+  await expect.element(chart).toHaveFocus();
+  await page.frameLocator(chart).getByText("Revenue").dblClick();
+  await page.getByRole("button", { name: "Cite selection in composer" }).click();
+
+  const comment = preview.getByPlaceholder("Add an optional comment...");
+  await expect.element(comment).toHaveFocus();
+  // Too long to save, so closing the preview cannot settle it.
+  const draft = "x".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH + 1);
+  await comment.fill(draft);
+  await preview.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(preview).not.toBeInTheDocument();
+  const moved = page.getByPlaceholder("Add an optional comment...");
+  await expect.element(moved).toBeVisible();
+  await expect.element(moved).toHaveValue(draft);
+  await moved.fill("Recovered comment");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Recovered comment");
 });
 
 it("keeps an unused side chat with an unsent draft when closing its tab", async () => {

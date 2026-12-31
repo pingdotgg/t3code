@@ -699,6 +699,18 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     return true;
   };
 
+  const restorePreviewFocus = () => {
+    const anchor = commentTarget?.sourceAnchor;
+    if (
+      !anchor?.popupContainer?.isConnected ||
+      !("frame" in anchor.range) ||
+      !anchor.range.frame.isConnected
+    ) {
+      return false;
+    }
+    anchor.range.frame.focus({ preventScroll: true });
+    return true;
+  };
   const removeOnCancel = commentTarget?.removeOnCancel;
   const onRemove = () => {
     if (!removeOnCancel) return;
@@ -712,14 +724,16 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     const to = removeOnCancel.after && doc.textBetween(end, end + 1) === " " ? end + 1 : end;
     // A read-only composer (dictation) can still receive a new citation, so Cancel must undo it.
     const chain = editor.chain();
-    (editor.isEditable ? chain.focus() : chain).deleteRange({ from, to }).run();
+    (!restorePreviewFocus() && editor.isEditable ? chain.focus() : chain)
+      .deleteRange({ from, to })
+      .run();
   };
 
   const sentRef = useRef(false);
   const onRestoreFocus = () => {
     const sent = sentRef.current;
     sentRef.current = false;
-    if (!editor.isEditable) return;
+    if (restorePreviewFocus() || !editor.isEditable) return;
     const pos = nodePos();
     const current = pos === null ? null : editor.state.doc.nodeAt(pos);
     if (pos === null || current?.type.name !== "composer-citation") {

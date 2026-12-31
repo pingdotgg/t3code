@@ -32,7 +32,10 @@ import { ComposerDictationLevel } from "./ComposerSpeechButton";
 
 /** Lets the popover settle the editor's draft when the popover itself is dismissed. */
 export type AssistantCitationCommentEditorHandle = {
-  /** False when nothing is being dictated; otherwise `settle` gets the comment once it is transcribed. */
+  /**
+   * False when nothing is being dictated; otherwise `settle` gets the comment once it is transcribed,
+   * even if this editor has unmounted since: moving its portal remounts it.
+   */
   finish: (settle: (comment: string) => void) => boolean;
   /** Cancels any active dictation when the popover itself is dismissed via Escape. */
   cancelDictation: () => void;
@@ -54,6 +57,7 @@ export function AssistantCitationCommentEditor({
   onSubmitAndSend,
   onCancel,
   onDraftChange,
+  readDraft,
   onVoiceSetupOpenChange,
   editorRef,
 }: {
@@ -64,12 +68,14 @@ export function AssistantCitationCommentEditor({
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
   onDraftChange?: (comment: string) => void;
+  /** Reparenting the popup after a preview closes must retain its unsaved comment. */
+  readDraft?: () => string | null;
   onVoiceSetupOpenChange?: (open: boolean) => void;
   editorRef?: Ref<AssistantCitationCommentEditorHandle>;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const [comment, setComment] = useState(citation.comment ?? "");
+  const [comment, setComment] = useState(() => readDraft?.() ?? citation.comment ?? "");
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -133,9 +139,7 @@ export function AssistantCitationCommentEditor({
   useImperativeHandle(editorRef, () => ({
     finish: (settle) => {
       if (!speech.blocksSubmission || speech.preparing) return false;
-      speech.submitAfterDictation((text) => {
-        if (mountedRef.current) settle(text);
-      });
+      speech.submitAfterDictation(settle);
       return true;
     },
     cancelDictation: () => speech.cancel(),

@@ -15,11 +15,8 @@ import { useEffect, useState } from "react";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { resolveComposerChipRange } from "@t3tools/shared/composerInlineTokens";
-import {
-  collectAssistantCitations,
-  serializeAssistantCitation,
-  withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
+import { commentOnCitationChip } from "@t3tools/client-runtime/composer-editor/citation-chip";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { AssistantCitationSheet } from "./AssistantCitationSheet";
 import { ComposerEditor as NativeComposerEditor } from "../native/T3ComposerEditor";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T3ComposerEditor";
@@ -254,14 +251,7 @@ export function ComposerEditor({
   const draftWithComment = (comment: string) => {
     const range = liveRange();
     if (!range || !selectedCitation) return null;
-    const next = serializeAssistantCitation(
-      withAssistantCitationComment(selectedCitation, comment),
-    );
-    const hasTrailingSpace = range.current[range.end] === " ";
-    return {
-      text: range.current.slice(0, range.start) + next + range.current.slice(range.end),
-      cursor: range.start + next.length + (hasTrailingSpace ? 1 : 0),
-    };
+    return commentOnCitationChip(range, selectedCitation, comment);
   };
   const commentSelectedCitation =
     props.readOnly || props.editable === false || !selectedCitation
@@ -269,7 +259,7 @@ export function ComposerEditor({
       : (comment: string) => {
           const updated = draftWithComment(comment);
           if (!updated) return;
-          const { text, cursor } = updated;
+          const { text, caret } = updated;
           if (!assistantCitationDraftWithinLimit(text)) {
             Dialog.alert(
               gt`Could not update quote`,
@@ -278,7 +268,7 @@ export function ComposerEditor({
             return;
           }
           if (draftKey)
-            rememberComposerDraftSelection(draftKey, text, { start: cursor, end: cursor });
+            rememberComposerDraftSelection(draftKey, text, { start: caret, end: caret });
           changeText(text);
         };
   return (

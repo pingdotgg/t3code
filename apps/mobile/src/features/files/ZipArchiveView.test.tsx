@@ -143,6 +143,7 @@ vi.mock("./SourceFileSurface", () => ({
 }));
 vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
+vi.mock("./InsertedCitationSheet", () => ({ InsertedCitationSheet: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));

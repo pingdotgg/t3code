@@ -30,6 +30,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { PortalContainerContext, usePortalContainer } from "../ui/portal-container";
 import {
   AssistantCitationCommentEditor,
   type AssistantCitationCommentEditorHandle,
@@ -240,6 +241,7 @@ export function AssistantCitationChip({
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
+  const portalContainer = usePortalContainer();
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
@@ -252,26 +254,28 @@ export function AssistantCitationChip({
     contextElement: HTMLButtonElement;
     getBoundingClientRect: () => DOMRect;
   }>();
-  const draftCommentRef = useRef<string | null>(null);
+  const commentSessionRef = useRef<{ citationKey: string; draft: string | null } | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const commentOpen = commentEditor?.open ?? false;
+  const citationKey = serializeAssistantCitation(citation);
   const sourceAnchor = commentEditor?.sourceAnchor;
   const source = pencil ? pencil.source : sourceAnchor;
   const activeSourceAnchor = pencil ? undefined : (scrolledSource ?? sourceAnchor);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the draft and any pending save once the parent closes the comment editor or changes its citation
   useEffect(() => {
     if (!commentOpen) return;
+    commentSessionRef.current = { citationKey, draft: null };
     return () => {
-      draftCommentRef.current = null;
+      commentSessionRef.current = null;
       setScrolledSource(undefined);
       setPencil(undefined);
     };
-  }, [commentOpen]);
+  }, [commentOpen, citationKey]);
   const settleDraft = (reason: string): boolean => {
     const dismissal = resolveAssistantCitationCommentDismissal({
       reason,
-      draft: draftCommentRef.current,
+      draft: commentSessionRef.current?.draft ?? null,
       savedComment: citation.comment,
     });
     if (dismissal.kind === "commit") return commentEditor?.onSave(dismissal.comment) ?? true;
@@ -284,8 +288,10 @@ export function AssistantCitationChip({
       editorRef.current?.cancelDictation();
       return settleDraft(reason);
     }
+    const session = commentSessionRef.current;
     const finishing = editorRef.current?.finish((comment) => {
-      draftCommentRef.current = comment;
+      if (session === null || commentSessionRef.current !== session) return;
+      session.draft = comment;
       if (settleDraft(reason)) commentEditor?.onOpenChange(false);
     });
     return !finishing && settleDraft(reason);
@@ -379,6 +385,9 @@ export function AssistantCitationChip({
       }
     : pencil;
   const label = assistantCitationLabel(citation);
+  const popupContainer = sourceAnchor?.popupContainer?.isConnected
+    ? sourceAnchor.popupContainer
+    : portalContainer;
   const composerSourceLink = (
     <Link
       {...sourceLinkProps}
@@ -396,7 +405,7 @@ export function AssistantCitationChip({
       kind="citation"
       contentEditable={false}
       data-assistant-citation-chip="true"
-      data-markdown-copy={serializeAssistantCitation(citation)}
+      data-markdown-copy={citationKey}
     >
       {composerSourceLink}
       {commentEditor ? (
@@ -438,130 +447,139 @@ export function AssistantCitationChip({
             <PencilIcon aria-hidden="true" />
           </PopoverTrigger>
           {commentEditor.open ? (
-            <PopoverPopup
-              // The editor stays mounted while its voice setup dialog replaces the popover.
-              keepMounted
-              {...composerFloatingLayerProps}
-              side={activeSourceAnchor && !activeSourceAnchor.clickedAt ? "bottom" : "top"}
-              align="end"
-              alignOffset={
-                activeSourceAnchor?.clickedAt
-                  ? () => -(saveOffset(commentPopupRef.current)?.x ?? 0)
-                  : undefined
-              }
-              sideOffset={({ side, align, positioner }) => {
-                if (!source || !popupAnchor || (side !== "top" && side !== "bottom")) return 4;
-                const quote = source.range.getBoundingClientRect();
-                // Leave the 4px gap and Base UI's 6px collision padding on the preferred side.
-                const needed = positioner.height + 10;
-                // A quote can fill the window. Keep the editor usable if neither side fits.
-                if (Math.max(quote.top, view.innerHeight - quote.bottom) < needed) return 4;
-                const anchor = popupAnchor.getBoundingClientRect();
-                if (!activeSourceAnchor) {
-                  if (side !== "top") return 4;
-                  const viewport = source.viewport.getBoundingClientRect();
-                  const right =
-                    align === "start"
-                      ? Math.min(anchor.left + positioner.width, view.innerWidth - 5)
-                      : Math.max(anchor.right, positioner.width + 5);
-                  if (
-                    quote.bottom <= Math.max(viewport.top, anchor.top - positioner.height - 4) ||
-                    quote.top >= Math.min(viewport.bottom, anchor.top - 4) ||
-                    quote.left >= right ||
-                    quote.right <= right - positioner.width
-                  )
-                    return 4;
-                  return quote.top >= needed
-                    ? anchor.top - quote.top + 4
-                    : anchor.top - quote.bottom - positioner.height - 4;
+            <PortalContainerContext value={popupContainer}>
+              <PopoverPopup
+                // The editor stays mounted while its voice setup dialog replaces the popover.
+                keepMounted
+                {...composerFloatingLayerProps}
+                side={activeSourceAnchor && !activeSourceAnchor.clickedAt ? "bottom" : "top"}
+                align="end"
+                alignOffset={
+                  activeSourceAnchor?.clickedAt
+                    ? () => -(saveOffset(commentPopupRef.current)?.x ?? 0)
+                    : undefined
                 }
-                if (side === "bottom") return Math.max(4, quote.bottom - anchor.bottom + 4);
-                const clearance = anchor.top - quote.top + 4;
-                const offset = source.clickedAt && saveOffset(commentPopupRef.current);
-                if (!offset) return Math.max(4, clearance);
-                // If the popup would shift sideways, keep the entire row clear of the pointer.
-                const right = anchor.right + offset.x;
-                const left = right - positioner.width;
-                const shifts = right > view.innerWidth - 8 || left < 8;
-                const top = anchor.top + offset.y - positioner.height;
-                if (
-                  !shifts &&
-                  (quote.right + 4 <= left || quote.left >= right + 4 || quote.bottom + 4 <= top)
-                )
-                  return -offset.y;
-                return Math.max(shifts ? 4 : -offset.y, clearance);
-              }}
-              anchor={popupAnchor}
-              scrollAnchor={
-                activeSourceAnchor && { element: activeSourceAnchor.source, name: anchorName }
-              }
-              initialFocus={() => {
-                const input = commentInputRef.current;
-                if (input) {
-                  input.focus({ preventScroll: true });
-                  input.setSelectionRange(input.value.length, input.value.length);
-                  // Moving the caret doesn't scroll a long comment to it.
-                  input.scrollTop = input.scrollHeight;
-                }
-                return false;
-              }}
-              finalFocus={
-                commentEditor.onRestoreFocus
-                  ? () => {
-                      const focusMovedToControl = focusMovedToControlRef.current;
-                      focusMovedToControlRef.current = false;
-                      if (focusMovedToControl) return false;
-                      const { activeElement, body } = view.document;
-                      if (
-                        activeElement === body ||
-                        (activeElement !== null && commentPopupRef.current?.contains(activeElement))
-                      ) {
-                        commentEditor.onRestoreFocus?.();
-                      }
-                      return false;
-                    }
-                  : undefined
-              }
-              ref={commentPopupRef}
-              aria-label={gt`Edit citation comment`}
-              width="md"
-              padding="compact"
-              onPointerDown={(event) => event.stopPropagation()}
-            >
-              <AssistantCitationCommentEditor
-                key={serializeAssistantCitation(citation)}
-                citation={citation}
-                inputRef={commentInputRef}
-                editorRef={editorRef}
-                speechTarget={commentEditor.speechTarget}
-                onVoiceSetupOpenChange={setVoiceSetupOpen}
-                onDraftChange={(comment) => {
-                  draftCommentRef.current = comment;
-                  commentEditor.onDraftChange?.(comment);
-                }}
-                onSubmit={(comment) => {
-                  if (!commentEditor.onSave(comment)) return false;
-                  commentEditor.onOpenChange(false);
-                  return true;
-                }}
-                {...(commentEditor.onSaveAndSend
-                  ? {
-                      onSubmitAndSend: (comment: string) => {
-                        if (!commentEditor.onSaveAndSend?.(comment)) return false;
-                        commentEditor.onOpenChange(false);
-                        return true;
-                      },
-                    }
-                  : {})}
-                onCancel={() => {
-                  if (commentEditor.onCancel) {
-                    commentEditor.onCancel();
-                  } else {
-                    commentEditor.onOpenChange(false);
+                sideOffset={({ side, align, positioner }) => {
+                  if (!source || !popupAnchor || (side !== "top" && side !== "bottom")) return 4;
+                  const quote = source.range.getBoundingClientRect();
+                  // Leave the 4px gap and Base UI's 6px collision padding on the preferred side.
+                  const needed = positioner.height + 10;
+                  // A quote can fill the window. Keep the editor usable if neither side fits.
+                  if (Math.max(quote.top, view.innerHeight - quote.bottom) < needed) return 4;
+                  const anchor = popupAnchor.getBoundingClientRect();
+                  if (!activeSourceAnchor) {
+                    if (side !== "top") return 4;
+                    const viewport = source.viewport.getBoundingClientRect();
+                    const right =
+                      align === "start"
+                        ? Math.min(anchor.left + positioner.width, view.innerWidth - 5)
+                        : Math.max(anchor.right, positioner.width + 5);
+                    if (
+                      quote.bottom <= Math.max(viewport.top, anchor.top - positioner.height - 4) ||
+                      quote.top >= Math.min(viewport.bottom, anchor.top - 4) ||
+                      quote.left >= right ||
+                      quote.right <= right - positioner.width
+                    )
+                      return 4;
+                    return quote.top >= needed
+                      ? anchor.top - quote.top + 4
+                      : anchor.top - quote.bottom - positioner.height - 4;
                   }
+                  if (side === "bottom") return Math.max(4, quote.bottom - anchor.bottom + 4);
+                  const clearance = anchor.top - quote.top + 4;
+                  const offset = source.clickedAt && saveOffset(commentPopupRef.current);
+                  if (!offset) return Math.max(4, clearance);
+                  // If the popup would shift sideways, keep the entire row clear of the pointer.
+                  const right = anchor.right + offset.x;
+                  const left = right - positioner.width;
+                  const shifts = right > view.innerWidth - 8 || left < 8;
+                  const top = anchor.top + offset.y - positioner.height;
+                  if (
+                    !shifts &&
+                    (quote.right + 4 <= left || quote.left >= right + 4 || quote.bottom + 4 <= top)
+                  )
+                    return -offset.y;
+                  return Math.max(shifts ? 4 : -offset.y, clearance);
                 }}
-              />
-            </PopoverPopup>
+                anchor={popupAnchor}
+                scrollAnchor={
+                  activeSourceAnchor && !sourceAnchor?.popupContainer
+                    ? { element: activeSourceAnchor.source, name: anchorName }
+                    : undefined
+                }
+                initialFocus={() => {
+                  const input = commentInputRef.current;
+                  if (input) {
+                    input.focus({ preventScroll: true });
+                    input.setSelectionRange(input.value.length, input.value.length);
+                    // Moving the caret doesn't scroll a long comment to it.
+                    input.scrollTop = input.scrollHeight;
+                  }
+                  return false;
+                }}
+                finalFocus={
+                  commentEditor.onRestoreFocus
+                    ? () => {
+                        const focusMovedToControl = focusMovedToControlRef.current;
+                        focusMovedToControlRef.current = false;
+                        if (focusMovedToControl) return false;
+                        const { activeElement, body } = view.document;
+                        if (
+                          activeElement === body ||
+                          (activeElement !== null &&
+                            commentPopupRef.current?.contains(activeElement))
+                        ) {
+                          commentEditor.onRestoreFocus?.();
+                        }
+                        return false;
+                      }
+                    : undefined
+                }
+                ref={commentPopupRef}
+                aria-label={gt`Edit citation comment`}
+                width="md"
+                padding="compact"
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <AssistantCitationCommentEditor
+                  key={citationKey}
+                  citation={citation}
+                  readDraft={() => {
+                    const session = commentSessionRef.current;
+                    return session?.citationKey === citationKey ? session.draft : null;
+                  }}
+                  inputRef={commentInputRef}
+                  editorRef={editorRef}
+                  speechTarget={commentEditor.speechTarget}
+                  onVoiceSetupOpenChange={setVoiceSetupOpen}
+                  onDraftChange={(comment) => {
+                    if (commentSessionRef.current) commentSessionRef.current.draft = comment;
+                    commentEditor.onDraftChange?.(comment);
+                  }}
+                  onSubmit={(comment) => {
+                    if (!commentEditor.onSave(comment)) return false;
+                    commentEditor.onOpenChange(false);
+                    return true;
+                  }}
+                  {...(commentEditor.onSaveAndSend
+                    ? {
+                        onSubmitAndSend: (comment: string) => {
+                          if (!commentEditor.onSaveAndSend?.(comment)) return false;
+                          commentEditor.onOpenChange(false);
+                          return true;
+                        },
+                      }
+                    : {})}
+                  onCancel={() => {
+                    if (commentEditor.onCancel) {
+                      commentEditor.onCancel();
+                    } else {
+                      commentEditor.onOpenChange(false);
+                    }
+                  }}
+                />
+              </PopoverPopup>
+            </PortalContainerContext>
           ) : null}
         </Popover>
       ) : null}

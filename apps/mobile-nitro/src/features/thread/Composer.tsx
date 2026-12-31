@@ -1,3 +1,7 @@
+import {
+  commentOnCitationChip,
+  removeCitationChip,
+} from "@t3tools/client-runtime/composer-editor/citation-chip";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -57,7 +61,6 @@ import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchest
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
-  withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
@@ -608,7 +611,10 @@ const draftLoaders = new Map<
     readonly editor: RefObject<ComposerEditorHandle | null>;
   }
 >();
-const citationInserters = new Map<string, (citation: AssistantCitation) => boolean>();
+const citationInserters = new Map<
+  string,
+  (citation: AssistantCitation, onOpenThread?: (citation: AssistantCitation) => void) => boolean
+>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
@@ -644,17 +650,25 @@ export function queueComposerDraft(
   writeDraft(key, key, text);
 }
 
-/** Inserts an assistant citation chip into the thread's composer and focuses it. */
-export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
+/**
+ * Inserts an assistant citation chip into the thread's composer and focuses it. With `onOpenThread`
+ * the composer is behind another screen, so the chip's sheet opens there instead.
+ */
+export function insertComposerCitation(
+  ref: ScopedThreadRef,
+  citation: AssistantCitation,
+  onOpenThread?: (citation: AssistantCitation) => void,
+): boolean {
   const key = draftKeyOf(ref);
   if (hasQueuedDictationSend(key)) return false;
   const inserter = citationInserters.get(key);
-  if (inserter) return inserter(citation);
+  if (inserter) return inserter(citation, onOpenThread);
   const current = readComposerDraft(key).text;
   const prefix = leadingBoundary(current, current.length);
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
   if (!assistantCitationDraftWithinLimit(next)) return false;
   setComposerDraftText(key, next);
+  if (onOpenThread) openAssistantCitationSheet({ citation, onOpenThread });
   return true;
 }
 
@@ -1793,38 +1807,14 @@ export const Composer = memo(function Composer(props: {
     }
   };
 
-  const insertCitation = (citation: AssistantCitation) => {
-    if (!editable) {
-      void showAlert(m(msg("Could not add quote")), m(msg("Try again in a moment.")));
-      return false;
-    }
-    const current = draftRef.current;
-    const range = selection.current ?? { start: current.length, end: current.length };
-    const prefix = leadingBoundary(current, range.start);
-    const inserted = `${prefix}${serializeAssistantCitation(citation)} `;
-    const next = current.slice(0, range.start) + inserted + current.slice(range.end);
-    if (!assistantCitationDraftWithinLimit(next)) {
-      void showAlert(
-        m(msg("Could not add quote")),
-        m(
-          msg(
-            "This quote would make the message too long to send. Shorten the draft or select less text.",
-          ),
-        ),
-      );
-      return false;
-    }
-    replaceDraft(next, range.start + inserted.length);
-    editor.current?.focus();
-    return true;
-  };
-  const latestInsertCitation = useRef(insertCitation);
-  useLayoutEffect(() => {
-    latestInsertCitation.current = insertCitation;
-  });
-
   // A citation chip opens AssistantCitationSheet; file/thread chips open their target.
-  const openChip = (source: string, start: number, end: number) => {
+  const openChip = (
+    source: string,
+    start: number,
+    end: number,
+    onOpenThread = (target: AssistantCitation) =>
+      goToCitedMessage(navigation, props.threadRef, target),
+  ) => {
     const [secret] = pastedSecretReferenceFiles(source);
     if (secret !== undefined) {
       void showAlert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
@@ -1846,30 +1836,23 @@ export const Composer = memo(function Composer(props: {
       const withComment = (comment: string) => {
         const range = liveRange();
         if (!range) return null;
-        const updated = serializeAssistantCitation(withAssistantCitationComment(citation, comment));
-        const hasTrailingSpace = range.current[range.end] === " ";
-        const next = range.current.slice(0, range.start) + updated + range.current.slice(range.end);
-        return assistantCitationDraftWithinLimit(next)
-          ? { next, caret: range.start + updated.length + (hasTrailingSpace ? 1 : 0) }
-          : null;
+        const change = commentOnCitationChip(range, citation, comment);
+        return assistantCitationDraftWithinLimit(change.text) ? change : null;
       };
       openAssistantCitationSheet({
         citation,
         onRemove: () => {
           const range = liveRange();
           if (!range) return;
-          const after = range.current[range.end] === " " ? range.end + 1 : range.end;
-          replaceDraft(
-            range.current.slice(0, range.start) + range.current.slice(after),
-            range.start,
-          );
+          const { text, caret } = removeCitationChip(range);
+          replaceDraft(text, caret);
         },
         onCommentChange: (comment) => {
           const change = withComment(comment);
-          if (change) replaceDraft(change.next, change.caret);
+          if (change) replaceDraft(change.text, change.caret);
         },
         canChangeComment: (comment) => withComment(comment) !== null,
-        onOpenThread: (target) => goToCitedMessage(navigation, props.threadRef, target),
+        onOpenThread,
       });
       return;
     }
@@ -1894,6 +1877,43 @@ export const Composer = memo(function Composer(props: {
       navigation.push("ThreadFile", { ...props.threadRef, path });
     }
   };
+
+  const insertCitation = (
+    citation: AssistantCitation,
+    onOpenThread?: (citation: AssistantCitation) => void,
+  ) => {
+    if (!editable) {
+      void showAlert(m(msg("Could not add quote")), m(msg("Try again in a moment.")));
+      return false;
+    }
+    const current = draftRef.current;
+    const range = selection.current ?? { start: current.length, end: current.length };
+    const prefix = leadingBoundary(current, range.start);
+    const source = serializeAssistantCitation(citation);
+    const inserted = `${prefix}${source} `;
+    const next = current.slice(0, range.start) + inserted + current.slice(range.end);
+    if (!assistantCitationDraftWithinLimit(next)) {
+      void showAlert(
+        m(msg("Could not add quote")),
+        m(
+          msg(
+            "This quote would make the message too long to send. Shorten the draft or select less text.",
+          ),
+        ),
+      );
+      return false;
+    }
+    replaceDraft(next, range.start + inserted.length);
+    if (onOpenThread) {
+      const start = range.start + prefix.length;
+      openChip(source, start, start + source.length, onOpenThread);
+    } else editor.current?.focus();
+    return true;
+  };
+  const latestInsertCitation = useRef(insertCitation);
+  useLayoutEffect(() => {
+    latestInsertCitation.current = insertCitation;
+  });
 
   const attachButton = (
     <AttachButton
@@ -2028,7 +2048,7 @@ export const Composer = memo(function Composer(props: {
           selection,
           editor,
         });
-        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+        citationInserters.set(composerKey, (...input) => latestInsertCitation.current(...input));
         return () => {
           draftLoaders.delete(composerKey);
           citationInserters.delete(composerKey);

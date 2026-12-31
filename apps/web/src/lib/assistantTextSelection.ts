@@ -23,24 +23,35 @@ export type AssistantCitationSourceAnchor = {
   source: HTMLElement;
   range: Range | FrameQuote;
   viewport: HTMLElement;
+  /** Keeps the comment editor inside a modal preview's focus scope. */
+  popupContainer?: HTMLElement | undefined;
   /** Where Cite was clicked, relative to `source`. */
   clickedAt?: { x: number; y: number };
 };
 
-/** Undefined for the full-screen preview, which is outside the timeline and closes on Cite. */
+/** Places a sandboxed quote in its timeline or full-screen preview. */
 export function frameCitationSourceAnchor(
   frame: HTMLIFrameElement,
   selection: NonNullable<ReturnType<typeof readHtmlRenderSelection>>,
 ): AssistantCitationSourceAnchor | undefined {
-  const source = frame.closest<HTMLElement>("[data-assistant-citation-source]");
+  const popupContainer =
+    frame.closest<HTMLElement>('[data-slot="media-dialog-popup"]') ?? undefined;
+  const source =
+    frame.closest<HTMLElement>("[data-assistant-citation-source]") ?? (popupContainer && frame);
   const viewport = source?.closest<HTMLElement>("[data-assistant-citation-viewport]");
   if (!source || !viewport) return undefined;
   const { left, right, top, bottom } = selection;
   const getBoundingClientRect = () => {
     const box = frame.getBoundingClientRect();
-    return new DOMRect(box.left + left, box.top + top, (right ?? box.width) - left, bottom - top);
+    const zoom = box.width / frame.offsetWidth || 1;
+    return new DOMRect(
+      box.left + left * zoom,
+      box.top + top * zoom,
+      ((right ?? frame.offsetWidth) - left) * zoom,
+      (bottom - top) * zoom,
+    );
   };
-  return { source, viewport, range: { frame, getBoundingClientRect } };
+  return { source, viewport, range: { frame, getBoundingClientRect }, popupContainer };
 }
 
 /** Keyboard activation reports detail 0. Keep the editor clear of a tapping finger. */
