@@ -812,7 +812,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(replaced.detail).toContain("Restart T3 Code");
 
         h.controls.failBrowserHelper = false;
-        yield* h.refresh();
+        // A delegate's retry runs only this check before it refuses to start.
         expect((yield* h.instance.snapshot.refresh).status).toBe("ready");
       }),
   );

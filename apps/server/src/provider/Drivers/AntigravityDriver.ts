@@ -663,8 +663,56 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
 
-    // Health checks stay passive, so they report what the last model refresh found.
     let refreshProfileFailure: ProviderSetupError | undefined;
+    const prepareProfile = prepareAntigravityProfile({
+      profileDirectory,
+      baseEnv: processEnvironment,
+      auth,
+      userHome,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.mapError((cause) =>
+        isNodeRuntimeUnavailableError(cause.cause)
+          ? new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
+              cause,
+            })
+          : isAntigravityHelperResourceError(cause.cause)
+            ? new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                cause,
+              })
+            : new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: cause.detail ?? "Antigravity could not prepare its profile.",
+                cause,
+              }),
+      ),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          refreshProfileFailure = undefined;
+        }),
+      ),
+    );
+    const rememberProfileFailure = Effect.fnUntraced(function* (error: ProviderSetupError) {
+      if (!isLastingProfileFailure(error)) return yield* error;
+      refreshProfileFailure = (yield* antigravityHelperReplaced)
+        ? new ProviderSetupError({
+            instanceId,
+            operation: "start",
+            detail: `${error.detail} ${ANTIGRAVITY_APP_REPLACED_MESSAGE}`,
+            cause: error.cause,
+          })
+        : error;
+      return yield* refreshProfileFailure;
+    });
 
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
@@ -698,39 +746,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
-        baseEnv: processEnvironment,
-        auth,
-        userHome,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError((cause) =>
-          isNodeRuntimeUnavailableError(cause.cause)
-            ? new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
-                cause,
-              })
-            : isAntigravityHelperResourceError(cause.cause)
-              ? new ProviderSetupError({
-                  instanceId,
-                  operation: "start",
-                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
-                  cause,
-                })
-              : new ProviderSetupError({
-                  instanceId,
-                  operation: "start",
-                  detail: cause.detail ?? "Antigravity could not prepare its profile.",
-                  cause,
-                }),
-        ),
-      );
-      refreshProfileFailure = undefined;
+      const profile = yield* prepareProfile;
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
@@ -1231,7 +1247,11 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      if (refreshProfileFailure) return yield* refreshProfileFailure;
+      if (refreshProfileFailure) {
+        // Periodic checks stay passive. A requested one looks again, so a delegate can start after a repair.
+        if (deferringFailure) return yield* refreshProfileFailure;
+        yield* prepareProfile.pipe(Effect.catch(rememberProfileFailure));
+      }
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
@@ -1447,20 +1467,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
           ),
       }),
-      Effect.catchTags({
-        ProviderSetupError: Effect.fnUntraced(function* (error) {
-          if (!isLastingProfileFailure(error)) return yield* error;
-          refreshProfileFailure = (yield* antigravityHelperReplaced)
-            ? new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: `${error.detail} ${ANTIGRAVITY_APP_REPLACED_MESSAGE}`,
-                cause: error.cause,
-              })
-            : error;
-          return yield* refreshProfileFailure;
-        }),
-      }),
+      Effect.catchTags({ ProviderSetupError: rememberProfileFailure }),
       Effect.tapError((cause) =>
         isAntigravitySignInRequiredError(cause)
           ? provider.onAuthRequired
