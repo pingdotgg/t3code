@@ -16,6 +16,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -101,10 +102,59 @@ type SessionProviders = NonNullable<
   Parameters<SdkSession["rpc"]["provider"]["add"]>[0]["providers"]
 >;
 
-const savedModelId = ({ provider, id }: SavedModel) => `${provider}/${id}`;
+const savedModelId = ({ provider, id }: Pick<SavedModel, "provider" | "id">) => `${provider}/${id}`;
+
+const decodeProvidersFile = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      models: Schema.Array(
+        Schema.Struct({
+          provider: Schema.String,
+          id: Schema.String,
+          capabilities: Schema.optional(Schema.Unknown),
+        }),
+      ),
+    }),
+  ),
+);
+const decodeReasoningCapabilities = Schema.decodeUnknownOption(
+  Schema.Struct({ supports: Schema.Struct({ reasoning_effort: Schema.Array(Schema.String) }) }),
+);
+
+/** The levels per model in `providers.json`, which the runtime leaves out of what it reads back. */
+const readSavedReasoningEfforts = Effect.fn("CopilotSdk.readSavedReasoningEfforts")(
+  function* ({ environment, cwd }: CopilotClientInput) {
+    const path = yield* Path.Path;
+    const home =
+      ((yield* HostProcess.Platform) === "win32" ? environment.USERPROFILE : environment.HOME) ||
+      (yield* HostProcess.HomeDirectory);
+    const file =
+      environment.COPILOT_PROVIDERS_CONFIG?.trim() ||
+      path.join(environment.COPILOT_HOME?.trim() || path.join(home, ".copilot"), "providers.json");
+    const text = yield* (yield* FileSystem.FileSystem).readFileString(path.resolve(cwd, file));
+    const { models } = yield* decodeProvidersFile(text);
+    return new Map(
+      models.flatMap((model) =>
+        Option.match(decodeReasoningCapabilities(model.capabilities), {
+          onNone: () => [],
+          onSome: ({ supports }) => [[savedModelId(model), supports.reasoning_effort] as const],
+        }),
+      ),
+    );
+  },
+  // Caught inside the span and without the cause: it can quote the file, which holds API keys.
+  Effect.catch(() =>
+    Effect.logWarning("copilot.saved-reasoning-efforts-failed").pipe(
+      Effect.as(new Map<string, ReadonlyArray<string>>()),
+    ),
+  ),
+);
 
 /** A model from Copilot's `providers.json`, in the shape of the account's own. */
-const savedModel = (model: SavedModel): CopilotModel => {
+const savedModel = (
+  model: SavedModel,
+  reasoningEfforts: ReadonlyArray<string> | undefined,
+): CopilotModel => {
   const maxPromptTokens = model.maxPromptTokens ?? model.capabilities?.limits?.max_prompt_tokens;
   return {
     id: savedModelId(model),
@@ -112,8 +162,79 @@ const savedModel = (model: SavedModel): CopilotModel => {
     capabilities: {
       limits: maxPromptTokens === undefined ? {} : { max_prompt_tokens: maxPromptTokens },
     },
+    ...(reasoningEfforts === undefined ? {} : { supportedReasoningEfforts: [...reasoningEfforts] }),
   };
 };
+
+const ENVIRONMENT_PROVIDER = "custom";
+
+/**
+ * The provider Copilot's CLI takes from its environment variables. Its runtime leaves them to the
+ * host. As in the CLI, they replace `providers.json` unless `COPILOT_PROVIDERS_CONFIG` names one.
+ */
+export function copilotEnvironmentProvider(
+  environment: NodeJS.ProcessEnv,
+): SavedProviders | undefined {
+  const read = (name: string) => environment[name]?.trim() || undefined;
+  const limit = (name: string) => {
+    const tokens = Number(read(name));
+    return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
+  };
+  const baseUrl = read("COPILOT_PROVIDER_BASE_URL");
+  if (baseUrl === undefined || read("COPILOT_PROVIDERS_CONFIG") !== undefined) return undefined;
+  const modelId = read("COPILOT_PROVIDER_MODEL_ID");
+  const wireModel = read("COPILOT_PROVIDER_WIRE_MODEL");
+  const id = read("COPILOT_MODEL") ?? modelId;
+  const type = read("COPILOT_PROVIDER_TYPE");
+  const wireApi = read("COPILOT_PROVIDER_WIRE_API");
+  const transport = read("COPILOT_PROVIDER_TRANSPORT");
+  const apiKey = read("COPILOT_PROVIDER_API_KEY");
+  const apiKeyCommand = read("COPILOT_PROVIDER_API_KEY_COMMAND");
+  const bearerToken = read("COPILOT_PROVIDER_BEARER_TOKEN");
+  const apiVersion = read("COPILOT_PROVIDER_AZURE_API_VERSION");
+  const headers = Object.fromEntries(
+    (read("COPILOT_PROVIDER_HEADERS") ?? "").split(/\r?\n|\\n/u).flatMap((line) => {
+      const colon = line.indexOf(":");
+      return colon < 1 ? [] : [[line.slice(0, colon).trim(), line.slice(colon + 1).trim()]];
+    }),
+  );
+  const maxPromptTokens = limit("COPILOT_PROVIDER_MAX_PROMPT_TOKENS");
+  const maxOutputTokens = limit("COPILOT_PROVIDER_MAX_OUTPUT_TOKENS");
+  const vision = read("COPILOT_PROVIDER_VISION");
+  const provider = {
+    name: ENVIRONMENT_PROVIDER,
+    baseUrl,
+    ...(type === undefined ? {} : { type }),
+    ...(wireApi === undefined ? {} : { wireApi }),
+    ...(transport === undefined ? {} : { transport }),
+    ...(apiKey === undefined ? {} : { apiKey }),
+    ...(apiKeyCommand === undefined ? {} : { apiKeyCommand }),
+    ...(bearerToken === undefined ? {} : { bearerToken }),
+    ...(apiVersion === undefined ? {} : { azure: { apiVersion } }),
+    ...(Object.keys(headers).length === 0 ? {} : { headers }),
+  };
+  return {
+    // Copilot reads these variables too, and does not start with a value it does not take.
+    providers: [{ provider } as SavedProviders["providers"][number]],
+    models:
+      id === undefined
+        ? []
+        : [
+            {
+              provider: ENVIRONMENT_PROVIDER,
+              id,
+              name: id,
+              ...(modelId === undefined ? {} : { modelId }),
+              ...(wireModel === undefined ? {} : { wireModel }),
+              ...(maxPromptTokens === undefined ? {} : { maxPromptTokens }),
+              ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+              ...(vision === undefined
+                ? {}
+                : { capabilities: { supports: { vision: vision.toLowerCase() === "true" } } }),
+            },
+          ],
+  };
+}
 
 type AutoCatalog = NonNullable<Awaited<ReturnType<SdkRpc["models"]["list"]>>["auto"]>;
 export type CopilotAutoTier = AutoCatalog["tiers"][number] & { readonly isDefault: boolean };
@@ -186,13 +307,14 @@ export interface CopilotSessionHandle {
   readonly endShells: () => Promise<void>;
   /** Drops `eventId` and everything after it from the conversation. */
   readonly truncate: (eventId: string) => Promise<void>;
-  readonly compact: () => Promise<boolean>;
+  readonly compact: (instructions?: string) => Promise<boolean>;
   /** `abort` leaves a running `compact` alone. */
   readonly abortCompaction: () => Promise<void>;
   /** The skills, and those of Copilot's own commands that T3 offers. */
   readonly commandNames: () => Promise<ReadonlyArray<string>>;
   /** The prompt a skill or command stands for, as when it is invoked in Copilot's own CLI. */
   readonly commandPrompt: (name: string, input: string) => Promise<string>;
+  readonly suppressInitSuggestion: () => Promise<string>;
 }
 
 export interface CopilotClientHandle {
@@ -221,6 +343,8 @@ export interface CopilotClientHandle {
   }>;
   readonly settings: () => Promise<CopilotSettingsDocument>;
   readonly models: () => Promise<ReadonlyArray<CopilotModel>>;
+  /** The user's own models, which need no GitHub account. `models` includes them. */
+  readonly ownModels: () => Promise<ReadonlyArray<CopilotModel>>;
   /** The tiers of the Auto model that Copilot shows this account, including ones its plan lacks. */
   readonly autoTiers: () => Promise<ReadonlyArray<CopilotAutoTier>>;
   readonly quota: () => Promise<CopilotQuota>;
@@ -230,6 +354,7 @@ export interface CopilotClientHandle {
   readonly createSession: (
     options: CopilotSessionOptions & { readonly sessionId: string },
   ) => Promise<CopilotSessionHandle>;
+  readonly saveSession: (sessionId: string) => Promise<void>;
   readonly resumeSession: (
     sessionId: string,
     options: CopilotSessionOptions,
@@ -260,6 +385,9 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
     "unsupported_version",
     "not_signed_in",
     "session_missing",
+    "init_suppress_attachments",
+    "init_suppress_save",
+    "init_suppress_unconfirmed",
     "request_failed",
   ]),
   /** The version that ran, when `unsupported_version` could still read it. */
@@ -281,13 +409,19 @@ export const COPILOT_UPDATE_ARGS = ["--no-auto-update", "update"] as const;
 export function copilotFailureMessage({ reason, operation, version }: CopilotSdkError): string {
   switch (reason) {
     case "not_installed":
-      return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
+      return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its Command in Settings > Providers.";
     case "unsupported_version":
       return `${version === undefined ? "This GitHub Copilot CLI version" : `GitHub Copilot CLI ${version}`} is not compatible with T3 Code. Update it in Settings > Providers or run \`copilot ${COPILOT_UPDATE_ARGS.join(" ")}\`, then try again.`;
     case "not_signed_in":
       return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
       return "GitHub Copilot no longer has this conversation.";
+    case "init_suppress_save":
+      return "GitHub Copilot could not save this session. The preference is unchanged. Send /init suppress again to retry.";
+    case "init_suppress_unconfirmed":
+      return "GitHub Copilot didn't confirm whether /init suggestions are off. It's safe to send /init suppress again. If that fails, check that Copilot can write to its settings folder.";
+    case "init_suppress_attachments":
+      return "Send /init suppress without attachments.";
     case "request_failed":
       return `GitHub Copilot request failed (${operation}).`;
   }
@@ -586,9 +720,13 @@ function sessionHandle(
     truncate: async (eventId) => {
       await session.rpc.history.truncate({ eventId });
     },
-    compact: async () => {
+    compact: async (customInstructions) => {
       try {
-        return (await session.rpc.history.compact()).success;
+        return (
+          await session.rpc.history.compact(
+            customInstructions === undefined ? {} : { customInstructions },
+          )
+        ).success;
       } catch (cause) {
         // The compaction event already tells the user, and the conversation is intact.
         if (/nothing to compact/iu.test(errorText(cause))) return true;
@@ -617,6 +755,11 @@ function sessionHandle(
         default:
           throw new Error(`/${name} works only in Copilot's own CLI.`);
       }
+    },
+    suppressInitSuggestion: async () => {
+      const result = await session.rpc.commands.invoke({ name: "init", input: "suppress" });
+      if (result.kind !== "text") throw new Error("Expected a text reply to /init suppress.");
+      return result.text;
     },
   };
 }
@@ -744,7 +887,9 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
             )
             .pipe(Effect.ignore({ log: true }), runPromise)
       : undefined;
+  const environmentProvider = copilotEnvironmentProvider(input.environment);
   const savedProviders = async (): Promise<SavedProviders> => {
+    if (environmentProvider !== undefined) return environmentProvider;
     try {
       return await client.rpc.providers.config.read();
     } catch {
@@ -837,6 +982,18 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     );
     return session;
   };
+  const savedReasoningEfforts = readSavedReasoningEfforts(input).pipe(
+    Effect.provideService(FileSystem.FileSystem, yield* FileSystem.FileSystem),
+    Effect.provideService(Path.Path, yield* Path.Path),
+  );
+  const ownModels = async () => {
+    const { models } = await savedProviders();
+    if (models.length === 0 || environmentProvider !== undefined) {
+      return models.map((model) => savedModel(model, undefined));
+    }
+    const efforts = await runPromise(savedReasoningEfforts);
+    return models.map((model) => savedModel(model, efforts.get(savedModelId(model))));
+  };
   const handle: CopilotClientHandle = {
     ping: async () => {
       await client.ping();
@@ -884,9 +1041,15 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     },
     settings: async () => (await client.rpc.user.settings.get()).settings,
     models: async () => {
-      const [account, saved] = await Promise.all([client.listModels(), savedProviders()]);
-      return [...account, ...saved.models.map(savedModel)];
+      const own = await ownModels();
+      try {
+        return [...(await client.listModels()), ...own];
+      } catch (cause) {
+        if (own.length > 0 && failureReason(cause) === "not_signed_in") return own;
+        throw cause;
+      }
     },
+    ownModels,
     autoTiers: async () => {
       const { auto } = await client.rpc.models.list({});
       return (auto?.tiers ?? []).flatMap((tier) =>
@@ -909,6 +1072,9 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
         ),
         endProcessTree,
       ),
+    saveSession: async (sessionId) => {
+      await client.rpc.sessions.save({ sessionId, force: true });
+    },
     resumeSession: async (sessionId, options) =>
       sessionHandle(
         await openOnModel(

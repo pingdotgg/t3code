@@ -54,6 +54,41 @@ function StartFromRemoteRow() {
   );
 }
 
+/** Shows only when every machine in scope honors it; older Windows and Linux servers do not. */
+function FastWorktreeCheckoutRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.fastWorktreeCheckout !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("worktree-fast-checkout")}
+      settingKeys={["fastWorktreeCheckout"]}
+      description={gt`Speed up new worktrees by caching on macOS or preparing them while you type.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["fastWorktreeCheckout"]}
+          checked={settings.fastWorktreeCheckout}
+          onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
+          aria-label={gt`Fast worktree checkout`}
+        />
+      }
+    />
+  );
+}
+
 export function WorktreesSettingsPanel() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
@@ -68,8 +103,14 @@ export function WorktreesSettingsPanel() {
       >
         {!isProjectScope && <WorktreesDirectoryRow />}
         <StartFromRemoteRow />
-        <AdvancedSettings targetIds={[searchableSetting("worktree-submodules").id]}>
+        <AdvancedSettings
+          targetIds={[
+            searchableSetting("worktree-submodules").id,
+            searchableSetting("worktree-fast-checkout").id,
+          ]}
+        >
           <WorktreeSubmodulesRow />
+          <FastWorktreeCheckoutRow />
         </AdvancedSettings>
       </SettingsSection>
       <SettingsSection id="worktree-branches" title={gt`Branches`}>
