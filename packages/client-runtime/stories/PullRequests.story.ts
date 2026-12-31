@@ -945,6 +945,14 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.expectAtom("detail", held),
         Story.settle(4),
         PullRequests.expectClientState({ queryCacheExcludes: "Held title" }),
+        PullRequests.mount(ORIGIN_HOST, [
+          { kind: "detail", as: "suggestion", input: { ...ACTION_REFERENCE, allowStale: true } },
+        ]),
+        PullRequests.expectAtom(
+          "suggestion",
+          { _tag: "Success", waiting: false, value: held },
+          { raw: true },
+        ),
       );
     });
 

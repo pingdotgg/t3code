@@ -52,7 +52,14 @@ function LazyChecksBody({
       </p>
     );
   }
-  return <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />;
+  return (
+    <>
+      {detailQuery.error === null ? null : (
+        <p className="mb-2 text-muted-foreground text-xs">{detailQuery.error}</p>
+      )}
+      <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />
+    </>
+  );
 }
 
 function ChecksBody({

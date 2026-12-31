@@ -1627,6 +1627,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         label: detailLabel,
         persistence: detailPersistence,
         execute: Effect.fnUntraced(function* (input: PullRequestRef, emit, previous) {
+          // A suggestion while typing asks for `true`: one read, and the held copy will do.
+          if (input.allowStale === true) {
+            return yield* routedRequest(WS_METHODS.pullRequestsDetail, input);
+          }
           const fresh = routedRequest(WS_METHODS.pullRequestsDetail, {
             ...input,
             allowStale: false,

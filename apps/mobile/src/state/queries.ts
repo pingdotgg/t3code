@@ -160,7 +160,12 @@ export function useComposerPullRequestSearch(input: {
     ready && number !== null && Number.isSafeInteger(number) && number > 0 && !hasExact
       ? composerPullRequests.detail({
           environmentId: input.environmentId!,
-          input: { projectId: input.projectId!, repository: input.repository!, number },
+          input: {
+            projectId: input.projectId!,
+            repository: input.repository!,
+            number,
+            allowStale: true,
+          },
         })
       : null,
   );
