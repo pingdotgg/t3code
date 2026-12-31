@@ -219,8 +219,8 @@ export function ProviderModelsSection({
       stackedThreadToast({
         type: "success",
         title: hidden
-          ? gt`${plural({ count }, { one: part`${{ count }} model hidden from the model picker and @ suggestions`, other: part`${{ count }} models hidden from the model picker and @ suggestions` })}`
-          : gt`${plural({ count }, { one: part`${{ count }} model shown in the model picker and @ suggestions`, other: part`${{ count }} models shown in the model picker and @ suggestions` })}`,
+          ? gt`${plural({ count }, { one: part`${{ count }} model hidden from the model picker`, other: part`${{ count }} models hidden from the model picker` })}`
+          : gt`${plural({ count }, { one: part`${{ count }} model shown in the model picker`, other: part`${{ count }} models shown in the model picker` })}`,
         timeout: UNDO_TOAST_MS,
         actionProps: {
           children: gt`Undo`,
@@ -322,7 +322,7 @@ export function ProviderModelsSection({
         ) : !canWritePreferences ? (
           <T>This connection lacks permission to change settings on the selected environment.</T>
         ) : builtInModels.length > 0 ? (
-          <T>Turn a model off to hide it from the model picker and @ suggestions.</T>
+          <T>Turn a model off to hide it from the model picker.</T>
         ) : null
       }
       headerAction={
