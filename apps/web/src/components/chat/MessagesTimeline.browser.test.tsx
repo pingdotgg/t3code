@@ -1877,11 +1877,22 @@ describe("MessagesTimeline citations", () => {
     for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
   });
 
-  it("mounts the middle of a long selection only to copy it", async () => {
+  it("mounts a long selection in steps and copies all of it", async () => {
     setup();
     const routeThreadKey = `environment-local:thread-long-select-${Math.random().toString(36).slice(2)}`;
     const entries = Array.from({ length: 120 }, (_, index) => [
       message(`Question ${index}`, {}, `long-user-${index}`),
+      ...(index === 12 || index === 118
+        ? [`tool-${index}`, `other-tool-${index}`].map((id) =>
+            work(id, {
+              label: id,
+              tone: "tool",
+              itemType: "dynamic_tool",
+              toolLifecycleStatus: "completed",
+              toolData: { input: { query: `${id} input` } },
+            }),
+          )
+        : []),
       message(
         // The fence's language must be new to the page, so its highlighter is still loading.
         index === 60 ? "```lua\nlocal middle = 1\n```" : `Marker[${index}] reply`,
@@ -1904,26 +1915,59 @@ describe("MessagesTimeline citations", () => {
       screen.container.querySelector<HTMLElement>(
         `[data-timeline-row-id="entry-long-assistant-${index}"] p`,
       );
+    const openTool = async (turn: number) => {
+      const disclose = async (kind: string, target: string) => {
+        const button = () =>
+          screen.container.querySelector<HTMLElement>(
+            `[data-timeline-row-id*="${target}"][data-timeline-row-kind="${kind}"] button`,
+          );
+        await vi.waitFor(() => expect(button()).not.toBeNull());
+        await userEvent.click(button()!);
+      };
+      await disclose("turn-fold", `-${turn}`);
+      await disclose("work-toggle", `tool-${turn}`);
+      const tool = () => screen.container.querySelector(`[data-work-entry-id="tool-${turn}"]`);
+      await vi.waitFor(() => expect(tool()).not.toBeNull());
+      await userEvent.click(tool()!);
+      await vi.waitFor(() => expect(screen.text()).toContain(`"tool-${turn} input"`));
+    };
+    await vi.waitFor(() => expect(reply(119)).not.toBeNull());
+    await userEvent.wheel(viewport, { delta: { y: -200_000 } });
+    await vi.waitFor(() => expect(viewport.scrollTop).toBe(0));
+    await userEvent.wheel(viewport, { delta: { y: 2_000 } });
+    await openTool(12);
+    await userEvent.wheel(viewport, { delta: { y: 200_000 } });
+    // The list reuses the first tool group's place for this one, so the first leaves the DOM.
+    await openTool(118);
     await vi.waitFor(() => expect(reply(117)).not.toBeNull());
     const start = reply(117)!.firstChild!;
     const selection = getSelection()!;
     selection.setBaseAndExtent(start, 12, start, 4);
-
     await userEvent.wheel(viewport, { delta: { y: -200_000 } });
     await vi.waitFor(() => {
       expect(viewport.scrollTop).toBe(0);
       expect(reply(1)).not.toBeNull();
       expect(reply(59)).toBeNull();
     });
+    expect(screen.text()).not.toContain('"tool-12 input"');
+
+    let mostRowsMountedAtOnce = 0;
+    const observer = new MutationObserver((records) => {
+      const mounted = records
+        .flatMap((record) => [...record.addedNodes])
+        .filter((node) => node instanceof Element && node.querySelector("[data-timeline-row-id]"));
+      mostRowsMountedAtOnce = Math.max(mostRowsMountedAtOnce, new Set(mounted).size);
+    });
+    observer.observe(viewport, { childList: true, subtree: true });
     await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
-    await userEvent.wheel(viewport, { delta: { y: 5_000 } });
-    // Row 2 leaving proves the list recycled rows with the selection in place.
-    await vi.waitFor(() => expect(reply(2)).toBeNull());
-    expect(reply(59)).toBeNull();
+    await vi.waitFor(() => expect(reply(116)).not.toBeNull());
+    observer.disconnect();
+    expect(mostRowsMountedAtOnce).toBeLessThan(60);
     expect(selection.anchorNode).toBe(start);
     expect(selection.anchorOffset).toBe(12);
     expect(reply(1)!.contains(selection.focusNode)).toBe(true);
 
+    // The middle has not all been mounted yet.
     await userEvent.copy();
     const pasteTarget = screen
       .getByRole("textbox", { name: "Paste target" })
@@ -1934,6 +1978,7 @@ describe("MessagesTimeline citations", () => {
       Array.from({ length: 116 }, (_, index) => String(index + 2)),
     );
     expect(pasteTarget.value).toContain("local middle = 1");
+    expect(pasteTarget.value).toContain("tool-12 input");
   });
 });
 

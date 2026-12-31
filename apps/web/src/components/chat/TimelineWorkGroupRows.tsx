@@ -19,7 +19,16 @@ import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
@@ -35,7 +44,7 @@ import {
   workEntryIsVisibleInGroup,
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
-import { usePinnedSelectionIndices } from "./usePinnedSelectionIndices";
+import { isMountingForCopy, usePinnedSelectionIndices } from "./usePinnedSelectionIndices";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
@@ -96,7 +105,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   }
   if (isExpandedToolGroup) {
     return (
-      <ExpandedWorkGroupEntries
+      <ExpandedWorkGroup
         key={`${routeThreadKey}:${anchorKey}`}
         anchorKey={anchorKey}
         entries={nonEmptyEntries}
@@ -182,6 +191,21 @@ function useWorkGroupViewedImages(
       },
     };
   });
+}
+
+function ExpandedWorkGroup(props: ComponentProps<typeof ExpandedWorkGroupEntries>) {
+  // LegendList mounts its rows after it has measured itself, too late for a copy under way.
+  const [plain, setPlain] = useState(isMountingForCopy);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the browser to read the copied selection
+  useEffect(() => {
+    if (!plain) return;
+    const timer = setTimeout(() => setPlain(false), 0);
+    return () => clearTimeout(timer);
+  }, [plain]);
+  if (!plain) return <ExpandedWorkGroupEntries {...props} />;
+  return props.entries.map((entry) => (
+    <SimpleWorkEntryRow key={entry.id} workEntry={entry} workspaceRoot={props.workspaceRoot} />
+  ));
 }
 
 function ExpandedWorkGroupEntries({
