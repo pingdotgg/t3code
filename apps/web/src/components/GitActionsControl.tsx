@@ -1408,7 +1408,7 @@ function CheckoutGitActionsControl({
     }
 
     const actionResult = result.value;
-    if (actionCanCommit) {
+    if (actionCanCommit && actionResult.commit.status === "created") {
       if (
         retainedFailedCommit !== undefined &&
         failedCommits.get(failedCommitKey) === retainedFailedCommit

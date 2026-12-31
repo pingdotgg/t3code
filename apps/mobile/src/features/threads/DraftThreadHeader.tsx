@@ -126,7 +126,7 @@ export function DraftThreadHeader(props: {
             Dialog.alert(gt`Git action failed`, atomCommandFailureMessage(result, messages));
             return null;
           }
-          if (includesCommit) {
+          if (includesCommit && result.value.commit.status === "created") {
             appAtomRegistry.update(retainedCommitDraftAtom, (entries) =>
               clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
             );

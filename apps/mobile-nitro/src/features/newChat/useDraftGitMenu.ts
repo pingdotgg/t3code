@@ -154,7 +154,7 @@ export function useDraftGitMenu(
       fail(result);
       return;
     }
-    if (includesCommit) {
+    if (includesCommit && result.value.commit.status === "created") {
       appAtomRegistry.update(retainedDraftsAtom, (entries) =>
         clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
       );

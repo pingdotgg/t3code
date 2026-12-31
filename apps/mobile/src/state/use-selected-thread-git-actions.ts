@@ -465,7 +465,11 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           return result;
         }
 
-        if (includesCommit && retainedDraft !== undefined) {
+        if (
+          includesCommit &&
+          result.value.commit.status === "created" &&
+          retainedDraft !== undefined
+        ) {
           appAtomRegistry.update(retainedCommitDraftAtom, (entries) =>
             clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
           );
