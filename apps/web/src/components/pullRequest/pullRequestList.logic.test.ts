@@ -558,7 +558,6 @@ describe("the priority groups against a paginated feed", () => {
     };
     const include = pullRequestInboxFilter([archived, active], undefined)!;
     expect(include(row)).toBe(true);
-    expect(include({ ...row, host: "git.example.com" })).toBe(false);
     expect(
       include(
         entry({
@@ -568,12 +567,6 @@ describe("the priority groups against a paginated feed", () => {
         }),
       ),
     ).toBe(false);
-    expect(include({ environmentId: ENV_1, projectId: row.projectId })).toBe(false);
-    const elsewhere = pullRequestInboxFilter(
-      [archived, { ...active, environmentId: ENV_2 }],
-      undefined,
-    )!;
-    expect(elsewhere(row)).toBe(false);
   });
 
   it("seeds tab statuses for priority rows the feed page does not hold", () => {

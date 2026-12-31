@@ -3706,10 +3706,18 @@ it.effect(
       });
       yield* service.list({ state: "open" });
       const scansAfterArchive = listShellsCalls;
+      const archivedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 2);
       title = "After archived turn";
       yield* service.refreshAfterTurn(refP1.projectId);
       assert.strictEqual(listShellsCalls, scansAfterArchive);
       assert.strictEqual((yield* service.summary(refP2))?.title, "After archived turn");
+
+      // Reading the archived checkout keeps the index, so an active turn still refreshes only its own.
+      yield* service.refreshAfterTurn(refP3.projectId);
+      assert.deepStrictEqual(
+        Array.from(yield* Fiber.join(archivedFiber), ({ scope }) => scope?.projectIds),
+        [undefined, [refP3.projectId]],
+      );
     }),
 );
 

@@ -1262,6 +1262,8 @@ const make = Effect.gen(function* () {
     // A host's only routing identity can still come from an archived checkout.
     const rawShells =
       allProjects && filter.inbox ? shells.filter((project) => project.archivedAt == null) : shells;
+    // The index covers active projects only, so inbox and routing reads agree on what is complete.
+    const indexedShells = rawShells.filter((project) => project.archivedAt == null);
     const withIdentities = yield* Effect.forEach(
       rawShells,
       (project) =>
@@ -1390,26 +1392,25 @@ const make = Effect.gen(function* () {
     };
     if (allProjects) {
       if (filter.host === undefined) {
-        // A turn in an omitted project can still change a sibling checkout's pull requests.
-        if (topologyStable && rawShells.length === shells.length) {
+        if (topologyStable) {
           const observedAt = yield* Clock.currentTimeMillis;
           indexedReposByProjectId = new Map(reposByProjectId);
           fullWorkspaceRepoIndexObservedAt = observedAt;
           fullWorkspaceRepoIndexTopologyRevision = topologyAfter;
           fullWorkspaceProjectSignatures = new Map(
-            rawShells.map((project) => [project.id, projectTopologySignature(project)]),
+            indexedShells.map((project) => [project.id, projectTopologySignature(project)]),
           );
         } else {
           clearFullWorkspaceRepoIndex();
         }
       } else if (fullWorkspaceRepoIndexObservedAt !== null) {
         const sameTopology =
-          rawShells.length === fullWorkspaceProjectSignatures.size &&
-          rawShells.every(
+          indexedShells.length === fullWorkspaceProjectSignatures.size &&
+          indexedShells.every(
             (project) =>
               fullWorkspaceProjectSignatures.get(project.id) === projectTopologySignature(project),
           );
-        const sameRepos = rawShells.every((project) => projectReposMatchIndex(project.id));
+        const sameRepos = indexedShells.every((project) => projectReposMatchIndex(project.id));
         if (!topologyStable || !sameTopology || !sameRepos) {
           clearFullWorkspaceRepoIndex();
         }
@@ -1420,7 +1421,7 @@ const make = Effect.gen(function* () {
       const returnedIds = new Set(rawShells.map((project) => project.id));
       const topologyChanged =
         !topologyStable ||
-        rawShells.some(
+        indexedShells.some(
           (project) =>
             fullWorkspaceProjectSignatures.get(project.id) !== projectTopologySignature(project),
         ) ||
@@ -1428,7 +1429,7 @@ const make = Effect.gen(function* () {
           (projectId) =>
             fullWorkspaceProjectSignatures.has(projectId) && !returnedIds.has(projectId),
         );
-      const reposChanged = rawShells.some((project) => !projectReposMatchIndex(project.id));
+      const reposChanged = indexedShells.some((project) => !projectReposMatchIndex(project.id));
       if (topologyChanged || reposChanged) {
         clearFullWorkspaceRepoIndex();
       }
@@ -4934,7 +4935,9 @@ const make = Effect.gen(function* () {
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
     yield* Cache.invalidateAll(detailCache);
-    const indexFresh = yield* isWorkspaceRepoIndexFresh();
+    // A turn in an archived project can still change an active checkout of the same repository.
+    const indexFresh =
+      (yield* isWorkspaceRepoIndexFresh()) && fullWorkspaceProjectSignatures.has(projectId);
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
     const seenRepoKeys = new Set<string>();
