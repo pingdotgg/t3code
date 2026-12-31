@@ -8,7 +8,10 @@ export type VoiceTranscriptionOptions = {
 };
 
 export type VoiceStreamingSession = {
-  readonly finish: (options: VoiceTranscriptionOptions) => Promise<string>;
+  /** `spoken` still has the words that cleanup removed from `text`. */
+  readonly finish: (
+    options: VoiceTranscriptionOptions,
+  ) => Promise<{ readonly text: string; readonly spoken?: string | undefined }>;
 };
 
 export type PreparedVoiceTranscription = {

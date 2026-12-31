@@ -29,9 +29,10 @@ export function openSpeechStream(input: {
 }) {
   input.signal.throwIfAborted();
   const socket = (input.createSocket ?? ((url) => new WebSocket(url)))(input.url);
-  let resolveFinal!: (text: string) => void;
+  type Final = Extract<SpeechStreamEvent, { readonly type: "finished" }>;
+  let resolveFinal!: (final: Final) => void;
   let rejectFinal!: (error: Error) => void;
-  const final = new Promise<string>((resolve, reject) => {
+  const final = new Promise<Final>((resolve, reject) => {
     resolveFinal = resolve;
     rejectFinal = reject;
   });
@@ -150,7 +151,7 @@ export function openSpeechStream(input: {
           if (!finishSent) throw translatableError(msg("Unexpected speech stream response."));
           closed = true;
           cleanup();
-          resolveFinal(message.text);
+          resolveFinal(message);
           socket.close();
           break;
         case "error":

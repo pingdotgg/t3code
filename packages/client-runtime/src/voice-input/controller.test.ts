@@ -38,8 +38,12 @@ function preparedTranscription(
 
 function preparedStreamingTranscription(
   finish: (options: { readonly signal: AbortSignal }) => Promise<string>,
+  spoken?: string,
 ): PreparedVoiceTranscription {
-  return { ...preparedTranscription(), streaming: { finish } };
+  return {
+    ...preparedTranscription(),
+    streaming: { finish: async (options) => ({ text: await finish(options), spoken }) },
+  };
 }
 
 function draft(overrides: Partial<VoiceDraftSnapshot> = {}): VoiceDraftSnapshot {
@@ -687,6 +691,47 @@ describe("VoiceInputController", () => {
     ]);
     await harness.controller.stop();
     expect(harness.commits[0]?.text).toBe("um first\nsecond");
+  });
+
+  it.each([
+    ["um send it to Alice, sorry, to Bob uh", " today", "Send it to Bob | today."],
+    ["Use 30 seconds,", " sorry, 30 minutes", "Use | 30 minutes."],
+    ["Uh send the link", " link to the person", "Send the link | to the person."],
+  ])("keeps text typed after %j in place in the final transcript", async (before, after, final) => {
+    const raw = final.replace("| ", "").toLowerCase();
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () => preparedStreamingTranscription(async () => raw, before + after),
+      }),
+      postProcess: async () => final.replace("| ", ""),
+    });
+    await harness.controller.start();
+    const text = " [typed] ";
+    const current = draft({ text, selection: { start: text.length, end: text.length } });
+    harness.setDraft(current);
+    harness.controller.setTranscriptAnchors([
+      { ...current, selection: { start: 0, end: 0 }, firstWord: 0 },
+      { ...current, firstWord: before.split(" ").length },
+    ]);
+    await harness.controller.stop();
+    expect(harness.commits[0]?.text).toBe(final.replace("|", "[typed]"));
+  });
+
+  it("replaces the selected text when the first spoken word was removed", async () => {
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () => preparedStreamingTranscription(async () => "blue", "uh blue"),
+      }),
+    });
+    await harness.controller.start();
+    const current = draft({ text: "Use red now", selection: { start: 7, end: 7 } });
+    harness.setDraft(current);
+    harness.controller.setTranscriptAnchors([
+      { ...current, selection: { start: 4, end: 7 }, firstWord: 0 },
+      { ...current, firstWord: 1 },
+    ]);
+    await harness.controller.stop();
+    expect(harness.commits[0]?.text).toBe("Use blue now");
   });
 
   it("stops recording after a live inference failure and preserves the draft for retry", async () => {

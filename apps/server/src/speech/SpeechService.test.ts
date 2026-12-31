@@ -136,7 +136,7 @@ it.effect(
           false,
           "test.gguf",
         );
-        expect(yield* stream.finish).toBe("hello");
+        expect((yield* stream.finish).text).toBe("hello");
       }).pipe(Effect.scoped);
       expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
       expect(loadNative).toHaveBeenCalledTimes(1);
@@ -170,7 +170,7 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
         true,
         "test.gguf",
       );
-      expect(yield* stream.finish).toBe("hello");
+      expect((yield* stream.finish).text).toBe("hello");
     }).pipe(Effect.scoped);
     native.supportsStreaming = false;
     // An older model file can claim translation that the catalog knows it cannot do.
@@ -395,7 +395,7 @@ it.effect("transcribes with an installed model while another model downloads", (
     yield* Effect.gen(function* () {
       const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
       yield* stream.feed(pcm());
-      expect(yield* stream.finish).toBe("hello");
+      expect((yield* stream.finish).text).toBe("hello");
     }).pipe(Effect.scoped);
 
     expect(yield* speech.status).toMatchObject({
@@ -460,7 +460,7 @@ it.effect("keeps the installed speech model usable when optional Silero acquisit
     yield* Effect.scoped(
       Effect.gen(function* () {
         const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-        expect(yield* stream.finish).toBe("hello");
+        expect((yield* stream.finish).text).toBe("hello");
       }),
     );
     expect(download).toHaveBeenCalledTimes(2);
@@ -510,7 +510,7 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
     native.finish.mockResolvedValueOnce(spoken);
     expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
     const stream = yield* speech.startStream(options);
-    expect(yield* stream.finish).toBe(expected);
+    expect((yield* stream.finish).text).toBe(expected);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
@@ -526,7 +526,8 @@ it.effect("decodes negotiated PCM16 and leaves out partial text the client decli
     const update = yield* stream.feed(new Uint8Array(new Int16Array([16384, -32768]).buffer));
     expect(update).toEqual({ revision: 1, text: null });
     expect([...native.feed.mock.lastCall![0]]).toEqual([0.5, -1]);
-    expect(yield* stream.finish).toBe("hello");
+    native.finish.mockResolvedValueOnce("uh hello");
+    expect(yield* stream.finish).toEqual({ text: "hello" });
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
@@ -552,7 +553,7 @@ it.effect("a streamed dictation honors dictionary terms the streaming decoder ig
       ],
     });
     yield* stream.feed(pcm());
-    expect(yield* stream.finish).toContain("DeepSeek for implementation");
+    expect((yield* stream.finish).text).toContain("DeepSeek for implementation");
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
@@ -569,7 +570,7 @@ it.effect("a streamed dictation keeps its text when the dictionary pass fails", 
     });
     yield* stream.feed(pcm());
     yield* stream.feed(pcm());
-    expect(yield* stream.finish).toBe("Use DeepSeq for implementation.");
+    expect((yield* stream.finish).text).toBe("Use DeepSeq for implementation.");
     expect(native.transcribe.mock.calls[0]?.[0]).toHaveLength(2);
     expect(native.dispose).toHaveBeenCalledTimes(1);
   }).pipe(Effect.scoped, Effect.provide(layer));
@@ -585,7 +586,7 @@ it.effect("a streamed dictation without dictionary terms is decoded once", () =>
       speechHints: ["t3code"],
     });
     yield* stream.feed(pcm());
-    expect(yield* stream.finish).toBe("hello");
+    expect((yield* stream.finish).text).toBe("hello");
     expect(native.transcribe).not.toHaveBeenCalled();
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
@@ -671,7 +672,10 @@ it.effect.each([
       native.finish.mockResolvedValueOnce(text);
       expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
       const stream = yield* speech.startStream(options);
-      expect(yield* stream.finish).toBe(expected);
+      expect(yield* stream.finish).toEqual({
+        text: expected,
+        ...(text === expected ? {} : { spoken: expect.any(String) }),
+      });
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
@@ -700,7 +704,7 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
       });
       yield* stream.feed(new Uint8Array(new Float32Array(160).buffer));
       expect(native.feed.mock.calls[0]?.[0]).toHaveLength(160);
-      expect(yield* stream.finish).toBe("hello");
+      expect((yield* stream.finish).text).toBe("hello");
     }).pipe(Effect.scoped);
     expect(native.dispose).not.toHaveBeenCalled();
     yield* speech.selectModel(FALLBACK_MODEL_ID);
@@ -841,7 +845,7 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
         speechCustomWords: [{ term: "Bob", aliases: ["Robert"] }],
       });
       for (const chunk of chunks) yield* stream.feed(new Uint8Array(chunk.buffer));
-      expect(yield* stream.finish).toBe("Bob");
+      expect((yield* stream.finish).text).toBe("Bob");
       expect(cpu.feed.mock.calls.map(([chunk]) => [...chunk])).toEqual(
         chunks.map((chunk) => [...chunk]),
       );
