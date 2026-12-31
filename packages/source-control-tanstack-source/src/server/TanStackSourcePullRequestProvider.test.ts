@@ -54,9 +54,14 @@ const OPEN_ROWS = [true, false, null, undefined].map((conflicts, index) => ({
   author: "bob",
   head: "f",
   createdAt: 9_000 - index,
-  ...(conflicts === undefined
-    ? {}
-    : { base: "main", headSha: "c".repeat(40), updatedAt: 9_999, buckets: { conflicts } }),
+  ...(conflicts === undefined ? {} : { base: "main", buckets: { conflicts } }),
+}));
+/** Source keeps no buckets for most closed pull requests. */
+const CLOSED_ROWS = [63, 62].map((number) => ({
+  ...OPEN_ROWS[0],
+  number,
+  state: "closed",
+  buckets: null,
 }));
 
 const FILES = {
@@ -100,9 +105,8 @@ const RESPONSES: Record<string, unknown> = {
     items: [OPEN_ROWS[2]],
     next: null,
   },
-  "/repos/acme/web/pulls?label=bug&state=open": { items: OPEN_ROWS, next: null },
-  "/repos/acme/web/pulls?label=bug&reviewRequested=%40me&state=open": "unreadable",
-  "/repos/acme/web/pulls?label=ci&state=open": { items: OPEN_ROWS, next: null },
+  "/repos/acme/web/pulls?author=bob&state=closed": { items: CLOSED_ROWS, next: null },
+  "/repos/acme/web/pulls?author=bob&reviewRequested=%40me&state=closed": { items: [], next: null },
   "/repos/acme/web/pulls/43": CLOSED_PULL,
   "/repos/acme/web/pulls/44": MERGED_PULL,
   "/repos/acme/web/pulls/50": { ...PRIVATE_PULL, number: 50, reviewRequests: ["alice"] },
@@ -119,20 +123,7 @@ const api = TanStackSourceApi.TanStackSourceApi.of({
 
 const provider = TanStackSourcePullRequestProvider.make.pipe(
   Effect.provide(Digest.layerWebCrypto),
-  Effect.provideService(TanStackSourceApi.TanStackSourceApi, {
-    ...api,
-    request: (input) =>
-      input.path.includes("label=ci&reviewRequested")
-        ? Effect.fail(
-            new TanStackSourceApi.TanStackSourceApiError({
-              ...input,
-              status: 429,
-              reason: "rate-limited",
-              detail: "Slow down",
-            }),
-          )
-        : api.request(input),
-  }),
+  Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
   Effect.provideService(
     Credentials.TanStackSourceCredentials,
     Credentials.TanStackSourceCredentials.of({
@@ -192,19 +183,19 @@ describe("TanStackSourcePullRequestProvider.listChangeRequests", () => {
     }),
   );
 
-  it.effect("reads only a row without its base, and fails when review requests are limited", () =>
+  it.effect("reads in full only the rows that lack a base or conflicts", () =>
     Effect.gen(function* () {
       const { listChangeRequests } = yield* provider;
-      const list = (labels: ReadonlyArray<ReadonlyArray<string>>) =>
+      const list = (state: "open" | "closed", author?: string) =>
         listChangeRequests({
           host: HOST,
           repository: "acme/web",
           cwd: "/repo",
-          state: "open",
+          state,
           involvement: "all",
           viewer: "alice",
           limit: 10,
-          filters: { labels },
+          filters: author === undefined ? undefined : { author },
         }).pipe(
           Effect.map(({ items }) =>
             items.map((item) => [
@@ -215,15 +206,17 @@ describe("TanStackSourcePullRequestProvider.listChangeRequests", () => {
             ]),
           ),
         );
-      const rows = (requestsRead: boolean) => [
-        [53, "main", "conflicting", requestsRead],
+      // The stub dies on any detail read but 50's.
+      assert.deepStrictEqual(yield* list("open"), [
+        [53, "main", "conflicting", true],
         [52, "main", "mergeable", false],
-        [51, "main", "unknown", requestsRead],
+        [51, "main", "unknown", true],
         [50, "main", "unknown", true],
-      ];
-      assert.deepStrictEqual(yield* list([]), rows(true));
-      assert.deepStrictEqual(yield* list([["bug"]]), rows(false));
-      assert.strictEqual((yield* Effect.flip(list([["ci"]]))).reason, "rate-limited");
+      ]);
+      assert.deepStrictEqual(yield* list("closed", "bob"), [
+        [63, "main", "unknown", false],
+        [62, "main", "unknown", false],
+      ]);
     }),
   );
 });

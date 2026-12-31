@@ -33,7 +33,6 @@ export const SourcePull = Schema.Struct({
   createdAt: EpochMillis,
   visibility: Schema.optional(Schema.String),
   base: Schema.optional(Schema.String),
-  headSha: Schema.optional(Schema.NullOr(Schema.String)),
   buckets: Schema.optional(
     Schema.NullOr(Schema.Struct({ conflicts: Schema.optional(Schema.NullOr(Schema.Boolean)) })),
   ),
@@ -281,10 +280,9 @@ interface RepositoryOnHost {
   readonly host: string;
 }
 
-/** List rows name no base; the caller fills it from the detail read or the stack. */
+/** A list row may name no base; the caller then reads the detail. */
 export function toChangeRequest(
   pull: SourcePull & {
-    readonly base?: string | undefined;
     readonly reviewRequests?: ReadonlyArray<string> | undefined;
   },
   target: RepositoryOnHost,

@@ -437,37 +437,31 @@ export const make = Effect.gen(function* () {
           if (scans >= PAGE_LIMIT) break;
           listing = yield* readListing(listing.next);
         }
-        let complete = listing.items.filter(
+        // Source computes conflicts for open pull requests; closed rows may carry none.
+        const complete = listing.items.filter(
           (pull) =>
             pull.base !== undefined &&
-            pull.headSha !== undefined &&
-            pull.buckets?.conflicts !== undefined,
+            (pull.state !== "open" || pull.buckets?.conflicts !== undefined),
         );
+        // Rows do not say whose review was requested. One request per state finds the viewer's,
+        // unless reading the rows themselves takes no more requests than that.
         const findRequests = input.involvement === "all" && input.brief !== true;
-        if (findRequests && complete.length <= states.length) complete = [];
-        const requests =
-          findRequests && complete.length > 0
-            ? yield* readRows(
+        const requests = !findRequests
+          ? { items: input.involvement === "reviewing" ? complete : [], next: null }
+          : complete.length <= states.length
+            ? null
+            : yield* readRows(
                 new URLSearchParams([...filters, ["reviewRequested", "@me"]]),
                 Number.POSITIVE_INFINITY,
                 undefined,
-              ).pipe(
-                Effect.catchIf(
-                  (error) => error.reason !== "unauthenticated" && error.reason !== "rate-limited",
-                  (error) =>
-                    Effect.logWarning("TanStack Source review requests could not be read", {
-                      repository: input.repository,
-                      reason: error.reason,
-                    }).pipe(Effect.as({ items: [], next: null })),
-                ),
-              )
-            : { items: input.involvement === "reviewing" ? complete : [], next: null };
-        const requested = new Set(requests.items.map((pull) => pull.number));
-        const oldest = requests.items.at(-1);
+              );
+        const requested = new Set(requests?.items.map((pull) => pull.number));
+        const oldest = requests?.items.at(-1);
+        // Past the last request read, a missing row may still be requested, so it is read in full.
         const shownAsRows = new Set(
           complete.filter(
             (pull) =>
-              requests.next === null ||
+              requests?.next === null ||
               requested.has(pull.number) ||
               (oldest !== undefined && pull.createdAt > oldest.createdAt),
           ),
@@ -478,7 +472,6 @@ export const make = Effect.gen(function* () {
             shownAsRows.has(pull)
               ? Effect.succeed({
                   ...Json.toChangeRequest(pull, input),
-                  ...(pull.headSha ? { headSha: pull.headSha } : {}),
                   mergeability: mergeabilityOf(pull.buckets?.conflicts ?? null),
                   reviewRequestLogins: requested.has(pull.number) ? [input.viewer] : [],
                 })
