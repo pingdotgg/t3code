@@ -229,6 +229,7 @@ import {
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
+import { editPendingThreadMessage } from "./edit-pending-thread-message";
 import { workspaceConnections } from "./workspace";
 
 const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage => ({
@@ -851,6 +852,28 @@ describe("queued delivery timing", () => {
     finishFirst.resolve(AsyncResult.success({}));
     await allDelivered.promise.finally(release);
     expect(state.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not hand a sent message back for editing while its removal is retried", async () => {
+    setOperateGrant("secondary", true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    state.cleanups.push(() => vi.useRealTimers());
+    const backingOff = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(retryingQueuedMessageIdsAtom, (ids) => {
+      if (Object.keys(ids).length > 0) backingOff.resolve();
+    });
+    state.removeStoredMessage.mockRejectedValueOnce(new Error("The file could not be deleted"));
+    const sent = message();
+    await state.manager.enqueue(sent);
+    startDelivery();
+    await backingOff.promise.finally(release);
+
+    expect(await editPendingThreadMessage(sent)).toBe(false);
+    expect(remaining()).toEqual([sent]);
+
+    await deliveryAfter(() => void vi.advanceTimersByTimeAsync(1_000));
+    expect(remaining()).toEqual([]);
+    expect(state.start).toHaveBeenCalledOnce();
   });
 
   it("sends another thread's message while one thread's send is still running", async () => {

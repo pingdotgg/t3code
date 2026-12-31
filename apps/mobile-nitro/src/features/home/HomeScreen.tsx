@@ -163,6 +163,7 @@ import {
   NavigationBar,
   useSearchField,
 } from "../../ui/NavigationBar.tsx";
+import { useTouchStart } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
@@ -885,6 +886,7 @@ function ChatsContent() {
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   });
+  const touchRecognizers = useTouchStart(threadSearch.holdOrder);
 
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
@@ -1868,7 +1870,11 @@ function ChatsContent() {
   };
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
+    <View
+      gestureRecognizers={touchRecognizers}
+      layout={{ flex: 1 }}
+      style={{ background: inSidebar ? theme.drawer : theme.screen }}
+    >
       {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
         title={{
