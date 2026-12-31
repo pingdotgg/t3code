@@ -1169,8 +1169,9 @@ function ThreadDetailBody(
     (historyForJump.hasMoreHistory ||
       historyForJump.gaps.length > 0 ||
       historyForJump.hasDeferredTurnWork);
+  // Read only for a jump, so a plain open does not render again when its sync answers.
   const catchingUp = useAtomValue(
-    props.selectedThreadDetailRef === null
+    jumpMessageId === null || props.selectedThreadDetailRef === null
       ? NOT_CATCHING_UP_ATOM
       : environmentThreadDetails.catchingUpAtom(props.selectedThreadDetailRef),
   );

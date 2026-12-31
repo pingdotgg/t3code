@@ -76,6 +76,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import {
   memo,
@@ -1559,6 +1560,8 @@ interface ThreadTimelinePaneProps {
   readonly contentSidesRight: number;
 }
 
+const NOT_CATCHING_UP_ATOM = Atom.make(false);
+
 /**
  * Isolated timeline sibling so tool updates and fold/row toggles never re-render
  * ThreadScreen's NavigationBar, inspector pane closures, or Composer. Streamed assistant
@@ -1607,7 +1610,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     loading: historyLoading,
     error: historyError,
   } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
-  const catchingUp = useAtomValue(environmentThreadDetails.catchingUpAtom(threadRef));
   const threadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const loadError =
     projection === null && threadError !== null ? threadErrorText(threadError, m) : null;
@@ -1657,6 +1659,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const threadKey = scopedThreadKey(threadRef);
   const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(threadKey),
+  );
+  // Read only for a jump, so a plain open does not rebuild the rows when its sync answers.
+  const catchingUp = useAtomValue(
+    jumpId === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(threadRef),
   );
   const [jumpAnchor, setJumpAnchor] = useState<JumpAnchor | null>(null);
   const revealedMessageId = jumpId ?? jumpAnchor?.sourceId ?? null;
