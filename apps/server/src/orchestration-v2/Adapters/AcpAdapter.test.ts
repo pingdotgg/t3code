@@ -3297,6 +3297,47 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a failed command's error and exit code when more output arrives after it", () =>
+    Effect.gen(function* () {
+      const run = (id: string, extra: Record<string, unknown> = {}) =>
+        u.tc(id, "Run", "execute", "in_progress", { rawInput: { command: "make" }, ...extra });
+      const terminal = (id: string) => ({ content: [{ type: "terminal", terminalId: id }] });
+      const fail = (id: string, output: Record<string, unknown> = {}) =>
+        u.tcu(id, { status: "failed", rawOutput: { exitCode: 1, ...output } });
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            emit(
+              ctrl,
+              run("result", terminal("a")),
+              u.termChunk("a", "building\n"),
+              fail("result", { stderr: "make: denied" }),
+              u.termChunk("a", "late\n"),
+              u.term("a", { exitStatus: { exitCode: 1 } }),
+              run("code", terminal("b")),
+              u.termChunk("b", "building\n"),
+              fail("code"),
+              u.term("b", { exitStatus: { exitCode: 1 } }),
+              run("chunks"),
+              u.tcc("chunks", "building\n"),
+              fail("chunks"),
+              u.tcc("chunks", "make: denied"),
+            ).pipe(Effect.as(END_TURN)),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const shown = ["result", "code", "chunks"].map((id) => {
+        const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
+        return row?.type === "command_execution" ? [row.output, row.exitCode] : row?.type;
+      });
+      assert.deepEqual(shown, [
+        ["make: denied", 1],
+        ["building\n", 1],
+        ["building\nmake: denied", 1],
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps all the text of an agent message sent in one long chunk", () =>
     Effect.gen(function* () {
       const answer = `${"Line of a long answer.\n".repeat(3_000)}THE END`;

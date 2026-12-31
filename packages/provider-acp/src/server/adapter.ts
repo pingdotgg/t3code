@@ -6589,23 +6589,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return textFromUnknown(toolCall.data.rawOutput) ?? "";
         };
 
-        const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => ({
-          ...toolCall,
-          data: {
-            ...toolCall.data,
-            rawOutput: {
-              type: "Text",
-              text,
+        const endedToolExitCode = (toolCall: AcpToolCallState): number | undefined =>
+          acpProjectedCommandExitCode(toolStatus(toolCall.status), toolCall.data.rawOutput);
+
+        const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => {
+          const exitCode = endedToolExitCode(toolCall);
+          return {
+            ...toolCall,
+            data: {
+              ...toolCall.data,
+              rawOutput: { type: "Text", text, ...(exitCode === undefined ? {} : { exitCode }) },
             },
-          },
-        });
+          };
+        };
 
         const appendToolOutputText = (
           toolCall: AcpToolCallState,
           appendOutput: string,
         ): AcpToolCallState => {
           if (appendOutput.length === 0) return toolCall;
-          return setToolOutputText(toolCall, `${toolOutputText(toolCall)}${appendOutput}`);
+          const shown = toolOutputText(toolCall) || (textFromUnknown(toolCall.data.content) ?? "");
+          return setToolOutputText(toolCall, `${shown}${appendOutput}`);
         };
 
         const boundStreamedOutput = (
@@ -8140,6 +8144,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "terminal_output_chunk" && next.exitStatus === undefined
               ? decodeAcpAgentTerminalChunk(before, update)
               : undefined;
+          // A failed command's own result outranks its terminal, whichever arrives last. After
+          // exit 0 the terminal can still print, like a server the command started.
+          const withTerminalOutput = (tool: AcpToolCallState): AcpToolCallState =>
+            (endedToolExitCode(tool) ?? 0) !== 0 &&
+            unknownRecord(tool.data.rawOutput)?.type !== "Text" &&
+            textFromUnknown(tool.data.rawOutput)
+              ? tool
+              : setToolOutputText(tool, next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS));
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
             // It ended in an earlier turn, which has its row; its output is no longer held.
@@ -8159,10 +8171,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               existing !== undefined &&
               holdsOutput(context, toolCallId, chunk.length, next.output.length)
             ) {
-              context.tools.set(
-                toolCallId,
-                setToolOutputText(existing, next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS)),
-              );
+              context.tools.set(toolCallId, withTerminalOutput(existing));
               yield* rearmDeferredFinalize(context);
               continue;
             }
@@ -8178,15 +8187,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               } satisfies AcpToolCallState);
             yield* emitTool(
               context,
-              setToolOutputText(
-                {
-                  ...seeded,
-                  // An agent-reported tool owns its status; terminal state only drives the synthetic one.
-                  status: (linked ? existing?.status : undefined) ?? status,
-                  ...(next.command === undefined ? {} : { command: next.command }),
-                },
-                next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
-              ),
+              withTerminalOutput({
+                ...seeded,
+                // An agent-reported tool owns its status; terminal state only drives the synthetic one.
+                status: (linked ? existing?.status : undefined) ?? status,
+                ...(next.command === undefined ? {} : { command: next.command }),
+              }),
               // A deferred finalize can have closed the row while the terminal still prints.
               context.finalized &&
                 (linked || next.exitStatus === undefined) &&
