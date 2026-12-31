@@ -85,7 +85,6 @@ export const issueListPersistence: QueryPersistence<IssueListResult> = {
 export interface IssueEdit {
   /** The write's own input: its object identity names the edit. */
   readonly write: object;
-  readonly issue: string;
   readonly changes: Partial<
     Pick<IssueDetail, "state" | "closedAt" | "title" | "body" | "labels" | "assignees">
   >;
@@ -97,17 +96,41 @@ export interface IssueEdit {
   readonly confirmedAt?: number;
 }
 
-export const issueEditsAtom = Atom.make<ReadonlyArray<IssueEdit>>([]).pipe(Atom.keepAlive);
+type IssueEdits = ReadonlyMap<string, ReadonlyArray<IssueEdit>>;
+
+export const issueEditsAtom = Atom.make<IssueEdits>(new Map()).pipe(Atom.keepAlive);
+
+const noIssueEdits: ReadonlyArray<IssueEdit> = [];
+// A reader of one issue stays as it is when another issue is edited.
+const editsOfIssueFamily = Atom.family((issue: string) =>
+  Atom.make((get) => get(issueEditsAtom).get(issue) ?? noIssueEdits),
+);
+
+function changeIssueEdit(
+  registry: AtomRegistry.AtomRegistry,
+  write: object,
+  change: (edit: IssueEdit) => IssueEdit | null,
+) {
+  registry.update(issueEditsAtom, (current) => {
+    for (const [issue, edits] of current) {
+      if (!edits.some((edit) => edit.write === write)) continue;
+      const kept = edits.flatMap((edit) => (edit.write === write ? (change(edit) ?? []) : [edit]));
+      const next = new Map(current);
+      if (kept.length === 0) next.delete(issue);
+      else next.set(issue, kept);
+      return next;
+    }
+    return current;
+  });
+}
 
 const editedIssueOf = (issue: IssueSummary) =>
   `${threadIssueKeyOf(issue)}\u0000${Date.parse(issue.createdAt)}`;
 
 function withIssueEdits<T extends IssueSummary>(issue: T, edits: ReadonlyArray<IssueEdit>): T {
+  if (edits.length === 0) return issue;
   const updatedAt = Date.parse(issue.updatedAt);
-  const edited = edits.length === 0 ? null : editedIssueOf(issue);
-  const shown = edits.filter(
-    (edit) => edit.issue === edited && !(updatedAt > (edit.confirmedAt ?? Infinity)),
-  );
+  const shown = edits.filter((edit) => !(updatedAt > (edit.confirmedAt ?? Infinity)));
   if (shown.length === 0) return issue;
   const changes: IssueEdit["changes"] = Object.assign({}, ...shown.map((edit) => edit.changes));
   const { body, ...shared } = changes;
@@ -135,7 +158,6 @@ function confirmIssueEdits(
   accepted: ReadonlySet<object>,
   issue: IssueDetail,
 ): ReadonlyArray<IssueEdit> {
-  const edited = editedIssueOf(issue);
   const updatedAt = Date.parse(issue.updatedAt);
   const shows = ({ wrote }: IssueEdit) => {
     // `closedAt` is this device's guess, so it never has to match.
@@ -146,16 +168,17 @@ function confirmIssueEdits(
   let oldest = true;
   let settled = false;
   return edits.map((edit, index) => {
-    if (edit.issue !== edited || edit.acceptedAfter === undefined) return edit;
+    if (edit.acceptedAfter === undefined) return edit;
     const confirmed = {
       ...edit,
       changes: Struct.pick(issue, Struct.keys(edit.changes)),
       confirmedAt: updatedAt,
     };
     const shown = shows(edit);
-    const unchanged = reuseUnchanged(edit.before, confirmed.changes) === edit.before;
+    const before = comparableChanges(edit.before);
+    const unchanged = reuseUnchanged(before, comparableChanges(confirmed.changes)) === before;
     const sameField = (other: IssueEdit) =>
-      other.issue === edited && Struct.keys(edit.changes).some((key) => key in other.changes);
+      Struct.keys(edit.changes).some((key) => key in other.changes);
     const maybeOlder =
       unchanged || edits.slice(0, index).some((one) => sameField(one) && shows(one));
     if (edit.confirmedAt !== undefined) {
@@ -242,17 +265,17 @@ function stateChanges(
 /** For display only: a page continued from edited rows would keep an edit the tracker refused. */
 export function editIssuePages<Page extends { readonly entries: ReadonlyArray<IssueListEntry> }>(
   pages: ReadonlyMap<EnvironmentId, Page>,
-  edits: ReadonlyArray<IssueEdit>,
+  edits: IssueEdits,
   state: IssueListState,
 ): ReadonlyMap<EnvironmentId, Page> {
-  if (edits.length === 0) return pages;
+  if (edits.size === 0) return pages;
   return new Map(
     [...pages].map(([environmentId, page]) => [
       environmentId,
       {
         ...page,
         entries: page.entries.flatMap((entry) => {
-          const next = withIssueEdits(entry, edits);
+          const next = withIssueEdits(entry, edits.get(editedIssueOf(entry)) ?? noIssueEdits);
           return next === entry || state === "all" || next.state.category === state ? [next] : [];
         }),
       },
@@ -612,7 +635,7 @@ export function createIssueEnvironmentAtoms<R, E>(
           const result = visible(get(source));
           const issue = selectEnvironmentQueryData(result);
           if (issue === null) return result;
-          const edited = withIssueEdits(issue, get(issueEditsAtom));
+          const edited = withIssueEdits(issue, get(editsOfIssueFamily(editedIssueOf(issue))));
           if (edited === issue) return result;
           const shown = Option.map(
             get.self<AsyncResult.AsyncResult<A, E>>(),
@@ -677,12 +700,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const registry = yield* AtomRegistry.AtomRegistry;
       // Taken before the read: an answer already on its way cannot confirm a later write.
-      const accepted = new Set(
-        registry
-          .get(issueEditsAtom)
-          .filter((edit) => edit.acceptedAfter !== undefined)
-          .map((edit) => edit.write),
-      );
+      const known = registry.get(issueEditsAtom);
       const issue = yield* readOwing(
         openDetail({ environmentId, input }),
         Effect.fnUntraced(function* (refresh) {
@@ -694,8 +712,19 @@ export function createIssueEnvironmentAtoms<R, E>(
           return yield* request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input);
         }),
       );
+      const edited = editedIssueOf(issue);
+      const accepted = new Set(
+        known
+          .get(edited)
+          ?.flatMap((edit) => (edit.acceptedAfter === undefined ? [] : [edit.write])),
+      );
       if (accepted.size > 0) {
-        registry.update(issueEditsAtom, (edits) => confirmIssueEdits(edits, accepted, issue));
+        registry.update(issueEditsAtom, (current) => {
+          const edits = current.get(edited);
+          return edits === undefined
+            ? current
+            : new Map(current).set(edited, confirmIssueEdits(edits, accepted, issue));
+        });
       }
       return issue;
     }),
@@ -764,9 +793,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       const target = { environmentId, input: detailRef(input) };
       const known = loadedAnswer(registry, detailQuery(target));
       const acceptedAfter = known === null ? -Infinity : Date.parse(known.updatedAt);
-      registry.update(issueEditsAtom, (edits) =>
-        edits.map((edit) => (edit.write === input ? { ...edit, acceptedAfter } : edit)),
-      );
+      changeIssueEdit(registry, input, (edit) => ({ ...edit, acceptedAfter }));
       registry.refresh(detail(target));
       if (Object.hasOwn(summaryCapabilities, input.tracker)) registry.refresh(summary(target));
     });
@@ -781,7 +808,8 @@ export function createIssueEnvironmentAtoms<R, E>(
           detailQuery({ environmentId: target.environmentId, input: detailRef(target.input) }),
         );
         if (read === null) return command.run(registry, target);
-        const edits = registry.get(issueEditsAtom);
+        const edited = editedIssueOf(read);
+        const edits = registry.get(issueEditsAtom).get(edited) ?? noIssueEdits;
         const shown = withIssueEdits(read, edits);
         const known = withIssueEdits(
           read,
@@ -791,16 +819,13 @@ export function createIssueEnvironmentAtoms<R, E>(
         const changes = changesOf(target, shown, DateTime.formatIso(now));
         const added: IssueEdit = {
           write: sent.input,
-          issue: editedIssueOf(shown),
           changes,
           wrote: changes,
           before: Struct.pick(known, Struct.keys(changes)),
         };
         const drop = (unless: (edit: IssueEdit) => boolean = () => false) =>
           Effect.sync(() =>
-            registry.update(issueEditsAtom, (edits) =>
-              edits.filter((edit) => edit.write !== sent.input || unless(edit)),
-            ),
+            changeIssueEdit(registry, sent.input, (edit) => (unless(edit) ? edit : null)),
           );
         // An edit no read has shown would hide later changes by others, so it ends early. A seen one
         // stays to cover lagging lists, but not forever: some trackers do not date their rows.
@@ -809,7 +834,11 @@ export function createIssueEnvironmentAtoms<R, E>(
           Effect.andThen(Effect.delay(drop(), "14 minutes")),
         );
         return Effect.acquireUseRelease(
-          Effect.sync(() => registry.update(issueEditsAtom, (edits) => [...edits, added])),
+          Effect.sync(() =>
+            registry.update(issueEditsAtom, (current) =>
+              new Map(current).set(edited, [...(current.get(edited) ?? []), added]),
+            ),
+          ),
           () => command.run(registry, sent),
           (_edits, exit) =>
             Exit.isSuccess(exit) ? Effect.asVoid(Effect.forkDetach(expire)) : drop(),
@@ -838,16 +867,17 @@ export function createIssueEnvironmentAtoms<R, E>(
       const answer = yield* readOwing(list({ environmentId, input }), (refresh) =>
         request(WS_METHODS.issuesList, refresh ? { ...input, refresh } : input),
       );
-      if (Option.isNone(previous)) return answer;
       // An answer from between a close and a reopen lacks the row, so it stays while the reopen is
       // on its way. Every state change reads the list again when it ends.
-      const returning = new Set(
-        (yield* AtomRegistry.AtomRegistry)
-          .get(issueEditsAtom)
-          .flatMap(({ acceptedAfter, changes, issue }) =>
-            acceptedAfter === undefined && changes.state?.category === input.state ? [issue] : [],
-          ),
-      );
+      const returning = new Set<string>();
+      for (const [issue, edits] of (yield* AtomRegistry.AtomRegistry).get(issueEditsAtom)) {
+        const reopening = edits.some(
+          ({ acceptedAfter, changes }) =>
+            acceptedAfter === undefined && changes.state?.category === input.state,
+        );
+        if (reopening) returning.add(issue);
+      }
+      if (returning.size === 0 || Option.isNone(previous)) return answer;
       const listed = new Set(answer.entries.map(editedIssueOf));
       const entries = [...answer.entries];
       previous.value.entries.forEach((entry, index) => {

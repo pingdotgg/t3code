@@ -418,6 +418,21 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
     host = { ...host, labels: ["a", "b"].map(label), updatedAt: "2026-10-07T00:00:00.000Z" };
     registry.refresh(atom);
     expect((yield* settled).labels.map(({ name }) => name)).toEqual(["b", "a", "c"]);
+    for (const [labels, updatedAt, shown] of [
+      [["d", "e"], "2026-10-08T00:00:00.000Z", ["d", "e"]],
+      [["a"], "2026-10-09T00:00:00.000Z", ["a"]],
+      [["e", "d"], "2026-10-09T00:00:00.000Z", ["a"]],
+    ] as const) {
+      if (labels[0] === "a")
+        yield* update.run(registry, {
+          environmentId,
+          input: { ...input, labels },
+          picked: labelPicks,
+        });
+      host = { ...host, labels: labels.map(label), updatedAt };
+      registry.refresh(atom);
+      expect((yield* settled).labels.map(({ name }) => name)).toEqual(shown);
+    }
 
     // An accepted close outlives a stale read and the refusal of the reopen queued behind it.
     const accepted = yield* Deferred.make<void>();
