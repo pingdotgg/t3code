@@ -356,7 +356,7 @@ export function SourceControlAccountSettings({
               </div>
               <Switch
                 checked={enabled}
-                disabled={saving}
+                disabled={saving || !writable}
                 aria-label={gt`Use ${{ label }} on ${{ host: group.host }}`}
                 onCheckedChange={(checked) => void save(group.host, { enabled: checked })}
               />
