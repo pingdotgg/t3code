@@ -1,10 +1,9 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { savedModelName } from "@t3tools/client-runtime/settings-models";
 import { SettingSwitch } from "./SettingSwitch.tsx";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
   modelKeptNote,
-  modelSettingName,
   providerFitsModelSetting,
   REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
   SOURCE_CONTROL_WRITING_STYLES,
@@ -36,6 +35,7 @@ import {
   SettingsPage,
   ValueRow,
 } from "./controls.tsx";
+import { useTargetProviders } from "./ModelSettingRow.tsx";
 import { saveSettingsWrites } from "./settingsWrites.ts";
 import { planMobileScopedSettingsPatch, uniformMobileSetting } from "./scopedServerSettings.ts";
 import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
@@ -190,12 +190,16 @@ function ModelRow(props: {
     latest.current = page;
   });
   const target = targets[0];
-  const config = useAtomValue(
-    serverEnvironment.configValueAtom(target?.environment.environmentId ?? null),
-  );
+  const providers = useTargetProviders(targets);
   const mixed = scopedSettingsAreMixed(targets, [setting]);
   const selection = target?.settings[setting] ?? null;
-  const name = target && selection ? modelSettingName(config?.providers, selection) : null;
+  const name =
+    selection &&
+    (savedModelName(
+      providers.map((list) => ({ providers: list })),
+      selection,
+    ) ??
+      selection.model);
   const pick = (next: ModelSelection) => {
     const current = latest.current;
     const { targets: open } = current.availability([setting]);

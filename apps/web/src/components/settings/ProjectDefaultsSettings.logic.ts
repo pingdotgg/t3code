@@ -2,9 +2,11 @@ import {
   describeModelSetting,
   modelProviderNote,
   type ModelSettingTarget,
+  savedModelName,
 } from "@t3tools/client-runtime/settings-models";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { mSource } from "gt-react";
@@ -16,6 +18,26 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import type { MessageResolver } from "../../i18n/messages";
+import type { ModelEsque } from "../chat/providerIconUtils";
+
+/** A saved model gone from the shown environment's list keeps the name another target has for it. */
+export const nameUnavailableModels = (
+  options: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>,
+  targets: ReadonlyArray<Pick<ModelSettingTarget, "providers">>,
+): ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>> =>
+  new Map(
+    [...options].map(([instanceId, models]) => [
+      instanceId,
+      models.map((model) =>
+        model.isUnavailable
+          ? {
+              ...model,
+              name: savedModelName(targets, { instanceId, model: model.slug }) ?? model.name,
+            }
+          : model,
+      ),
+    ]),
+  );
 
 export interface DefaultModelSettingsPresentation {
   readonly selection: ModelSelection | null;

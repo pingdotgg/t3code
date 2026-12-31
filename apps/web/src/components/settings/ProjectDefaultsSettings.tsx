@@ -28,7 +28,10 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
-import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import {
+  nameUnavailableModels,
+  resolveDefaultModelSettingsPresentation,
+} from "./ProjectDefaultsSettings.logic";
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { ProjectSourceControlAccountRow } from "./SourceControlAccountSettings";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
@@ -87,11 +90,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     m,
   );
   const selection = presentation.selection;
-  const modelOptions = getCustomModelOptionsByInstance(
-    settings,
-    providers,
-    selection?.instanceId,
-    selection?.model,
+  const modelOptions = nameUnavailableModels(
+    getCustomModelOptionsByInstance(settings, providers, selection?.instanceId, selection?.model),
+    modelTargets,
   );
   const activeEntry = entries.find((entry) => entry.instanceId === selection?.instanceId);
   const mixedModel = defaultModelSelectionsAreMixed(
@@ -113,12 +114,15 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     fallbackSelection && !fallbackEntry
       ? savedModelName(modelTargets, fallbackSelection)
       : undefined;
-  const fallbackModelOptions = getCustomModelOptionsByInstance(
-    settings,
-    providers,
-    fallbackSelection?.instanceId,
-    fallbackSelection?.model,
-    { keepHiddenSelection: settings.fallbackModelSelection !== null && !mixedFallback },
+  const fallbackModelOptions = nameUnavailableModels(
+    getCustomModelOptionsByInstance(
+      settings,
+      providers,
+      fallbackSelection?.instanceId,
+      fallbackSelection?.model,
+      { keepHiddenSelection: settings.fallbackModelSelection !== null && !mixedFallback },
+    ),
+    modelTargets,
   );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;

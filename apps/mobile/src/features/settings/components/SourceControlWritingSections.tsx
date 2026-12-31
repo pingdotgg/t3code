@@ -1,6 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { savedModelName } from "@t3tools/client-runtime/settings-models";
 import {
-  modelSettingName,
   SOURCE_CONTROL_WRITING_STYLES,
   type SourceControlModelSetting,
   uniformWritingStyle,
@@ -9,7 +10,7 @@ import { SourceControlWritingStyleMode } from "@t3tools/contracts/settings";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 
-import { useEnvironmentServerConfig } from "../../../state/entities";
+import { environmentServerConfigsAtom } from "../../../state/server";
 import { uniformMobileSetting } from "../settings-scoped-server";
 import type { ScopedSettings } from "../useScopedSettingsTargets";
 import { SettingsRow } from "./SettingsRow";
@@ -161,10 +162,18 @@ function ModelRow(props: {
   const { setting, page } = props;
   const { targets } = page.availability([setting]);
   const target = targets[0];
-  const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
+  const configs = useAtomValue(environmentServerConfigsAtom);
   const mixed = scopedSettingsAreMixed(targets, [setting]);
   const selection = target?.settings[setting] ?? null;
-  const name = target && selection ? modelSettingName(config?.providers, selection) : null;
+  const name =
+    selection &&
+    (savedModelName(
+      targets.map(({ environment }) => ({
+        providers: configs.get(environment.environmentId)?.providers ?? null,
+      })),
+      selection,
+    ) ??
+      selection.model);
   return (
     <SettingsSelectRow
       icon="brain"

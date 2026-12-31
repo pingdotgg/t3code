@@ -11,9 +11,15 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
-import { defaultModelSelectionsAreMixed } from "../../modelSelection";
+import {
+  defaultModelSelectionsAreMixed,
+  getCustomModelOptionsByInstance,
+} from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import {
+  nameUnavailableModels,
+  resolveDefaultModelSettingsPresentation,
+} from "./ProjectDefaultsSettings.logic";
 
 const claudeId = ProviderInstanceId.make("claudeAgent");
 const high = [{ id: "effort", value: "high" }];
@@ -117,4 +123,28 @@ describe("resolveDefaultModelSettingsPresentation", () => {
       "Studio: This provider is not available on this environment. · Laptop: Claude is unavailable.",
     );
   });
+});
+
+it("names a saved model that only another environment still lists", () => {
+  const openCode = (models: ReadonlyArray<string>) =>
+    provider({ instanceId: "opencode", driver: "opencode", models });
+  const slug = "openrouter/kimi-k3";
+  const shown = openCode(["openrouter/other"]);
+  const listed = openCode([slug]);
+  const other = {
+    ...listed,
+    models: listed.models.map((model) => ({ ...model, name: "Kimi K3" })),
+  };
+  const options = getCustomModelOptionsByInstance(
+    DEFAULT_UNIFIED_SETTINGS,
+    [shown],
+    shown.instanceId,
+    slug,
+  );
+
+  expect(
+    nameUnavailableModels(options, [{ providers: [shown] }, { providers: [other] }]).get(
+      shown.instanceId,
+    ),
+  ).toContainEqual({ slug, name: "Kimi K3", isCustom: false, isUnavailable: true });
 });

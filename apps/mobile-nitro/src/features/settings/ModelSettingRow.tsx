@@ -33,6 +33,12 @@ const providersAtom = Atom.family((environmentIds: string) =>
   ).pipe(Atom.withLabel(`nitro:settings-providers:${environmentIds}`)),
 );
 
+/** Each target's provider list, or null until it arrives. */
+export const useTargetProviders = (targets: ReadonlyArray<ScopedMobileSettingsTarget>) =>
+  useAtomValue(
+    providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
+  );
+
 /** The model saved on every target, opening the picker. */
 export function ModelSettingRow(props: {
   readonly icon: string;
@@ -44,9 +50,7 @@ export function ModelSettingRow(props: {
 }) {
   const m = useMessages();
   const { setting, targets } = props;
-  const providers = useAtomValue(
-    providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
-  );
+  const providers = useTargetProviders(targets);
   const modelTargets = targets.map(({ environment, projectId, settings }, index) => ({
     environmentId: environment.environmentId,
     label: environment.label,

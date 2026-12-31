@@ -87,15 +87,6 @@ interface ModelTarget {
 const findModel = (provider: ServerProvider | undefined, slug: string) =>
   provider?.models.find((model) => model.slug === slug || model.aliases?.includes(slug));
 
-/** The model's name, or its ID where the environment's providers don't list it. */
-export function modelSettingName(
-  providers: readonly ServerProvider[] | undefined,
-  selection: ModelSelection,
-): string {
-  const provider = providers?.find(({ instanceId }) => instanceId === selection.instanceId);
-  return findModel(provider, selection.model)?.name ?? selection.model;
-}
-
 /** The targets that can't run a model picked on another one. */
 export function targetsWithoutModel<Target extends ModelTarget>(
   targets: readonly Target[],
