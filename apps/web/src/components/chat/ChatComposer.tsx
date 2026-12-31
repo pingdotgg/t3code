@@ -221,6 +221,7 @@ import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
   ComposerSpeechNotice,
+  speechNoticeVisible,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import {
@@ -2631,38 +2632,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const startSetupRecording = useStableCallback(() => void speechInput.setup.startRecording());
   // Another draft's recording dims this mic in place, so the footer keeps its width.
   const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
-  const speechControls =
-    showMic || speechInput.state.phase === "error" ? (
-      <>
-        <ComposerSpeechNotice
-          state={speechInput.state}
-          download={speechDownload}
-          disabled={
-            dictationDisabled ||
-            (!speechInput.available && speechInput.state.errorAction !== "settings")
-          }
-          onStart={() => void speechInput.start()}
-          onCancel={() => speechInput.cancel()}
-          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-        />
-        {showMic ? (
-          <ComposerSpeechControls
-            floatingStatus
-            download={speechDownload}
-            state={speechInput.state}
-            shortcutLabel={dictationShortcutLabel}
-            rawAudio={speechInput.rawAudio}
-            disabled={micDisabled || speechInput.busyElsewhere}
-            onStart={() => void speechInput.start()}
-            onPrewarm={speechInput.prewarm}
-            onStop={() => void speechInput.stop()}
-            onCancel={() => speechInput.cancel()}
-            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-          />
-        ) : null}
-      </>
-    ) : null;
+  const speechNoticeShown =
+    (showMic || speechInput.state.phase === "error") &&
+    speechNoticeVisible(speechInput.state, speechDownload);
+  const speechNotice = speechNoticeShown ? (
+    <ComposerSpeechNotice
+      state={speechInput.state}
+      download={speechDownload}
+      disabled={
+        dictationDisabled ||
+        (!speechInput.available && speechInput.state.errorAction !== "settings")
+      }
+      onStart={() => void speechInput.start()}
+      onCancel={() => speechInput.cancel()}
+      onCancelDownload={() => void speechInput.setup.cancelDownload()}
+      onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+    />
+  ) : null;
+  // Answering a question on a phone, the editor carries the actions and the footer steps aside.
+  const footerHiddenOnPhones =
+    showMobilePendingAnswerActions && keys.length === 0 && speechInput.state.phase === "idle";
+  const speechControls = showMic ? (
+    <ComposerSpeechControls
+      floatingStatus
+      download={speechDownload}
+      state={speechInput.state}
+      shortcutLabel={dictationShortcutLabel}
+      rawAudio={speechInput.rawAudio}
+      disabled={micDisabled || speechInput.busyElsewhere}
+      onStart={() => void speechInput.start()}
+      onPrewarm={speechInput.prewarm}
+      onStop={() => void speechInput.stop()}
+      onCancel={() => speechInput.cancel()}
+      onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+    />
+  ) : null;
 
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
@@ -5489,7 +5493,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
-                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+                    className={cn(
+                      showMobilePendingAnswerActions && "max-sm:pb-12",
+                      // The notice row takes its height out of the editor's limit, so a long
+                      // draft scrolls above the notice and the composer grows no taller.
+                      speechNoticeShown &&
+                        (footerHiddenOnPhones ? "sm:max-h-42" : "max-h-41 sm:max-h-42"),
+                    )}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
@@ -5599,6 +5609,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
+            {speechNotice ? (
+              <div className={cn("contents", footerHiddenOnPhones && "max-sm:hidden")}>
+                {speechNotice}
+              </div>
+            ) : null}
             {isComposerCollapsedMobile &&
             speechInput.state.phase === "idle" &&
             // A model download reports in this footer, and its failure opens the setup dialog from it.
@@ -5609,10 +5624,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 className={cn(
                   "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
                   pendingUserInputs.length > 0 && "pt-2",
-                  showMobilePendingAnswerActions &&
-                    keys.length === 0 &&
-                    speechInput.state.phase === "idle" &&
-                    "hidden sm:flex",
+                  footerHiddenOnPhones && "hidden sm:flex",
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}

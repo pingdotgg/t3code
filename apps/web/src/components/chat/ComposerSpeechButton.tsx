@@ -85,8 +85,8 @@ type SpeechControlsProps = {
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact" | undefined;
   /**
-   * Errors, a model download and transcript cleanup report in `ComposerSpeechNotice`, floating
-   * beside this control, so the control keeps one size in every state: the size of the Send
+   * Errors, a model download and transcript cleanup report in `ComposerSpeechNotice`, in a row
+   * above this control, so the control keeps one size in every state: the size of the Send
    * button it sits next to.
    */
   floatingStatus?: boolean | undefined;
@@ -324,9 +324,19 @@ export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void):
   return heardNothing;
 }
 
+/** Whether `ComposerSpeechNotice` has anything to say, so the composer can make room for its row. */
+export function speechNoticeVisible(state: VoiceInputState, download: DownloadProgress): boolean {
+  return (
+    (state.phase === "idle" && download !== null) ||
+    state.phase === "error" ||
+    state.phase === "post-processing"
+  );
+}
+
 /**
  * What dictation has to say while its control stays put: a failure and how to recover, a model
  * download with its cancel, or transcript cleanup with Skip. Null when there is nothing to say.
+ * It takes a row of its own between the editor and the footer, so it never covers the draft.
  */
 export function ComposerSpeechNotice(props: {
   state: VoiceInputState;
@@ -381,10 +391,11 @@ export function ComposerSpeechNotice(props: {
         </Button>
       </VoiceInputPill>
     ) : null;
-  // The capsules are translucent; this backs them so text under the notice does not show through.
   return content ? (
-    <div className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
-      {content}
+    <div data-chat-composer-speech-notice="true" className="flex justify-end px-2 pb-2">
+      <div className="w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
+        {content}
+      </div>
     </div>
   ) : null;
 }
