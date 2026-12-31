@@ -17,6 +17,7 @@ import type { EnvironmentCatalogState } from "./connections.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState, ShellSyncError } from "./shell.ts";
 import {
+  createShownConnectionPhaseAtom,
   createSteadyShellAtoms,
   EMPTY_STEADY_SHELLS_STATE,
   stepSteadyShells,
@@ -821,5 +822,21 @@ describe("createSteadyShellAtoms", () => {
     expect(shown()).toEqual([[A, B], [B]]);
     releaseRows();
     releaseHeader();
+  });
+});
+
+describe("shown connection phase", () => {
+  it("hides a stale offline status while the app returns, then shows it", () => {
+    const registry = AtomRegistry.make();
+    const appReturningAtom = Atom.make(true);
+    const shown = createShownConnectionPhaseAtom({
+      connectionPhaseAtom: () => Atom.make("reconnecting" as const),
+      rowConnectionPhaseAtom: () => Atom.make("offline" as const),
+      appReturningAtom,
+    })(A);
+    expect(registry.get(shown)).toBe("connected");
+    registry.set(appReturningAtom, false);
+    expect(registry.get(shown)).toBe("offline");
+    registry.dispose();
   });
 });

@@ -98,13 +98,19 @@ export function createShownConnectionPhaseAtom(input: {
   readonly connectionPhaseAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
+  /** The phase rows show otherwise, where a machine that is likely switched off reads offline. */
+  readonly rowConnectionPhaseAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
   readonly appReturningAtom: Atom.Atom<boolean>;
 }) {
   return Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const phase = get(input.connectionPhaseAtom(environmentId));
       const connecting = phase === "connecting" || phase === "reconnecting";
-      return connecting && get(input.appReturningAtom) ? "connected" : phase;
+      return connecting && get(input.appReturningAtom)
+        ? "connected"
+        : get(input.rowConnectionPhaseAtom(environmentId));
     }).pipe(Atom.withLabel(`shown-connection-phase:${environmentId}`)),
   );
 }

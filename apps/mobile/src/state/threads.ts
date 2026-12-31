@@ -55,7 +55,8 @@ export const appOpenedAtAtom = Atom.make<number | null>(0).pipe(
 );
 export const appReturningAtom = createAppReturningAtom(appOpenedAtAtom);
 export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
-  connectionPhaseAtom: environmentPresentations.rowConnectionPhaseAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  rowConnectionPhaseAtom: environmentPresentations.rowConnectionPhaseAtom,
   appReturningAtom,
 });
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
