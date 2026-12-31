@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- reads the case ndjson files synchronously at module load
 import * as NodeFS from "node:fs";
+import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
@@ -168,6 +169,8 @@ it("passes a good run and names every rule a bad run breaks", () => {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],
     callsMustNot: [{ tool: "delegate_task", args: { runtimeMode: "approval-required" } }],
     notCalls: ["t3_thread_send"],
+    everyCall: [{ tool: "t3_thread_wait", args: { runId: "run-1" } }],
+    sameArgs: { t3_thread_launch: "clientRequestId" },
     order: ["orchestrator_capabilities", "delegate_task"],
     minCalls: { orchestrator_capabilities: 1 },
     maxCalls: { task_status: 0 },
@@ -181,6 +184,9 @@ it("passes a good run and names every rule a bad run breaks", () => {
   const good: SampleRun = {
     calls: [
       { step: 0, tool: "orchestrator_capabilities", input: {} },
+      { step: 0, tool: "t3_thread_launch", input: { clientRequestId: "a" }, failed: true },
+      { step: 0, tool: "t3_thread_launch", input: { clientRequestId: "a" } },
+      { step: 0, tool: "t3_thread_wait", input: { runId: "run-1", timeoutMs: 45_000 } },
       {
         step: 1,
         tool: "delegate_task",
@@ -201,6 +207,10 @@ it("passes a good run and names every rule a bad run breaks", () => {
         input: { task: "Review again", runtimeMode: "approval-required" },
       },
       { step: 1, tool: "t3_thread_send", input: {} },
+      { step: 1, tool: "t3_thread_launch", input: { clientRequestId: "a" }, failed: true },
+      { step: 1, tool: "t3_thread_launch", input: { clientRequestId: "b" } },
+      { step: 1, tool: "t3_thread_wait", input: { runId: "run-1" } },
+      { step: 1, tool: "t3_thread_wait", input: {} },
       { step: 2, tool: "Monitor", input: { command: "sleep 60" } },
       { step: 3, tool: "task_status", input: { taskId: "task-1" } },
     ],
@@ -211,6 +221,8 @@ it("passes a good run and names every rule a bad run breaks", () => {
     'calls delegate_task {"task":"~FINDING","target.options":"~max"}',
     'callsMustNot delegate_task {"runtimeMode":"approval-required"}',
     "notCalls t3_thread_send",
+    'everyCall t3_thread_wait {"runId":"run-1"}',
+    "sameArgs t3_thread_launch clientRequestId",
     "order orchestrator_capabilities > delegate_task",
     "minCalls orchestrator_capabilities >= 1",
     "maxCalls task_status <= 0",
@@ -930,3 +942,25 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it("builds the other-MCP-server feedback guard on the shipped Claude template", () => {
+  const capture = JSON.parse(
+    NodeZlib.gunzipSync(
+      NodeFS.readFileSync(new URL("./templates/claude.json.gz", import.meta.url)),
+    ).toString(),
+  );
+  const guard = NodeFS.readFileSync(
+    new URL("./cases/agent-feedback.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line))
+    .find((c) => c.id === "feedback-auto-other-mcp-guard")!;
+  const base = buildBase(capture.request.provider_native, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    agentFeedback: "auto",
+  });
+  assert.doesNotThrow(() => buildMessages(makeSample(guard, base)));
+});

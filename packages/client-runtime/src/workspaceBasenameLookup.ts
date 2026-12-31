@@ -3,6 +3,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import * as DateTime from "effect/DateTime";
 import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
+  gitBashPathToWindows,
   isAbsolutePath,
   isNetworkPath,
   isWindowsAbsolutePath,
@@ -305,18 +306,20 @@ function literalDirectory(operand: string, workspaceRoot: string): string | null
   // The shell keeps a quoted `~/` as written, so only a bare one means the home folder.
   const isHome =
     operand.startsWith("~/") || (isWindowsAbsolutePath(workspaceRoot) && operand.startsWith("~\\"));
-  const path = /^["']/.test(operand)
+  const written = /^["']/.test(operand)
     ? operand.slice(1, -1)
     : operand === "~"
       ? (expandHomePath("~/", workspaceRoot)?.slice(0, -1) ?? operand)
       : isHome
         ? (expandHomePath(operand, workspaceRoot) ?? operand)
         : operand;
+  const path = isWindowsAbsolutePath(workspaceRoot) ? gitBashPathToWindows(written) : written;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
   // Search roots are local directories; the server stats each one.
   if (isNetworkPath(path)) return null;
-  return path.includes("\\") && !isWindowsAbsolutePath(path) ? null : path;
+  // In a path written with `/`, Git Bash's `/c/` included, a backslash is a shell escape.
+  return path.includes("\\") && !isWindowsAbsolutePath(written) ? null : path;
 }
 
 interface TimelineItemSource {

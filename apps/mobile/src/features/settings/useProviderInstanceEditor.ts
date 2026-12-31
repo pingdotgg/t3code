@@ -179,7 +179,7 @@ export function useProviderInstanceEditor(
           [environment],
           projectIds.map((id) => ({ environmentId, id })),
         ),
-        [
+        () => [
           {
             environmentId,
             patch: {

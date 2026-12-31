@@ -73,7 +73,7 @@ export function workflowToneColor(theme: Theme, tone: WorkflowRunTone): string {
     case "failed":
       return theme.danger;
     case "working":
-      return theme.primary;
+      return theme.primaryText;
     default:
       return theme.muted;
   }
@@ -84,7 +84,7 @@ export function WorkflowChip(props: { readonly name: string }) {
   const theme = useTheme();
   const chip = workflowChip(props.name);
   const tones = [
-    { surface: themeColorWithAlpha(theme.primary, 0.15), text: theme.primary },
+    { surface: themeColorWithAlpha(theme.primary, 0.15), text: theme.primaryText },
     { surface: themeColorWithAlpha(theme.warningBackground, 0.2), text: theme.warningForeground },
     { surface: themeColorWithAlpha(theme.dangerBackground, 0.15), text: theme.danger },
     { surface: theme.subtleStrong, text: theme.secondary },
