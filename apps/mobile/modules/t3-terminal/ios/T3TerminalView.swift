@@ -516,7 +516,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
 
   @objc
   private func handleViewportLongPress(_ gesture: UILongPressGestureRecognizer) {
-    guard gesture.state == .began else { return }
+    guard gesture.state == .began, canPaste || visibleMenuText() != nil else { return }
     editMenuInteraction.presentEditMenu(
       with: UIEditMenuConfiguration(identifier: nil, sourcePoint: gesture.location(in: terminalViewport))
     )
@@ -532,9 +532,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     var children: [UIMenuElement] = Self.pasteCommand(in: suggestedActions).map { [$0] } ?? []
     // A secondary click presents this menu without the long press, so read the text here.
     // Freeze it: output keeps streaming while the menu is open.
-    if let text = terminalViewport.viewportText(unwrap: true).flatMap({
-      $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-    }) {
+    if let text = visibleMenuText() {
       children.append(
         UIAction(title: "Select Text", image: UIImage(systemName: "text.cursor")) { [weak self] _ in
           self?.presentTextSelection(text)
@@ -563,6 +561,12 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     let navigation = UINavigationController(rootViewController: controller)
     navigation.modalPresentationStyle = .pageSheet
     presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  private func visibleMenuText() -> String? {
+    terminalViewport.viewportText(unwrap: true).flatMap {
+      $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+    }
   }
 
   private static func pasteCommand(in elements: [UIMenuElement]) -> UIMenuElement? {
