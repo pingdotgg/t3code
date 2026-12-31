@@ -143,7 +143,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "title"
     | "updatedAt"
   > &
-    Partial<Pick<OrchestrationV2ThreadShell, "activeRunId">>;
+    Partial<Pick<OrchestrationV2ThreadShell, "activeRunId" | "settledAt" | "latestRunCompletedAt">>;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -228,7 +228,17 @@ function resolveThreadAwarenessPhaseV2(
   if (subagentRequest !== null) {
     return subagentRequest.waitsForInput === true ? "waiting_for_input" : "waiting_for_approval";
   }
-  if (blockedGoalNeedsAttention(thread)) return "waiting_for_input";
+  // Match the inbox: a settlement at or after completion dismisses the goal,
+  // but never a real request above or other background work below.
+  if (
+    blockedGoalNeedsAttention(thread) &&
+    (thread.settledOverride !== "settled" ||
+      thread.settledAt == null ||
+      thread.latestRunCompletedAt == null ||
+      DateTime.isGreaterThan(thread.latestRunCompletedAt, thread.settledAt))
+  ) {
+    return "waiting_for_input";
+  }
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":
     case "starting":

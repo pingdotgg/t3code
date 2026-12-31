@@ -159,6 +159,17 @@ const createItem = Effect.fn(function* (
   });
 });
 
+it.effect("sql: keeps the settlement time in the awareness snapshot after the run ends", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const id = yield* createThread("dismissed", { settledOverride: "settled", settledAt: now });
+    yield* createRun(id);
+    const { threads } = yield* store.getAgentAwarenessSnapshot(id);
+    assert.deepEqual(threads[0]?.settledAt, now);
+    assert.deepEqual(threads[0]?.latestRunCompletedAt, old);
+  }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect(
   "sql: discovers settlement work with the same activity and background semantics as the shell",
   () =>

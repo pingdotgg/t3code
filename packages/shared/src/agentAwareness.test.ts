@@ -50,6 +50,51 @@ describe("projectThreadAwarenessV2", () => {
     ...overrides,
   });
 
+  it("respects a settled blocked goal until a later completion or a real request", () => {
+    const thread = {
+      ...v2Thread({ status: "completed", settledOverride: "settled" }),
+      goal: { objective: "Ship", status: "blocked" as const },
+      latestRunCompletedAt: updatedAt,
+      settledAt: DateTime.makeUnsafe("2026-05-22T12:01:00.000Z"),
+    };
+    const input = { environmentId: "env-1" as EnvironmentId, project, thread };
+    expect(projectThreadAwarenessV2(input)).toBeNull();
+    expect(
+      projectThreadAwarenessV2({
+        ...input,
+        thread: {
+          ...thread,
+          pendingBackgroundTasks: [{ taskId: "job", kind: "command", awaited: true }],
+        },
+      })?.phase,
+    ).toBe("running");
+    expect(
+      projectThreadAwarenessV2({ ...input, thread: { ...thread, settledAt: updatedAt } }),
+    ).toBeNull();
+    expect(
+      projectThreadAwarenessV2({
+        ...input,
+        thread: {
+          ...thread,
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-05-22T12:02:00.000Z"),
+        },
+      })?.phase,
+    ).toBe("waiting_for_input");
+    expect(
+      projectThreadAwarenessV2({
+        ...input,
+        thread: {
+          ...thread,
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("fresh"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe("2026-05-22T12:03:00.000Z"),
+          },
+        },
+      })?.phase,
+    ).toBe("waiting_for_input");
+  });
+
   it("asks for input on a blocked goal only after the follow-up ends", () => {
     const thread = {
       ...v2Thread({
