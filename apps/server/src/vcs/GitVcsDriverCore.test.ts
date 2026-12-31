@@ -56,6 +56,7 @@ import {
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import { REMOVAL_MARK, undoStoppedRemoval } from "./worktreeRemoval.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -1922,6 +1923,33 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("background fetches share one hook file and never run a changed one", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const fetchBehindRemote = Effect.gen(function* () {
+        const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        yield* driver.statusDetailsRemote(cwd);
+        const tracking = yield* git(cwd, ["rev-parse", `refs/remotes/origin/${initialBranch}`]);
+        assert.equal(tracking, remoteHead);
+        const hooks = NodeFS.globSync(`${stateDir}/fetch-hooks/*/*`);
+        assert.lengthOf(hooks, 1);
+        return hooks[0]!;
+      });
+
+      const hook = yield* fetchBehindRemote;
+      const contents = NodeFS.readFileSync(hook, "utf8");
+      const { ino } = NodeFS.statSync(hook);
+      yield* fetchBehindRemote;
+      assert.equal(NodeFS.statSync(hook).ino, ino);
+
+      NodeFS.writeFileSync(hook, `#!/bin/sh\ntouch '${stateDir}/ran'\n`);
+      yield* fetchBehindRemote;
+      assert.isFalse(NodeFS.existsSync(`${stateDir}/ran`));
+      assert.equal(NodeFS.readFileSync(hook, "utf8"), contents);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
@@ -2164,7 +2192,9 @@ describe("pullCurrentBranch", () => {
         const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
         yield* git(cwd, ["fetch", "origin"]);
         const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(cwd, ["branch", "separate-work"]);
+        // Git allows a trailing nonbreaking space, so trimming it would name the wrong branch.
+        const otherBranch = `${initialBranch}\u00a0`;
+        yield* git(cwd, ["branch", otherBranch]);
         const moveStarted = yield* Deferred.make<void>();
         const releaseMove = yield* Deferred.make<void>();
         const spawner = ChildProcessSpawner.make((command) =>
@@ -2187,7 +2217,7 @@ describe("pullCurrentBranch", () => {
         const switchToSeparateWork = external.execute({
           operation: "GitVcsDriver.test.switch",
           cwd,
-          args: ["switch", "separate-work"],
+          args: ["switch", otherBranch],
           allowNonZeroExit: true,
           timeoutMs: 10_000,
         });
@@ -2203,7 +2233,7 @@ describe("pullCurrentBranch", () => {
         yield* Deferred.succeed(releaseMove, undefined);
         const refreshed = yield* Fiber.join(moving);
 
-        assert.equal(yield* git(cwd, ["rev-parse", "separate-work"]), originalHead);
+        assert.equal(yield* git(cwd, ["rev-parse", otherBranch]), originalHead);
         assert.equal(refreshed.moved, when === "during");
         assert.equal(
           yield* git(cwd, ["rev-parse", initialBranch]),
@@ -2576,6 +2606,7 @@ it.effect.each([
     name: "DNS failure",
     stderr: "fatal: Could not resolve host: example.com",
     expected: "could not reach the remote",
+    retryable: true,
   },
   {
     name: "missing remote",
@@ -2593,6 +2624,22 @@ it.effect.each([
     stderr: "Connection closed by 192.0.2.1 port 22",
     expected: "git fetch origin failed",
     attempts: 2,
+    retryable: true,
+  },
+  {
+    name: "stalled HTTPS transfer",
+    stderr: "error: RPC failed; curl 28 Operation too slow",
+    expected: "git fetch origin failed",
+    attempts: 2,
+    retryable: true,
+  },
+  {
+    name: "dropped HTTPS connection",
+    stderr:
+      "fatal: unable to access 'https://example.com/private/': Recv failure: Connection reset by peer",
+    expected: "git fetch origin failed",
+    attempts: 2,
+    retryable: true,
   },
   {
     name: "broken local ref",
@@ -2648,6 +2695,8 @@ it.effect.each([
     assert.notProperty(error, "stderr");
     assert.notProperty(error, "args");
     assert.equal(yield* Ref.get(attempts), "attempts" in scenario ? scenario.attempts : 1);
+    // Only a network failure is worth trying again later with nothing changed.
+    assert.equal(error.retryable === true, "retryable" in scenario);
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(
@@ -6207,6 +6256,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const filtered = ignored.sources[0]!;
         assert.deepInclude(filtered.files![0]!, { additions: 1, deletions: 0 });
         assert.include(filtered.diff, "+Two words\n");
+
+        // Far more edits than the exact line search finishes in its time limit.
+        const lines = Array.from({ length: 4000 }, (_, index) => `old ${index}\n`);
+        yield* write(lines.join(""));
+        yield* git(cwd, ["commit", "-am", "many lines"]);
+        yield* write(
+          lines.map((line, index) => (index % 2 ? `new ${index}\n` : line)).join("") + "end",
+        );
+        const rewritten = (yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" }))
+          .sources[0]!;
+        assert.deepInclude(rewritten.files![0]!, { additions: 2001, deletions: 2000 });
+        assert.include(
+          rewritten.diff,
+          "@@ -1,4000 +1,4001 @@\n old 0\n-old 1\n+new 1\n old 2\n-old 3\n+new 3\n",
+        );
+        assert.include(
+          rewritten.diff,
+          " old 3998\n-old 3999\n+new 3999\n+end\n\\ No newline at end of file\n",
+        );
       }),
     );
 
@@ -10298,6 +10366,171 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    // `app/node_modules` acts as a Btrfs subvolume: its own device number, and no renames out of it.
+    const subvolumeWorktree = Effect.fnUntraced(function* (
+      mounts: ReadonlyArray<string>,
+      onRename: (from: string, worktreePath: string) => void = () => {},
+    ) {
+      const pathService = yield* Path.Path;
+      const root = yield* makeTmpDir("git-worktrees-");
+      const worktreePath = pathService.join(root, "busy");
+      const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+      for (const file of [".git", "app/node_modules/pkg/index.js", "src/index.ts"])
+        yield* writeTextFile(worktreePath, file, "older\n");
+      const fs = process.getBuiltinModule("node:fs");
+      const { lstatSync, readFileSync, renameSync } = fs;
+      const spies = [
+        vi.spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: object) => {
+          const stat = lstatSync(path, options);
+          if (stat && /\/app\/node_modules|\/empty-snapshot$/.test(path))
+            stat.dev = Number(stat.dev) + 1;
+          return stat;
+        }) as typeof fs.lstatSync),
+        vi
+          .spyOn(fs, "readFileSync")
+          .mockImplementation(((path: string, options?: "utf8") =>
+            path === "/proc/self/mountinfo"
+              ? mounts
+                  .map((mount) => `36 35 0:31 / ${pathService.join(worktreePath, mount)} rw`)
+                  .join("\n")
+              : readFileSync(path, options)) as typeof fs.readFileSync),
+        vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+          if (String(from).includes("/app/node_modules/"))
+            throw Object.assign(new Error("EXDEV: cross-device link"), { code: "EXDEV" });
+          onRename(String(from), worktreePath);
+          renameSync(from, to);
+        }),
+      ];
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const spy of spies) spy.mockRestore();
+        }),
+      );
+      return { root, worktreePath, mark, fs };
+    });
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+      "removes a worktree that contains a Btrfs subvolume",
+      () =>
+        Effect.gen(function* () {
+          const { root, worktreePath, mark, fs } = yield* subvolumeWorktree([]);
+          // A read-only snapshot refuses a new mode, but an empty one can still be removed.
+          const emptySnapshot = `${worktreePath}/empty-snapshot`;
+          fs.mkdirSync(emptySnapshot);
+          const { chmodSync } = fs;
+          const chmod = vi.spyOn(fs, "chmodSync").mockImplementation((path, mode) => {
+            if (path === emptySnapshot)
+              throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" });
+            chmodSync(path, mode);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => chmod.mockRestore()));
+          removeWorktreeContents(worktreePath, mark, process.pid);
+          assert.deepEqual(fs.readdirSync(root), []);
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+      "keeps a worktree whole when something is mounted inside its Btrfs subvolume",
+      () =>
+        Effect.gen(function* () {
+          const { root, worktreePath, mark, fs } = yield* subvolumeWorktree([
+            "app/node_modules/pkg",
+          ]);
+          assert.throws(
+            () => removeWorktreeContents(worktreePath, mark, process.pid),
+            /is a mount point/,
+          );
+          assert.deepEqual(fs.readdirSync(root), ["busy"]);
+          for (const file of [".git", "app/node_modules/pkg/index.js", "src/index.ts"])
+            assert.isTrue(fs.existsSync(`${worktreePath}/${file}`), file);
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+      "keeps a moved Btrfs subvolume aside when a failed removal finds a newer folder in its place",
+      () =>
+        Effect.gen(function* () {
+          const { root, worktreePath, mark, fs } = yield* subvolumeWorktree([], (from, tree) => {
+            // `.git` moves last, so the subvolume is already aside.
+            if (from !== `${tree}/.git`) return;
+            fs.mkdirSync(`${tree}/app/node_modules`, { recursive: true });
+            fs.writeFileSync(`${tree}/app/node_modules/fresh.js`, "newer\n");
+            throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+          });
+          assert.throws(
+            () => removeWorktreeContents(worktreePath, mark, process.pid),
+            /older copies are in/,
+          );
+          assert.deepEqual(fs.readdirSync(`${worktreePath}/app/node_modules`), ["fresh.js"]);
+          assert.isTrue(fs.existsSync(`${worktreePath}/src/index.ts`));
+          const aside = fs.readdirSync(root).find((name) => name.startsWith("busy.removing-"))!;
+          assert.isTrue(fs.existsSync(`${root}/${aside}/app/node_modules/pkg/index.js`));
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "keeps a moved Btrfs subvolume whole when undoing a stopped removal finds a newer folder",
+      () =>
+        Effect.gen(function* () {
+          const baseFs = yield* FileSystem.FileSystem;
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const adminDir = yield* makeTmpDir("git-worktree-admin-");
+          const worktreePath = pathService.join(root, "my tree");
+          const aside = pathService.join(root, "my tree.removing-stopped");
+          yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+          yield* writeTextFile(worktreePath, "app/node_modules/fresh.js", "newer");
+          yield* writeTextFile(aside, "a/work.ts", "not committed");
+          yield* writeTextFile(aside, "app/node_modules/old.js", "older");
+          yield* writeTextFile(adminDir, REMOVAL_MARK, aside);
+          const subvolume = pathService.join(aside, "app", "node_modules");
+          const subvolumeFileSystem: FileSystem.FileSystem = {
+            ...baseFs,
+            lstat: (target) =>
+              baseFs
+                .lstat(target)
+                .pipe(
+                  Effect.map((info) =>
+                    target === subvolume || target.startsWith(`${subvolume}/`)
+                      ? { ...info, dev: info.dev + 1n }
+                      : info,
+                  ),
+                ),
+            rename: (from, to) =>
+              from.startsWith(`${subvolume}/`)
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "rename",
+                      pathOrDescriptor: from,
+                      description: "EXDEV: cross-device link not permitted",
+                    }),
+                  )
+                : baseFs.rename(from, to),
+          };
+
+          yield* undoStoppedRemoval(worktreePath, adminDir).pipe(
+            Effect.provideService(FileSystem.FileSystem, subvolumeFileSystem),
+          );
+
+          const fs = process.getBuiltinModule("node:fs");
+          assert.equal(
+            fs.readFileSync(pathService.join(worktreePath, "a", "work.ts"), "utf8"),
+            "not committed",
+          );
+          assert.equal(
+            fs.readFileSync(
+              pathService.join(worktreePath, "app", "node_modules", "fresh.js"),
+              "utf8",
+            ),
+            "newer",
+          );
+          assert.equal(fs.readFileSync(pathService.join(subvolume, "old.js"), "utf8"), "older");
+          assert.isFalse(fs.existsSync(pathService.join(adminDir, REMOVAL_MARK)));
+        }),
+    );
+
     it.effect("finishes a cut-short delete of an install on a full disk", () =>
       Effect.gen(function* () {
         const pathService = yield* Path.Path;
@@ -10822,6 +11055,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
           assert.equal(yield* git(cwd, ["show", "HEAD:fixture.json"]), "[1]");
           assert.equal(yield* git(cwd, ["show", "HEAD:README.md"]), "# test");
+        }),
+    );
+
+    // `> NUL` in a POSIX shell on Windows creates a real file that Git cannot open.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+      "lists and commits the other files when folders hold a file named NUL",
+      () =>
+        Effect.gen(function* () {
+          const root = yield* makeTmpDir();
+          yield* initRepoWithCommit(root);
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const cwd = path.join(root, "packages", "app");
+          yield* writeTextFile(root, "packages/lib/ignored.ts", "tracked\n");
+          yield* git(root, ["add", "."]);
+          yield* git(root, ["commit", "-m", "Add a file that is ignored later"]);
+          yield* writeTextFile(root, ".git/info/exclude", "ignored.ts\n");
+          yield* fileSystem.remove(path.join(root, "packages/lib/ignored.ts"));
+          yield* writeTextFile(root, "README.md", "changed\n");
+          yield* writeTextFile(root, "packages/app/a.ts", "a\n");
+          yield* writeTextFile(root, "packages/lib/b.ts", "b\n");
+          for (const stray of ["NUL", "packages/lib/nul"]) {
+            // Only the extended path reaches a file with a device's name.
+            const file = `\\\\?\\${path.join(root, stray)}`;
+            yield* Effect.acquireRelease(fileSystem.writeFileString(file, "stray output\n"), () =>
+              fileSystem.remove(file).pipe(Effect.orDie),
+            );
+          }
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
+          assert.isFalse(preview.sources[0]?.truncated);
+          assert.deepEqual(
+            preview.sources[0]?.files?.map((file) => file.path),
+            ["README.md", "packages/app/a.ts", "packages/lib/b.ts", "packages/lib/ignored.ts"],
+          );
+
+          const committed = git(root, ["show", "--pretty=", "--name-only", "HEAD"]);
+          yield* driver.commit(cwd, "Add packages", "", {
+            stage: { filePaths: ["packages/app/", "packages/lib/", "NUL"] },
+          });
+          assert.equal(
+            yield* committed,
+            "packages/app/a.ts\npackages/lib/b.ts\npackages/lib/ignored.ts",
+          );
+          yield* writeTextFile(root, "packages/lib/c.ts", "c\n");
+          yield* driver.commit(cwd, "Add the rest", "", { stage: {} });
+          assert.equal(yield* committed, "README.md\npackages/lib/c.ts");
+          assert.equal(yield* git(root, ["status", "--porcelain"]), "?? NUL\n?? packages/lib/nul");
         }),
     );
 
@@ -11680,6 +11962,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "refs/remotes/origin/topic",
         );
       }),
+    );
+
+    it.effect("fetches the worktree base when a submodule commit cannot be fetched", () =>
+      Effect.gen(function* () {
+        const submodule = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(submodule);
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submodule).href, "shared"]);
+        yield* git(cwd, ["commit", "-m", "add submodule"]);
+        const localHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+        // The remote moves the submodule to a commit its repository does not have.
+        yield* git(cwd, ["update-index", "--cacheinfo", `160000,${localHead},shared`]);
+        yield* git(cwd, ["commit", "-m", "move submodule"]);
+        const remoteHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* git(remote, ["clone", "--bare", cwd, "."]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["reset", "--hard", localHead]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        assert.deepEqual(yield* driver.fetchWorktreeBaseCommit({ cwd, refName: initialBranch }), {
+          commitSha: remoteHead,
+          remoteRefName: `origin/${initialBranch}`,
+        });
+      }).pipe(withGitFileProtocol),
     );
 
     it.effect("fetches the selected worktree base for Changes", () =>
