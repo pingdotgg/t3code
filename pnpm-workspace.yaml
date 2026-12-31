@@ -144,7 +144,11 @@ overrides:
   "@cursor/sdk": 1.7.0
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
-  "@ff-labs/fff-node": 0.11.0
+  # Has the rare-literal index. Later builds hide files that should be searchable: from
+  # 0.11.1-nightly.8e10bf5, committed files that match .git/info/exclude or the user's global
+  # excludes; from 0.11.1-nightly.ab3002a, every dotfile in checkouts with a separate Git directory
+  # and in linked worktrees that were moved by hand. Both still apply to 0.12.1.
+  "@ff-labs/fff-node": 0.11.1-nightly.3004e2d
   "@legendapp/list": 3.9.0
   "@pierre/diffs": 1.7.0-beta.4
   "@pierre/trees": 1.0.0
@@ -305,7 +309,7 @@ patchedDependencies:
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
   "@expo/ui@58.0.29": patches/@expo__ui@58.0.29.patch
-  "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
+  "@ff-labs/fff-node@0.11.1-nightly.3004e2d": patches/@ff-labs__fff-node@0.11.1-nightly.3004e2d.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
   # keeps drag selections intact across virtualized scroll renders, and selects lines by their
