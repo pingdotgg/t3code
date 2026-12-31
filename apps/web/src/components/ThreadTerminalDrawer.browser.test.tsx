@@ -68,8 +68,6 @@ const fixture = vi.hoisted(() => ({
   ) => {},
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
   surfaceMounts: [] as HTMLElement[],
-  surfaceVisibility: [] as Array<{ visible: boolean; preserveCanvas: boolean }>,
-  surfaceReleases: 0,
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
   runWrite: (_input?: {
@@ -98,15 +96,6 @@ const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
       },
       write: (data: string) => fixture.messages.push(data),
       resetAndWrite: (data: string) => fixture.resets.push(data),
-      setVisible: (visible: boolean, options?: { readonly preserveCanvas?: boolean }) => {
-        fixture.surfaceVisibility.push({
-          visible,
-          preserveCanvas: options?.preserveCanvas === true,
-        });
-      },
-      releaseCanvasBacking: () => {
-        fixture.surfaceReleases += 1;
-      },
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
         fixture.sharedGrids.push(grid),
       // The real surface re-reports its measured grid.
@@ -357,7 +346,6 @@ function Drawer(props: {
   cwd?: string;
   mode?: "drawer" | "panel";
   visible?: boolean;
-  hideTransitionDurationMs?: number;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
   terminalIds?: string[];
@@ -386,9 +374,6 @@ function Drawer(props: {
       keybindings={props.keybindings ?? []}
       {...(props.mode === undefined ? {} : { mode: props.mode })}
       {...(props.visible === undefined ? {} : { visible: props.visible })}
-      {...(props.hideTransitionDurationMs === undefined
-        ? {}
-        : { hideTransitionDurationMs: props.hideTransitionDurationMs })}
     />
   );
 }
@@ -418,8 +403,6 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.sharedGrids = [];
   fixture.surfaceOptions = [];
   fixture.surfaceMounts = [];
-  fixture.surfaceVisibility = [];
-  fixture.surfaceReleases = 0;
   fixture.reportedSize = null;
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
   fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
@@ -781,62 +764,6 @@ it("keeps writable terminals attached while hidden so terminal replies and chunk
   expect(fixture.surfaceOptions).toHaveLength(1);
   expect(fixture.resets).toEqual([]);
   expect(fixture.messages).toEqual(["\x1b[6n", "incremental-delta\r\n"]);
-});
-
-it("preserves a closing terminal's canvas until its hide transition ends and releases hidden ones immediately", async () => {
-  const { other: threadRef } = setup();
-  await using screen = await render(
-    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
-  );
-  await act(async () => {
-    fixture.pendingSurfaces.shift()?.();
-  });
-  fixture.surfaceVisibility = [];
-  fixture.surfaceReleases = 0;
-  using _timers = fakeTimers();
-
-  // An animated close keeps the last painted frame, then releases after the transition.
-  await screen.rerender(
-    <Drawer
-      threadRef={threadRef}
-      visible={false}
-      hideTransitionDurationMs={200}
-      onCloseTerminal={() => {}}
-    />,
-  );
-  expect(fixture.surfaceVisibility).toEqual([{ visible: false, preserveCanvas: true }]);
-  expect(fixture.surfaceReleases).toBe(0);
-  await act(async () => {
-    vi.advanceTimersByTime(249);
-  });
-  expect(fixture.surfaceReleases).toBe(0);
-  await act(async () => {
-    vi.advanceTimersByTime(1);
-  });
-  expect(fixture.surfaceReleases).toBe(1);
-
-  // Reopening before the transition ends cancels the pending release.
-  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
-  await screen.rerender(
-    <Drawer
-      threadRef={threadRef}
-      visible={false}
-      hideTransitionDurationMs={200}
-      onCloseTerminal={() => {}}
-    />,
-  );
-  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
-  await act(async () => {
-    vi.advanceTimersByTime(1000);
-  });
-  expect(fixture.surfaceReleases).toBe(1);
-
-  // A drawer hidden without an animation (display:none) releases its canvas immediately.
-  await screen.rerender(
-    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
-  );
-  expect(fixture.surfaceVisibility.at(-1)).toEqual({ visible: false, preserveCanvas: false });
-  expect(fixture.surfaceReleases).toBe(2);
 });
 
 it("keeps shared grid and avoids duplicate errors while awaiting incremental re-attach", async () => {

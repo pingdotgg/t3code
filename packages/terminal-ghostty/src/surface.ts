@@ -664,14 +664,6 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly host?: Partial<GhosttyHost>;
 }
 
-/**
- * `core.snapshot()` reuses its row array and replaces dirty entries in place, so the committed
- * frame keeps its own array. Row and cell objects are never mutated after creation.
- */
-function committedSnapshot(snapshot: GhosttySnapshot): GhosttySnapshot {
-  return { ...snapshot, rowData: [...snapshot.rowData] };
-}
-
 export class GhosttyTerminalSurface {
   readonly canvas: HTMLCanvasElement;
   readonly input: HTMLTextAreaElement;
@@ -852,7 +844,6 @@ export class GhosttyTerminalSurface {
     this.reducedMotionMedia?.addEventListener("change", this.onReducedMotionChange);
     mount.ownerDocument.fonts.addEventListener("loadingdone", this.onFontsLoaded);
     this.stopObservingResize = this.host.observeResize(mount, () => this.fit());
-    // A surface that starts hidden must not keep the canvas's default backing store either.
     if (!this.visible) this.releaseCanvasBacking();
   }
 
@@ -965,10 +956,6 @@ export class GhosttyTerminalSurface {
         options,
         stopObservingI18n,
       );
-      // The core starts at the grid measured here, so the first fit must not resize it:
-      // a resize ends synchronized output, which a surface shown later must still honor.
-      surface.cols = grid.cols;
-      surface.rows = grid.rows;
       surface.fit();
       return surface;
     } catch (error) {
@@ -977,12 +964,7 @@ export class GhosttyTerminalSurface {
     }
   }
 
-  /**
-   * Hides the surface immediately (cancelling renders and input), releasing the canvas backing
-   * store unless `preserveCanvas` keeps the last painted frame for a close transition. Call
-   * `releaseCanvasBacking()` once that transition ends.
-   */
-  setVisible(visible: boolean, options?: { readonly preserveCanvas?: boolean }): void {
+  setVisible(visible: boolean): void {
     if (this.disposed || this.visible === visible) return;
     this.visible = visible;
     this.cursorOn = true;
@@ -996,21 +978,16 @@ export class GhosttyTerminalSurface {
       this.linkRowStability = [];
       this.cancelRender();
       this.setSelectionAutoscroll(0);
-      if (!options?.preserveCanvas) this.releaseCanvasBacking();
       return;
     }
     this.fit();
   }
 
-  /**
-   * A 2D canvas backing store is allocated in device pixels and stays resident until the canvas
-   * is resized, so hidden terminals release it and reconfigure on the next fit. A visible
-   * surface keeps its backing store.
-   */
+  /** Frees a hidden surface's canvas memory. Showing it again repaints the last frame. */
   releaseCanvasBacking(): void {
     if (this.disposed || this.visible) return;
-    if (this.canvas.width !== 0) this.canvas.width = 0;
-    if (this.canvas.height !== 0) this.canvas.height = 0;
+    this.canvas.width = 0;
+    this.canvas.height = 0;
     this.canvasConfigured = false;
     this.canvasDevicePixelRatio = 0;
     this.pendingCanvasConfiguration = null;
@@ -1364,9 +1341,12 @@ export class GhosttyTerminalSurface {
     const point = this.core.screenPointToViewport(0, match.row);
     if (point === null) return;
     // Columns come from the cells, as wide characters take two columns for one character.
-    // Read them directly: a render can defer during synchronized output and leave the committed
-    // snapshot stale. Keep the read temporary so a still-open synchronized group cannot alter
-    // the committed frame; the full render requested below repaints every row it marks clean.
+    // Read them directly: a render can defer during synchronized output and leave the snapshot stale.
+    // The full render requested below repaints every row this read marked clean.
+    // The core replaces rows in place, so detach the committed frame a reopened canvas repaints.
+    if (this.snapshot) {
+      this.snapshot = { ...this.snapshot, rowData: [...this.snapshot.rowData] };
+    }
     const snapshot = this.core.snapshot();
     const row = snapshot.rowData[point.y];
     if (!row) return;
@@ -2607,17 +2587,16 @@ export class GhosttyTerminalSurface {
       return;
     }
     if (this.deferSynchronizedRender()) {
-      // A backing-store change cannot wait for the synchronized group to end, or the canvas
-      // would stay blank. Repaint only the last committed frame; the gate stays closed.
+      // A released canvas would stay blank until the group ends, so repaint the committed frame.
       if (this.pendingCanvasConfiguration !== null && this.snapshot !== null) {
         this.applyPendingCanvasConfiguration();
-        this.repaintCommittedFrame(mountHeight);
+        this.repaintCommittedFrame(this.snapshot, mountHeight);
       }
       return;
     }
-    const canvasConfiguration = this.applyPendingCanvasConfiguration();
+    const canvasReconfigured = this.applyPendingCanvasConfiguration();
     const previousBackground = this.snapshot?.background;
-    this.snapshot = committedSnapshot(this.core.snapshot());
+    this.snapshot = this.core.snapshot();
     // Only a full render repaints the padding around the rows in the new default background.
     if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
       this.forceFullRender = true;
@@ -2634,30 +2613,14 @@ export class GhosttyTerminalSurface {
       this.metrics.height,
       anchorBottom,
     );
-    const geometryChanged = canvasConfiguration !== null || nextOriginY !== this.originY;
+    const geometryChanged = canvasReconfigured || nextOriginY !== this.originY;
     if (nextOriginY !== this.originY) {
       this.originY = nextOriginY;
       this.forceFullRender = true;
     }
     this.updateLinkRowStability(geometryChanged);
     this.refreshHoveredLink();
-    renderGhosttySnapshot({
-      context: this.context,
-      snapshot: this.snapshot,
-      metrics: this.metrics,
-      fontSize: this.fontSize,
-      fontFamily: this.fontFamily,
-      padding: CONTENT_PADDING,
-      originY: this.originY,
-      forceFull: this.forceFullRender,
-      cursorOn: this.cursorOn,
-      previousCursorY: this.renderedCursorY,
-      focused: this.focused,
-      hoveredLinkRange: this.hoveredLink?.range ?? null,
-      ...(this.theme.selectionBackground !== undefined
-        ? { selectionBackground: this.theme.selectionBackground }
-        : {}),
-    });
+    this.paintSnapshot(this.snapshot, this.forceFullRender);
     const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
     if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     this.positionInput();
@@ -2675,26 +2638,40 @@ export class GhosttyTerminalSurface {
     this.scheduleCursorBlink();
   }
 
-  private applyPendingCanvasConfiguration(): {
-    readonly width: number;
-    readonly height: number;
-    readonly ratio: number;
-  } | null {
+  private applyPendingCanvasConfiguration(): boolean {
     const configuration = this.pendingCanvasConfiguration;
-    if (configuration === null) return null;
+    if (configuration === null) return false;
     this.pendingCanvasConfiguration = null;
     this.canvas.width = configuration.width;
     this.canvas.height = configuration.height;
     this.context.setTransform(configuration.ratio, 0, 0, configuration.ratio, 0, 0);
     this.canvasConfigured = true;
     this.canvasDevicePixelRatio = configuration.ratio;
-    return configuration;
+    return true;
   }
 
-  /** Paints the last committed snapshot, without reading rows or scroll state from an open synchronized group. */
-  private repaintCommittedFrame(mountHeight: number): void {
-    const snapshot = this.snapshot;
-    if (!snapshot) return;
+  private paintSnapshot(snapshot: GhosttySnapshot, forceFull: boolean): void {
+    renderGhosttySnapshot({
+      context: this.context,
+      snapshot,
+      metrics: this.metrics,
+      fontSize: this.fontSize,
+      fontFamily: this.fontFamily,
+      padding: CONTENT_PADDING,
+      originY: this.originY,
+      forceFull,
+      cursorOn: this.cursorOn,
+      previousCursorY: this.renderedCursorY,
+      focused: this.focused,
+      hoveredLinkRange: this.hoveredLink?.range ?? null,
+      ...(this.theme.selectionBackground !== undefined
+        ? { selectionBackground: this.theme.selectionBackground }
+        : {}),
+    });
+  }
+
+  /** Must not read rows or scroll state from the core: its synchronized group is still open. */
+  private repaintCommittedFrame(snapshot: GhosttySnapshot, mountHeight: number): void {
     const committedScroll = this.committedScrollbarState;
     const anchorBottom = committedScroll !== null && committedScroll.total > committedScroll.len;
     this.originY = terminalContentOriginY(
@@ -2704,23 +2681,7 @@ export class GhosttyTerminalSurface {
       this.metrics.height,
       anchorBottom,
     );
-    renderGhosttySnapshot({
-      context: this.context,
-      snapshot,
-      metrics: this.metrics,
-      fontSize: this.fontSize,
-      fontFamily: this.fontFamily,
-      padding: CONTENT_PADDING,
-      originY: this.originY,
-      forceFull: true,
-      cursorOn: this.cursorOn,
-      previousCursorY: this.renderedCursorY,
-      focused: this.focused,
-      hoveredLinkRange: null,
-      ...(this.theme.selectionBackground !== undefined
-        ? { selectionBackground: this.theme.selectionBackground }
-        : {}),
-    });
+    this.paintSnapshot(snapshot, true);
     this.positionInput();
     this.updateScrollbar(committedScroll, mountHeight);
     this.renderedCursorY =
@@ -2881,9 +2842,7 @@ export class GhosttyTerminalSurface {
     // Ghostty gives the blank cell before a wrapped wide character that character's OSC 8 link.
     if (this.snapshot.rowData[cell.y]?.cells[cell.x]?.wide === GHOSTTY_CELL_WIDE.spacerHead)
       return null;
-    const explicitHyperlink = this.core.isSynchronizedOutput()
-      ? null
-      : this.core.hyperlinkAt(cell.x, cell.y);
+    const explicitHyperlink = this.core.hyperlinkAt(cell.x, cell.y);
     if (explicitHyperlink) {
       // Wheel, resize and output dirty the viewport until its next paint.
       // Clicks and activation checks always read the full range.

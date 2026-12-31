@@ -13,7 +13,6 @@ import { lazyPanel } from "../lib/lazyPanel";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { focusActiveDrawerTerminal, focusTerminal } from "../lib/terminalFocus";
 import { cn } from "~/lib/utils";
-import { usePanelAnimationSettings } from "../panelAnimations";
 import {
   selectThreadRightPanelState,
   useRightPanelStore,
@@ -87,8 +86,6 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
   const visible = active && terminalUiState.terminalOpen;
-  const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
-    usePanelAnimationSettings();
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadId);
   const knownTerminalSessions = metadata?.sessions;
   const snapshotId = metadata?.snapshotId;
@@ -225,10 +222,6 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             worktreePath={effectiveWorktreePath}
             runtimeEnv={runtimeEnv}
             visible={visible}
-            // Only the active drawer's close animates; a hidden thread is display:none.
-            hideTransitionDurationMs={
-              active && !visible && panelAnimationsActive ? panelAnimationDurationMs : 0
-            }
             height={terminalUiState.terminalHeight}
             composerHeight={composerHeight}
             // Known-session order is MRU and changes on focus; persisted store order keeps sidebar labels stable.
@@ -305,8 +298,6 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
   const project = useProject(projectRef);
-  const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
-    usePanelAnimationSettings();
   const knownTerminalSessions = useKnownTerminalSessions({
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,
@@ -363,8 +354,6 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
       <ThreadTerminalDrawer
         mode="panel"
         visible={visible}
-        // The panel stays mounted while its width animates closed; release after the slide.
-        hideTransitionDurationMs={!visible && panelAnimationsActive ? panelAnimationDurationMs : 0}
         threadRef={threadRef}
         threadId={threadRef.threadId}
         cwd={cwd}

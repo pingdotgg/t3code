@@ -378,6 +378,8 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
 
     surface.setVisible(false);
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
+    surface.releaseCanvasBacking();
     harness.paint.mockClear();
     expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
 
@@ -404,47 +406,8 @@ describe("GhosttyTerminalSurface visibility", () => {
       .map(([, args]) => String(args[0]))
       .join("");
     expect(paintedText).toContain("hidden");
-  });
 
-  it("keeps the last painted frame through an animated hide and releases it on demand", async () => {
-    const harness = createHarness();
-    const surface = await harness.create();
-    surface.write("visible");
-    harness.flushFrame();
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
-
-    surface.setVisible(false, { preserveCanvas: true });
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
-    harness.paint.mockClear();
-
-    // Output and layout changes while hidden neither paint nor reallocate the preserved frame.
-    surface.write("hidden");
-    surface.setTheme({
-      foreground: { r: 255, g: 255, b: 255 },
-      background: { r: 0, g: 0, b: 0 },
-      cursor: { r: 255, g: 255, b: 255 },
-    });
-    harness.flushFrame();
-    expect(surface.fit()).toBe(false);
-    expect(harness.paint).not.toHaveBeenCalled();
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
-
-    // The close transition ended: release the backing store.
-    surface.releaseCanvasBacking();
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
-
-    // A rapid hide -> show reversal repaints the frame without reallocating or blanking.
-    surface.setVisible(true);
-    surface.setVisible(false, { preserveCanvas: true });
-    surface.setVisible(true);
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
-    const paintedText = harness.paint.mock.calls
-      .filter(([operation]) => operation === "fillText")
-      .map(([, args]) => String(args[0]))
-      .join("");
-    expect(paintedText).toContain("hidden");
-
-    // A late release after the panel reopened must not clear the visible canvas.
+    // A release that arrives after reopening must not blank the visible terminal.
     surface.releaseCanvasBacking();
     expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
   });
@@ -457,7 +420,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
 
     surface.setVisible(false);
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
+    surface.releaseCanvasBacking();
     surface.write("\x1b[?2026h\r\x1b[2Kpartial");
     // Find reads the partial group, but it must not replace the committed frame.
     const matches = surface.findMatches("partial");
@@ -484,112 +447,6 @@ describe("GhosttyTerminalSurface visibility", () => {
     harness.flushFrame();
     expect(paintedText()).toContain("partial");
     expect(paintedText()).not.toContain("committed");
-  });
-
-  it("does not paint partial synchronized output before any frame has been committed", async () => {
-    const harness = createHarness();
-    const surface = await harness.create({ visible: false });
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
-    surface.write("\x1b[?2026hpartial");
-    harness.paint.mockClear();
-
-    surface.setVisible(true);
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
-    expect(harness.paint).not.toHaveBeenCalled();
-
-    surface.write("\x1b[?2026l");
-    harness.flushFrame();
-    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
-    const paintedText = harness.paint.mock.calls
-      .filter(([operation]) => operation === "fillText")
-      .map(([, args]) => String(args[0]))
-      .join("");
-    expect(paintedText).toContain("partial");
-  });
-
-  it("keeps the committed prompt position when an open synchronized group adds scrollback", async () => {
-    const harness = createHarness();
-    Object.defineProperty(harness.mount, "clientHeight", { get: () => 300 });
-    const surface = await harness.create();
-    surface.setSharedGrid({ cols: 20, rows: 4 });
-    harness.paint.mockClear();
-    surface.write("prompt");
-    harness.flushFrame();
-    const promptY = () =>
-      harness.paint.mock.calls.find(
-        ([operation, args]) => operation === "fillText" && String(args[0]).includes("prompt"),
-      )?.[1]?.[2];
-    const committedY = promptY();
-    const committedInputTop = surface.input.style.top;
-    expect(committedY).toBeTypeOf("number");
-
-    surface.setVisible(false);
-    // An unfinished synchronized update that overflows into scrollback must not shift the
-    // committed frame's origin relative to the input element on show.
-    surface.write(`\x1b[?2026h${"line\r\n".repeat(40)}tail`);
-    harness.paint.mockClear();
-
-    surface.setVisible(true);
-    expect(promptY()).toBe(committedY);
-    expect(surface.input.style.top).toBe(committedInputTop);
-
-    harness.paint.mockClear();
-    surface.write("\x1b[?2026l");
-    harness.flushFrame();
-    const tailY = harness.paint.mock.calls.find(
-      ([operation, args]) => operation === "fillText" && String(args[0]).includes("tail"),
-    )?.[1]?.[2];
-    expect(tailY).toBeTypeOf("number");
-    // Once committed, scrollback anchors the 4-row shared grid to the bottom of the 300px mount.
-    expect(Number.parseFloat(surface.input.style.top)).toBeGreaterThan(
-      Number.parseFloat(committedInputTop) + 150,
-    );
-  });
-
-  it("repositions the input after a hidden font change during an open synchronized group", async () => {
-    const harness = createHarness();
-    Object.defineProperty(harness.mount, "clientHeight", { get: () => 400 });
-    const surface = await harness.create();
-    surface.setSharedGrid({ cols: 20, rows: 12 });
-    surface.write("\r\n".repeat(4) + "prompt");
-    harness.flushFrame();
-    const beforeTop = Number.parseFloat(surface.input.style.top);
-
-    surface.setVisible(false);
-    await surface.setFont({ size: 24 });
-    surface.write("\x1b[?2026hpartial");
-
-    surface.setVisible(true);
-    const afterTop = Number.parseFloat(surface.input.style.top);
-    expect(afterTop).toBeGreaterThan(beforeTop);
-  });
-
-  it("ignores unfinished OSC 8 hyperlinks while displaying a committed synchronized frame", async () => {
-    const harness = createHarness();
-    const onLinkActivate = vi.fn();
-    const surface = await harness.create({
-      canActivateLink: () => true,
-      onLinkActivate,
-    });
-    surface.write("plain");
-    harness.flushFrame();
-
-    surface.setVisible(false);
-    surface.write(
-      "\x1b[?2026h\x1b[2J\x1b[H\x1b]8;;https://unfinished.example\x1b\\linked\x1b]8;;\x1b\\",
-    );
-    surface.setVisible(true);
-
-    harness.pointer("pointermove", 12, 0, { metaKey: true, ctrlKey: true });
-    harness.pointer("pointerdown", 12, 1, { metaKey: true, ctrlKey: true });
-    harness.pointer("pointerup", 12, 0, { metaKey: true, ctrlKey: true });
-    expect(onLinkActivate).not.toHaveBeenCalled();
-
-    surface.write("\x1b[?2026l");
-    harness.flushFrame();
-    harness.pointer("pointerdown", 24, 1);
-    harness.pointer("pointerup", 24, 0);
-    expect(onLinkActivate).toHaveBeenCalledWith("https://unfinished.example", expect.anything());
   });
 
   it("holds the cursor's line and caret in the focused input, but never while text arrives in it", async () => {
