@@ -420,6 +420,7 @@ const PAGE_FIRST_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["comma
   "preview.zoomIn",
   "preview.zoomOut",
   "preview.resetZoom",
+  "terminal.toggle",
 ]);
 
 const decodePageShortcutKeys = Schema.decodeUnknownOption(
