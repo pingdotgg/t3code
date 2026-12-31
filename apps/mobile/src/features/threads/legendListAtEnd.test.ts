@@ -7,10 +7,10 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  createAndroidThreadEndScroll,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
+import { createThreadEndScroll } from "./threadEndScroll.android";
 
 const require = NodeModule.createRequire(import.meta.url);
 
@@ -125,7 +125,7 @@ describe("Android thread end scroll", () => {
     Object.assign(ctx.state.props, { contentInset: { top: 0, bottom: 0 } });
     values.set("isFollowingEnd", true);
     const list = createImperativeHandle(ctx);
-    const scroll = createAndroidThreadEndScroll();
+    const scroll = createThreadEndScroll();
 
     // The list has recorded the end, but no native event has confirmed it yet.
     scroll.request(list);
@@ -152,7 +152,7 @@ describe("Android thread end scroll", () => {
       getNativeScrollRef: () => ({ scrollToEnd }),
       getState: () => ({ contentLength, scrollLength: 800 }),
     } as unknown as LegendListRef;
-    const scroll = createAndroidThreadEndScroll();
+    const scroll = createThreadEndScroll();
 
     scroll.request(list);
     scroll.onContentSizeChange(list);
