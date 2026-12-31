@@ -70,16 +70,20 @@ const NewChatPicks = Schema.Struct({
   attachments: Schema.Array(SavedDraftAttachment),
 });
 
-// A side command and an ordinary message must be recovered one at a time.
-const RecoveryMessages = Schema.Array(
-  Schema.Struct({ text: Schema.String, records: OrchestrationMessageContext.fields.records }),
-);
-
 // An existing thread's unsent files. A new chat's are saved with its picks.
 const DraftFiles = Schema.Struct({
   environmentId: EnvironmentId,
   attachments: Schema.Array(SavedDraftAttachment),
 });
+
+// A side command and an ordinary message must be recovered one at a time.
+const RecoveryMessages = Schema.Array(
+  Schema.Struct({
+    text: Schema.String,
+    records: OrchestrationMessageContext.fields.records,
+    files: Schema.optionalKey(DraftFiles),
+  }),
+);
 
 export interface ComposerDraft {
   readonly files?: typeof DraftFiles.Type;
@@ -100,8 +104,10 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
-const draftFiles = (draft: Pick<ComposerDraft, "files" | "newChatPicks">) => [
+type FileOwners = Pick<ComposerDraft, "files" | "newChatPicks" | "remaining">;
+const draftFiles = (draft: FileOwners) => [
   ...(draft.files?.attachments ?? []),
+  ...(draft.remaining ?? []).flatMap((message) => message.files?.attachments ?? []),
   ...(draft.newChatPicks?.attachments ?? []),
 ];
 
@@ -148,6 +154,7 @@ const unsentMessages = new Set<{
   readonly key: string;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly files?: typeof DraftFiles.Type;
 }>();
 
 // Drafts no composer can show. They are written back as they were read.
@@ -177,7 +184,7 @@ function mergeNewChatPicks(
   };
 }
 
-function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "files" | "newChatPicks">>) {
+function keepDraftFiles(drafts: ReadonlyArray<FileOwners>) {
   void keepAttachmentFiles(drafts.flatMap(draftFiles));
 }
 
@@ -199,29 +206,23 @@ function load() {
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
-          const files =
-            existing?.files && draft.files
-              ? {
-                  ...existing.files,
-                  attachments: mergeSavedDraftAttachments(
-                    existing.files.attachments,
-                    draft.files.attachments,
-                  ),
-                }
-              : (existing?.files ?? draft.files);
+          const message = {
+            text: draft.text,
+            records,
+            ...(draft.files ? { files: draft.files } : {}),
+          };
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
-          const content = existing
+          const content: ComposerDraft = existing
             ? mergeSavedDraftMessage(
                 existing,
-                { text: draft.text, records },
+                message,
                 newChat || newChatPicks ? "new-chat" : "thread",
               )
-            : { text: draft.text, records };
+            : message;
           const remaining = [...(content.remaining ?? []), ...(draft.remaining ?? [])];
           saved[key] = {
             ...content,
             ...(remaining.length ? { remaining } : {}),
-            ...(files ? { files } : {}),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
           };
@@ -265,17 +266,15 @@ function save() {
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
-      for (const { key, text, records } of [...unsentMessages].reverse()) {
-        current[key] = mergeSavedDraftMessage(
-          current[key] ?? EMPTY_DRAFT,
-          { text, records },
-          "thread",
-        );
+      for (const { key, ...message } of [...unsentMessages].reverse()) {
+        current[key] = mergeSavedDraftMessage(current[key] ?? EMPTY_DRAFT, message, "pending-send");
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, value]) => {
           const draft =
-            isEmptyComposerDraft(value) && value.remaining?.length ? nextDraft(value) : value;
+            isEmptyComposerDraft(value) && !value.files && value.remaining?.length
+              ? nextDraft(value)
+              : value;
           return isEmptyComposerDraft(draft) && draftFiles(draft).length === 0
             ? []
             : [
@@ -457,8 +456,9 @@ export function keepUnsentMessage(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  files?: typeof DraftFiles.Type,
 ): () => void {
-  const message = { key, text, records };
+  const message = { key, text, records, ...(files?.attachments.length ? { files } : {}) };
   unsentMessages.add(message);
   scheduleSave();
   return () => {
@@ -505,11 +505,12 @@ export function restoreComposerDraft(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  files?: typeof DraftFiles.Type,
 ): void {
   update(key, (draft) =>
     mergeSavedDraftMessage(
       draft,
-      { text, records },
+      { text, records, ...(files?.attachments.length ? { files } : {}) },
       draft.newChat || draft.newChatPicks ? "new-chat" : "failed-send",
     ),
   );
