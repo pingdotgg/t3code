@@ -111,13 +111,16 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
-  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
+  `((?:^|\\s|,|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
   "gu",
 );
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
   `([^()\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "uy",
 );
+const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
+// A label character takes up to five (`&#91;`), and the rest covers the markers before the label.
+const MAX_FILE_LINK_OPEN_LENGTH = MAX_FILE_LINK_LABEL_LENGTH * 6;
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
   `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
@@ -152,17 +155,30 @@ function stripTrailingMentionPunctuation(path: string): string {
   return path.slice(0, end);
 }
 
-// Composer links percent-encode parentheses, so a raw `(` means the link is unclosed. Stopping there
-// keeps it from consuming a later link, and no text is scanned as a destination twice.
+// Composer links percent-encode parentheses, so a raw `(` means the link is unclosed. Up to the next
+// `)` or whitespace only the last link can then be closed, so the search resumes just before it.
+// A comma starts a link only in that stretch, as in `[a.md](draft,[b.md](b.md)`.
 function* fileLinkMatches(text: string) {
   if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
+  let unclosedThrough = -1;
   for (let match = open.exec(text); match; match = open.exec(text)) {
+    if (match[0].startsWith(",") && match.index >= unclosedThrough) {
+      open.lastIndex = match.index + 1;
+      continue;
+    }
     const destinationStart = match.index + match[0].length;
     FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
     const destination = FILE_LINK_DESTINATION_REGEX.exec(text);
     if (!destination) {
       open.lastIndex = destinationStart;
+      if (destinationStart > unclosedThrough) {
+        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
+        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
+        unclosedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
+        const lastOpenEnd = text.lastIndexOf("](", unclosedThrough);
+        open.lastIndex = Math.max(destinationStart, lastOpenEnd - MAX_FILE_LINK_OPEN_LENGTH);
+      }
       continue;
     }
     open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
