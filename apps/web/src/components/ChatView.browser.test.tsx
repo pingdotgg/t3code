@@ -44,6 +44,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 
@@ -1966,13 +1967,26 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
 
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
-  await userEvent.hover(trigger);
+  await userEvent.hover(
+    page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }),
+  );
   await expect.element(search).toBeInTheDocument();
   await expect.element(search).not.toBeVisible();
   const preparedAgain = search.element();
   await userEvent.click(trigger);
   await expect.element(search).toHaveFocus();
   expect(search.element()).toBe(preparedAgain);
+
+  await act(() => {
+    flushSync(() => trigger.click());
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(preparedAgain.isConnected).toBe(true);
+    trigger.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+  });
+  await vi.waitFor(() => expect(search.element()).not.toBe(preparedAgain));
+  await expect.element(search).not.toBeVisible();
+  await userEvent.click(trigger);
+  await expect.element(search).toHaveFocus();
 
   await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
   await vi.waitFor(() =>

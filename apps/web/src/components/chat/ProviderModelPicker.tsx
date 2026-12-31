@@ -167,6 +167,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const openedOnPress = useRef(false);
   const hasOpened = useRef(false);
+  const enteredTriggerWhileClosing = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
@@ -219,14 +220,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- spend idle time once on the first visible composer, then only on mouse approach
   useEffect(() => {
-    if (hasOpened.current) return;
     const trigger = triggerRef.current;
     const form = trigger?.form;
     const view = form?.ownerDocument.defaultView;
     if (!canPrepare || !trigger || !form || !view?.requestIdleCallback) return;
     const doc = trigger.ownerDocument;
     let idle: number | undefined;
-    if (!background && !isCoarsePointer && !preparedDocuments.has(doc)) {
+    if (!hasOpened.current && !background && !isCoarsePointer && !preparedDocuments.has(doc)) {
       idle = view.requestIdleCallback(() => {
         if (preparedDocuments.has(doc) || !trigger.checkVisibility({ visibilityProperty: true }))
           return;
@@ -469,23 +469,27 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }}
       onOpenChangeComplete={(open) => {
         const target = takeOpenTarget(triggerRef.current);
+        const prepareAfterClose = enteredTriggerWhileClosing.current;
+        enteredTriggerWhileClosing.current = false;
         // Let the closing popup unmount before another mouse approach can prepare a fresh one.
-        if (!open && preparation === "active") setPreparation("idle");
+        if (!open && preparation === "active") {
+          setPreparation("idle");
+          if (prepareAfterClose && docked && !props.disabled) preparePicker();
+        }
         if (open && docked && target) openTarget(target);
       }}
     >
       <PopoverTrigger
         onPointerEnter={(event) => {
-          if (
-            canPrepare &&
-            preparation === "idle" &&
-            event.buttons === 0 &&
-            event.pointerType === "mouse"
-          ) {
+          if (event.buttons !== 0 || event.pointerType !== "mouse") return;
+          if (canPrepare && preparation === "idle") {
             preparePicker();
+          } else if (!isMenuOpen && preparation === "active") {
+            enteredTriggerWhileClosing.current = true;
           }
         }}
         onPointerLeave={() => {
+          enteredTriggerWhileClosing.current = false;
           if (docked && preparation !== "active") setPreparation("idle");
         }}
         onPointerDown={(event) => {

@@ -149,7 +149,8 @@ describe("rankModelPickerSearch", () => {
     const narrowed = indexed(catalog, "gpt-6 luna", favorites);
     expect(narrowed).not.toBe(results);
     expect(narrowed).toEqual(rankModelPickerSearch(catalog, "gpt-6 luna", (model) => model));
-    expect(indexed(catalog, "gpt-6", new Set(["GPT-6.1 Sol"]))[0]?.name).toBe("GPT-6.1 Sol");
+    expect(results[0]?.name).not.toBe("GPT-6 Luna");
+    expect(indexed(catalog, "gpt-6", new Set(["GPT-6 Luna"]))[0]?.name).toBe("GPT-6 Luna");
   });
 
   it("keeps newest first when a version token narrows the family", () => {
