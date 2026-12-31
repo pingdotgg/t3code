@@ -473,6 +473,15 @@ export function decodeProjectLabelsJson(
   );
 }
 
+/** A picked person's id. Bare digits can be another person's username; a username has no colon. */
+export const gitLabAssigneeId = (id: number) => `id:${id}`;
+
+/** The user id `gitLabAssigneeId` wrote, or null for a username. */
+export function parseGitLabAssigneeId(assignee: string): number | null {
+  const id = /^id:([1-9]\d*)$/.exec(assignee)?.[1];
+  return id === undefined ? null : Number(id);
+}
+
 /**
  * The people with access to the project as assignees. GitLab addresses an assignment by numeric
  * id and by nothing else, so a member it named no id for is dropped rather than offered under a
@@ -486,7 +495,7 @@ export function decodeProjectMembersJson(
       const user = decodeUserEntry(entry);
       if (Exit.isFailure(user) || user.value.id === undefined) return [];
       const actor = toActor(user.value);
-      return actor === null ? [] : [{ ...actor, id: String(user.value.id) }];
+      return actor === null ? [] : [{ ...actor, id: gitLabAssigneeId(user.value.id) }];
     }),
   );
 }

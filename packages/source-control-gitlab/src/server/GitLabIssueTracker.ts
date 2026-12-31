@@ -25,6 +25,8 @@ import {
   decodeCreatedIssueJson,
   decodeIssueAssigneesJson,
   decodeUserIdsJson,
+  gitLabAssigneeId,
+  parseGitLabAssigneeId,
   decodeIssueDetailListJson,
   decodeIssueListJson,
   decodeIssueNotesJson,
@@ -319,9 +321,10 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       operation: string,
       assignees: ReadonlyArray<string>,
     ): Effect.Effect<ReadonlyArray<number>, IssueTrackerError> =>
-      Effect.forEach(assignees, (assignee) =>
-        /^[1-9]\d*$/.test(assignee)
-          ? Effect.succeed(Number(assignee))
+      Effect.forEach(assignees, (assignee) => {
+        const picked = parseGitLabAssigneeId(assignee);
+        return picked !== null
+          ? Effect.succeed(picked)
           : read({
               cwd: input.cwd,
               host: input.host,
@@ -334,8 +337,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   ? Effect.fail(refused(operation, `GitLab has no user named ${assignee}.`))
                   : Effect.succeed(id),
               ),
-            ),
-      );
+            );
+      });
 
     /** GitLab only takes the whole set of assignees, so a change goes on top of a fresh read. */
     const changedAssigneeIds = Effect.fn("GitLabIssueTracker.changedAssigneeIds")(function* (
@@ -355,7 +358,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       });
       const removed = new Set(remove.map((assignee) => assignee.toLowerCase()));
       const kept = current.filter(
-        (user) => !removed.has(String(user.id)) && !removed.has(user.username.toLowerCase()),
+        (user) =>
+          !removed.has(gitLabAssigneeId(user.id)) && !removed.has(user.username.toLowerCase()),
       );
       return [...new Set([...kept.map((user) => user.id), ...added])];
     });

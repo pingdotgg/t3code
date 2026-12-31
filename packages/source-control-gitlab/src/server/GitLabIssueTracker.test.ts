@@ -508,7 +508,7 @@ describe("GitLabIssueTracker", () => {
       });
       const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
       // The issue's own assignee comes back by login; a newly picked one by id.
-      yield* api.update!({ ...target, assignees: ["theo", "7"] });
+      yield* api.update!({ ...target, assignees: ["theo", "id:7"] });
       expect(calls).toEqual(["users?username=theo", "projects/acme%2Fweb/issues/42"]);
       expect(JSON.parse(bodies.at(-1)!)).toEqual({ assignee_ids: [2, 7] });
       const error = yield* Effect.flip(api.update!({ ...target, assignees: ["nobody"] }));
@@ -530,10 +530,41 @@ describe("GitLabIssueTracker", () => {
       });
       const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
       yield* api.update!({ ...target, labels: ["ui"], labelsBase: ["bug"] });
-      yield* api.update!({ ...target, assignees: ["7"], assigneesBase: ["theo"] });
+      yield* api.update!({ ...target, assignees: ["id:7"], assigneesBase: ["theo"] });
       expect(bodies.map((body) => JSON.parse(body))).toEqual([
         { add_labels: "ui", remove_labels: "bug" },
         { assignee_ids: [3, 7] },
+      ]);
+    }),
+  );
+
+  it.effect("tells a username of digits from the id of another person", () =>
+    Effect.gen(function* () {
+      const digits = { id: 88, username: "1234" };
+      const alex = { id: 1234, username: "alex" };
+      let assignees = [digits, alex];
+      const bodies: string[] = [];
+      const api = yield* tracker((args, input) => {
+        if (input.stdin !== undefined) bodies.push(input.stdin);
+        if (args[1]!.includes("/members/")) return encode([digits, alex]);
+        if (args[1]!.includes("/labels")) return "[]";
+        if (args[1] === "users?username=1234") return encode([digits]);
+        return encode({ assignees });
+      });
+      const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
+      const candidates = yield* api.listCandidates!(target);
+      const [, alexId] = candidates.assignees.map((person) => person.id);
+      yield* api.update!({ ...target, assignees: ["alex"], assigneesBase: ["1234", "alex"] });
+      yield* api.update!({ ...target, assignees: ["1234"], assigneesBase: ["1234", alexId!] });
+      // Someone else took the digits username off already: alex still stays.
+      assignees = [alex];
+      yield* api.update!({ ...target, assignees: ["alex"], assigneesBase: ["1234", "alex"] });
+      yield* api.update!({ ...target, assignees: ["alex", "1234"], assigneesBase: ["alex"] });
+      expect(bodies.map((body) => JSON.parse(body).assignee_ids)).toEqual([
+        [1234],
+        [88],
+        [1234],
+        [1234, 88],
       ]);
     }),
   );
