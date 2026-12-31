@@ -724,9 +724,9 @@ export function routeProviderEvent(
         : [false, state];
     }
     case "node.updated": {
+      const claimed = ownsRun(event.node.runId) || ownsChildThread(event.node.threadId);
       const belongs =
-        ownsRun(event.node.runId) ||
-        ownsChildThread(event.node.threadId) ||
+        claimed ||
         ((event.node.kind === "todo_list" || event.node.kind === "plan") &&
           adoptsEarlierPlan(event.node.threadId)) ||
         // Adapters send an item's node before the item, whose settlement ends this route.
@@ -735,7 +735,8 @@ export function routeProviderEvent(
             .values()
             .some((item) => item.nodeId === event.node.id && item.runId === event.node.runId));
       if (
-        !belongs ||
+        // The run that made an inherited call can still follow the child its node names.
+        !claimed ||
         event.node.providerThreadId === null ||
         state.releasedProviderThreadIds.has(event.node.providerThreadId)
       ) {

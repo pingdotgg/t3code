@@ -820,6 +820,32 @@ describe("RunExecutionService provider event routing", () => {
       ),
     );
 
+    // The interrupted run still follows its child, so its node must not hand this run the child.
+    const child = ProviderThreadId.make("provider-thread:inherited:child");
+    const callNode = nodeCompleted(`node:${itemId}`);
+    assert(callNode.type === "node.updated");
+    const [callAccepted, afterCall] = route(
+      {
+        ...callNode,
+        node: { ...callNode.node, kind: "subagent", status: "running", providerThreadId: child },
+      },
+      identity,
+      afterRunning,
+    );
+    assert.isTrue(callAccepted);
+    assert.isFalse(
+      accepts(
+        providerTurn({
+          id: ProviderTurnId.make("provider-turn:inherited:child"),
+          providerThreadId: child,
+          runAttemptId: null,
+          status: "running",
+        }),
+        identity,
+        afterCall,
+      ),
+    );
+
     const [nodeAccepted, afterNode] = route(
       nodeCompleted(`node:${itemId}`),
       identity,
