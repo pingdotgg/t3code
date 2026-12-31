@@ -467,13 +467,15 @@ export function keepUnsentMessage(
 }
 
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
-export function moveComposerDraft(from: string, to: string): void {
+export function moveComposerDraft(from: string, to: string, environmentId: EnvironmentId): void {
   const draft = readComposerDraft(from);
-  update(to, (target) =>
-    target.remaining?.length
-      ? { ...draft, remaining: [...(draft.remaining ?? []), ...target.remaining] }
-      : draft,
-  );
+  update(to, (target) => {
+    // Only live files move with the attachment strip. A later prompt can be restored after restart.
+    const remaining = [...(draft.remaining ?? []), ...(target.remaining ?? [])].map((message) =>
+      message.files ? { ...message, files: { ...message.files, environmentId } } : message,
+    );
+    return remaining.length ? { ...draft, remaining } : draft;
+  });
   update(from, () => EMPTY_DRAFT);
 }
 

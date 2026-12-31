@@ -125,6 +125,7 @@ const {
   moveComposerDraft,
   readComposerDraft,
   restoreComposerDraft,
+  setComposerDraftFiles,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -275,7 +276,7 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
 it("saves the side command and context only until dispatch, separate from newer text", async () => {
   await waitForComposerDraftsLoaded();
   expect(readComposerDraft("env:overlap").text).toBe("/side Why?");
-  moveComposerDraft("env:overlap", "env:moved");
+  moveComposerDraft("env:overlap", "env:moved", ref.environmentId);
   expect(readComposerDraft("env:overlap").text).toBe("");
   clearComposerDraft("env:moved");
   setComposerDraftText("env:moved", "Linked prompt");
@@ -318,10 +319,18 @@ it("saves the side command and context only until dispatch, separate from newer 
   sent();
   expect(await saved()).toBeUndefined();
   setComposerDraftText(key, "New text");
+  const log = { ...savedNewChat("", "log").newChatPicks.attachments[0]!, kind: "file" as const };
+  setComposerDraftFiles(key, ref.environmentId, [log]);
   restoreComposerDraft(key, text, [record]);
   expect(readComposerDraft(key)).toMatchObject({ text, records: [record] });
-  clearComposerDraft(key, { showNext: true });
-  expect(readComposerDraft(key)).toEqual({ text: "New text", records: [] });
+  const destination = EnvironmentId.make("destination");
+  moveComposerDraft(key, "destination:side", destination);
+  clearComposerDraft("destination:side", { showNext: true });
+  expect(readComposerDraft("destination:side")).toEqual({
+    text: "New text",
+    records: [],
+    files: { environmentId: destination, attachments: [log] },
+  });
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {

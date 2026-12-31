@@ -431,7 +431,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   }
   if (edit.pickedModel) setComposerModelSelection(ref, edit.pickedModel);
   setComposerDraftText(editKey, recoveredText);
-  moveComposerDraft(editKey, key);
+  moveComposerDraft(editKey, key, ref.environmentId);
   moveDraftAttachments(editKey, key, ref.environmentId);
 }
 
@@ -443,7 +443,7 @@ const unsentDraftKeysAtom = Atom.make((get) => {
     ...get(reviewCommentThreadKeysAtom),
   ]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
-    if (!isEmptyComposerDraft(draft)) keys.add(key);
+    if (!isEmptyComposerDraft(draft) || draft.remaining?.length) keys.add(key);
   }
   return [...keys];
 });
@@ -472,8 +472,8 @@ export function installMovedThreadDrafts(): () => void {
       }
       const source = readComposerDraft(fromKey);
       Atom.batch(() => {
-        if (source.text !== "" || source.records.length > 0) {
-          moveComposerDraft(fromKey, toKey);
+        if (source.text !== "" || source.records.length > 0 || source.remaining?.length) {
+          moveComposerDraft(fromKey, toKey, to.environmentId);
         }
         moveDraftAttachments(fromKey, toKey, to.environmentId);
         moveReviewComments(from, to);
