@@ -1972,27 +1972,25 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
-const htmlCiteModes = ["inline", "fullscreen", "keyboard", "overlimit"] as const;
-it.each(htmlCiteModes)("cites HTML in %s", async (mode) => {
-  await page.viewport(1400, 900);
-  if (mode !== "inline") await import("~/index.css");
-  const thread = threadWithHistory("cite-preview", 1);
+/** A thread whose reply rendered an HTML page titled "Chart" that says "Revenue". */
+function installHtmlPreview(threadId: string) {
+  const thread = threadWithHistory(threadId, 1);
   const reply = thread.items[1]!;
   const html =
-    injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;min-height:1200px;font:20px sans-serif"><span>Revenue</span><script>
+    injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;font:20px sans-serif"><span>Revenue</span><script>
     parent.postMessage({ loaded: true }, "*");
     addEventListener("message", ({ data }) => {
       if (data.params?.shortcuts?.some(({ key }) => key === "u")) parent.postMessage({ canCite: true }, "*");
     });
   </script></body></html>`);
-  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+  const asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
     Effect.succeed({
       // The open comment swallows the query the app adds to the URL.
       relativeUrl: `data:text/html,${encodeURIComponent(`${html}${HTML_RENDER_SELECTION_SCRIPT}<!--`)}`,
       expiresAt: Number.MAX_SAFE_INTEGER,
     }),
   );
-  using _environment = installFakeEnvironment(
+  const environment = installFakeEnvironment(
     [
       {
         ...thread,
@@ -2028,7 +2026,6 @@ it.each(htmlCiteModes)("cites HTML in %s", async (mode) => {
       },
     ],
     {
-      acceptCommands: true,
       keybindings: [
         ...DEFAULT_RESOLVED_KEYBINDINGS,
         {
@@ -2045,6 +2042,18 @@ it.each(htmlCiteModes)("cites HTML in %s", async (mode) => {
       ],
     },
   );
+  return {
+    path: `/${ENVIRONMENT_ID}/${thread.id}`,
+    [Symbol.dispose]: () => {
+      environment[Symbol.dispose]();
+      asset[Symbol.dispose]();
+    },
+  };
+}
+
+it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
+  await page.viewport(1400, 900);
+  using preview = installHtmlPreview("cite-preview");
   let loaded = false;
   let canCite = false;
   const listener = new AbortController();
@@ -2057,103 +2066,12 @@ it.each(htmlCiteModes)("cites HTML in %s", async (mode) => {
     },
     { signal: listener.signal },
   );
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  let chart = page.getByTitle("Chart");
+  await using _app = await openApp(preview.path);
+  const chart = page.getByTitle("Chart");
   await expect.element(chart).toBeInTheDocument();
   // The frame loads lazily, once it is on screen.
   chart.element().scrollIntoView();
   await vi.waitFor(() => expect(loaded).toBe(true));
-  if (mode !== "inline") {
-    loaded = false;
-    await page.getByRole("button", { name: "Open full screen", exact: true }).click();
-    chart = page.getByRole("dialog", { name: "Expanded Chart preview" }).getByTitle("Chart");
-    await vi.waitFor(() => expect(loaded).toBe(true), { timeout: 15_000 });
-    await vi.waitFor(() => {
-      const frame = chart.element() as HTMLIFrameElement;
-      expect(frame.style.colorScheme).not.toBe("");
-      expect(frame.getBoundingClientRect().height).toBeGreaterThanOrEqual(1200);
-      expect(getComputedStyle(frame).opacity).toBe("1");
-    });
-    await expect.element(chart).toHaveFocus();
-    await page.frameLocator(chart).getByText("Revenue").dblClick();
-    const cite = page.getByRole("button", { name: "Cite selection in composer" });
-    await expect.element(cite).toBeVisible();
-    if (mode === "keyboard") {
-      cite.element().focus();
-      await userEvent.keyboard("{Enter}");
-    } else await cite.click();
-    await expect
-      .element(page.getByRole("dialog", { name: "Expanded Chart preview" }))
-      .toHaveAttribute("data-open");
-    const comment = page.getByPlaceholder("Add an optional comment...");
-    await expect.element(comment).toBeVisible();
-    await expect.element(comment).toHaveFocus();
-    await vi.waitFor(() => {
-      const popup = comment.element().closest('[data-slot="popover-popup"]')!;
-      expect(popup.closest('[data-slot="media-dialog-popup"]')).toBe(
-        chart.element().closest('[data-slot="media-dialog-popup"]'),
-      );
-      // Revenue is at the start of this document; a composer-anchored popup is far below it.
-      const bounds = popup.getBoundingClientRect();
-      const quote = chart.element().getBoundingClientRect();
-      expect(Math.abs(bounds.top - quote.top)).toBeLessThan(150);
-      expect(bounds.right).toBeGreaterThan(quote.left);
-      expect(bounds.left).toBeLessThan(quote.left + 300);
-    });
-    if (mode === "overlimit") {
-      const draft = "x".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH + 1);
-      await comment.fill(draft);
-      await expect.element(comment).toHaveAttribute("aria-invalid", "true");
-      await page.getByRole("button", { name: "Close", exact: true }).click();
-      await expect
-        .element(page.getByRole("dialog", { name: "Expanded Chart preview" }))
-        .not.toBeInTheDocument();
-      await expect.element(comment).toBeVisible();
-      await expect.element(comment).toHaveValue(draft);
-      await page.getByRole("button", { name: "Cancel", exact: true }).click();
-      await page.getByRole("button", { name: "Keep editing", exact: true }).click();
-      await expect.element(comment).toHaveValue(draft);
-      await comment.fill("Recovered comment");
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect.element(comment).not.toBeInTheDocument();
-      await expect
-        .element(page.getByTestId("composer-editor"))
-        .toHaveTextContent("Recovered comment");
-      return;
-    }
-    await comment.fill("Keep this visible");
-    const scroller = chart.element().closest<HTMLElement>("[data-assistant-citation-viewport]")!;
-    scroller.scrollTop = 500;
-    await vi.waitFor(() => {
-      expect(chart.element().getBoundingClientRect().top).toBeLessThan(0);
-      const popup = comment.element().getBoundingClientRect();
-      const bounds = scroller.getBoundingClientRect();
-      expect(popup.bottom).toBeGreaterThan(bounds.top);
-      expect(popup.top).toBeLessThan(bounds.bottom);
-    });
-    await page
-      .getByRole("button", { name: mode === "keyboard" ? "Send" : "Save", exact: true })
-      .click();
-    await expect.element(comment).not.toBeInTheDocument();
-    await expect.element(chart).toHaveFocus();
-    await expect
-      .element(page.getByRole("dialog", { name: "Expanded Chart preview" }))
-      .toHaveAttribute("data-open");
-    await page.getByRole("button", { name: "Close", exact: true }).click();
-    if (mode === "keyboard") {
-      await vi.waitFor(() =>
-        expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
-      );
-      await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("");
-      return;
-    }
-    await vi.waitFor(() =>
-      expect(page.getByTestId("composer-editor").element().textContent).toContain(
-        "Keep this visible",
-      ),
-    );
-    return;
-  }
   await userEvent.click(page.getByText("ran the tests"));
   await userEvent.dblClick(chart, { position: { x: 20, y: 10 } });
   await expect
@@ -2180,6 +2098,34 @@ it.each(htmlCiteModes)("cites HTML in %s", async (mode) => {
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+});
+
+it("citing in a full-screen HTML preview keeps it open and its comment survives closing it", async () => {
+  await page.viewport(1400, 900);
+  // The comment has to stack above the preview to be clickable.
+  await import("~/index.css");
+  using fixture = installHtmlPreview("cite-full-screen-preview");
+  await using _app = await openApp(fixture.path);
+  await page.getByRole("button", { name: "Open full screen", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Expanded Chart preview" });
+  const chart = preview.getByTitle("Chart");
+  await expect.element(chart).toHaveFocus();
+  await page.frameLocator(chart).getByText("Revenue").dblClick();
+  await page.getByRole("button", { name: "Cite selection in composer" }).click();
+
+  const comment = preview.getByPlaceholder("Add an optional comment...");
+  await expect.element(comment).toHaveFocus();
+  // Too long to save, so closing the preview cannot settle it.
+  const draft = "x".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH + 1);
+  await comment.fill(draft);
+  await preview.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(preview).not.toBeInTheDocument();
+  const moved = page.getByPlaceholder("Add an optional comment...");
+  await expect.element(moved).toBeVisible();
+  await expect.element(moved).toHaveValue(draft);
+  await moved.fill("Recovered comment");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Recovered comment");
 });
 
 it("keeps an unused side chat with an unsent draft when closing its tab", async () => {

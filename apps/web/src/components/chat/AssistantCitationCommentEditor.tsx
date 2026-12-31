@@ -26,14 +26,16 @@ import { textDirection } from "~/textDirection";
 
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { Button } from "../ui/button";
-import { PortalContainerContext, usePortalContainer } from "../ui/portal-container";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { assistantCitationCommentChanged } from "./assistantCitationCommentDismissal";
 import { ComposerDictationLevel } from "./ComposerSpeechButton";
 
 /** Lets the popover settle the editor's draft when the popover itself is dismissed. */
 export type AssistantCitationCommentEditorHandle = {
-  /** The caller guards its editing session: moving the portal can remount this editor mid-transcription. */
+  /**
+   * False when nothing is being dictated; otherwise `settle` gets the comment once it is transcribed,
+   * even if this editor has unmounted since: moving its portal remounts it.
+   */
   finish: (settle: (comment: string) => void) => boolean;
   /** Cancels any active dictation when the popover itself is dismissed via Escape. */
   cancelDictation: () => void;
@@ -56,7 +58,6 @@ export function AssistantCitationCommentEditor({
   onCancel,
   onDraftChange,
   readDraft,
-  popupContainer,
   onVoiceSetupOpenChange,
   editorRef,
 }: {
@@ -69,13 +70,11 @@ export function AssistantCitationCommentEditor({
   onDraftChange?: (comment: string) => void;
   /** Reparenting the popup after a preview closes must retain its unsaved comment. */
   readDraft?: () => string | null;
-  popupContainer?: HTMLElement | undefined;
   onVoiceSetupOpenChange?: (open: boolean) => void;
   editorRef?: Ref<AssistantCitationCommentEditorHandle>;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const inheritedPortalContainer = usePortalContainer();
   const [comment, setComment] = useState(() => readDraft?.() ?? citation.comment ?? "");
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
@@ -166,7 +165,7 @@ export function AssistantCitationCommentEditor({
     });
   };
 
-  const content = (
+  return (
     <div
       data-citation-comment-editor="true"
       onKeyDown={(event) => {
@@ -324,10 +323,5 @@ export function AssistantCitationCommentEditor({
         )}
       </div>
     </div>
-  );
-  return (
-    <PortalContainerContext value={popupContainer ?? inheritedPortalContainer}>
-      {content}
-    </PortalContainerContext>
   );
 }

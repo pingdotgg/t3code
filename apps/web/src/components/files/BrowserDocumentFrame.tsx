@@ -409,8 +409,9 @@ export function HtmlRenderDocument(props: {
     if (!handled) return;
     // Removing a focused toolbar would make the dialog restore focus over the citation comment.
     const menu = menuRef.current;
-    if (menu?.contains(menu.ownerDocument.activeElement))
+    if (menu?.contains(menu.ownerDocument.activeElement)) {
       frameRef.current?.focus({ preventScroll: true });
+    }
     setSelection(null);
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
