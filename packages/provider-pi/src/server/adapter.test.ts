@@ -1183,17 +1183,17 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "tells Pi where handed-off history ends before the prompt",
+    "tells Pi where handed-off history ends and code is before the prompt",
     Effect.gen(function* () {
       const { fake, thread } = yield* openPi();
       const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
-      const text = `${history}$review this`;
+      const text = `${history}$review \`echo $deploy now\``;
       yield* thread.startTurn(text, { inlineContextLength: history.length });
       const command = yield* fake.takeRequest("prompt");
       const prompt = yield* fake.takeRequest("prompt");
       assert.equal(
         command["message"],
-        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length}`,
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length} 8 26`,
       );
       assert.equal(prompt["message"], text);
     }),
@@ -3753,6 +3753,53 @@ describe("PiAdapter", () => {
 
       yield* Ref.set(enabled, false);
       assert.isUndefined(yield* thresh());
+    }),
+  );
+
+  piEach(
+    [
+      { error: "Model not found: extension/model-x", scope: "instance", attempts: 1 },
+      { error: "Provider temporarily busy", scope: "session", attempts: 2 },
+    ],
+    "tries a model a copy cannot select once per $scope: $error",
+    Effect.fnUntraced(function* ({ error, attempts }) {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const sessionFile = `${dir}/live.jsonl`;
+      const entries = [
+        { type: "session", version: 3, id: "s", cwd: dir },
+        sessionMessage("u1", null, "user", 1),
+      ];
+      yield* fs.writeFileString(sessionFile, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
+      const fake = yield* makeFakePi();
+      const forkFake = yield* makeFakePi({
+        override: (req, res) =>
+          Effect.succeed(req["type"] === "set_model" ? { ...res, success: false, error } : res),
+      });
+      const adapter = yield* makeFakePiAdapter(fake, { forkFake });
+      const model = { provider: "extension", id: "model-x", contextWindow: 32_000 };
+      const prepareInNewSession = Effect.fn("PiTest.prepareInNewSession")(function* (id: string) {
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId: THREAD_ID,
+          providerSessionId: ProviderSessionId.make(id),
+          modelSelection: sel("default"),
+          runtimePolicy: BASE_POLICY,
+          backgroundCompaction: Effect.succeed(true),
+        });
+        fake.queueState({ sessionFile, model });
+        const thread = yield* harness.ensureThread();
+        for (let run = 0; run < 2; run++) {
+          fake.queueState({ sessionFile, model });
+          yield* harness.session.prepareCompaction!({
+            providerThread: thread.currentProviderThread(),
+            modelSelection: sel("default"),
+          }).pipe(Effect.flip);
+        }
+      }, Effect.scoped);
+
+      yield* prepareInNewSession("provider-session-pi-first");
+      yield* prepareInNewSession("provider-session-pi-respawned");
+      assert.lengthOf(forkFake.requestsOf("set_model"), attempts);
     }),
   );
 
