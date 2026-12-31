@@ -1401,6 +1401,36 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("applies EPUB styles that select foreign words by xml:lang", async () => {
+    const JSZip = (await import("jszip")).default;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+          <item id="css" href="book.css" media-type="text/css"/>
+        </manifest><spine><itemref idref="chapter"/></spine></package>`,
+      )
+      .file(
+        "book.css",
+        '@namespace xml "http://www.w3.org/XML/1998/namespace";\nblockquote[xml|lang]{font-style:italic}',
+      )
+      .file(
+        "chapter.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="book.css"/></head>
+        <body><blockquote xml:lang="it">Poi s’ascose nel foco</blockquote></body></html>`,
+      );
+
+    const page = await (await openEpub(archive)).page(0);
+    // In the HTML page the attribute is named "xml:lang" and is in no namespace.
+    expect(page.html).toContain('<blockquote xml:lang="it" lang="it">');
+    expect(page.styles?.[0]?.css).toContain("blockquote[xml\\:lang]{font-style:italic}");
+  });
+
   it("reads EPUB chapters whose manifest media type is not lowercase", async () => {
     const archive = new JSZip()
       .file(
