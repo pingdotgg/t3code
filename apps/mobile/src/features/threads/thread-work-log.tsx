@@ -475,10 +475,19 @@ function workLogRowsHeight(
   return activities.length * rowHeight + Math.max(0, activities.length - 1) * WORK_ROW_GAP;
 }
 
+function linkedNotificationThreadId(row: ThreadFeedActivity): ThreadId | undefined {
+  const item = row.projectedItem.item;
+  return item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+}
+
 export function collapsedWorkLogHeight(
   activities: ReadonlyArray<ThreadFeedActivity>,
   continues = false,
-): number {
+): number | undefined {
+  // Linked notification labels can wrap, so the feed must measure their actual height.
+  if (activities.some((row) => linkedNotificationThreadId(row) !== undefined)) {
+    return undefined;
+  }
   const bottomMargin = continues ? 0 : WORK_LOG_BOTTOM_MARGIN;
   if (activities.length === 0) {
     return 0;
@@ -1348,10 +1357,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </View>
     );
   }
-  const notifiedSubagentThreadId =
-    row.projectedItem.item.type === "notification"
-      ? notificationChildThreadId(row.projectedItem.item.source)
-      : undefined;
+  const notifiedSubagentThreadId = linkedNotificationThreadId(row);
   const notice = row.projectedItem.item;
   const mcpSignInTarget: McpSignInTarget | null =
     canSignInToMcp &&
