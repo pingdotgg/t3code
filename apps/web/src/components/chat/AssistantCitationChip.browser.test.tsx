@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { createRef, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -14,6 +14,8 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { PortalContainerContext } from "../ui/portal-container";
 import {
   ComposerPromptEditorTiptap,
   type ComposerPromptEditorHandle,
@@ -28,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   dispose: vi.fn(),
   transcribeCalls: 0,
   transcript: null as Promise<string> | null,
+  speechState: "ready" as "ready" | "missing-model",
 }));
 const environment = vi.hoisted(() => ({
   environmentId: "environment",
@@ -80,7 +83,7 @@ vi.mock(import("@t3tools/client-runtime/voice-input"), async (importOriginal) =>
   getEnvironmentSpeechStatus: (() =>
     Effect.succeed({
       supported: true,
-      state: "ready",
+      state: mocks.speechState,
       modelId: "test-model",
       model: "Test",
       size: 1,
@@ -91,6 +94,7 @@ vi.mock(import("@t3tools/client-runtime/voice-input"), async (importOriginal) =>
       modelUnloadTimeout: "min_15",
       gpuDevices: [],
     })) as never,
+  getEnvironmentSpeechModels: (() => Effect.succeed({ models: [] })) as never,
 }));
 vi.mock(import("../../speech/browserVoiceInput"), () => ({
   createAppleSpeechVoiceInputPlatform: vi.fn() as never,
@@ -143,6 +147,7 @@ function setup() {
   mocks.observeSource.mockReset().mockReturnValue(mocks.dispose);
   mocks.dispose.mockClear();
   mocks.transcript = null;
+  mocks.speechState = "ready";
   const source = document.createElement("p");
   source.textContent = "hello";
   document.body.append(source);
@@ -234,6 +239,68 @@ describe("citation comment source disappearance", () => {
     expect(onSave).toHaveBeenCalledExactlyOnceWith("if it's a good bug report");
   });
 });
+
+it.each([false, true])(
+  "keeps voice setup above a full-screen citation with an explicit portal: %s",
+  async (explicitPortal) => {
+    using source = setup();
+    mocks.speechState = "missing-model";
+    chooseAudioDestination({ kind: "environment", environmentId: citation.environmentId });
+    using _choice = { [Symbol.dispose]: () => chooseAudioDestination(null) };
+    function Preview() {
+      const [container, setContainer] = useState<HTMLDivElement | null>(null);
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <Dialog open>
+            <DialogPopup
+              variant="media"
+              ref={setContainer}
+              style={{ width: "90vw", height: "70vh" }}
+            >
+              <DialogTitle>Preview</DialogTitle>
+              <p>hello</p>
+            </DialogPopup>
+          </Dialog>
+          <AssistantCitationChip
+            citation={citation}
+            commentEditor={{
+              open,
+              sourceAnchor: { ...source.sourceAnchor, popupContainer: container ?? undefined },
+              onOpenChange: setOpen,
+              onSave: () => true,
+            }}
+          />
+        </>
+      );
+    }
+    await using _screen = await render(
+      <SharedTooltipProvider>
+        <PortalContainerContext value={explicitPortal ? document.body : undefined}>
+          <Preview />
+        </PortalContainerContext>
+      </SharedTooltipProvider>,
+    );
+    await typeComment("Keep this draft during setup");
+    await page.getByRole("button", { name: "Start voice input", exact: true }).click();
+    const wizard = page.getByRole("dialog", { name: "Set up voice input", exact: true });
+    await expect.element(wizard).toBeVisible();
+    await vi.waitFor(() => {
+      const popup = wizard.element();
+      const bounds = popup.getBoundingClientRect();
+      expect(
+        popup.contains(
+          document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2),
+        ),
+      ).toBe(true);
+      expect(popup.contains(document.activeElement)).toBe(true);
+    });
+    await wizard.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+    expect(textarea()?.value).toBe("Keep this draft during setup");
+    expect(document.querySelector('[data-slot="media-dialog-popup"][data-open]')).not.toBeNull();
+  },
+);
 
 describe("citation comment Enter shortcuts", () => {
   it("does not save on Alt+Enter, Ctrl+Alt+Enter, or a held Enter", async () => {
@@ -385,7 +452,9 @@ describe("citation comment voice persistence across thread switches", () => {
       <>
         <GlobalVoiceInputIndicator />
         <div role="dialog">
-          <button type="button">Outside</button>
+          <button type="button" style={{ position: "fixed", right: 0, bottom: 0 }}>
+            Outside
+          </button>
         </div>
         <HiddenThreadContext value={hidden}>
           <ComposerContextActionsContext value={composerActions}>
@@ -427,7 +496,7 @@ describe("citation comment voice persistence across thread switches", () => {
     const finishTranscript = deferTranscript();
     const storedPrompts: Record<string, string> = {
       "thread-a": `See ${serializeAssistantCitation(citation)} `,
-      "thread-b": "Thread B draft",
+      "thread-b": `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "Thread B draft"))} `,
     };
     const editorRef = createRef<ComposerPromptEditorHandle>();
 
@@ -450,6 +519,7 @@ describe("citation comment voice persistence across thread switches", () => {
     await typeComment("Prefix");
     await startDictation();
     await stopDictation();
+    await page.getByRole("button", { name: "Outside", exact: true }).click();
 
     // Switch to thread B while transcription is still pending.
     await screen.rerender(
@@ -461,6 +531,16 @@ describe("citation comment voice persistence across thread switches", () => {
     );
     expect(textarea()).toBeNull();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Thread A"));
+    await act(async () =>
+      editorRef.current?.requestCitationComment({
+        previousValue: "See ",
+        value: storedPrompts["thread-b"]!,
+        citationStart: "See ".length,
+        sourceAnchor: source.sourceAnchor,
+        insertedSpaces: { before: false, after: true },
+      }),
+    );
+    await typeComment("Thread B edit");
 
     await finishTranscript("dictated comment");
     await vi.waitFor(() =>
@@ -468,7 +548,51 @@ describe("citation comment voice persistence across thread switches", () => {
         `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "Prefix dictated comment"))} `,
       ),
     );
-    expect(storedPrompts["thread-b"]).toBe("Thread B draft");
+    expect(storedPrompts["thread-b"]).toBe(
+      `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "Thread B draft"))} `,
+    );
+    expect(textarea()?.value).toBe("Thread B edit");
+  });
+
+  it("saves a pending transcript after its preview portal is removed", async () => {
+    using source = setup();
+    chooseAudioDestination({ kind: "environment", environmentId: citation.environmentId });
+    using _choice = { [Symbol.dispose]: () => chooseAudioDestination(null) };
+    const finishTranscript = deferTranscript();
+    const container = document.createElement("div");
+    document.body.append(container);
+    using _container = { [Symbol.dispose]: () => container.remove() };
+    const storedPrompts = { thread: `See ${serializeAssistantCitation(citation)} ` };
+    const editorRef = createRef<ComposerPromptEditorHandle>();
+    await using _screen = await render(
+      <CitationVoiceHarness
+        activeThread="thread"
+        storedPrompts={storedPrompts}
+        editorRef={editorRef}
+      />,
+    );
+    await act(async () =>
+      editorRef.current?.requestCitationComment({
+        previousValue: "See ",
+        value: storedPrompts.thread,
+        citationStart: "See ".length,
+        sourceAnchor: { ...source.sourceAnchor, popupContainer: container },
+        insertedSpaces: { before: false, after: true },
+      }),
+    );
+    await typeComment("Prefix");
+    await startDictation();
+    await stopDictation();
+    await page.getByRole("button", { name: "Outside", exact: true }).click();
+    expect(textarea()).not.toBeNull();
+    await act(async () => container.remove());
+    await removeSource();
+    await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+    await finishTranscript("dictated comment");
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+    expect(storedPrompts.thread).toBe(
+      `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "Prefix dictated comment"))} `,
+    );
   });
 
   it("saves typed text and keeps transcribing when a KeepAlive thread hides, while Cancel and Escape discard dictation", async () => {

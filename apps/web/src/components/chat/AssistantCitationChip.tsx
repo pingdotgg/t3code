@@ -253,21 +253,25 @@ export function AssistantCitationChip({
     getBoundingClientRect: () => DOMRect;
   }>();
   const draftCommentRef = useRef<string | null>(null);
+  const commentSessionRef = useRef<object | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const commentOpen = commentEditor?.open ?? false;
+  const citationKey = serializeAssistantCitation(citation);
   const sourceAnchor = commentEditor?.sourceAnchor;
   const source = pencil ? pencil.source : sourceAnchor;
   const activeSourceAnchor = pencil ? undefined : (scrolledSource ?? sourceAnchor);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the draft and invalidates pending saves when its editing session closes or changes citation
   useEffect(() => {
     if (!commentOpen) return;
+    commentSessionRef.current = { citationKey };
     return () => {
+      commentSessionRef.current = null;
       draftCommentRef.current = null;
       setScrolledSource(undefined);
       setPencil(undefined);
     };
-  }, [commentOpen]);
+  }, [commentOpen, citationKey]);
   const settleDraft = (reason: string): boolean => {
     const dismissal = resolveAssistantCitationCommentDismissal({
       reason,
@@ -284,7 +288,9 @@ export function AssistantCitationChip({
       editorRef.current?.cancelDictation();
       return settleDraft(reason);
     }
+    const session = commentSessionRef.current;
     const finishing = editorRef.current?.finish((comment) => {
+      if (session === null || commentSessionRef.current !== session) return;
       draftCommentRef.current = comment;
       if (settleDraft(reason)) commentEditor?.onOpenChange(false);
     });
@@ -379,6 +385,9 @@ export function AssistantCitationChip({
       }
     : pencil;
   const label = assistantCitationLabel(citation);
+  const popupContainer = sourceAnchor?.popupContainer?.isConnected
+    ? sourceAnchor.popupContainer
+    : undefined;
   const composerSourceLink = (
     <Link
       {...sourceLinkProps}
@@ -441,9 +450,7 @@ export function AssistantCitationChip({
             <PopoverPopup
               // The editor stays mounted while its voice setup dialog replaces the popover.
               keepMounted
-              container={
-                sourceAnchor?.popupContainer?.isConnected ? sourceAnchor.popupContainer : undefined
-              }
+              container={popupContainer}
               {...composerFloatingLayerProps}
               side={activeSourceAnchor && !activeSourceAnchor.clickedAt ? "bottom" : "top"}
               align="end"
@@ -534,9 +541,10 @@ export function AssistantCitationChip({
               onPointerDown={(event) => event.stopPropagation()}
             >
               <AssistantCitationCommentEditor
-                key={serializeAssistantCitation(citation)}
+                key={citationKey}
                 citation={citation}
                 readDraft={() => draftCommentRef.current}
+                popupContainer={popupContainer}
                 inputRef={commentInputRef}
                 editorRef={editorRef}
                 speechTarget={commentEditor.speechTarget}
