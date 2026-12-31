@@ -676,7 +676,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       >();
       // In-flight tool calls by toolCallId so updates/completions after their turn settles still
       // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
-      const openTools = new Map<string, ActivePiTurn>();
+      // A model can repeat an ID while an earlier turn's call is still open, so each ID keeps the
+      // tool name of every turn's call.
+      const openTools = new Map<string, Map<ActivePiTurn, string>>();
+      const isToolOpen = (toolCallId: string, turn: ActivePiTurn) =>
+        openTools.get(toolCallId)?.has(turn) === true;
+      /** Of several open calls to the same tool under one ID, the active turn's ends first. */
+      const openToolOwner = (toolCallId: string, toolName: string | undefined) => {
+        const open = [...(openTools.get(toolCallId) ?? [])];
+        const named = open.filter(([, name]) => name === toolName);
+        const owners = (named.length > 0 ? named : open).map(([turn]) => turn);
+        return owners.find((turn) => turn === threadState?.activeTurn) ?? owners[0];
+      };
       // Pi's confirm dialog names no call. Pi starts a call right before it asks about it, and a
       // nested call (ctx.executeTool) also starts before its own dialog.
       let lastStartedTool:
@@ -686,7 +697,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
         const currentTurn = threadState?.activeTurn ?? null;
-        for (const toolTurn of openTools.values()) {
+        for (const toolTurn of [...openTools.values()].flatMap((turns) => [...turns.keys()])) {
           if (toolTurn === currentTurn) continue;
           if (
             providerThreadId === undefined ||
@@ -1571,12 +1582,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         if (toolCallId === undefined) return;
         if (phase === "end") {
           turn.streamedToolCalls.delete(toolCallId);
-          openTools.delete(toolCallId);
+          const owners = openTools.get(toolCallId);
+          owners?.delete(turn);
+          if (owners?.size === 0) openTools.delete(toolCallId);
         } else if (phase !== "stream") {
           turn.streamedToolCalls.delete(toolCallId);
-          if (!openTools.has(toolCallId)) {
-            openTools.set(toolCallId, turn);
-          }
+          openTools.set(toolCallId, (openTools.get(toolCallId) ?? new Map()).set(turn, toolName));
         }
         if (phase === "update" && (toolName === "bash" || toolName === "powershell")) {
           yield* emitCommandOutputDelta(turn, toolCallId, event["partialResult"]);
@@ -1738,8 +1749,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const outputText = piSubagentOutput(result);
           const taskKey = `${recordNumber(result, "step") ?? index}`;
           const model = recordString(result, "model") ?? null;
-          const open = openSubagentTasks.get(toolCallId) ?? new Map<string, OpenPiSubagentTask>();
-          openSubagentTasks.set(toolCallId, open);
+          const callId = toolItemId(turn, toolCallId);
+          const open = openSubagentTasks.get(callId) ?? new Map<string, OpenPiSubagentTask>();
+          openSubagentTasks.set(callId, open);
           if (finished) open.delete(taskKey);
           else open.set(taskKey, { agent, task, model });
           yield* emitSubagent(turn, toolCallId, taskKey, {
@@ -1782,9 +1794,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         status: OrchestrationV2Subagent["status"],
         error: string,
       ) {
-        const open = openSubagentTasks.get(toolCallId);
+        const callId = toolItemId(turn, toolCallId);
+        const open = openSubagentTasks.get(callId);
         if (open === undefined) return;
-        openSubagentTasks.delete(toolCallId);
+        openSubagentTasks.delete(callId);
         for (const [taskKey, task] of open) {
           yield* emitSubagent(turn, toolCallId, taskKey, {
             ...task,
@@ -2478,7 +2491,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             failure,
             ...(!closed &&
             ([...piAsyncRuns.values()].some((run) => run.turn === turn) ||
-              [...openTools.values()].some((toolTurn) => toolTurn === turn))
+              [...openTools.values()].some((turns) => turns.has(turn)))
               ? { childTurnsContinue: true }
               : {}),
             ...(turn.activeProviderRetry === null
@@ -2613,7 +2626,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ? recordString(event, "toolCallId")
             : undefined;
         const openToolTurn =
-          openToolCallId === undefined ? undefined : openTools.get(openToolCallId);
+          openToolCallId === undefined
+            ? undefined
+            : openToolOwner(openToolCallId, recordString(event, "toolName"));
         if (
           threadState?.activeTurn === null &&
           pendingWake !== null &&
@@ -4744,10 +4759,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             for (const prompt of pendingPrompts.values()) {
               if (prompt.method !== "confirm") continue;
               if (prompt.toolCallId !== undefined) {
-                if (openTools.get(prompt.toolCallId) !== turn) continue;
+                if (!isToolOpen(prompt.toolCallId, turn)) continue;
                 // Pi asks about every call of a batch before it runs the first one.
-                for (const [id, owner] of openTools) {
-                  if (owner === turn && !turn.nestedToolCalls?.has(id)) awaitingApproval.add(id);
+                for (const [id, owners] of openTools) {
+                  if (owners.has(turn) && !turn.nestedToolCalls?.has(id)) awaitingApproval.add(id);
                 }
                 continue;
               }
@@ -4755,7 +4770,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               // call. Of equal calls the later one is waiting: the earlier was answered first.
               const nested = Array.from(turn.nestedToolCalls ?? []).findLast(
                 ([id, toolName]) =>
-                  openTools.get(id) === turn &&
+                  isToolOpen(id, turn) &&
                   !awaitingApproval.has(id) &&
                   piConfirmIsForTool(prompt.approvalKey, toolName, turn.toolArgs.get(id)),
               );

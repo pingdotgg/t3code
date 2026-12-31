@@ -1598,6 +1598,42 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piEach(
+    [
+      { tool: "subagent", endsFirst: "the newer call" },
+      { tool: "read", endsFirst: "the earlier call" },
+    ] as const,
+    "settles both calls when a turn repeats an open call's ID for $tool and $endsFirst ends first",
+    ({ tool, endsFirst }) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const startCall = Effect.fnUntraced(function* (name: string) {
+          const fresh = afterEvents(harness);
+          yield* fake.emit(pi.toolStart("call_code/1", name, {}));
+          return (yield* awaitToolEvents(harness, "call_code/1", fresh)).item;
+        });
+        const turn1 = yield* beginTurn(thread, fake, "first");
+        const earlier = { name: "subagent", item: yield* startCall("subagent") };
+        yield* fake.emit(pi.settled());
+        yield* turn1.awaitTerminal();
+
+        const turn2 = yield* beginTurn(thread, fake, "second");
+        const newer = { name: tool, item: yield* startCall(tool) };
+        assert.notEqual(newer.item.id, earlier.item.id);
+        for (const { name, item } of endsFirst === "the newer call"
+          ? [newer, earlier]
+          : [earlier, newer]) {
+          const fresh = afterEvents(harness);
+          yield* fake.emit(pi.toolEnd("call_code/1", name, textResult("done")));
+          const ended = yield* awaitToolEvents(harness, "call_code/1", fresh);
+          assert.deepInclude(ended.item, { id: item.id, status: "completed" });
+        }
+        yield* fake.emit(pi.settled());
+        yield* turn2.awaitTerminal();
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      }),
+  );
+
   piTest(
     "keeps native and MCP images available to the shared asset reader with typed results",
     Effect.gen(function* () {
