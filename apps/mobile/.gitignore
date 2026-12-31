@@ -39,3 +39,4 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+/modules/*/*-gradle-plugin/.gradle

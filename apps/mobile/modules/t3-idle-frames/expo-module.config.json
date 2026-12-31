@@ -1,0 +1,12 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "gradlePlugins": [
+      {
+        "id": "t3-idle-frames-gradle-plugin",
+        "group": "com.t3tools.idleframes",
+        "sourceDir": "t3-idle-frames-gradle-plugin"
+      }
+    ]
+  }
+}
