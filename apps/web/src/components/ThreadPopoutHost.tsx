@@ -102,6 +102,7 @@ function startPopoutWindow(view: Window): () => void {
     dispatchPreviewAction(action, view);
   };
   commands["preview.toggle"] = previewCommand("toggle-panel");
+  commands["preview.find"] = previewCommand("find");
   const moveFocus = (direction: 1 | -1) => (event: KeyboardEvent) => {
     if (event.isComposing) return false;
     event.preventDefault();
@@ -110,7 +111,10 @@ function startPopoutWindow(view: Window): () => void {
   };
   const stops = [
     startWorkspaceFocusIn(view.document),
-    registerCommands(commands, { view }),
+    registerCommands(commands, {
+      view,
+      available: (command) => command !== "preview.find" || isPanelFindAvailable(view.document),
+    }),
     registerCommands(
       {
         "preview.refresh": previewCommand("refresh"),
@@ -118,14 +122,10 @@ function startPopoutWindow(view: Window): () => void {
         "preview.zoomIn": previewCommand("zoom-in"),
         "preview.zoomOut": previewCommand("zoom-out"),
         "preview.resetZoom": previewCommand("reset-zoom"),
-        "preview.find": previewCommand("find"),
       },
       {
         view,
-        available: (command) =>
-          command === "preview.find"
-            ? isPanelFindAvailable(view.document)
-            : isBrowserSurfaceFocused(view.document),
+        when: () => isBrowserSurfaceFocused(view.document),
         context: () => ({ previewOpen: true, rightPanelOpen: true }),
       },
     ),

@@ -215,13 +215,18 @@ describe("thread focus restoration", () => {
     using poppedOut = mountThread("in-pop-out");
     popout.document.body.append(poppedOut.root);
     const leavePopout = poppedOut.enter();
+    using second = mountThread("second-in-main");
+    using drawer = second.mountTerminal("drawer");
+    const leaveSecondOnce = second.enter();
+    drawer.input.focus();
+    leaveSecondOnce();
     using first = mountThread("first-in-main");
     const leaveFirst = first.enter();
 
     focusTerminal(poppedOut.ref, "late");
     leaveFirst();
-    using second = mountThread("second-in-main");
     const leaveSecond = second.enter();
+    expect(document.activeElement).toBe(drawer.input);
     using late = poppedOut.mountTerminal("late");
     expect(popout.document.activeElement).toBe(late.input);
 
