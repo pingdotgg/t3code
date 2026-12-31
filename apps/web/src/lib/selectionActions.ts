@@ -198,7 +198,7 @@ export function observeSelectionActions({
       cancel();
       return;
     }
-    clearanceBeforePress = touchClearance;
+    clearanceBeforePress = event.pointerType === "touch" ? touchClearance : 0;
     touchClearance = 0;
     cancelPending();
     pointerDown = event.button === 0;
