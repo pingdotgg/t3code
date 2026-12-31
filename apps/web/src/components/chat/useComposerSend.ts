@@ -1858,15 +1858,13 @@ export function useComposerSend(input: ComposerSendInput) {
     // A message can wait while its server is removed, which cleared the drafts of its threads.
     const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
     if (failure !== null && !serverRemoved) {
+      let retryThreadId = threadIdForSend;
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
-        restoreFailedDraftThread(
-          draftId,
-          draftThread,
-          wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)
-            ? newThreadId()
-            : threadIdForSend,
-        );
+        if (wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)) {
+          retryThreadId = newThreadId();
+        }
+        restoreFailedDraftThread(draftId, draftThread, retryThreadId);
         clearBackgroundDraftSubmissionByRef(scopeThreadRef(environmentId, threadIdForSend));
       }
       // Only an acknowledged send replaces its optimistic row, so a failed one leaves here.
@@ -1876,10 +1874,12 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       // A restored draft clones its images, so the sent copies are no longer used.
       optimisticBlobPreviews.release(optimisticMessage);
+      const { getComposerDraft } = useComposerDraftStore.getState();
+      // If the thread opened despite the error, the restored draft moves into it and would
+      // replace what was typed there.
       if (
-        composerDraftHasUserContent(
-          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-        )
+        composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) ||
+        composerDraftHasUserContent(getComposerDraft(scopeThreadRef(environmentId, retryThreadId)))
       ) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
         const hasText = sendSnapshot.draftText.trim().length > 0;
