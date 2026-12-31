@@ -46,8 +46,9 @@ interface PromptRow {
   readonly source: string | null;
   readonly opening: string | null;
   readonly runId: string | null;
-  /** The driver that ran it, or a provider instance for a prompt that reached none. */
-  readonly ranBy: string | null;
+  readonly instanceId: string | null;
+  /** Null for a prompt that reached no provider. */
+  readonly ranDriver: string | null;
   readonly model: string | null;
 }
 
@@ -93,7 +94,8 @@ const make = Effect.gen(function* () {
       -- Past the 255 bytes a file name can have, so a path always shows its second slash.
       substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 300) AS "opening",
       run.run_id AS "runId",
-      COALESCE(ran.driver, run.provider, thread.default_provider) AS "ranBy",
+      COALESCE(run.provider, thread.default_provider) AS "instanceId",
+      ran.driver AS "ranDriver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
         AS "model"
     FROM orchestration_v2_projection_messages AS message
@@ -202,15 +204,13 @@ const make = Effect.gen(function* () {
     };
     const models: WrappedModel[] = [];
     const modelIndexes = new Map<string, number>();
-    const model = (driver: string | null, id: string | null) => {
-      const named = id === null ? null : resolveModel(id, driver);
+    const model = (ranBy: string | null, id: string | null, driver = ranBy) => {
+      const named = id === null ? null : resolveModel(id, ranBy);
       if (!named) return undefined;
       const known = modelIndexes.get(named.name);
       if (known !== undefined) return known;
       modelIndexes.set(named.name, models.length);
-      return (
-        models.push({ name: named.name, family: wrappedFamilyOf(driverOf(driver), named.slug) }) - 1
-      );
+      return models.push({ name: named.name, family: wrappedFamilyOf(driver, named.slug) }) - 1;
     };
 
     const rateCache = new Map<string, ReturnType<typeof lookupRate>>();
@@ -313,7 +313,9 @@ const make = Effect.gen(function* () {
 
     const prompts = promptRows
       .map((row): WrappedHistory["prompts"][number] => {
-        const named = model(row.ranBy, row.model);
+        // A driver can share its name with an instance of another one, so only instances are looked up.
+        const driver = row.ranDriver ?? driverOf(row.instanceId);
+        const named = model(row.instanceId, row.model, driver);
         const typed =
           !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
           !row.messageId.startsWith("async-answer:") &&
@@ -321,7 +323,7 @@ const make = Effect.gen(function* () {
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f: wrappedProviderFamilyOf(driverOf(row.ranBy)),
+          f: wrappedProviderFamilyOf(driver),
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
@@ -335,7 +337,7 @@ const make = Effect.gen(function* () {
       settled: settledRows.map((row) => [thread(row.threadId), Date.parse(row.settledAt)] as const),
       turns,
       tasks: taskRows.map((row) => {
-        const from = model(row.fromDriver, row.fromModel);
+        const from = model(row.fromDriver, row.fromModel, driverOf(row.fromDriver));
         const to = model(row.toDriver, row.toModel);
         return {
           t: thread(row.threadId),

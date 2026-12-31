@@ -108,7 +108,7 @@ export const WrappedHistory = Schema.Struct({
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
   /**
    * Set since a prompt's family is the provider that ran it, not who made the model. A saved year
-   * without it is read again.
+   * without it is read again for its prompts' families only.
    */
   providerFamilies: Schema.optionalKey(Schema.Literal(1)),
   /** Set since prompts that open with a file path count. A saved year without it is read again. */
