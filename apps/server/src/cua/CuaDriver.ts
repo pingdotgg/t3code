@@ -401,6 +401,7 @@ export const make = Effect.fn("CuaDriver.make")(function* (
     lastFailure: Effect.sync(() => Option.fromNullishOr(lastFailure)),
     status: readStatus,
     ensureInstalled: Effect.fn("CuaDriver.ensureInstalled")(function* (options) {
+      if (!(yield* enabled)) return yield* readStatus;
       let install: CuaInstallStatus | undefined;
       if (options?.reinstall === true) {
         install = yield* Effect.acquireUseRelease(

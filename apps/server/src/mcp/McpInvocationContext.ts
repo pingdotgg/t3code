@@ -180,7 +180,7 @@ export interface McpInvocationScope {
   readonly workflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
-  /** True while Settings → Computer is on here; `/mcp` reads it per request. Unset is off. */
+  /** True while Computer Use is on here; `/mcp` reads it per request. Unset is off. */
   readonly computerUse?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot

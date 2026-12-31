@@ -25,11 +25,12 @@ const makeCuaDriver = (options: {
   readonly createHost: Parameters<typeof CuaDriver.make>[0];
   readonly enabled: Effect.Effect<boolean>;
   readonly changes: Stream.Stream<boolean>;
+  readonly installControls?: Parameters<typeof CuaDriver.make>[1];
 }) =>
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const values = yield* settings.getSettings;
-    return yield* CuaDriver.make(options.createHost).pipe(
+    return yield* CuaDriver.make(options.createHost, options.installControls).pipe(
       Effect.provideService(ServerSettings.ServerSettingsService, {
         ...settings,
         getSettings: options.enabled.pipe(Effect.map((enableCua) => ({ ...values, enableCua }))),
@@ -281,7 +282,7 @@ describe("standalone Cua Driver ownership", () => {
   );
 });
 
-const fixture = Effect.fn(function* (initialEnabled = true) {
+const fixture = Effect.fn(function* (initialEnabled = true, options?: { installs: boolean }) {
   const enabled = yield* Ref.make(initialEnabled);
   const changes = yield* PubSub.unbounded<boolean>();
   const subscription = yield* PubSub.subscribe(changes);
@@ -292,9 +293,22 @@ const fixture = Effect.fn(function* (initialEnabled = true) {
   const watching = yield* Deferred.make<void>();
   let starts = 0;
   let stops = 0;
+  let installs = 0;
   const service = yield* makeCuaDriver({
     enabled: Ref.get(enabled),
     changes: Stream.fromSubscription(subscription),
+    ...(options?.installs
+      ? {
+          installControls: {
+            status: Effect.succeed({ state: "not-installed" }),
+            ensureInstalled: () =>
+              Effect.sync(() => {
+                installs++;
+                return { state: "installed" as const };
+              }),
+          },
+        }
+      : {}),
     createHost: Effect.succeed({
       start: Effect.sync(() => {
         starts++;
@@ -320,6 +334,7 @@ const fixture = Effect.fn(function* (initialEnabled = true) {
     exited,
     watching,
     setEnabled,
+    installs: () => installs,
     starts: () => starts,
     stops: () => stops,
   };
@@ -404,13 +419,15 @@ describe("CuaDriver", () => {
     ),
   );
 
-  it.effect("does not start a disabled host", () =>
+  it.effect("does not download or start a disabled host", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const f = yield* fixture(false);
+        const f = yield* fixture(false, { installs: true });
         expect(yield* f.service.enabled).toBe(false);
         expect(yield* f.service.acquire).toEqual(Option.none());
-        expect(f.starts()).toBe(0);
+        yield* f.service.ensureInstalled();
+        yield* f.service.ensureInstalled({ reinstall: true });
+        expect([f.installs(), f.starts()]).toEqual([0, 0]);
       }),
     ),
   );

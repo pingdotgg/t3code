@@ -203,7 +203,7 @@ const statusHandler = McpToolAccess.operatesComputer(() =>
       pairedExternalBrowsers,
       ...(!state.enabled
         ? {
-            hint: "Computer Use is turned off on this machine. Ask the user to enable it in Settings → Control.",
+            hint: "Computer Use is turned off on this machine. Ask the user to enable it in Settings → Labs.",
           }
         : {}),
     };

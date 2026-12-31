@@ -84,13 +84,13 @@ function macPermissionRefusal(states: DesktopMacPermissionStates): string | null
     .map((key) => MAC_PERMISSION_NAMES[key]);
   const sentences = [
     ...(denied.length > 0
-      ? [`Computer Use needs ${joinPermissionNames(denied)}. Allow T3 Code in Settings → Computer.`]
+      ? [`Computer Use needs ${joinPermissionNames(denied)}. Allow T3 Code in Settings → Control.`]
       : []),
     ...(pending.length > 0
       ? [
           pending.length > 1
-            ? `${joinPermissionNames(pending)} are granted, but macOS applies them only after T3 Code restarts. Restart T3 Code from Settings → Computer.`
-            : `${joinPermissionNames(pending)} is granted, but macOS applies it only after T3 Code restarts. Restart T3 Code from Settings → Computer.`,
+            ? `${joinPermissionNames(pending)} are granted, but macOS applies them only after T3 Code restarts. Restart T3 Code from Settings → Control.`
+            : `${joinPermissionNames(pending)} is granted, but macOS applies it only after T3 Code restarts. Restart T3 Code from Settings → Control.`,
         ]
       : []),
   ];

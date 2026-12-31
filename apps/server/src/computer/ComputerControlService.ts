@@ -81,7 +81,7 @@ import {
 } from "./WindowsStoreApps.ts";
 
 export const COMPUTER_MEDIA_STREAM_ID = "computer:local";
-const COMPUTER_DISABLED_DETAIL = "Computer Use is disabled. Enable it in Settings → Control.";
+const COMPUTER_DISABLED_DETAIL = "Computer Use is disabled. Enable it in Settings → Labs.";
 const SDK_CALL_TIMEOUT = "8 seconds";
 const SDK_SHUTDOWN_TIMEOUT = "2 seconds";
 const APPROVAL_TIMEOUT = "5 minutes";
@@ -2571,7 +2571,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       unchangedFrameStreak += 1;
       yield* publishMediaStatusIfChanged({
         state: "unavailable",
-        detail: "Computer Use is turned off. Enable it in Settings → Control.",
+        detail: "Computer Use is turned off. Enable it in Settings → Labs.",
       });
       return;
     }
