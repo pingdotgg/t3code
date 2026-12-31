@@ -2,6 +2,7 @@ import type { AssetImageDimensions, AssetResource } from "@t3tools/contracts/ass
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  TOOL_STOPPED_AWAITING_APPROVAL,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -446,6 +447,18 @@ function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   return entry.itemType !== undefined && isToolLifecycleItemType(entry.itemType);
 }
 
+// These items populate `detail` with model prose, search queries, or prompts
+// rather than tool output; scanning them misreads phrases like "ENOENT" or
+// "exit code 1" as failures and rescans large prose blocks on long threads.
+const NON_OUTPUT_DETAIL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
+  "reasoning",
+  "file_search",
+  "web_search",
+  "subagent",
+  "approval_request",
+  "user_input_request",
+]);
+
 function workEntryIndicatesToolFailureFromOutput(
   entry: WorkLogPresentationEntry,
   includeCommand: boolean,
@@ -457,10 +470,9 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
-  // Reasoning detail is the model's own prose (often tens of KB), not tool
-  // output: scanning it is slow on long threads and misreads phrases like
-  // "that exit code 2 is expected" as a failed tool.
-  if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
+  if (!workLogEntryIsToolLike(entry) || NON_OUTPUT_DETAIL_ITEM_TYPES.has(entry.itemType)) {
+    return false;
+  }
   if (
     resolveT3McpToolDefinition(workEntryToolName(entry)) &&
     t3ToolResultIndicatesFailure(workEntryToolOutput(entry))
@@ -785,9 +797,15 @@ function toolGroupStepDidNotHappen(
   entry: WorkLogPresentationEntry,
 ): boolean {
   if (entry.toolLifecycleStatus === "declined") return true;
+  const nonExecutionKind = entry.structuredPayload?.toolNonExecutionKind;
+  // A stopped step may have run until Stop; any other kind on it, such as Claude's
+  // "user-rejected", does not say which.
+  if (entry.toolLifecycleStatus === "stopped") {
+    return nonExecutionKind === TOOL_STOPPED_AWAITING_APPROVAL;
+  }
   if (entry.toolLifecycleStatus !== "failed") return false;
   // Claude reports a declined call as failed and marks it as never executed.
-  return action === "edit" || entry.structuredPayload?.toolNonExecutionKind !== undefined;
+  return action === "edit" || nonExecutionKind !== undefined;
 }
 
 function summarizeToolGroupAction(
