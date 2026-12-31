@@ -676,9 +676,7 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 
 export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): string | null {
   // The file may not exist until the call runs, and an open row never retries a failed asset URL.
-  return entry.toolLifecycleStatus === "failed" || entry.toolLifecycleStatus === "inProgress"
-    ? null
-    : viewedImagePathOf(entry);
+  return entry.toolLifecycleStatus === "inProgress" ? null : viewedImagePathOf(entry);
 }
 
 /** The size the image's tool call recorded, used until the asset URL brings the file's own. */
@@ -690,6 +688,9 @@ export function workEntryViewedImageDimensions(
 }
 
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
+  // A read that failed, was declined or was stopped names a file the agent never opened.
+  const status = entry.toolLifecycleStatus;
+  if (status === "failed" || status === "declined" || status === "stopped") return null;
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
     (toolGroupAction(entry) === "read" ? viewedImagePreviewPath(entry.detail) : undefined) ??
@@ -717,7 +718,6 @@ export function workEntriesViewedImages(
 ): ViewedImage[] {
   const imagesByPath = new Map<string, ViewedImage>();
   for (const entry of entries) {
-    if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";

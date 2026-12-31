@@ -19,6 +19,7 @@ import {
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
+  workEntryViewedImagePath,
 } from "./presentation.js";
 
 describe("contextCompactionTokenCounts", () => {
@@ -290,6 +291,8 @@ describe("workEntriesViewedImages", () => {
         read("done", "/repo/a.png", "completed"),
         read("running", "/repo/b.png", "inProgress"),
         read("missing", "/repo/c.png", "failed"),
+        read("declined", "/repo/d.png", "declined"),
+        read("stopped", "/repo/e.png", "stopped"),
         read("again", "/repo/a.png", "inProgress"),
       ]),
     ).toEqual([
@@ -302,6 +305,36 @@ describe("workEntriesViewedImages", () => {
         read("done", "/repo/b.png", "completed"),
       ]),
     ).toEqual([{ path: "/repo/b.png", pending: false }]);
+  });
+
+  it.each(["failed", "declined", "stopped"] as const)(
+    "shows no image on a %s Read's row",
+    (status) => {
+      expect(workEntryViewedImagePath(read("read", "/repo/a.png", status))).toBeNull();
+      expect(workEntryViewedImagePath(read("read", "/repo/a.png", "completed"))).toBe(
+        "/repo/a.png",
+      );
+    },
+  );
+
+  it.each([
+    ["completed", [{ path: "/repo/shot.png", pending: false }]],
+    ["stopped", []],
+  ] as const)("shows the image a file-read approval names when it is %s", (status, images) => {
+    expect(
+      workEntriesViewedImages([
+        {
+          id: "approval",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          label: "Approval requested",
+          tone: "tool",
+          itemType: "approval_request",
+          requestKind: "file-read",
+          detail: "/repo/shot.png",
+          toolLifecycleStatus: status,
+        },
+      ]),
+    ).toEqual(images);
   });
 });
 
