@@ -21,7 +21,7 @@ import {
   markedTextEnglish,
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
-import { ipcErrorMessage } from "../lib/ipcError";
+import { ipcErrorMessage } from "@t3tools/shared/ipcError";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 

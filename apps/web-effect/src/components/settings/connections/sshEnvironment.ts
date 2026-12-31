@@ -1,4 +1,5 @@
 import * as Command from "effect/ui/Command";
+import { ipcErrorMessage } from "@t3tools/shared/ipcError";
 import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import { errorI18nMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import {
@@ -29,17 +30,10 @@ const textOf = (error: unknown): MarkedText =>
     ? [error.message]
     : [msg("Failed to connect SSH host.")]);
 
-/** apps/web's formatDesktopSshConnectionError: drops the IPC and tagged-error prefixes. */
+/** apps/web's formatDesktopSshConnectionError: drops Electron's IPC and tagged-error prefixes. */
 export function formatSshConnectionError(text: MarkedText, m: M): string {
   const fallback = m(msg("Failed to connect SSH host."));
-  return (
-    text
-      .map((sentence) => m(sentence))
-      .join(" ")
-      .replace(/^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u, "")
-      .replace(/^Ssh[A-Za-z]+Error:\s*/u, "")
-      .trim() || fallback
-  );
+  return ipcErrorMessage(text.map((sentence) => m(sentence)).join(" ")).trim() || fallback;
 }
 
 /** apps/web's formatDesktopSshTarget. */

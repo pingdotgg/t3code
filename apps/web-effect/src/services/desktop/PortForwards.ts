@@ -1,4 +1,5 @@
 import type { DesktopPortForward } from "@t3tools/contracts/ipc";
+import { ipcErrorMessage } from "@t3tools/shared/ipcError";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -32,7 +33,6 @@ export const forwardedUrl = (forward: DesktopPortForward, url?: string): string 
 };
 
 const failure = (port: number, cause: unknown) => {
-  // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
   const raw = cause instanceof Error ? cause.message : String(cause);
   return new PortForwardError({
     port,
@@ -41,7 +41,7 @@ const failure = (port: number, cause: unknown) => {
       : raw.includes("LoopbackTunnelUnavailableError")
         ? "unreachable"
         : "failed",
-    detail: raw.replace(/^Error invoking remote method '[^']*':\s*(\w+Error:\s*)?/u, ""),
+    detail: ipcErrorMessage(cause),
     cause,
   });
 };

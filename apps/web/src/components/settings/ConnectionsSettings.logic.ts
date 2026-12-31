@@ -5,7 +5,7 @@ import { mSource, msg } from "gt-react";
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
-import { ipcErrorMessage } from "../../lib/ipcError";
+import { ipcErrorMessage } from "@t3tools/shared/ipcError";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import type { AuthClientMetadata, ServerAuthPolicy } from "@t3tools/contracts/auth";
 import type {

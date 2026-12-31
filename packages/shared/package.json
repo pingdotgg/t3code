@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./browserPolyfills": "./src/browserPolyfills.ts",
+    "./ipcError": "./src/ipcError.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",
