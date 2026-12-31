@@ -88,6 +88,10 @@ li[data-odf-suffix]::marker {
   content: attr(data-odf-prefix) counter(list-item, var(--odf-counter, decimal))
     attr(data-odf-suffix) " ";
 }
+/* Chromium's counter() ignores an item's own number, so set the counter from it. */
+li[data-odf-suffix][value] {
+  counter-set: list-item attr(value type(<integer>));
+}
 li[data-odf-format] {
   --odf-counter: decimal;
 }
@@ -102,6 +106,22 @@ li[data-odf-format="i"] {
 }
 li[data-odf-format="I"] {
   --odf-counter: upper-roman;
+}
+@counter-style odf-doubled-lower-alpha {
+  system: symbolic;
+  symbols: a b c d e f g h i j k l m n o p q r s t u v w x y z;
+}
+@counter-style odf-doubled-upper-alpha {
+  system: symbolic;
+  symbols: A B C D E F G H I J K L M N O P Q R S T U V W X Y Z;
+}
+ol[data-odf-format="aa"] > li {
+  --odf-counter: odf-doubled-lower-alpha;
+  list-style-type: odf-doubled-lower-alpha;
+}
+ol[data-odf-format="AA"] > li {
+  --odf-counter: odf-doubled-upper-alpha;
+  list-style-type: odf-doubled-upper-alpha;
 }
 * {
   scrollbar-width: thin;

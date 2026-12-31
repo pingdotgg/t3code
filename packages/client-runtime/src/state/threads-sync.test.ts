@@ -110,6 +110,7 @@ function testSession(
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    socketOpened: Effect.void,
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
@@ -341,7 +342,16 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) =>
           Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         followStream: (_environmentId: EnvironmentId, stream: Stream.Stream<unknown>) =>
-          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          // Switches on the entries like the real registry, so a stream starts after its reader.
+          SubscriptionRef.changes(entries).pipe(
+            Stream.switchMap(() =>
+              Stream.provideService(
+                stream,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ),
+            ),
+          ),
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"];
       const context = yield* Layer.build(
         EnvironmentThreads.layer.pipe(
@@ -350,7 +360,11 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
               Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry),
               Layer.succeed(Persistence.EnvironmentCacheStore, cache),
               Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
-              Layer.succeed(ThreadHistoryController.ThreadHistoryController, historyController),
+              // The harness's own sync registers a loader for the same thread, which would answer here.
+              ThreadHistoryController.layer,
+              options?.historyHttpClient === undefined
+                ? Layer.empty
+                : Layer.succeed(HttpClient.HttpClient, options.historyHttpClient),
             ),
           ),
         ),
@@ -2306,6 +2320,47 @@ describe("EnvironmentThreads", () => {
       const unpagedLoads = yield* Ref.get(unpaged.loaderCalls);
       yield* unpaged.saveLatestThreadPage(() => true);
       expect(yield* Ref.get(unpaged.loaderCalls)).toBe(unpagedLoads);
+    }),
+  );
+
+  it.effect("loads earlier history as soon as a thread reopened from memory shows (#69563)", () =>
+    Effect.gen(function* () {
+      const requests: Array<string | null> = [];
+      const harness = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+        historyHttpClient: HttpClient.make((request, url) => {
+          requests.push(url.searchParams.get("throughEntryId"));
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                items: [],
+                nextCursor: null,
+                hasMoreHistory: false,
+              }),
+            ),
+          );
+        }),
+      });
+      const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+      const threads = yield* harness.threads;
+      const awaitLive = threads
+        .changes(ref)
+        .pipe(Stream.filter((state) => state.status === "live"));
+
+      yield* awaitLive.pipe(Stream.runHead);
+
+      const answer = yield* awaitLive.pipe(
+        Stream.mapEffect((state) => {
+          expect(state.history.hasMoreHistory).toBe(true);
+          return threads.loadEarlier(ref, { throughEntryId: "first-message" });
+        }),
+        Stream.runHead,
+      );
+      expect(Option.getOrThrow(answer)).toEqual({ _tag: "loaded" });
+      expect(requests).toEqual(["first-message"]);
     }),
   );
 
