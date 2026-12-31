@@ -2462,7 +2462,13 @@ function renderFeedEntry(
             className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
           >
             {agentsLink.active ? <SubagentStatusDot tone="working" halo /> : null}
-            <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground-muted">
+            <Text
+              numberOfLines={1}
+              className={cn(
+                "shrink font-t3-medium text-sm",
+                agentsLink.active ? "text-foreground tabular-nums" : "text-foreground-muted",
+              )}
+            >
               {agentsLink.label}
             </Text>
             <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />

@@ -4,6 +4,7 @@ import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-r
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
+  deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   resolveThreadSubagentsPillSegment,
   type SubagentPillSegment,
@@ -36,6 +37,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  threadActiveAgentCountAtom,
   threadFamilies,
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -85,10 +87,11 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
   const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const shells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
-  const hasRunningSubagent = useAtomValue(
+  const running = useAtomValue(
     environmentThreadShells.quietThreadShellAtom(threadRef),
     selectHasRunningSubagents,
   );
+  const count = useAtomValue(threadActiveAgentCountAtom(threadRef));
   const { hasSubagents, agentsSegment } = useMemo(() => {
     const family = {
       currentThreadId: threadRef.threadId,
@@ -96,12 +99,13 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
       shells,
       excludedChildIds,
     };
-    const hasSubagents = hasRunningSubagent || hasAnyThreadSubagents(family);
+    const hasSubagents = running || hasAnyThreadSubagents(family);
+    const turn = hasSubagents && projection ? deriveThreadTurnSubagents(projection, family) : null;
     return {
       hasSubagents,
-      agentsSegment: hasSubagents ? resolveThreadSubagentsPillSegment(family, m) : null,
+      agentsSegment: hasSubagents ? resolveThreadSubagentsPillSegment(count, turn, m) : null,
     };
-  }, [excludedChildIds, hasRunningSubagent, m, projection, shells, threadRef.threadId]);
+  }, [count, excludedChildIds, running, m, projection, shells, threadRef.threadId]);
   // Progress updates with the same pill text must not invalidate the composer accessory.
   const { label, accessibilityLabel, liveCount, settledRunId } = agentsSegment ?? {};
   return useMemo(

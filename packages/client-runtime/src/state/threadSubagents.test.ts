@@ -578,6 +578,8 @@ describe("deriveThreadSubagentsOverview", () => {
       projection: { runs, subagents },
       shells: [...shells, resumed],
     };
-    expect(resolveThreadSubagentsPillSegment(family)?.label).toBe("2 agents");
+    const { liveCount } = deriveThreadSubagentsOverview(family);
+    const turn = deriveThreadTurnSubagents(family.projection, family);
+    expect(resolveThreadSubagentsPillSegment(liveCount, turn)?.label).toBe("2 agents");
   });
 });

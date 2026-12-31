@@ -1969,10 +1969,7 @@ function deriveThreadFeedRunFolds(
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const duration = elapsedMs === null ? null : formatWholeSecondsDuration(elapsedMs, resolve);
-    const interrupted =
-      stopped ||
-      (latestRunMatches &&
-        (latestRun.status === "interrupted" || latestRun.status === "cancelled"));
+    const interrupted = stopped || (latestRunMatches && latestRun.status === "interrupted");
     const label = interrupted
       ? duration
         ? resolve(msg`You stopped after ${{ duration }}`)
@@ -3048,17 +3045,23 @@ export function deriveThreadFeedPresentation(
       failedRunIds,
     };
   }
-  // Live work belongs on the latest fold. A finished workflow belongs to its own turn.
-  const pill = display.agentsPill;
-  if (!pill) return result;
+  return display.agentsPill ? withAgentsPill(result, display.agentsPill) : result;
+}
+
+type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
+
+const pillRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
+
+/** Live work belongs on the latest fold. A finished workflow belongs to its own turn. */
+function withAgentsPill(rows: ThreadFeedEntry[], pill: SubagentPillSegment): ThreadFeedEntry[] {
   const live = pill.liveCount > 0;
-  const index = result.findLastIndex(
+  const index = rows.findLastIndex(
     (row) =>
       row.type === "run-fold" &&
       (live || (pill.settledRunId != null && row.agents?.runId === pill.settledRunId)),
   );
-  const fold = result[index];
-  if (fold?.type !== "run-fold" || (live && fold.agents?.active === pill.liveCount)) return result;
+  const fold = rows[index];
+  if (fold?.type !== "run-fold" || (live && fold.agents?.active === pill.liveCount)) return rows;
   let counted = pillRows.get(fold);
   if (
     counted?.agentsPill?.liveCount !== pill.liveCount ||
@@ -3067,13 +3070,10 @@ export function deriveThreadFeedPresentation(
     counted = { ...fold, agentsPill: pill };
     pillRows.set(fold, counted);
   }
-  const rows = result.slice();
-  rows[index] = counted;
-  return rows;
+  const next = rows.slice();
+  next[index] = counted;
+  return next;
 }
-
-type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
-const pillRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
 
 /** Keep the link on an open fold when its entries don't cover the live count, including workflow members. */
 export function runFoldAgentsLink(

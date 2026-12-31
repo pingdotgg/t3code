@@ -4,11 +4,12 @@ import { LegendList } from "@legendapp/list/react-native";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
-  resolveThreadSubagentsPillSegment,
+  deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   subagentThreadTarget,
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
+  type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -239,7 +240,31 @@ function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "she
   );
 }
 
-function useAgentFamily(target: AgentsTarget | null) {
+/** This turn's agents, without the archived children the agents sheet leaves out. */
+export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnSubagents | null {
+  const excludedChildIds = useAtomValue(
+    target === null
+      ? NO_EXCLUDED_CHILDREN
+      : environmentThreadShells.excludedSubagentIdsAtom(target),
+  );
+  const subagentsSource = useAtomValue(
+    target === null
+      ? EMPTY_SUBAGENTS_SOURCE_ATOM
+      : environmentThreadDetails.subagentsSourceAtom(target),
+  );
+  const descendantShells = useAtomValue(
+    target === null
+      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(target),
+  );
+  if (subagentsSource === null) return null;
+  return deriveThreadTurnSubagents(subagentsSource, {
+    shells: descendantShells,
+    excludedChildIds,
+  });
+}
+
+export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   useMountThreadFamily(target, "badge");
   const excludedChildIds = useAtomValue(
     target === null
@@ -262,26 +287,14 @@ function useAgentFamily(target: AgentsTarget | null) {
       : environmentThreadShells.quietThreadShellAtom(target),
     (shell) => (shell?.runningSubagentCount ?? 0) > 0,
   );
-  const family = target && {
+  if (target === null) return false;
+  if (hasRunningSubagent) return true;
+  return hasAnyThreadSubagents({
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
     excludedChildIds,
-  };
-  return family && (hasRunningSubagent || hasAnyThreadSubagents(family)) ? family : null;
-}
-
-export function useThreadHasSubagents(target: AgentsTarget | null) {
-  return useAgentFamily(target) !== null;
-}
-
-export function useThreadAgentsStatus(target: AgentsTarget | null) {
-  const family = useAgentFamily(target);
-  const m = useMessages();
-  return {
-    hasSubagents: family !== null,
-    agentsSegment: family && resolveThreadSubagentsPillSegment(family, m),
-  };
+  });
 }
 
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {

@@ -210,11 +210,10 @@ export function resolveSubagentPillSegment(
 
 /** Use the sheet's running count across turns and descendants, then fall back to the last turn. */
 export function resolveThreadSubagentsPillSegment(
-  input: Parameters<typeof deriveThreadSubagentsOverview>[0],
+  liveCount: number,
+  turn: ThreadTurnSubagents | null,
   resolve: M = mSource,
 ): SubagentPillSegment | null {
-  const { liveCount } = deriveThreadSubagentsOverview({ ...input, resolve });
-  const turn = input.projection ? deriveThreadTurnSubagents(input.projection, input) : null;
   if (liveCount === (turn?.liveCount ?? 0)) return resolveSubagentPillSegment(turn, resolve);
   if (liveCount === 0) return null;
   return {
