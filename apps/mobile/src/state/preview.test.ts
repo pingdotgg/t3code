@@ -166,6 +166,38 @@ describe("mobile thread preview tabs", () => {
     registry.dispose();
   });
 
+  it("lists again when the view returns within a second of a failed refresh", async () => {
+    vi.useFakeTimers();
+    const thread = ThreadId.make("thread-mobile-preview-failed");
+    const tabs = serverBrowserTabsAtom(
+      scopedThreadKey({ environmentId: ENV_ID, threadId: thread }),
+    );
+    const list = previewEnvironment.list({ environmentId: ENV_ID, input: { threadId: thread } });
+    const settle = (result: AsyncResult.AsyncResult<PreviewListResult, unknown>) =>
+      mockPreview.pendingLists.get(thread)?.shift()?.(
+        result as AsyncResult.AsyncResult<PreviewListResult, never>,
+      );
+    const answer = { sessions: [], serverEpoch: "epoch-1", revision: 1 };
+
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(tabs);
+    await vi.advanceTimersByTimeAsync(0);
+    settle(AsyncResult.success(answer));
+    await vi.advanceTimersByTimeAsync(0);
+    registry.refresh(list);
+    await vi.advanceTimersByTimeAsync(0);
+    settle(AsyncResult.fail("unavailable"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockPreview.listCalls.get(thread)).toBe(2);
+
+    unmount();
+    await vi.advanceTimersByTimeAsync(500);
+    registry.mount(tabs);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockPreview.listCalls.get(thread)).toBe(3);
+    registry.dispose();
+  });
+
   it("preserves #49750 sawLiveList revalidation when mounting over a stale cached or post-disconnect listAtom", async () => {
     const threadB = ThreadId.make("thread-mobile-preview-b");
     const keyB = scopedThreadKey({ environmentId: ENV_ID, threadId: threadB });

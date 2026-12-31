@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewEvent } from "@t3tools/contracts/preview";
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -43,12 +43,19 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
+import {
+  createPullRequestEnvironmentAtoms,
+  pullRequestHostAnswer,
+  PullRequestDiffLoader,
+  PullRequestRefreshes,
+} from "./pullRequests.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
   atomCommandFailureMessage,
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
+  environmentConnectionAtom,
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
@@ -179,6 +186,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   });
 
   return {
+    environmentRegistry,
     runtime,
     family,
     atom: family({ environmentId: QUERY_ENVIRONMENT.environmentId, input: undefined }),
@@ -2504,9 +2512,9 @@ describe("environment query lifecycle", () => {
       expect(yield* read).toBe("v1");
       registry.refresh(harness.atom);
       expect(Exit.isFailure(yield* Effect.exit(read))).toBe(true);
-      // The view that stays open keeps the earlier answer and does not retry in a loop.
-      yield* Effect.yieldNow;
       expect(AsyncResult.getOrElse(registry.get(harness.atom), () => null)).toBe("v1");
+      // The failure does not retry in a loop while the query stays mounted.
+      yield* Effect.yieldNow;
       expect(attempts).toBe(2);
 
       unmount();
@@ -2514,6 +2522,83 @@ describe("environment query lifecycle", () => {
       registry.mount(harness.atom);
       yield* Effect.yieldNow;
       expect(yield* read).toBe("v3");
+    }),
+  );
+
+  it.effect.each([
+    { reader: "detail" as const, tag: WS_METHODS.pullRequestsDetail },
+    { reader: "host list" as const, tag: WS_METHODS.pullRequestsList },
+    { reader: "review guide" as const, tag: WS_METHODS.pullRequestsReviewGuide },
+  ])("retries a failed pull request $reader when its retained reader remounts", ({ reader, tag }) =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+        rpcSession: {
+          client: {
+            [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+            [tag]: () =>
+              Effect.suspend(() => {
+                attempts += 1;
+                return attempts === 2
+                  ? Effect.fail(new TestQueryError({ message: "transient" }))
+                  : Effect.succeed({ attempt: attempts, entries: [] });
+              }),
+          },
+        } as unknown as RpcSession.RpcSession,
+      });
+      const pullRequests = createPullRequestEnvironmentAtoms(
+        Atom.runtime(
+          Layer.mergeAll(
+            PullRequestRefreshes.layer,
+            Layer.succeed(PullRequestDiffLoader.PullRequestDiffLoader, {
+              load: () => Effect.never,
+            }),
+          ).pipe(
+            Layer.provideMerge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, harness.environmentRegistry),
+            ),
+          ),
+        ),
+      );
+      const { environmentId } = QUERY_ENVIRONMENT;
+      const projectId = ProjectId.make("project");
+      const atom = (
+        reader === "detail"
+          ? pullRequests.detail({
+              environmentId,
+              input: { projectId, repository: "owner/repo", number: 1 },
+            })
+          : reader === "review guide"
+            ? pullRequests.reviewGuide({
+                environmentId,
+                input: { projectId, repository: "owner/repo", number: 1 },
+              })
+            : pullRequestHostAnswer(
+                pullRequests.list({ environmentId, input: { projectId, state: "open" } }),
+              )
+      ) as Atom.Atom<AsyncResult.AsyncResult<unknown, TestQueryError>>;
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const read = readEnvironmentQuery(registry, atom);
+      const remount = (unmount: () => void) =>
+        Effect.gen(function* () {
+          unmount();
+          yield* Effect.yieldNow;
+          const next = registry.mount(atom);
+          yield* Effect.yieldNow;
+          return next;
+        });
+
+      let unmount = registry.mount(atom);
+      expect(yield* read).toMatchObject({ attempt: 1 });
+      // A success still inside its stale time is not read again.
+      unmount = yield* remount(unmount);
+      expect(yield* read).toMatchObject({ attempt: 1 });
+
+      registry.refresh(atom);
+      expect(Exit.isFailure(yield* Effect.exit(read))).toBe(true);
+      yield* remount(unmount);
+      expect(yield* read).toMatchObject({ attempt: 3 });
       expect(attempts).toBe(3);
     }),
   );
@@ -2696,6 +2781,29 @@ describe("persisted environment queries", () => {
         expect(yield* readEnvironmentQuery(registry, restarted.atom)).toBe("updated");
         expect(yield* Queue.take(saves)).toBe("updated");
       }),
+  );
+
+  it.effect("does not date a value restored from disk as a fresh read", () =>
+    Effect.gen(function* () {
+      const liveStarted = yield* Deferred.make<void>();
+      const harness = yield* makeEnvironmentQueryHarness(
+        Deferred.succeed(liveStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        { persistence: { load: () => Effect.succeedSome("from-disk"), save: () => Effect.void } },
+      );
+      // Connected before the query mounts, so the disk value is shown while the live read runs.
+      const registry = yield* mountEnvironmentQuery(
+        environmentConnectionAtom(harness.runtime, QUERY_ENVIRONMENT.environmentId),
+      );
+      yield* Effect.yieldNow;
+      registry.mount(harness.atom);
+      yield* Deferred.await(liveStarted);
+      expect(registry.get(harness.atom)).toMatchObject({
+        _tag: "Success",
+        value: "from-disk",
+        waiting: true,
+        timestamp: 0,
+      });
+    }),
   );
 });
 

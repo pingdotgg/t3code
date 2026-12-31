@@ -36,13 +36,15 @@ function makeSnapshot(threadId: string, tabId: string): PreviewSessionSnapshot {
 function makeHarness(idleTtlMs = PREVIEW_SESSION_SYNC_IDLE_TTL_MS) {
   const listCalls = new Map<string, number>();
   const listResults = new Map<string, PreviewListResult>();
+  const failingLists = new Set<string>();
   const eventsAtom = Atom.make<AsyncResult.AsyncResult<PreviewEvent, never>>(
     AsyncResult.initial(),
   ).pipe(Atom.keepAlive);
 
   const listFamily = Atom.family((threadId: string) =>
-    Atom.make((): AsyncResult.AsyncResult<PreviewListResult, never> => {
+    Atom.make((): AsyncResult.AsyncResult<PreviewListResult, string> => {
       listCalls.set(threadId, (listCalls.get(threadId) ?? 0) + 1);
+      if (failingLists.has(threadId)) return AsyncResult.fail("unavailable");
       return AsyncResult.success(
         listResults.get(threadId) ?? {
           sessions: [],
@@ -66,6 +68,8 @@ function makeHarness(idleTtlMs = PREVIEW_SESSION_SYNC_IDLE_TTL_MS) {
     eventsAtom,
     listCalls,
     listResults,
+    failingLists,
+    listFamily,
     listCount: (threadId: ThreadId) => listCalls.get(threadId) ?? 0,
   };
 }
@@ -76,6 +80,25 @@ afterEach(() => {
 });
 
 describe("createPreviewSessionSyncAtom", () => {
+  it("lists again when a view returns after a refreshed list failed", async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    const atom = h.syncAtom(scopedThreadKey(THREAD_A));
+    const unmount = h.registry.mount(atom);
+    await vi.advanceTimersByTimeAsync(0);
+    h.failingLists.add(THREAD_A.threadId);
+    h.registry.refresh(h.listFamily(THREAD_A.threadId));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.listCount(THREAD_A.threadId)).toBe(2);
+
+    h.failingLists.clear();
+    unmount();
+    await vi.advanceTimersByTimeAsync(0);
+    h.registry.mount(atom);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.listCount(THREAD_A.threadId)).toBe(3);
+  });
+
   it("avoids redundant preview.list refreshes across thread switches while still applying live events", async () => {
     vi.useFakeTimers();
     const h = makeHarness();

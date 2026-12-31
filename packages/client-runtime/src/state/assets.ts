@@ -32,7 +32,11 @@ import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFavico
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
-import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtime.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  createRuntimeCommand,
+  retryFailedQueriesOnMount,
+} from "./runtime.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
@@ -329,17 +333,10 @@ export function createAssetEnvironmentAtoms<R, E>(
   });
   const createUrlsFamily = Atom.family((key: string) => {
     const [environmentId, resources] = parseAssetCollectionKey(key);
-    return Atom.make((get) =>
-      resources.map((resource) =>
-        get(
-          createUrl({
-            environmentId,
-            input: { resource },
-          }),
-        ),
-      ),
-    ).pipe(
+    const urls = resources.map((resource) => createUrl({ environmentId, input: { resource } }));
+    return Atom.make((get) => urls.map((url) => get(url))).pipe(
       Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS),
+      retryFailedQueriesOnMount(urls),
       Atom.withLabel(`environment-data:assets:create-urls:${key}`),
     );
   });

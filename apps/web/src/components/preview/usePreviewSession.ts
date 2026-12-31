@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { retryFailedQueriesOnMount } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewEvent, PreviewListResult } from "@t3tools/contracts/preview";
@@ -103,7 +104,11 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
         if (!reconciled) reconcileSessions(get.once(sessionsAtom));
         if (eventsVersion === 0) applyLatestEvent(initialEvent);
       });
-    }).pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(`preview:session-sync:${threadKey}`));
+    }).pipe(
+      Atom.setIdleTTL(idleTtlMs),
+      retryFailedQueriesOnMount([sessionsAtom]),
+      Atom.withLabel(`preview:session-sync:${threadKey}`),
+    );
   });
 }
 

@@ -137,16 +137,45 @@ function writableQuery<A, E>(
   ).pipe(Atom.setIdleTTL(idleTtlMs));
 }
 
+const mountChecks = new WeakMap<object, object>();
+const heldReaders = new WeakMap<object, object>();
+
+/**
+ * A held reader keeps its query built for its idle TTL, so the query's own check on mount does not
+ * run when a view returns. This layer has no TTL and runs that check for the reader: by default it
+ * retries only a failure.
+ */
+function checkedOnMount<A, E>(
+  held: Atom.Writable<AsyncResult.AsyncResult<A, E>>,
+  staleTimeMs = Number.POSITIVE_INFINITY,
+): Atom.Writable<AsyncResult.AsyncResult<A, E>> {
+  const existing = mountChecks.get(held);
+  if (existing !== undefined) return existing as typeof held;
+  // `Atom.transform` forwards writes to a writable source; the layer's signature drops that.
+  const checked = held.pipe(revalidateOnMount(staleTimeMs)) as typeof held;
+  mountChecks.set(held, checked);
+  heldReaders.set(checked, held);
+  return checked;
+}
+
+/** The reader as its last view left it, for code that must not count as a view itself. */
+function heldReader<Reader extends Atom.Atom<unknown>>(reader: Reader): Reader {
+  return (heldReaders.get(reader) ?? reader) as Reader;
+}
+
 function writableQueryFamily<A, E>(
   family: (target: {
     readonly environmentId: EnvironmentId;
     readonly input: PullRequestRef;
   }) => Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  staleTimeMs?: number,
 ) {
   const writable = Atom.family((source: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
     writableQuery(source),
   );
-  return normalizePullRequestQuery((target) => writable(family(target)));
+  return normalizePullRequestQuery((target) =>
+    checkedOnMount(writable(family(target)), staleTimeMs),
+  );
 }
 
 /** Restart pre-mutation reads before patching so they cannot restore stale values. */
@@ -156,7 +185,7 @@ function updateCached<A, E>(
   update: (value: A) => A,
   refresh = false,
 ) {
-  const atom = (uneditedReaders.get(shown) ?? shown) as typeof shown;
+  const atom = (uneditedReaders.get(shown) ?? heldReader(shown)) as typeof shown;
   if (refresh || registry.get(atom).waiting) registry.refresh(atom);
   registry.update(atom, AsyncResult.map(update));
 }
@@ -245,12 +274,18 @@ export function pullRequestPendingEditsFor(
 }
 
 export function pullRequestHostAnswer<A>(reader: Atom.Atom<A>): Atom.Atom<A> {
-  return (uneditedReaders.get(reader) ?? reader) as Atom.Atom<A>;
+  const unedited = uneditedReaders.get(reader);
+  return unedited === undefined
+    ? reader
+    : (checkedOnMount(
+        unedited as Atom.Writable<AsyncResult.AsyncResult<unknown, unknown>>,
+      ) as Atom.Atom<unknown> as Atom.Atom<A>);
 }
 
 function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unknown>) {
-  return Option.flatMap(registry.getNodes().get(atom)?.valueOption() ?? Option.none(), (result) =>
-    AsyncResult.value(result as AsyncResult.AsyncResult<A, unknown>),
+  return Option.flatMap(
+    registry.getNodes().get(heldReader(atom))?.valueOption() ?? Option.none(),
+    (result) => AsyncResult.value(result as AsyncResult.AsyncResult<A, unknown>),
   );
 }
 
@@ -332,9 +367,10 @@ function editedQuery<A, E>(
   },
   idleTtlMs = 5 * 60_000,
 ): Atom.Writable<AsyncResult.AsyncResult<A, E>> {
+  inner = heldReader(inner);
   const existing = editedReaders.get(inner);
   if (existing !== undefined) return existing as Atom.Writable<AsyncResult.AsyncResult<A, E>>;
-  const shown = Atom.writable(
+  const edited = Atom.writable(
     (get) => {
       const result = get(inner);
       const edits = get(pullRequestPendingEditsAtom(reader.environmentId)).filter((edit) =>
@@ -348,6 +384,7 @@ function editedQuery<A, E>(
     (context, value: AsyncResult.AsyncResult<A, E>) => context.set(inner, value),
     (refresh) => refresh(inner),
   ).pipe(Atom.setIdleTTL(idleTtlMs));
+  const shown = checkedOnMount(edited);
   editableReaders.set(inner, reader as EditableReader);
   editedReaders.set(inner, shown);
   uneditedReaders.set(shown, inner);
@@ -809,7 +846,7 @@ function actionPatchedQuery<Input, A, E>(
     const edit = options.edit;
     const reader =
       edit === undefined
-        ? atom
+        ? checkedOnMount(atom)
         : editedQuery(
             atom,
             {
@@ -876,7 +913,7 @@ function actionPatchedQuery<Input, A, E>(
           if (next === shown.value)
             return lacking || (unrefreshed && pending !== undefined) ? reread() : undefined;
           yield* options.onAnswer?.(target, next, registry) ?? Effect.void;
-          const mounted = [atom, reader].some(
+          const mounted = [pullRequestHostAnswer(reader), reader].some(
             (shownBy) => (registry.getNodes().get(shownBy)?.listeners.size ?? 0) > 0,
           );
           if (!freshRead && (pending !== undefined || lacking || (unrefreshed && mounted)))
@@ -1569,7 +1606,9 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     mode: "serial",
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   } as const;
-  const heldActivity = writableQueryFamily(
+  // Nothing polls activity, so its reader also re-reads a stale success: a returning view would
+  // otherwise show the comments it left with until a refresh event arrives.
+  const activity = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:activity",
       persistence: persistQuery(PullRequestActivity),
@@ -1578,17 +1617,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       staleTimeMs: PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
       refreshTrigger: refRefreshTrigger,
     }),
+    PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
   );
-  // The held reader keeps the query built for its idle TTL, so the query's own check on mount
-  // does not run when a view returns. Nothing polls activity: without this layer a returning
-  // view shows the comments it left with until a refresh event arrives.
-  const activityReaders = Atom.family(
-    (held: ReturnType<typeof heldActivity>) =>
-      // `Atom.transform` forwards writes to a writable source; the layer's signature drops that.
-      held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)) as typeof held,
-  );
-  const activity = (target: Parameters<typeof heldActivity>[0]) =>
-    activityReaders(heldActivity(target));
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),
@@ -1683,7 +1713,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     [
       detail({ ...target, input: { ...target.input, allowStale: undefined } }),
       detail({ ...target, input: { ...target.input, allowStale: false } }),
-    ].filter((atom) => registry.getNodes().has(atom));
+    ].filter((atom) => registry.getNodes().has(heldReader(atom)));
   const detailReadVersions = Atom.family((source: ReturnType<typeof detail>) =>
     Atom.family((answer: ReturnType<typeof detailAnswers>) =>
       Atom.make((get) => {
@@ -1696,7 +1726,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     ),
   );
   const detailReadVersion = normalizePullRequestQuery((target) =>
-    detailReadVersions(detail(target))(detailAnswers(target)),
+    detailReadVersions(heldReader(detail(target)))(detailAnswers(target)),
   );
   const previewPersistence = persistQuery(PullRequestPreview);
   const previewQuery = (label: string) =>

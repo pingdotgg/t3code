@@ -697,6 +697,25 @@ export const revalidateOnMount =
     );
 
 /**
+ * For a reader whose idle TTL keeps `queries` built after its last view leaves, which skips their
+ * own check on mount. This layer has no TTL, so a returning view retries the ones that failed.
+ */
+export const retryFailedQueriesOnMount = <A, E>(
+  queries: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<A, E>>>,
+) => {
+  const retried = queries.map(revalidateOnMount(Number.POSITIVE_INFINITY));
+  return <B>(reader: Atom.Atom<B>): Atom.Atom<B> =>
+    Atom.transform(
+      reader,
+      (get) => {
+        for (const query of retried) get(query);
+        return get(reader);
+      },
+      { initialValueTarget: reader },
+    );
+};
+
+/**
  * A query result's data alone. A refetch always publishes a new result (a new
  * timestamp, `waiting` on and off), while equal data keeps its identity, so a
  * reader of only this skips the refetches that changed nothing.
@@ -847,8 +866,10 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             ),
             value,
           );
-        const emit = (value: A) =>
-          Effect.sync(() => get.setSelf(AsyncResult.success(share(value), { waiting: true }))).pipe(
+        const emit = (value: A, timestamp?: number) =>
+          Effect.sync(() =>
+            get.setSelf(AsyncResult.success(share(value), { waiting: true, timestamp })),
+          ).pipe(
             // A value set while the atom builds wins over the build's own
             // result, so a query that then settled synchronously would stay
             // waiting forever. Suspend on a promise (`yieldNow` is drained
@@ -875,7 +896,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                     options
                       .execute(
                         target.input,
-                        emit,
+                        (value) => emit(value),
                         Option.flatMap(
                           get.self<AsyncResult.AsyncResult<A, unknown>>(),
                           AsyncResult.value,
@@ -949,7 +970,8 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           ) {
             return cached.value;
           }
-          if (Option.isNone(previous) && Option.isSome(cached)) yield* emit(cached.value);
+          // The disk does not record the value's age; stamped now, it would outrank live reads.
+          if (Option.isNone(previous) && Option.isSome(cached)) yield* emit(cached.value, 0);
           // Readers must not wait on the disk: web saves one IndexedDB row per listed PR's stats.
           // The save ends with the query, so a removed environment's cache stays cleared.
           return yield* answer().pipe(

@@ -26,6 +26,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
@@ -194,7 +195,10 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
   const started = yield* Queue.unbounded<EnvironmentId>();
   const inFlight = new Map<EnvironmentId, number>();
   const maxInFlight = new Map<EnvironmentId, number>();
-  const releases = new Map<EnvironmentId, Queue.Queue<void>>();
+  const releases = new Map<
+    EnvironmentId,
+    Queue.Queue<Effect.Effect<void, EnvironmentRpcUnavailableError>>
+  >();
   const supervisors = new Map<
     EnvironmentId,
     EnvironmentSupervisor.EnvironmentSupervisor["Service"]
@@ -212,7 +216,7 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
             inFlight.set(environmentId, now);
             maxInFlight.set(environmentId, Math.max(maxInFlight.get(environmentId) ?? 0, now));
             yield* Queue.offer(started, environmentId);
-            yield* Queue.take(releases.get(environmentId)!);
+            yield* yield* Queue.take(releases.get(environmentId)!);
             return { relativeUrl: "/api/assets/token/image.png", expiresAt: 4_000_000_000_000 };
           }).pipe(
             Effect.ensuring(
@@ -224,7 +228,10 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
       },
     }) as unknown as RpcSession.RpcSession;
   for (const environmentId of environmentIds) {
-    releases.set(environmentId, yield* Queue.unbounded<void>());
+    releases.set(
+      environmentId,
+      yield* Queue.unbounded<Effect.Effect<void, EnvironmentRpcUnavailableError>>(),
+    );
     const session = yield* SubscriptionRef.make(Option.some(makeSession(environmentId)));
     sessions.set(environmentId, session);
     supervisors.set(
@@ -283,10 +290,15 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
     ),
   );
   return {
+    registry,
+    createUrls: atoms.createUrls,
     started,
     inFlight: (environmentId: EnvironmentId) => inFlight.get(environmentId) ?? 0,
     maxInFlight: (environmentId: EnvironmentId) => maxInFlight.get(environmentId) ?? 0,
-    release: (environmentId: EnvironmentId) => Queue.offer(releases.get(environmentId)!, undefined),
+    release: (
+      environmentId: EnvironmentId,
+      answer: Effect.Effect<void, EnvironmentRpcUnavailableError> = Effect.void,
+    ) => Queue.offer(releases.get(environmentId)!, answer),
     replaceSession: (environmentId: EnvironmentId) =>
       SubscriptionRef.set(sessions.get(environmentId)!, Option.some(makeSession(environmentId))),
     mountImages: (environmentId: EnvironmentId, count: number) => {
@@ -339,6 +351,42 @@ describe("asset URL requests", () => {
         yield* Queue.take(harness.started);
       }
       expect(harness.maxInFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
+    }),
+  );
+
+  it.effect("mints a failed URL of a batch again when the batch remounts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeAssetUrlHarness([remote]);
+      const batch = harness.createUrls({
+        environmentId: remote,
+        resources: [{ _tag: "attachment", attachmentId: "image" }],
+      });
+      const settled = AtomRegistry.toStream(harness.registry, batch).pipe(
+        Stream.filter((urls) => urls.every((url) => url._tag !== "Initial" && !url.waiting)),
+        Stream.runHead,
+        Effect.map((urls) => Option.getOrThrow(urls).map((url) => url._tag)),
+      );
+      const unmount = harness.registry.mount(batch);
+      yield* harness.release(remote);
+      expect(yield* settled).toEqual(["Success"]);
+
+      yield* harness.replaceSession(remote);
+      yield* harness.release(
+        remote,
+        Effect.fail(
+          new EnvironmentRpcUnavailableError({ environmentId: remote, message: "Gone." }),
+        ),
+      );
+      yield* Queue.take(harness.started);
+      yield* Queue.take(harness.started);
+      expect(yield* settled).toEqual(["Failure"]);
+
+      unmount();
+      yield* Effect.yieldNow;
+      yield* harness.release(remote);
+      harness.registry.mount(batch);
+      yield* Effect.yieldNow;
+      expect(yield* settled).toEqual(["Success"]);
     }),
   );
 });

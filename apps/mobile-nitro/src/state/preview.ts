@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
+import { retryFailedQueriesOnMount } from "@t3tools/client-runtime/state/runtime";
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -76,13 +77,16 @@ function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPrev
 
 const PREVIEW_TABS_IDLE_TTL_MS = 5 * 60_000;
 
+const previewListAtom = (ref: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) =>
+  previewEnvironment.list({ environmentId: ref.environmentId, input: { threadId: ref.threadId } });
+
 const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const ref = parseScopedThreadKey(threadKey);
   if (ref === null) return emptyTabsAtom;
-  const listAtom = previewEnvironment.list({
-    environmentId: ref.environmentId,
-    input: { threadId: ref.threadId },
-  });
+  const listAtom = previewListAtom(ref);
   const eventsAtom = previewEnvironment.events({ environmentId: ref.environmentId, input: {} });
   return Atom.make((get) => {
     let disposed = false;
@@ -155,15 +159,21 @@ const sameServerBrowserTabs = (previous: ServerBrowserTabs, next: ServerBrowserT
 
 // A list or event that leaves the thread's server tabs as they were notifies no one, so the
 // thread screen does not re-render each time it reads the list again.
-const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
-  Atom.make((get): ServerBrowserTabs => {
+const serverBrowserTabsAtom = Atom.family((threadKey: string) => {
+  const ref = parseScopedThreadKey(threadKey);
+  return Atom.make((get): ServerBrowserTabs => {
     const tabs = get(threadPreviewTabsAtom(threadKey));
     return {
       tabs: tabs.sessions.filter((session) => session.runtime === "server"),
       loaded: tabs.listed,
     };
-  }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(1_000)),
-);
+  }).pipe(
+    Atom.withEquality(sameServerBrowserTabs),
+    Atom.setIdleTTL(1_000),
+    // Outermost: the TTLs here and on the thread's tabs would otherwise skip the list's retry.
+    retryFailedQueriesOnMount(ref === null ? [] : [previewListAtom(ref)]),
+  );
+});
 const emptyServerBrowserTabsAtom = Atom.make<ServerBrowserTabs>({ tabs: [], loaded: false });
 const serverBrowserTabCountAtom = Atom.family((threadKey: string) =>
   Atom.make((get) => get(serverBrowserTabsAtom(threadKey)).tabs.length),
