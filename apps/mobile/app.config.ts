@@ -552,14 +552,11 @@ const config: ExpoConfig = {
         dark: {
           backgroundColor: "#0a0a0a",
         },
-        // The welcome animation starts from this exact frame (WelcomeIntro). The legacy
-        // full-screen mode is the only way to fit it to the screen width.
         ios: {
-          image: "./assets/splash/welcome-light.png",
-          resizeMode: "contain",
-          enableFullScreenImage_legacy: true,
+          image: "./assets/truhub/production-ios-1024.png",
+          imageWidth: 72,
           dark: {
-            image: "./assets/splash/welcome-dark.png",
+            image: "./assets/truhub/production-ios-1024.png",
             backgroundColor: "#000000",
           },
         },
