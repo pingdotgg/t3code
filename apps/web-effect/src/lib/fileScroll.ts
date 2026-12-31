@@ -158,6 +158,9 @@ export const keepFileScroll = Effect.fn("keepFileScroll")(function* (
   const save = () => {
     saveFrame = undefined;
     if (restoring || key === undefined || !scroller.isConnected) return;
+    // A closing dialog hides its file before the view unmounts, which reads a scroll of 0; the
+    // panel it moves to takes the last read instead, as apps/web.
+    if (scroller.getClientRects().length === 0) return;
     if (touched) tookOver = true;
     const position =
       scroller.scrollTop === 0 ? { line: null, offset: 0 } : readingPosition(scroller, rows);

@@ -618,17 +618,6 @@ export const SidebarOpenPreference = UiAtom.share(
   { name: "SidebarOpenPreference", schema: Schema.Boolean },
 );
 
-/** The Router's index of the current history entry; 0 when this tab opened on it. */
-const sessionIndex = () => {
-  if (typeof window === "undefined") return 0;
-  const state: unknown = window.history.state;
-  if (typeof state !== "object" || state === null || !("effect/ui" in state)) return 0;
-  const saved: unknown = state["effect/ui"];
-  return typeof saved === "object" && saved !== null && "index" in saved
-    ? Number(saved.index) || 0
-    : 0;
-};
-
 /** apps/web's Escape on a page: back when this tab came from another entry, else home. */
 export class BackInSession extends Command.Service<BackInSession>()("t3/BackInSession", {
   args: {},
@@ -639,7 +628,8 @@ export class BackInSession extends Command.Service<BackInSession>()("t3/BackInSe
       Router.Router,
       (router) => () =>
         Effect.suspend((): Effect.Effect<AppMessage | Component.Noop> =>
-          sessionIndex() > 0
+          // The Router's history index is 0 on the entry this tab opened on.
+          router.location().index > 0
             ? router.back.pipe(Effect.as(Component.noop))
             : Effect.succeed(AppMessage.RequestedGoHome()),
         ),

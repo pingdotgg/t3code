@@ -107,6 +107,31 @@ it.live("a file shown again goes back to where it was read, as apps/web", () =>
   }),
 );
 
+it.live(
+  "a file moved from the dialog to the panel keeps its reading position, as apps/web (#69320)",
+  () =>
+    Effect.gen(function* () {
+      const props = { positionKey: "env:thread:/repo:moved.ts", revealLine: 0 };
+      const read = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const container = yield* shown(props);
+          yield* readTo(4000);
+          const read = reading();
+          // A closing dialog hides its contents before they unmount, which reads a scroll of 0.
+          container.style.display = "none";
+          return read;
+        }),
+      );
+      expect(read?.line).toBeGreaterThan(150);
+      yield* Effect.scoped(
+        Effect.andThen(
+          shown(props),
+          Effect.promise(() => backAt(read)),
+        ),
+      );
+    }),
+);
+
 it.live("a file opened from a line link comes back where it was read, as apps/web (#65716)", () =>
   Effect.gen(function* () {
     const props = { positionKey: "env:thread:/repo:linked.ts", revealLine: 200 };

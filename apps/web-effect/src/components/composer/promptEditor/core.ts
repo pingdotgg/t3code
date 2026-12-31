@@ -1247,6 +1247,27 @@ export function createPromptEditor(
             event.preventDefault();
             return true;
           }
+          // Chromium leaves the caret one character early per newline when a dictation tool inserts
+          // several lines at once, so insert them one by one. ProseMirror still reads a single edit.
+          // It reads a lone newline as Enter, so that stays native.
+          const { data } = event;
+          if (
+            event.inputType === "insertText" &&
+            data?.includes("\n") &&
+            /\S/.test(data) &&
+            !view.composing
+          ) {
+            const { ownerDocument } = view.dom;
+            let replayed = false;
+            data.split(/\r\n?|\n/).forEach((line, index) => {
+              if (index > 0) replayed = ownerDocument.execCommand("insertParagraph") || replayed;
+              if (line) replayed = ownerDocument.execCommand("insertText", false, line) || replayed;
+            });
+            // Firefox refuses these while a script's own execCommand runs; its native edit goes ahead.
+            if (!replayed) return false;
+            event.preventDefault();
+            return true;
+          }
           return false;
         },
         // The composer's own key handling runs first, on the document; a key it used is done.
