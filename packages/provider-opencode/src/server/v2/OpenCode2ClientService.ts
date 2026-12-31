@@ -40,8 +40,14 @@ export class OpenCode2SilentStreamError extends Schema.TaggedError<OpenCode2Sile
   }
 }
 
+type ExecutionFailedEvent = Extract<OpenCodeEvent, { readonly type: "session.execution.failed" }>;
+
+/** The pinned schema drops `error.retryAfterMs`, so it is carried beside the decoded event. */
+export type OpenCode2ExecutionFailed = ExecutionFailedEvent & { readonly retryAfterMs?: number };
+
 export type OpenCode2StreamEvent =
-  | OpenCodeEvent
+  | Exclude<OpenCodeEvent, ExecutionFailedEvent>
+  | OpenCode2ExecutionFailed
   | OpenCode2UnreadableTerminal
   | OpenCode2UnreadableStart;
 
