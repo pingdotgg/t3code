@@ -600,6 +600,35 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "keeps threads of different checkouts out of one process, where agy merges their rules",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.controls.selected = yield* h.makeExecutable("1.6.7", { agentVersion: "1.6.7" });
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        for (const name of ["worktree", "main"]) {
+          const threadId = ThreadId.make(`thread-antigravity-${name}`);
+          const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: `t3-ag-${name}-` }),
+          });
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-${name}`),
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        }
+        expect(
+          (yield* h.readRequests).filter((request) => request.method === "session/new"),
+        ).toHaveLength(2);
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(2);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "references linked global skills without widening permissions in any runtime mode",
     () =>
       Effect.gen(function* () {
