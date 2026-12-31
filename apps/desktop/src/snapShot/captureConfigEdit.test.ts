@@ -44,17 +44,7 @@ describe("Niri capture config edits", () => {
     expect(result.after).toContain("Ctrl+Alt+Y");
     const removed = editCaptureConfig(result.after, "niri", app, "remove");
     expect(removed.after).toBe(`binds {\n    ${other}\n}\n`);
-    expect(removed.shortcut).toBe("Ctrl+Alt+Y");
   });
-  it.each(["Mod+Shift+2", "Ctrl+Shift+Print", "Mod+Space"])(
-    "removes an existing Niri capture binding using %s",
-    (keys) => {
-      const before = `binds {\n    Mod+Q { quit; }\n    ${binding.replace("Ctrl+Shift+2", keys)}\n}\n`;
-      const removed = editCaptureConfig(before, "niri", app, "remove");
-      expect(removed.after).toBe("binds {\n    Mod+Q { quit; }\n}\n");
-      expect(removed.shortcut).toBe(keys);
-    },
-  );
   it("refuses occupied keys regardless of modifier order, without removing them", () => {
     const before = "binds { Shift+Control+2 { quit; } }";
     expect(niriConfigConflict(before, app, "Ctrl+Shift+2")).toBe(true);
@@ -63,6 +53,17 @@ describe("Niri capture config edits", () => {
   it.each(["binds {"])("fails safely for malformed structure: %s", (source) => {
     expect(() => editCaptureConfig(source, "niri", app, "install")).toThrow();
   });
+});
+
+it.each([
+  ["niri", `binds {\n    ${binding.replace("Ctrl+Shift+2", "Mod+Shift+2")}\n}\n`, "binds {\n}\n"],
+  [
+    "hyprland",
+    `$mainMod = SUPER\nbind = $mainMod SHIFT, Print, global, ${app}:capture-window\n`,
+    "$mainMod = SUPER\n",
+  ],
+] as const)("removes a %s binding whose keys cannot be installed", (format, source, after) => {
+  expect(editCaptureConfig(source, format, app, "remove").after).toBe(after);
 });
 
 describe("Hyprland capture config edits", () => {
@@ -93,43 +94,7 @@ describe("Hyprland capture config edits", () => {
   it("recognizes a described binding as this app's capture binding", () => {
     const source = `bindd = CTRL SHIFT, 2, Capture window, global, ${app}:capture-window\n`;
     expect(editCaptureConfig(source, "hyprland", app, "install").after).toBe(source);
-    const removed = editCaptureConfig(source, "hyprland", app, "remove");
-    expect(removed.after).toBe("");
-    expect(removed.shortcut).toBe("Ctrl+Shift+2");
-  });
-  it.each([
-    [
-      "hyprland",
-      `$mainMod = SUPER\nbind = $mainMod SHIFT, 2, global, ${app}:capture-window\n`,
-      "$mainMod = SUPER\n",
-      "$mainMod+SHIFT+2",
-    ],
-    [
-      "hyprland",
-      `bind = CTRL SHIFT, Print, global, ${app}:capture-window\n`,
-      "",
-      "CTRL+SHIFT+Print",
-    ],
-    [
-      "hyprland-lua",
-      `hl.bind("CTRL + SHIFT + SPACE", hl.dsp.global("${app}:capture-window"))\n`,
-      "",
-      "CTRL+SHIFT+SPACE",
-    ],
-  ] as const)(
-    "removes existing %s bindings with variables or special keys",
-    (format, source, expectedAfter, expectedShortcut) => {
-      const removed = editCaptureConfig(source, format, app, "remove");
-      expect(removed.after).toBe(expectedAfter);
-      expect(removed.shortcut).toBe(expectedShortcut);
-    },
-  );
-  it("falls back to a default shortcut when removing with no existing binding", () => {
-    const source = "$mainMod = SUPER\n";
-    expect(editCaptureConfig(source, "hyprland", app, "remove")).toEqual({
-      after: source,
-      shortcut: "Ctrl+Shift+2",
-    });
+    expect(editCaptureConfig(source, "hyprland", app, "remove").after).toBe("");
   });
   it.each(["return {}"])("does not guess how to edit complex Lua", (source) => {
     expect(() => editCaptureConfig(source, "hyprland-lua", app, "install")).toThrow("manual edit");

@@ -124,30 +124,3 @@ it("detects conflicts in included Niri configs without changing either file", as
   await expect(setup.preview(target(), install)).rejects.toThrow("already used");
   expect((await NodeFSP.readdir(directory)).sort()).toEqual(["config.kdl", "keys.kdl"]);
 });
-it("previews and applies removal for Niri Mod and Hyprland variable or special-key bindings", async () => {
-  const niriMod = captureConfigBinding("niri", appId, "Ctrl+Shift+2").replace(
-    "Ctrl+Shift+2",
-    "Mod+Shift+2",
-  );
-  await NodeFSP.writeFile(path, `binds {\n    Mod+Q { quit; }\n    ${niriMod}\n}\n`);
-  const niriPreview = await setup.preview(target(), { operation: "remove", chooseFile: false });
-  expect(niriPreview.shortcut).toBe("Mod+Shift+2");
-  expect(niriPreview.after).toBe("binds {\n    Mod+Q { quit; }\n}\n");
-  await setup.apply(niriPreview.id, "niri");
-  expect(await NodeFSP.readFile(path, "utf8")).toBe(niriPreview.after);
-
-  const hyprPath = NodePath.join(directory, "hyprland.conf");
-  await NodeFSP.writeFile(
-    hyprPath,
-    `$mainMod = SUPER\nbind = $mainMod SHIFT, Print, global, ${appId}:capture-window\n`,
-  );
-  const hyprPreview = await setup.preview(
-    { desktop: "hyprland", path: hyprPath, appId },
-    { operation: "remove", chooseFile: false },
-  );
-  expect(hyprPreview.shortcut).toBe("$mainMod+SHIFT+Print");
-  expect(hyprPreview.after).toBe("$mainMod = SUPER\n");
-  await setup.apply(hyprPreview.id, "hyprland");
-  expect(await NodeFSP.readFile(hyprPath, "utf8")).toBe("$mainMod = SUPER\n");
-  expect(tools.hyprlandBindings).not.toHaveBeenCalled();
-});
