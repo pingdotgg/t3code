@@ -1588,6 +1588,7 @@ function ThreadDetailBody(
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    answering?: RuntimeRequestId,
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
@@ -1607,10 +1608,22 @@ function ThreadDetailBody(
     // empty submit, a queued-message edit, or `/feedback` leaves approvals alone.
     const approvalsToDecline = props.activePendingApprovals;
     const declineBeforeDispatch =
-      approvalsToDecline.length > 0 && props.activePendingUserInput === null
+      answering !== undefined ||
+      (approvalsToDecline.length > 0 && props.activePendingUserInput === null)
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
+            // The request can close while a pasted image holds the send back.
+            if (
+              answering !== undefined &&
+              !currentPendingApprovals().some((approval) => approval.requestId === answering)
+            ) {
+              Dialog.alert(
+                gt`Approval feedback`,
+                gt`This request is no longer open, so your message wasn't sent. Send it again if you still want to.`,
+              );
+              return false;
+            }
             const feedbackTarget = approvalsToDecline[0];
             if (feedbackTarget?.supportsFeedback) {
               if (hasAttachmentsOrContext) {
@@ -2355,6 +2368,12 @@ function ThreadDetailBody(
                         redirectsApproval={
                           props.activePendingApprovals.length > 0 &&
                           props.activePendingUserInput === null
+                        }
+                        feedbackRequestId={
+                          props.activePendingUserInput === null &&
+                          props.activePendingApprovals[0]?.supportsFeedback
+                            ? props.activePendingApprovals[0].requestId
+                            : undefined
                         }
                         canStopThread={props.canStopThread}
                         environmentId={props.environmentId}

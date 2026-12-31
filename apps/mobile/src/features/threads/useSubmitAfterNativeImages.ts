@@ -1,7 +1,11 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 
-type HeldSend = { readonly followUp?: ActiveTurnComposerAction };
+type HeldSend = {
+  readonly followUp?: ActiveTurnComposerAction;
+  readonly answering?: RuntimeRequestId;
+};
 type PasteState = {
   readonly pendingImages: number;
   readonly pendingText: number;
@@ -76,9 +80,9 @@ function createPasteQueue() {
         missingImages += delta;
       } else if (delta < 0) finish(-delta, true);
     },
-    deferSend: (followUp?: ActiveTurnComposerAction) => {
+    deferSend: (followUp?: ActiveTurnComposerAction, answering?: RuntimeRequestId) => {
       if (!pending) return false;
-      held = { followUp };
+      held = { followUp, answering };
       return true;
     },
     take: (send: HeldSend) => {
@@ -103,7 +107,7 @@ export function useSubmitAfterNativeImages(props: {
   readonly readResetGeneration: () => number;
   readonly blocked: boolean;
   readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
-  readonly onSubmit: (followUp?: ActiveTurnComposerAction) => void;
+  readonly onSubmit: (followUp?: ActiveTurnComposerAction, answering?: RuntimeRequestId) => void;
 }) {
   const { draftKey } = props;
   const generation = props.readResetGeneration();
@@ -117,7 +121,7 @@ export function useSubmitAfterNativeImages(props: {
   );
   const sendReleased = useEffectEvent((send: HeldSend) => {
     if (generation === props.readResetGeneration() && queue.take(send))
-      props.onSubmit(send.followUp);
+      props.onSubmit(send.followUp, send.answering);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submit from the render containing both the transcript and imported paste
   useEffect(() => {
