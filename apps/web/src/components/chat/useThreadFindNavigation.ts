@@ -179,10 +179,10 @@ function revealThreadFindMatch(
   state.positionedEntries = entries;
 
   state.revealedMatch = matchKey;
-  notifyJump();
   const scroll = list?.getState?.().scroll;
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
   if (Math.abs(delta) >= 1 && typeof scroll === "number") {
+    notifyJump();
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
     requestAnimationFrame(() => {
       if (!stillCurrent()) return;
