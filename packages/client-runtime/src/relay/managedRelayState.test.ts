@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, vi } from "vite-plus/test";
@@ -18,6 +19,7 @@ import * as ManagedRelay from "./managedRelay.ts";
 import {
   createManagedRelaySession,
   deregisterManagedRelayEnvironment,
+  managedRelayCredentialWakeups,
   ManagedRelaySessionError,
   managedRelaySessionAtom,
   setManagedRelaySession,
@@ -220,6 +222,47 @@ describe("createRelaySessionRestore", () => {
       restore.forget();
       expect(saved()).toBeNull();
       expect(restore.restore([relayMachine])).toBe(false);
+    }),
+  );
+
+  it("drops the restored account as soon as Clerk names another", () => {
+    const { restore, saved } = launch("user-1");
+    restore.restore([relayMachine]);
+    // Preparing the new account comes after this, and can fail.
+    restore.observe("user-2");
+    expect(registry.get(managedRelaySessionAtom)).toBeNull();
+    expect(saved()).toBeNull();
+  });
+
+  it("does not restore an account once Clerk has named one", () => {
+    const { restore } = launch("user-1");
+    restore.observe("user-2");
+    expect(restore.restore([relayMachine])).toBe(false);
+    expect(registry.get(managedRelaySessionAtom)).toBeNull();
+  });
+
+  it.effect("wakes connections again once Clerk can give the restored account tokens", () =>
+    Effect.gen(function* () {
+      const { restore } = launch("user-1");
+      const wakeups: Array<string> = [];
+      yield* managedRelayCredentialWakeups(registry).pipe(
+        Stream.runForEach((reason) => Effect.sync(() => wakeups.push(reason))),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      restore.restore([relayMachine]);
+      yield* TestClock.adjust("1 second");
+      expect(wakeups).toEqual(["credentials-loaded"]);
+
+      const readClerkToken = async () => "token-1";
+      for (const _ of ["Clerk loads", "Clerk emits again"]) {
+        setManagedRelaySession(registry, {
+          accountId: "user-1",
+          readClerkToken: restore.remember("user-1", readClerkToken),
+        });
+        yield* TestClock.adjust("1 second");
+      }
+      expect(wakeups).toEqual(["credentials-loaded", "credentials-loaded"]);
     }),
   );
 });

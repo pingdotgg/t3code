@@ -102,6 +102,7 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     releaseAgentAwarenessRelayTokenProvider();
     setManagedRelaySession(appAtomRegistry, null);
   },
+  onAccountObserved: relaySessionRestore.observe,
   // A not-yet-presented onboarding request belongs to the account that left.
   onSignOutTransition: clearConnectOnboardingRequest,
   cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),

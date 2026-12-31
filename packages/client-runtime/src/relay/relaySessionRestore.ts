@@ -2,7 +2,11 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { type ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { hasRelayRoute } from "../connection/routes.ts";
-import { type ManagedRelaySessionInput, setManagedRelaySession } from "./managedRelayState.ts";
+import {
+  announceClerkHandover,
+  type ManagedRelaySessionInput,
+  setManagedRelaySession,
+} from "./managedRelayState.ts";
 
 type ClerkTokenReader = ManagedRelaySessionInput["readClerkToken"];
 
@@ -23,6 +27,11 @@ export interface RelaySessionRestore {
    * Returns whether it activated one.
    */
   readonly restore: (entries: Iterable<ConnectionCatalogEntry>) => boolean;
+  /**
+   * Clerk named the signed-in account, before anything else runs for it. Another account's
+   * restored session ends here, so a failure while the new one is prepared cannot keep it.
+   */
+  readonly observe: (accountId: string) => void;
   /**
    * Records the signed-in account for the next launch and hands its reader to waiting reads.
    * Returns the reader for that account's session: a restored session keeps the one it has, so a
@@ -46,6 +55,18 @@ export function createRelaySessionRestore(
     | undefined;
   let restored = false;
   let clerkLoaded = false;
+  let awaitsClerk = false;
+  const dropRestored = () => {
+    restoredSession?.handOver(readNoToken);
+    restoredSession = undefined;
+  };
+  const forgetSaved = () => {
+    try {
+      storage.remove();
+    } catch {
+      // A stale record only restores a session Clerk replaces or ends once it loads.
+    }
+  };
   return {
     restore(entries) {
       // Launch only: once Clerk has named the account, its own reader is the one to keep.
@@ -77,8 +98,16 @@ export function createRelaySessionRestore(
           release();
         },
       };
+      awaitsClerk = true;
       setManagedRelaySession(registry, { accountId, readClerkToken: read });
       return true;
+    },
+    observe(accountId) {
+      clerkLoaded = true;
+      if (restoredSession === undefined || restoredSession.accountId === accountId) return;
+      dropRestored();
+      setManagedRelaySession(registry, null);
+      forgetSaved();
     },
     remember(accountId, read) {
       clerkLoaded = true;
@@ -87,6 +116,8 @@ export function createRelaySessionRestore(
       restoredSession?.handOver(keepsReader ? read : readNoToken);
       const sessionReader = keepsReader ? restoredSession!.read : read;
       if (!keepsReader) restoredSession = undefined;
+      else if (awaitsClerk) announceClerkHandover(registry);
+      awaitsClerk = false;
       try {
         if (storage.get() !== accountId) storage.set(accountId);
       } catch {
@@ -96,13 +127,8 @@ export function createRelaySessionRestore(
     },
     forget() {
       clerkLoaded = true;
-      restoredSession?.handOver(readNoToken);
-      restoredSession = undefined;
-      try {
-        storage.remove();
-      } catch {
-        // A stale record only restores a session Clerk replaces or ends once it loads.
-      }
+      dropRestored();
+      forgetSaved();
     },
   };
 }

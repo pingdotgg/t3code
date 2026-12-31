@@ -465,6 +465,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
 
   yield* connectivity.changes.pipe(
     Stream.changes,
+    // The first status says how the device is, not that it came back online.
+    Stream.dropWhile((networkStatus) => networkStatus !== "offline"),
     Stream.runForEach((networkStatus) =>
       networkStatus === "offline"
         ? SubscriptionRef.update(state, (current) => ({
@@ -488,7 +490,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
             if (
               reason === "credentials-loaded" &&
               Option.isSome(identity) &&
-              Option.getOrUndefined(yield* Ref.get(refreshedIdentity)) === identity.value
+              Option.getOrUndefined(yield* Ref.get(refreshedIdentity)) === identity.value &&
+              Option.isNone((yield* SubscriptionRef.get(state)).error)
             ) {
               return;
             }

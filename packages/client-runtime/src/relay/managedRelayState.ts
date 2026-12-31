@@ -212,18 +212,37 @@ export function setManagedRelaySession(
   registry.set(managedRelaySessionAtom, createManagedRelaySession(input));
 }
 
-/** Tells connections when the T3 Connect account loads at launch, changes or signs out. */
+const clerkHandoverAtom = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("managed-relay-clerk-handover"),
+);
+
+/** Clerk loaded for an account a launch restored: whatever gave up on its token can go again. */
+export const announceClerkHandover = (registry: AtomRegistry.AtomRegistry): void =>
+  registry.update(clerkHandoverAtom, (count) => count + 1);
+
+/**
+ * Tells connections when the T3 Connect account loads at launch, changes or signs out. A restored
+ * account loads twice: once by name, and again when Clerk can give it tokens.
+ */
 export function managedRelayCredentialWakeups(
   registry: AtomRegistry.AtomRegistry,
 ): Stream.Stream<"credentials-loaded" | "credentials-changed"> {
+  const handovers = AtomRegistry.toStream(registry, clerkHandoverAtom).pipe(
+    Stream.drop(1),
+    Stream.map(() => "credentials-loaded" as const),
+  );
   return AtomRegistry.toStream(registry, managedRelaySessionAtom).pipe(
     Stream.map((session) => session?.accountId ?? null),
     Stream.changes,
     Stream.zipWithPrevious,
     Stream.drop(1),
     Stream.map(([previous]) =>
-      Option.getOrNull(previous) === null ? "credentials-loaded" : "credentials-changed",
+      Option.getOrNull(previous) === null
+        ? ("credentials-loaded" as const)
+        : ("credentials-changed" as const),
     ),
+    Stream.merge(handovers),
   );
 }
 

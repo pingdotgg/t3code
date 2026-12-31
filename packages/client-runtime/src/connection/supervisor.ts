@@ -1259,8 +1259,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       replacementReady = true;
       return "reset" as const;
     }
-    // Only a session over T3 Connect holds the old account's credential.
-    if (next._tag === "Wakeup" && next.reason === "credentials-changed" && isRelayLease(lease)) {
+    // Only a session that signed in through T3 Connect holds the old account's credential. A
+    // learned direct route does too.
+    if (
+      next._tag === "Wakeup" &&
+      next.reason === "credentials-changed" &&
+      (isRelayLease(lease) ||
+        signsInThroughConnect(
+          (yield* currentRoutes).find(
+            (route) => connectionRouteId(route.target) === connectionRouteId(lease.prepared.target),
+          ),
+        ))
+    ) {
       yield* logManagedRelayAccountChange;
       yield* dropReplacement;
       return "end" as const;

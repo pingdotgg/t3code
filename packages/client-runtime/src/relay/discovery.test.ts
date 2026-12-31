@@ -395,9 +395,10 @@ describe("RelayEnvironmentDiscovery", () => {
             status(environment, "online"),
           );
         }
+        yield* discovery.refresh;
         // The first network status is not a reconnect.
         yield* TestClock.adjust("1 second");
-        yield* discovery.refresh;
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
 
         yield* harness.wake("credentials-loaded");
         yield* TestClock.adjust("1 second");
@@ -406,7 +407,23 @@ describe("RelayEnvironmentDiscovery", () => {
 
         yield* harness.wake("credentials-changed");
         yield* Deferred.await(harness.secondListCall);
+        yield* TestClock.adjust("1 second");
         expect(yield* Ref.get(harness.listCalls)).toBe(2);
+
+        // A list that failed, as when Clerk loads long after the account, runs again.
+        yield* Ref.set(
+          harness.listFailure,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "list relay-managed environments",
+            cause: new Error("No token yet."),
+          }),
+        );
+        yield* discovery.refresh;
+        yield* Ref.set(harness.listFailure, null);
+        yield* harness.wake("credentials-loaded");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(4);
+        expect(Option.isNone((yield* SubscriptionRef.get(discovery.state)).error)).toBe(true);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
