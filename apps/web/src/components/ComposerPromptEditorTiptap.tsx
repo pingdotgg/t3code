@@ -1472,11 +1472,15 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
                   words: [],
                 };
               }
+              const typed = right > to;
+              // Text typed after words below a code block keeps their line out of the code.
+              const leavesCode = typed && !tr.doc.resolve(from).sameParent(tr.doc.resolve(to));
               return {
                 ...range,
-                from,
+                from: leavesCode ? tr.doc.resolve(to).start() : from,
                 to,
-                typedAfterPreview: range.typedAfterPreview || right > to,
+                words: leavesCode ? [] : range.words,
+                typedAfterPreview: range.typedAfterPreview || typed,
               };
             });
           },
@@ -1572,6 +1576,14 @@ function attachVoiceLivePreview(
       const replaced = existing?.replaced ?? tr.doc.slice(from, to);
       const shared = occupied.has(offset);
       if (!anchor.edited && start !== end) occupied.add(offset);
+      // An offset past the closing fence maps into the code, so these words need their own line below.
+      const belowCode =
+        !replaced.size &&
+        !shared &&
+        start !== end &&
+        offset === map.value.length &&
+        tr.doc.resolve(from).parent.type.spec.code &&
+        anchor.appendBoundary?.(map.value, text.slice(start, end)) === "line";
       const split = Math.max(start, Math.min(end, preview.committed.length));
       const next = voicePreviewText(
         anchor.edited
@@ -1583,7 +1595,12 @@ function attachVoiceLivePreview(
               ? ""
               : map.value.slice(anchor.appendBoundary ? 0 : Math.max(0, offset - 16), offset),
           after: replaced.size || shared ? "" : map.value.slice(offset, offset + 16),
-          separator: shared && start !== end ? text.slice(0, start).match(/\s+$/u)?.[0] : undefined,
+          // Two characters, like the two positions between the code and the next line.
+          separator: belowCode
+            ? "\n\n"
+            : shared && start !== end
+              ? text.slice(0, start).match(/\s+$/u)?.[0]
+              : undefined,
           typedAfterPreview: !!anchor.typedAfterPreview,
           appendBoundary: anchor.appendBoundary,
           locale,
@@ -1592,8 +1609,15 @@ function attachVoiceLivePreview(
       );
       // Keep the unmodified prefix in place. ProseMirror maps the real caret
       // and any selection through just the updated suffix.
-      const current = tr.doc.textBetween(from, to);
-      if (!existing && replaced.size) {
+      const current = tr.doc.textBetween(from, to, "\n\n");
+      if (belowCode && from === to) {
+        const { anchor: selected, head } = tr.selection;
+        const words = state.schema.text(next.text.slice(2));
+        tr.insert(from + 1, state.schema.nodes.paragraph!.create(null, words));
+        if (head === from) {
+          tr.setSelection(TextSelection.create(tr.doc, selected, from + next.text.length));
+        }
+      } else if (!existing && replaced.size) {
         tr.insertText(next.text, from, to);
         tr.setSelection(TextSelection.create(tr.doc, from + next.text.length));
       } else if (current !== next.text) {
@@ -1669,7 +1693,9 @@ function attachVoiceLivePreview(
     const next = anchors.map((anchor, i) => {
       const range = ranges?.[i];
       if (!range || !transaction.docChanged) return anchor;
-      const offset = offsetAt(range.from);
+      const offset = doc.resolve(range.from).sameParent(doc.resolve(range.to))
+        ? offsetAt(range.from)
+        : map.value.length;
       return {
         ...anchor,
         text: map.value,
