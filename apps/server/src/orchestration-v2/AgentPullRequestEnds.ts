@@ -40,34 +40,33 @@ export class AgentPullRequestEnds extends Context.Service<
   }
 >()("t3/orchestration-v2/AgentPullRequestEnds") {}
 
-export const layer = Layer.effect(
-  AgentPullRequestEnds,
-  Effect.gen(function* () {
-    const byThread = new Map<ThreadId, Map<string, AgentPullRequestEnd>>();
-    const endedMerges = yield* Queue.unbounded<{ threadId: ThreadId; id: string }>();
-    let calls = 0;
-    return AgentPullRequestEnds.of({
-      byThread,
-      endedMerges,
-      trackMerge: Effect.fn("AgentPullRequestEnds.trackMerge")(function* <A, E, R>(
-        threadId: ThreadId,
-        named: ReadonlySet<string>,
-        merge: Effect.Effect<A, E, R>,
-      ) {
-        const id = `merge-tool:${++calls}`;
-        const ends = byThread.get(threadId) ?? new Map<string, AgentPullRequestEnd>();
-        byThread.set(threadId, ends);
-        ends.set(id, { named, succeeded: false, viaTool: true });
-        return yield* merge.pipe(
-          Effect.onExit((exit) => {
-            ends.set(id, { named, succeeded: Exit.isSuccess(exit), viaTool: true });
-            return Queue.offer(endedMerges, { threadId, id });
-          }),
-        );
-      }),
-    });
-  }),
-);
+const make = Effect.gen(function* () {
+  const byThread = new Map<ThreadId, Map<string, AgentPullRequestEnd>>();
+  const endedMerges = yield* Queue.unbounded<{ threadId: ThreadId; id: string }>();
+  let calls = 0;
+  return AgentPullRequestEnds.of({
+    byThread,
+    endedMerges,
+    trackMerge: Effect.fn("AgentPullRequestEnds.trackMerge")(function* <A, E, R>(
+      threadId: ThreadId,
+      named: ReadonlySet<string>,
+      merge: Effect.Effect<A, E, R>,
+    ) {
+      const id = `merge-tool:${++calls}`;
+      const ends = byThread.get(threadId) ?? new Map<string, AgentPullRequestEnd>();
+      byThread.set(threadId, ends);
+      ends.set(id, { named, succeeded: false, viaTool: true });
+      return yield* merge.pipe(
+        Effect.onExit((exit) => {
+          ends.set(id, { named, succeeded: Exit.isSuccess(exit), viaTool: true });
+          return Queue.offer(endedMerges, { threadId, id });
+        }),
+      );
+    }),
+  });
+});
+
+export const layer = Layer.effect(AgentPullRequestEnds, make);
 
 export const endsPullRequest = ({ named }: AgentPullRequestEnd, key: ThreadPullRequestKey) =>
   named === "any" || named.has(key.number) || named.has(threadPullRequestKeyOf(key));
