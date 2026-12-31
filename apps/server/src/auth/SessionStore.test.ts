@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- another process has to hold the SQLite lock
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -84,6 +88,51 @@ const makeDiskSessionStoreLayer = Effect.fn("makeDiskSessionStoreLayer")(functio
     ),
   );
 });
+
+it.live("issues a CLI session while another process writes for longer than one busy timeout", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-session-lock-" });
+    const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {
+      baseDirIsExplicit: true,
+    });
+    yield* ServerConfig.ensureServerDirectories(paths);
+    const layerConfig = layerServerConfig({ ...paths, baseDir });
+    yield* Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      // The CLI connection waits on the event loop, so only another process can release the lock.
+      const writer = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeChildProcess.spawn(
+            process.execPath,
+            [
+              "-e",
+              `const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+                   db.exec("BEGIN IMMEDIATE");
+                   console.log("locked");
+                   setTimeout(() => db.exec("COMMIT"), 6000);`,
+              paths.dbPath,
+            ],
+            { stdio: ["ignore", "pipe", "inherit"] },
+          ),
+        ),
+        (child) => Effect.sync(() => child.kill()),
+      );
+      yield* Effect.promise(() => NodeEvents.EventEmitter.once(writer.stdout, "data"));
+      const issued = yield* sessions.issue({ subject: "cli" });
+      expect((yield* sessions.verify(issued.token)).sessionId).toBe(issued.sessionId);
+    }).pipe(
+      Effect.provide(
+        SessionStore.layer.pipe(
+          Layer.provide(SqlitePersistence.layerCliConfig),
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),
+          Layer.provide(layerConfig),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.layer", (it) => {
   it.effect.each(["revoke", "revokeAllExcept", "replace"] as const)(
