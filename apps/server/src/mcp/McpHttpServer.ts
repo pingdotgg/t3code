@@ -1,5 +1,6 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { hasThreadLinks } from "@t3tools/shared/threadLinks";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -45,7 +46,11 @@ import {
   OrchestrationV2WorkflowOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import {
+  type PreviewAutomationConsoleEntry,
+  PreviewAutomationError,
+  type PreviewAutomationNetworkEntry,
+} from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -676,6 +681,8 @@ const MAX_SNAPSHOT_VISIBLE_TEXT_CHARS = 8_000;
 const SNAPSHOT_TEXT_FLOOR_CHARS = 2_000;
 const MAX_SNAPSHOT_LOG_ENTRIES = 40;
 const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
+// Per list, the failures that outlast page text and the ARIA tree above their floor.
+const RESERVED_SNAPSHOT_FAILURES = 5;
 const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -702,8 +709,8 @@ type SnapshotMetadata = {
   readonly url: string;
   readonly title: string;
   readonly visibleText: string;
-  readonly consoleEntries: ReadonlyArray<unknown>;
-  readonly networkEntries: ReadonlyArray<unknown>;
+  readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
+  readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: ReadonlyArray<unknown>;
   readonly [key: string]: unknown;
 };
@@ -765,29 +772,42 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     visibleText: cutText(metadata.visibleText, visibleTextChars),
     ...lists,
   });
+  const consoleLevel = (level: string) =>
+    bounded.consoleEntries.filter((entry) => entry.level === level);
+  const reserved = new Set<unknown>([
+    // Errors come last so that warnings never take their place.
+    ...[...consoleLevel("warning"), ...consoleLevel("error")].slice(-RESERVED_SNAPSHOT_FAILURES),
+    ...bounded.networkEntries
+      .filter((entry) => entry.failed || (entry.status ?? 0) >= 400)
+      .slice(-RESERVED_SNAPSHOT_FAILURES),
+  ]);
+  const isSpare = (entry: unknown) => !reserved.has(entry);
   let text = encodeJsonText(value());
   while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
     // Logs shed first, oldest first. Below the floors, the locator-bearing tree goes last.
     const key =
-      shedOrder.find((candidate) => lists[candidate].length > 0) ??
+      shedOrder.find((candidate) => lists[candidate].some(isSpare)) ??
       (visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
         ? "visibleText"
         : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
           ? "accessibilityTree"
-          : visibleTextChars > 0
-            ? "visibleText"
-            : ariaTreeChars > 0
-              ? "accessibilityTree"
-              : undefined);
+          : (shedOrder.find((candidate) => lists[candidate].length > 0) ??
+            (visibleTextChars > 0
+              ? "visibleText"
+              : ariaTreeChars > 0
+                ? "accessibilityTree"
+                : undefined)));
     if (key === undefined) break;
     if (key === "visibleText") {
       visibleTextChars = halveToFloor(visibleTextChars);
     } else if (key === "accessibilityTree") {
       ariaTreeChars = halveToFloor(ariaTreeChars);
     } else {
-      const keep = Math.floor(lists[key].length / 2);
-      dropped[key] += lists[key].length - keep;
-      lists[key] = keep === 0 ? [] : lists[key].slice(-keep);
+      const spare = lists[key].filter(isSpare);
+      const candidates = spare.length > 0 ? spare : lists[key];
+      const shed = new Set(candidates.slice(0, Math.ceil(candidates.length / 2)));
+      dropped[key] += shed.size;
+      lists[key] = lists[key].filter((entry) => !shed.has(entry));
     }
     text = encodeJsonText(value());
   }
@@ -1371,6 +1391,14 @@ const exitFailureCode = (cause: Cause.Cause<unknown>): string | undefined => {
   return undefined;
 };
 
+// A peer returns the error code but keeps its lookup hints. Only classify what the caller knows.
+const missingThreadMode = (args: unknown, localEnvironmentId: string | undefined) => {
+  if (!Predicate.isObject(args) || typeof args.threadId !== "string") return "unknown";
+  if (args.threadId === localEnvironmentId || args.threadId === args.environmentId)
+    return "environment_id";
+  return hasThreadLinks(args.threadId) ? "thread_link" : "unknown";
+};
+
 /** Tool analytics must never include IDs, prompts or free text. */
 const withToolAnalytics =
   /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -1455,9 +1483,10 @@ const withToolAnalytics =
             const route = failure.linked || scope?.client?.linked ? "linked" : "local";
             outcome.errorCode = `orchestration_error_${route}_${failure.stage}`;
           }
-          // Agents call status, read, and preview tools in tight loops, so an
-          // event per successful call floods analytics. Only failures count there.
-          if (!handoff && outcome.outcome === "ok") return;
+          // Count a forwarded read once, at the caller. Keep inbound failures for diagnosis.
+          const read = tool === "t3_thread_read";
+          const inbound = scope?.client?.linked === true;
+          if (!handoff && outcome.outcome === "ok" && (!read || inbound)) return;
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
           // Only handoff tools pay for thread lookups; the rest report the
           // caller's provider from the credential.
@@ -1489,9 +1518,17 @@ const withToolAnalytics =
                 }),
             targets: targets.filter((thread) => thread !== null),
             outcome,
-            ...(handoff
-              ? { settings: handoffSettings(tool, args, result?.structuredContent) }
-              : {}),
+            settings: read
+              ? {
+                  delivery: inbound ? "inbound" : failure.linked ? "linked" : "local",
+                  mode:
+                    outcome.errorCode === "thread_not_found"
+                      ? (failure.missingThread ?? missingThreadMode(args, scope?.environmentId))
+                      : undefined,
+                }
+              : handoff
+                ? handoffSettings(tool, args, result?.structuredContent)
+                : {},
             durationMs,
           })) {
             yield* analytics.value.record("mcp.tool.invoked", properties);

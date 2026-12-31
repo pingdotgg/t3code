@@ -455,20 +455,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const { threads, projection: queued } = yield* readThread(input.threadId, ["runs"], {
-          runStatuses: ["queued"],
+          runStatuses: input.action === "list" ? ["queued", "running"] : ["queued"],
         });
         const messages = yield* threads
           .getMessagesById(
             queued.thread.id,
-            queued.runs.map((run) => run.userMessageId),
+            queued.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
           )
           .pipe(Effect.mapError(unavailable));
         const projection = { runs: queued.runs, messages: [...messages.values()] };
         if (input.action === "list") {
+          const active = queued.runs.find((run) => run.status === "running");
           const runs = queuedRunsInDeliveryOrder(projection);
           const cursor = input.cursor ?? 0;
           const end = cursor + (input.limit ?? 20);
           return {
+            ...(active?.activeAttemptId
+              ? { targetRunId: active.id, restartForSkillAttemptId: active.activeAttemptId }
+              : {}),
             items: runs.slice(cursor, end).flatMap((run) => {
               const entry = queueEntry(projection, run.id, 1000);
               return entry === undefined ? [] : [entry];
@@ -527,7 +531,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             }));
           }
           case "promote_to_steer": {
-            const { targetRunId } = input;
+            const { restartForSkillAttemptId } = input;
+            const targetRunId =
+              restartForSkillAttemptId === undefined
+                ? input.targetRunId
+                : yield* required(input.targetRunId, "targetRunId");
             if (targetRunId === undefined) {
               const { threads, projection } = yield* readThread(input.threadId);
               const steered = yield* threads
@@ -549,6 +557,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               type: "queued-message.promote-to-steer",
               queuedRunId: runId,
               targetRunId,
+              ...(restartForSkillAttemptId === undefined ? {} : { restartForSkillAttemptId }),
             }));
           }
           default:

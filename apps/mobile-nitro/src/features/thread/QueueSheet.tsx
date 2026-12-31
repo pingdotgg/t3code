@@ -4,7 +4,12 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  atomCommandFailureMessage,
+  squashAtomCommandFailure,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -48,7 +53,12 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { showAlert } from "../../ui/uikit.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -133,8 +143,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
+  const openQuestionCount = pendingRequests?.userInputs.length ?? 0;
   const editBlockedReason = queuedRunEditBlockedReason(
-    { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
+    {
+      openQuestionCount,
+      otherEditOpen: editing !== null && queuedRuns.some(({ run }) => run.id !== editing.runId),
+    },
     m,
   );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
@@ -152,7 +166,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
+      // The row already being edited still leads back to the composer.
+      const blocked = editing?.runId === runId ? openQuestionCount > 0 : editBlockedReason !== null;
+      if (blocked || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -195,6 +211,27 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure") {
+      const restart = queuedSkillRestart(
+        squashAtomCommandFailure(result),
+        workflow?.activeRun,
+        mNow,
+      );
+      if (restart) {
+        const choice = await showAlert(restart.title, restart.message, [
+          { title: restart.cancelText, style: "cancel" },
+          { title: restart.confirmText },
+        ]);
+        if (choice !== 1) return;
+        setBusyRunId(runId);
+        const retry = await runAtomCommand(appAtomRegistry, threadEnvironment.promoteQueuedRun, {
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, queuedRunId: runId, ...restart.input },
+        });
+        setBusyRunId(null);
+        if (retry._tag === "Failure")
+          setFailure({ reason: atomCommandFailureMessage(retry, mNow) });
+        return;
+      }
       const reason = atomCommandFailureMessage(result, mNow);
       setFailure({ reason, move: beforeRunId !== undefined });
     }

@@ -1121,17 +1121,18 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe("<p>Total end.</p><p><br></p><p>Below</p>");
   });
 
-  it("keeps the prefix and suffix of ODT list numbers, as in 1) and (i)", async () => {
+  it("keeps the prefix, suffix and repeated letters of ODT list numbers, as in 1), (i) and bb)", async () => {
     // LibreOffice saves a Word list numbered "1)" or "(i)" with the brackets as the level's prefix and suffix.
+    // Word itself saves lettered levels with style:num-letter-sync: z is followed by aa, bb, cc.
     const archive = new JSZip().file(
       "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style><text:list-style style:name="L4"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="a" style:num-letter-sync="true"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list><text:list text:style-name="L4"><text:list-item text:start-value="28"><text:p>Four</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     // The browser's own markers always end in "."; a level that ends in "." keeps them.
     expect(result.pages[0]!.html).toBe(
-      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol>',
+      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol><ol type="a" data-odf-format="aa"><li value="28" data-odf-prefix="" data-odf-suffix=")" data-odf-format="a"><p>Four</p></li></ol>',
     );
   });
 
@@ -1873,6 +1874,46 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Area and π");
   });
 
+  it("keeps the HTML labels Mermaid and draw.io put in an SVG in EPUB pages and pictures", async () => {
+    const label = (html: string) =>
+      `<foreignObject width="120" height="42"><div xmlns="http://www.w3.org/1999/xhtml">${html}</div></foreignObject>`;
+    const flowchart = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 42">${label('<p style="margin: 0">Show <br/>an error</p><script>alert(1)</script>')}${label('<input value="Field"/>')}<switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/><text>Artwork</text></switch></svg>`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="flow.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file("flow.svg", flowchart)
+      .file(
+        "a.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="flow.svg" alt="Flow"/>${flowchart}</body></html>`,
+      );
+    const book = await openEpub(archive);
+    const { html, assets } = await book.page(0);
+    const picture = await (await fetch(assets[0]!)).text();
+    for (const url of assets) URL.revokeObjectURL(url);
+    expect(html).toContain('<div><p style="margin: 0">Show <br>an error</p></div></foreignObject>');
+    // The picture is its own XML document, so its HTML needs a namespace and closed tags.
+    const xhtml = 'xmlns="http://www.w3.org/1999/xhtml"';
+    expect(picture).toContain(
+      `<div ${xhtml}><p style="margin: 0" ${xhtml}>Show <br ${xhtml}/>an error</p></div></foreignObject>`,
+    );
+    // The preview writes a bare "disabled" on form controls, which would break the whole picture.
+    expect(html).toContain('<input value="Field" disabled>');
+    expect(picture).not.toContain("<input");
+    // Illustrator's private data comes before the artwork in a <switch>. Browsers must still skip it.
+    for (const markup of [html, picture]) {
+      expect(markup).toContain(
+        '<switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"></foreignObject><text>Artwork</text></switch>',
+      );
+      expect(markup).not.toContain("alert");
+    }
+  });
+
   it("leaves the metadata, description and style sheet of an inline SVG out of EPUB chapter titles", async () => {
     // Inkscape saves RDF metadata in every SVG, Sketch a description and Illustrator a style sheet;
     // the page shows none of them.
@@ -1911,11 +1952,11 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the SVG attributes Inkscape, Cairo, Observable Plot, Graphviz, Visio and Qt drawings need in EPUB pages", async () => {
-    // Inkscape marks each text element, not the drawing, with xml:space="preserve".
-    // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
-    // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
+  it("keeps the attributes that drawings and book styles need in EPUB pages", async () => {
+    // Inkscape marks each text element with xml:space. Cairo glyphs show only with overflow="visible".
+    // Without paint-order="stroke" the outline of a Plot label covers its letters.
     // Graphviz <SUP> needs baseline-shift, Visio vertical text writing-mode, Qt thin lines vector-effect.
+    // Mermaid 12 box colours need data-look and data-color-id, Pandoc 2.0 to 2.3 line numbers data-line-number.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1927,7 +1968,7 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text><path vector-effect="non-scaling-stroke" d="M0,0 L10,10"/></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text><path vector-effect="non-scaling-stroke" d="M0,0 L10,10"/><g data-look="neo" data-color-id="color-0"><path d="M0 0H9"/></g></svg><pre><code><a class="sourceLine" data-line-number="10">x = 1</a></code></pre><a data-epub-index="7">Note</a></body></html>`,
       );
     const book = await openEpub(archive);
     const { html } = await book.page(0);
@@ -1940,6 +1981,10 @@ describe("document preview contents", () => {
     expect(html).toContain('<text baseline-shift="super">6</text>');
     expect(html).toContain('<text writing-mode="tb-rl">DataStore</text>');
     expect(html).toMatch(/<path [^>]*vector-effect="non-scaling-stroke"/);
+    expect(html).toContain('<g data-look="neo" data-color-id="color-0">');
+    expect(html).toContain('<a class="sourceLine" data-line-number="10">');
+    // The reader follows links by its own data-epub-* attributes, so a book must not set them.
+    expect(html).toContain("<a>Note</a>");
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
