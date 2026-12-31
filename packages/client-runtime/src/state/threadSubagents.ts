@@ -66,10 +66,15 @@ function deduplicateSubagentsByThread(subagents: ReadonlyArray<Subagent>): Reado
   return [...latestByChildThread.values(), ...latestByRemoteKey.values(), ...threadless];
 }
 
-/** A settled child missing from a settled family read was archived or deleted. */
-function isGoneChildSubagent(subagent: Subagent, shellIds: ReadonlySet<ThreadId>): boolean {
+/** An excluded child was archived or deleted, unless its shell returned or it works again. */
+function isGoneChildSubagent(
+  subagent: Subagent,
+  excludedChildIds: ReadonlySet<ThreadId>,
+  shellIds: ReadonlySet<ThreadId>,
+): boolean {
   return (
     subagent.childThreadId !== null &&
+    excludedChildIds.has(subagent.childThreadId) &&
     !shellIds.has(subagent.childThreadId) &&
     !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
   );
@@ -79,19 +84,20 @@ export function deriveThreadTurnSubagents(
   projection: Pick<Projection, "runs" | "subagents">,
   family?: {
     readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
-    /** True once a settled family read backs `shells`, so a missing child shell means it is gone. */
-    readonly childShellsComplete?: boolean | undefined;
+    readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
   },
 ): ThreadTurnSubagents | null {
   const rolledBackRunIds = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
-  const shellIds =
-    family?.childShellsComplete === true ? new Set(family.shells.map((shell) => shell.id)) : null;
+  const excludedChildIds = family?.excludedChildIds ?? null;
+  const shellIds = new Set(
+    excludedChildIds === null ? [] : family?.shells.map((shell) => shell.id),
+  );
   const eligible = projection.subagents.filter(
     (subagent) =>
       (subagent.runId === null || !rolledBackRunIds.has(subagent.runId)) &&
-      (shellIds === null || !isGoneChildSubagent(subagent, shellIds)),
+      (excludedChildIds === null || !isGoneChildSubagent(subagent, excludedChildIds, shellIds)),
   );
   const [first] = eligible;
   if (first === undefined) return null;
@@ -559,8 +565,7 @@ export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
-  /** True once a settled family read backs `shells`, so a missing child shell means it is gone. */
-  readonly childShellsComplete?: boolean | undefined;
+  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
 }): boolean {
   const projection = input.projection;
   let rolledBackRunIds: Set<RunId> | null = null;
@@ -575,9 +580,9 @@ export function hasAnyThreadSubagents(input: {
     for (const subagent of projection.subagents) {
       if (subagent.runId !== null && rolledBackRunIds?.has(subagent.runId) === true) continue;
       // Matches deriveThreadSubagentsOverview.
-      if (input.childShellsComplete === true) {
+      if (input.excludedChildIds != null) {
         shellIds ??= new Set(input.shells.map((shell) => shell.id));
-        if (isGoneChildSubagent(subagent, shellIds)) continue;
+        if (isGoneChildSubagent(subagent, input.excludedChildIds, shellIds)) continue;
       }
       return true;
     }
@@ -640,8 +645,7 @@ export function deriveThreadSubagentsOverview(input: {
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
-  /** True once a settled family read backs `shells`, so a missing child shell means it is gone. */
-  readonly childShellsComplete?: boolean | undefined;
+  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
   readonly resolve?: M;
 }): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mSource;
@@ -651,10 +655,11 @@ export function deriveThreadSubagentsOverview(input: {
   // Archived and deleted children leave the active shells, but the parent keeps its record. Only a
   // settled family read proves absence; a live child stays, since its record can precede its shell.
   const goneChildThreadIds = new Set<ThreadId>();
-  if (input.childShellsComplete === true) {
+  if (input.excludedChildIds != null) {
     const shellIds = new Set(input.shells.map((shell) => shell.id));
     for (const [childThreadId, subagent] of latestByChildThread) {
       if (
+        input.excludedChildIds.has(childThreadId) &&
         !shellIds.has(childThreadId) &&
         !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
       ) {
