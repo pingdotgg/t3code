@@ -14,7 +14,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
@@ -34,6 +39,12 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
+
+/**
+ * Set on a turn an agent started in a delegated thread. A `launch` is refused when there is no
+ * room for it; `accepted` work, which waited behind a turn or for a restart, waits for room.
+ */
+const DelegatedStart = Schema.Literals(["launch", "accepted"]);
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
@@ -66,8 +77,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
-    /** Its message was accepted earlier and waited behind a turn or for a restart. */
-    resumed: Schema.optional(Schema.Literal(true)),
+    delegate: Schema.optional(DelegatedStart),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),
@@ -93,6 +103,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerTurnId: ProviderTurnId,
     interruptedAttemptId: RunAttemptId,
     runId: RunId,
+    delegate: Schema.optional(Schema.Literal("accepted")),
     sessionTransition: Schema.optional(
       Schema.Union([
         Schema.Struct({
@@ -179,11 +190,26 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "runtime-request.respond",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
-/**
- * Turns an agent started in a delegated thread have two lanes of their own. `delegates` holds new
- * launches, which are refused when there is no room, and `resumed-delegates` holds accepted work
- * that starts again or in its turn, which waits for room. `turns` holds every other one.
- */
+export const isDelegatedStart = (
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy"> | undefined,
+) => message?.createdBy === "agent" && isDelegatedAppThread(thread);
+
+/** The request for a message's first start. */
+export const newTurnStart = (
+  runId: RunId,
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource"> | undefined,
+) => ({
+  type: "provider-turn.start" as const,
+  runId,
+  ...(isDelegatedStart(thread, message)
+    ? // T3's own prompts, such as a finished subagent's wake, carry on accepted work.
+      { delegate: message?.creationSource === "mcp" ? ("launch" as const) : ("accepted" as const) }
+    : {}),
+});
+
+/** `delegates` starts launches and `resumed-delegates` accepted work; see `DelegatedStart`. */
 export const EFFECT_LANES = [
   "control",
   "turns",
@@ -236,14 +262,23 @@ const EFFECT_TYPES_BY_LANE: Record<
   return grouped;
 })();
 
+const LANE_BY_DELEGATE = { launch: "delegates", accepted: "resumed-delegates" } as const;
+
 export const lanesForEffects = (
   effects: ReadonlyArray<{
-    readonly request: { readonly type: OrchestrationEffectRequestV2["type"] };
+    readonly request: {
+      readonly type: OrchestrationEffectRequestV2["type"];
+      readonly delegate?: typeof DelegatedStart.Type | undefined;
+    };
   }>,
 ): ReadonlyArray<EffectLane> => {
   const seen = new Set<EffectLane>();
-  for (const effect of effects) {
-    seen.add(EFFECT_LANE_BY_TYPE[effect.request.type]);
+  for (const { request } of effects) {
+    seen.add(
+      request.delegate === undefined
+        ? EFFECT_LANE_BY_TYPE[request.type]
+        : LANE_BY_DELEGATE[request.delegate],
+    );
   }
   return Array.from(seen);
 };
@@ -455,31 +490,36 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         { length: Math.min(64, Math.max(0, Math.floor(count))) },
         () => undefined,
       );
-      const woken = new Set(lanes);
-      if (woken.has("turns")) woken.add("delegates").add("resumed-delegates");
-      return Effect.forEach(woken, (lane) => Queue.offerAll(available[lane], tokens), {
+      return Effect.forEach(lanes, (lane) => Queue.offerAll(available[lane], tokens), {
         discard: true,
       });
     };
-    interface SettledRow {
-      readonly effect_id: string;
+    interface LaneRow {
       readonly effect_type: string;
+      readonly delegate: typeof DelegatedStart.Type | null;
+    }
+    interface SettledRow extends LaneRow {
+      readonly effect_id: string;
       readonly thread_id: string;
     }
+    // An unreadable payload must still settle as failed, and json_extract throws on one.
+    const delegate = sql`CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.delegate') END`;
     // Settling an effect can free capacity in its lane and unblock its thread's later effects,
     // nothing else. An idle lane that wakes scans the whole backlog to find that out.
     const wakeAfterSettling = (settled: SettledRow) =>
-      sql<{ readonly effect_type: string }>`
-        SELECT DISTINCT effect_type FROM orchestration_v2_effect_outbox
+      sql<LaneRow>`
+        SELECT DISTINCT effect_type, ${delegate} AS delegate FROM orchestration_v2_effect_outbox
         WHERE thread_id = ${settled.thread_id} AND status = 'pending'
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.map((pending) => [
           ...new Set(
-            [settled, ...pending].map(({ effect_type }): EffectLane =>
-              Object.hasOwn(EFFECT_LANE_BY_TYPE, effect_type)
-                ? EFFECT_LANE_BY_TYPE[effect_type as OrchestrationEffectRequestV2["type"]]
-                : "housekeeping",
+            [settled, ...pending].map(({ effect_type, delegate }): EffectLane =>
+              delegate !== null
+                ? LANE_BY_DELEGATE[delegate]
+                : Object.hasOwn(EFFECT_LANE_BY_TYPE, effect_type)
+                  ? EFFECT_LANE_BY_TYPE[effect_type as OrchestrationEffectRequestV2["type"]]
+                  : "housekeeping",
             ),
           ),
         ]),
@@ -500,28 +540,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         AND candidate.status = 'pending'
         AND ${
-          lane === "turns" || lane === "delegates" || lane === "resumed-delegates"
-            ? sql`${lane === "turns" ? sql`NOT` : sql``} EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs r
-                JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
-                JOIN orchestration_v2_projection_messages m
-                  ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
-                WHERE candidate.effect_type IN ('provider-turn.start', 'provider-turn.restart')
-                  AND r.run_id = json_extract(candidate.payload_json, '$.runId')
-                  AND json_extract(m.payload_json, '$.createdBy') = 'agent'
-                  AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL)
-                  ${
-                    lane === "turns"
-                      ? sql``
-                      : sql`AND ${lane === "delegates" ? sql`` : sql`NOT`} (
-                          candidate.effect_type = 'provider-turn.start'
-                          AND json_extract(candidate.payload_json, '$.resumed') IS NULL
-                          AND json_extract(m.payload_json, '$.creationSource') IS 'mcp'
-                        )`
-                  }
-              )`
-            : sql`1 = 1`
+          lane === "turns"
+            ? sql`${delegate} IS NULL`
+            : lane === "delegates"
+              ? sql`${delegate} = 'launch'`
+              : lane === "resumed-delegates"
+                ? sql`${delegate} = 'accepted'`
+                : sql`1 = 1`
         }
         AND ${
           lane === undefined
@@ -1002,7 +1027,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id, effect_type, thread_id
+            RETURNING effect_id, effect_type, thread_id, ${delegate} AS delegate
           `;
           const settled = rows[0];
           if (settled !== undefined) {
@@ -1066,7 +1091,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id, effect_type, thread_id
+            RETURNING effect_id, effect_type, thread_id, ${delegate} AS delegate
           `;
           const settled = rows[0];
           if (settled !== undefined) {

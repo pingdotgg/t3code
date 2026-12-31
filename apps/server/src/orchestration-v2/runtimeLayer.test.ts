@@ -52,6 +52,7 @@ import {
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  OrchestrationV2DelegatedFrom,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
@@ -4519,7 +4520,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   // A thread fed by agent messages, with helpers to end its runs as a provider would.
-  const queueTestThread = (threadId: ThreadId) =>
+  const queueTestThread = (threadId: ThreadId, delegatedFrom?: OrchestrationV2DelegatedFrom) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -4531,6 +4532,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
         projectId: ProjectId.make(`${threadId}:project`),
         title: "Dispatcher",
+        ...(delegatedFrom && {
+          delegatedFrom,
+          linkOrigin: { sessionId: "session-requester", label: "Requester" },
+        }),
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -4541,7 +4546,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         orchestrator.dispatch({
           type: "message.dispatch",
           createdBy,
-          creationSource: createdBy === "user" ? "web" : "server",
+          creationSource: createdBy === "user" ? "web" : delegatedFrom ? "mcp" : "server",
           commandId: CommandId.make(`${threadId}:message:${key}`),
           threadId,
           messageId: MessageId.make(`${threadId}:message:${key}`),
@@ -4922,28 +4927,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  it.effect("only a message that waited its turn starts as resumed work", () =>
+  it.effect("a delegated message is a launch unless it waited its turn", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const thread = yield* queueTestThread(ThreadId.make("resumed-queue-start"));
-      const claimStart = Effect.gen(function* () {
+      const thread = yield* queueTestThread(ThreadId.make("delegated-queue-start"), {
+        environmentId: EnvironmentId.make("requester"),
+        threadId: ThreadId.make("requesting-thread"),
+        title: "Requester",
+      });
+      const claimStart = Effect.fnUntraced(function* (lane: EffectOutbox.EffectLane) {
         const { id, request } = Option.getOrThrow(
-          yield* outbox.claimNext({ workerId: "worker", lane: "turns" }),
+          yield* outbox.claimNext({ workerId: "worker", lane }),
         );
         yield* outbox.succeed({ effectId: id, workerId: "worker" });
-        return request;
+        return request.type === "provider-turn.start" ? request.runId : request.type;
       });
       yield* thread.send("now", "agent", true);
       yield* thread.send("later", "agent", false);
       const [now, later] = [yield* thread.runFor("now"), yield* thread.runFor("later")];
-      assert.deepEqual(yield* claimStart, { type: "provider-turn.start", runId: now.id });
+      assert.equal(yield* claimStart("delegates"), now.id);
       yield* thread.end("now", "completed");
       assert.equal(yield* Queue.take(thread.startedRunIds), later.id);
-      assert.deepEqual(yield* claimStart, {
-        type: "provider-turn.start",
-        runId: later.id,
-        resumed: true,
-      });
+      assert.equal(yield* claimStart("resumed-delegates"), later.id);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
@@ -4966,11 +4971,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* restart;
         assert.deepEqual(yield* thread.runFor("first"), first);
         const start = Option.getOrThrow(yield* claim);
-        assert.deepEqual(start.request, {
-          type: "provider-turn.start",
-          runId: first.id,
-          resumed: true,
-        });
+        assert.deepEqual(start.request, { type: "provider-turn.start", runId: first.id });
         // Another shutdown cuts the worker before it reaches the provider.
       }
       yield* restart;
@@ -5281,7 +5282,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           );
           assert.deepEqual(
             starts.filter((effect) => effect.status === "pending").map((effect) => effect.request),
-            [{ type: "provider-turn.start", runId: run.id, resumed: true }],
+            [{ type: "provider-turn.start", runId: run.id, delegate: "accepted" }],
           );
         });
         yield* recovery.reconcile(trigger);
@@ -5442,16 +5443,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           resends.map((effect) => [effect.status, effect.request]),
           outcome === "cancelled"
             ? []
-            : [
-                [
-                  "pending",
-                  {
-                    type: "provider-turn.start",
-                    runId: RunId.make(turn.turnId),
-                    resumed: true,
-                  },
-                ],
-              ],
+            : [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
         );
         // A cancel after the restart can only stop the turn its step knows.
         if (!cancelled) {

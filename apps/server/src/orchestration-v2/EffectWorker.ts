@@ -1034,8 +1034,8 @@ export const layerWithOptions = (
               willRetry: effect.attemptCount < maxAttempts,
               newLaunch:
                 effect.request.type === "provider-turn.start" &&
-                effect.attemptCount === 1 &&
-                effect.request.resumed !== true,
+                effect.request.delegate === "launch" &&
+                effect.attemptCount === 1,
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(

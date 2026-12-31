@@ -45,6 +45,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -494,7 +495,7 @@ const RESUME_PROMPT = "Continue where you left off.";
 /** Any other cause can hold private internals, so only the server log has it. */
 const startGaveUpMessage = (failure: ProviderTurnStartError | undefined): string => {
   const reason = knownProviderFailureMessage(failure)?.trim().replace(/\.$/, "");
-  return `T3 Code could not start this turn (${reason || "reason unavailable"}). Send the message again; if it keeps failing, check the server logs.`;
+  return `T3 Code could not start this turn${reason ? ` (${reason})` : ""}. Send the message again; if it keeps failing, check the server logs.`;
 };
 
 /** A spent allowance is the start's result. Starting again would only hide it. */
@@ -518,7 +519,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
-    /** The run's first start, as opposed to a retry or a resend of accepted work. */
+    /** A delegated launch's first start, as opposed to a retry or a resend of accepted work. */
     readonly newLaunch?: boolean;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
@@ -1595,7 +1596,8 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
-      let startedSignIn: DelegateLaunches.StartedSignIn | undefined;
+      let startedSignIn: Effect.Effect<DelegateLaunches.StartedSignIn | undefined> =
+        Effect.undefined;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1623,7 +1625,11 @@ export const layer: Layer.Layer<
                 status: "failed",
                 failure,
               },
-              { timedRetries: new Map(), model: run.modelSelection.model, startedSignIn },
+              {
+                timedRetries: new Map(),
+                model: run.modelSelection.model,
+                startedSignIn: yield* startedSignIn,
+              },
             );
           }
           yield* writeBeforeStart({
@@ -2065,7 +2071,13 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
-      startedSignIn = yield* launches.signIn(run.providerInstanceId, run.modelSelection.model);
+      // Only a failure needs this, and reading it can touch settings files, so the start never waits.
+      const signInRead = yield* launches
+        .signIn(run.providerInstanceId, run.modelSelection.model)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      startedSignIn = Effect.map(Fiber.await(signInRead), (exit) =>
+        Exit.isSuccess(exit) ? exit.value : undefined,
+      );
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -4513,8 +4525,7 @@ export const layer: Layer.Layer<
                     Effect.map((policy) => policy.cwd),
                     Effect.orElseSucceed(() => null),
                   ),
-                // T3's own prompts, such as a finished subagent's wake, carry on accepted work.
-                newLaunch: input.newLaunch === true && prompt.creationSource === "mcp",
+                newLaunch: input.newLaunch === true,
               });
             }
           }

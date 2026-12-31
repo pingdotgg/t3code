@@ -1505,7 +1505,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     {
       cause: "an unknown internal error",
       error: new Error("dummy-internal: token=dummy-value at /srv/dummy/private.sqlite"),
-      reason: "reason unavailable",
+      reason: "",
     },
     {
       cause: "a known provider error",
@@ -1515,13 +1515,13 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         detail: "This conversation is open in another Codex client.",
         cause: new Error("dummy-internal: writer"),
       }),
-      reason: "This conversation is open in another Codex client",
+      reason: " (This conversation is open in another Codex client)",
     },
   ])("a start that gives up on $cause tells the parent only a safe reason", (scenario) => {
     const parent = Thread.ref("give-up-parent");
     const child = Thread.ref("give-up-child");
     let failingReads = 0;
-    const message = `T3 Code could not start this turn (${scenario.reason}). Send the message again; if it keeps failing, check the server logs.`;
+    const message = `T3 Code could not start this turn${scenario.reason}. Send the message again; if it keeps failing, check the server logs.`;
     return Story.make({
       name: "delegated-give-up",
       wrapProjectionStore: (store) => ({
@@ -1555,7 +1555,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         assert.equal(subagents[0]?.result, message);
         assert.notInclude(JSON.stringify([subagents, messages]), "dummy");
       }),
-      Story.call(Provider.steerTurn, { threadId: parent, text: new RegExp(scenario.reason) }),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /could not start this turn/ }),
       Story.succeed(Provider.steerTurn),
     );
   });
