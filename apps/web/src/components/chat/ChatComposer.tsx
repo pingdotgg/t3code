@@ -171,7 +171,7 @@ import {
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
-import { useThreadPopoutStore } from "../../threadPopoutStore";
+import { onDragEndInAnyWindow } from "../../threadPopoutStore";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -1552,7 +1552,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const hiddenThread = use(HiddenThreadContext);
   // The window that shows this composer: a thread pop-out's keys and focus are its own.
   const view = useOwnerWindow();
-  const popouts = useThreadPopoutStore((state) => state.popouts);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
   useEffect(() => {
     // A background composer listens on its own form, so it never hears the main composer's keys.
@@ -4647,14 +4646,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window dragend listener clears the drop highlight when a drag is cancelled without dragleave
   useEffect(() => {
     if (!isDragOverComposer) return;
-    const onWindowDragEnd = () => {
-      setIsDragOverComposer(false);
-    };
-    const dragEndTargets = [window, ...popouts.map((popout) => popout.window)];
-    dragEndTargets.forEach((target) => target.addEventListener("dragend", onWindowDragEnd));
-    return () =>
-      dragEndTargets.forEach((target) => target.removeEventListener("dragend", onWindowDragEnd));
-  }, [isDragOverComposer, popouts]);
+    return onDragEndInAnyWindow(() => setIsDragOverComposer(false));
+  }, [isDragOverComposer]);
   const handleInterruptPrimaryAction = () => {
     void onInterrupt();
   };
