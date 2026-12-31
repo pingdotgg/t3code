@@ -29,7 +29,10 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeMcpTestBaseLayer,
+  makeScriptedProviderAdapter,
+} from "../../testkit/McpToolkitSupport.ts";
 import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
@@ -37,9 +40,11 @@ import {
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 
 const layerSql = ProjectionStore.layer.pipe(
@@ -918,7 +923,22 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
       PendingSettleScripts.layer,
       pullRequestServiceTestLayer(),
       gitManagerTestLayer(),
-    ).pipe(Layer.provideMerge(makeMcpTestBaseLayer()));
+    ).pipe(
+      Layer.provideMerge(
+        makeMcpTestBaseLayer({
+          adapterRegistry: ProviderAdapterRegistry.layerSingle(
+            makeScriptedProviderAdapter({
+              instanceId: providerInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: modelSelection.model,
+              cwd: process.cwd(),
+              capabilities: CodexProviderCapabilities,
+              turns: [],
+            }),
+          ),
+        }),
+      ),
+    );
     yield* Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -996,11 +1016,103 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
           return threadId;
         }),
       );
+      // The parent's agent answers the task's question. The answer is stored as the user's message.
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const questioned = yield* createThread("delegated-questioned", {
+        ...delegated,
+        lastVisitedAt: old,
+      });
+      const askingRun = yield* createRun(questioned);
+      const requestId = RuntimeRequestId.make("request:delegated-question");
+      const nodeId = NodeId.make("node:delegated-question");
+      const question = { threadId: questioned, occurredAt: old, runId: askingRun, nodeId };
+      yield* store.apply({
+        ...question,
+        id: EventId.make("event:delegated-question:node"),
+        type: "node.updated",
+        payload: {
+          id: nodeId,
+          threadId: questioned,
+          runId: askingRun,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "user_input_request",
+          status: "waiting",
+          countsForRun: false,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: requestId,
+          checkpointScopeId: null,
+          startedAt: old,
+          completedAt: null,
+        },
+      });
+      yield* store.apply({
+        ...question,
+        id: EventId.make("event:delegated-question:item"),
+        type: "turn-item.updated",
+        payload: {
+          id: TurnItemId.make("item:delegated-question"),
+          threadId: questioned,
+          runId: askingRun,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: null,
+          startedAt: old,
+          completedAt: null,
+          updatedAt: old,
+          type: "user_input_request",
+          requestId,
+          questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
+        },
+      });
+      yield* store.apply({
+        ...question,
+        id: EventId.make("event:delegated-question:request"),
+        type: "runtime-request.updated",
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: old,
+          resolvedAt: null,
+        },
+      });
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("command:delegated-question"),
+        threadId: questioned,
+        requestId,
+        answers: { color: "Blue" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const answerRun = (yield* store.getThreadProjection(questioned)).runs.find(
+        (run) => run.userMessageId === `async-answer:${requestId}`,
+      );
+      assert.isDefined(answerRun);
+      yield* store.apply({
+        id: EventId.make("event:delegated-question:answered"),
+        type: "run.updated",
+        threadId: questioned,
+        runId: answerRun.id,
+        occurredAt: now,
+        payload: { ...answerRun, status: "completed", startedAt: now, completedAt: now },
+      });
       const service = yield* ThreadSettlementService.make;
       yield* service.start();
       // The first sweep settles the finished task nobody wrote to. Replaying from the start of the
       // log finds that settlement whether or not it has already happened.
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
       yield* orchestrator.streamDomainEventsFrom(0).pipe(
         Stream.filter((event) => event.type === "thread.settled" && event.threadId === untouched),
         Stream.take(1),
@@ -1011,6 +1123,7 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
       assert.isNull((yield* store.getThread(answered)).settledAt);
       assert.isNull((yield* store.getThread(overtaken!)).settledAt);
       assert.isNotNull((yield* store.getThread(read!)).settledAt);
+      assert.isNotNull((yield* store.getThread(questioned)).settledAt);
     }).pipe(Effect.provide(dependencies));
   }),
 );

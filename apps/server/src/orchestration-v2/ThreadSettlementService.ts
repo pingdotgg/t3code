@@ -268,8 +268,6 @@ export function isAutoSettlementCandidate(
   // Blocked tool calls wait until the user has seen them. A delegated thread's outcome goes to
   // its parent instead.
   if (thread.hasUnseenPermissionDenial === true && !isDelegatedAppThread(thread)) return false;
-  // The answer to the user's own message in a delegated thread is for the user, not the parent.
-  if (thread.hasUnreadDelegateAnswer === true) return false;
   // A guest is waiting on the owner; settling would hide the Request.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
@@ -281,6 +279,31 @@ export function isAutoSettlementCandidate(
 }
 
 export const isSnoozed = ProjectionStore.isSnoozed;
+
+/** Whether a person's own message has an answer they have not seen, as in hasUnseenCompletion. */
+function hasUnreadAnswer(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  asked: {
+    readonly sentAt: DateTime.Utc;
+    readonly runCompletedAt: DateTime.Utc | null;
+    readonly lastVisitedAt: DateTime.Utc | null;
+  },
+): boolean {
+  const visitedAtMs = toMillis(asked.lastVisitedAt);
+  if (visitedAtMs === null) return false;
+  const sentAtMs = DateTime.toEpochMillis(asked.sentAt);
+  // Until an agent writes again, later runs (a wake, a restart) continue the answer.
+  const stillAnswering =
+    sentAtMs >= (toMillis(thread.latestResumingMessageAt) ?? sentAtMs) &&
+    thread.status !== "interrupted" &&
+    thread.status !== "cancelled" &&
+    thread.latestRunQuiet !== true;
+  const answeredAtMs = latestMillis([
+    toMillis(asked.runCompletedAt),
+    stillAnswering ? toMillis(thread.latestRunCompletedAt) : null,
+  ]);
+  return answeredAtMs !== null && answeredAtMs > visitedAtMs;
+}
 
 /**
  * Another open thread in the worktree may still need what a settle script tears down, so only the
@@ -503,6 +526,11 @@ export const make = Effect.gen(function* () {
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
           // here, so it settles once its own work is done. Neither runs its own lookup.
+          // An answer to the user's own message there is for the user, so it waits to be read.
+          if (isDelegatedAppThread(thread) && thread.latestRunId !== null) {
+            const asked = yield* projections.getLatestPersonMessage(thread.id);
+            if (asked !== null && hasUnreadAnswer(thread, asked)) return null;
+          }
           const uuid = yield* random.uuidV4();
           yield* orchestrator.dispatch({
             type: "thread.auto-settle",
