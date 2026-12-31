@@ -330,6 +330,46 @@ export const resolveDirectBearerWebSocketConnection = Effect.fn(
   };
 });
 
+/** The HTTP request a server sees for an upgrade, which is what a DPoP proof signs. */
+const upgradeRequestUrl = (url: URL) =>
+  `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`;
+
+/** Where a direct socket opens, without any credential. */
+export const directWebSocketUrl = Effect.fnUntraced(function* (input: {
+  readonly wsBaseUrl: string;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  yield* appendClientAnalyticsParams(url, input.clientMetadata, "direct");
+  return url;
+});
+
+/**
+ * Where the socket can set headers, a DPoP client authenticates the upgrade as
+ * it does any HTTP request, without waiting for a ticket.
+ */
+export const resolveDirectDpopWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveDirectDpopWebSocketConnection",
+)(function* <E>(input: {
+  readonly url: URL;
+  readonly accessToken: string;
+  readonly createProof: (input: {
+    readonly method: "GET";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+}) {
+  const upgradeProof = yield* input.createProof({
+    method: "GET",
+    url: upgradeRequestUrl(input.url),
+    accessToken: input.accessToken,
+  });
+  return {
+    socketUrl: input.url.toString(),
+    socketHeaders: { authorization: `DPoP ${input.accessToken}`, dpop: upgradeProof },
+  };
+});
+
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteWebSocketConnectionUrl",
 )(function* (input: {
@@ -395,7 +435,7 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   const url = rpcSocketUrl(input.wsBaseUrl);
   const upgradeProof = yield* input.createProof({
     method: "GET",
-    url: `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`,
+    url: upgradeRequestUrl(url),
     accessToken: Redacted.value(issued.ticket),
   });
   url.searchParams.set("wsTicket", Redacted.value(issued.ticket));

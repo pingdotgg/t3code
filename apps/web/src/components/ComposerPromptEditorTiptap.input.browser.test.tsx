@@ -22,7 +22,7 @@ import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -1232,10 +1232,11 @@ it.each([
 });
 
 it.each([
+  ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
-  "pastes one line at the start of a list item as text",
+  "keeps list markers when pasting at the start of an item in %j",
   async (initial, target, pasted, result) => {
     await using screen = await mountEditor(initial);
     const { editor } = screen;
@@ -1336,6 +1337,14 @@ describe("Backspace at the start of a nested item", () => {
     await userEvent.keyboard("{Backspace}");
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
   });
+});
+
+it("extends a selection to the start of a checkbox on the first line", async () => {
+  await using screen = await mountEditor("- [ ] first task");
+  const { editor } = screen;
+  await focusAt(editor, "end");
+  window.getSelection()!.modify("extend", "backward", "documentboundary");
+  await vi.waitFor(() => expect(window.getSelection()!.toString()).toBe("first task"));
 });
 
 it("leaves the list with Shift+Enter from an empty bullet under a checkbox", async () => {
@@ -1460,4 +1469,41 @@ it("focuses the composer while a voice typing edit is still unread", async () =>
   });
 
   await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+});
+
+it.each([true, false])(
+  "keeps the caret after multiline text a dictation tool inserts (rich text: %s)",
+  async (richTextEnabled) => {
+    await using screen = await mountEditor("", richTextEnabled);
+    const { editor } = screen;
+    await act(async () => editor.view.focus());
+    await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
+
+    await act(() => cdp().send("Input.insertText", { text: "First.\n\nSecond." }));
+    await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toContain("Second."));
+    await userEvent.keyboard("X");
+
+    await vi.waitFor(() =>
+      expect(serializeEditorDoc(editor.state.doc).value).toBe("First.\n\nSecond.X"),
+    );
+  },
+);
+
+it.each([
+  ["replaces a selected draft that starts with a rule", "---\n\nOld", true, "First.\n\nSecond.X"],
+  ["ends a list at a blank line", "- one", false, "- oneFirst.\n\nSecond.X"],
+])("%s with multiline dictated text", async (_, value, selectAll, expected) => {
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+    if (selectAll) editor.commands.selectAll();
+  });
+  await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
+
+  await act(() => cdp().send("Input.insertText", { text: "First.\n\nSecond." }));
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toContain("Second."));
+  await userEvent.keyboard("X");
+
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
 });
