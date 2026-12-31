@@ -57,6 +57,18 @@ describe("terminalUiStateStore actions", () => {
     ]);
   });
 
+  it("keeps drawer order when closing a tab beside an earlier split", () => {
+    const store = useTerminalUiStateStore.getState();
+    for (const id of ["a", "b", "c"]) store.newTerminal(THREAD_REF, id);
+    store.setActiveTerminal(THREAD_REF, "a");
+    store.splitTerminal(THREAD_REF, "d");
+    store.setActiveTerminal(THREAD_REF, "c");
+    store.closeTerminal(THREAD_REF, "c");
+    expect(layout().activeTerminalId).toBe("b");
+    store.closeTerminal(THREAD_REF, "a");
+    expect(layout().terminalIds).toEqual(["d", "b"]);
+  });
+
   it("does not import a closed panel terminal from stale metadata", () => {
     const store = useTerminalUiStateStore.getState();
     store.newTerminal(THREAD_REF, "term-2");
