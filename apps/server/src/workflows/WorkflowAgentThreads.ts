@@ -8,6 +8,8 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsValues } from "@t3tools/contracts/settings";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -25,6 +27,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import * as OrchestrationMcp from "../mcp/OrchestratorMcpService.ts";
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -35,6 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  type AgentModel,
   agentMessageId,
   isProjectPath,
   launchOnContinue,
@@ -144,8 +148,30 @@ const make = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(failed("Could not read settings")),
     );
-    return resolveProjectSettings(current, projectId, project.value).settings;
+    return {
+      defaults: resolveProjectSettings(current, projectId, project.value).settings,
+      workspaceRoot: project.value.workspaceRoot,
+    };
   });
+
+  /** The model a step names, with the options saved for it when the step gives none. */
+  const namedSelection = (
+    named: AgentModel,
+    models: {
+      readonly settings: ServerSettingsValues;
+      readonly providers: ReadonlyArray<ServerProvider>;
+    },
+    cwd: string,
+  ): ModelSelection => {
+    const instanceId = ProviderInstanceId.make(named.instanceId);
+    const provider = OrchestrationMcp.withWorkspaceModels(models.providers, cwd).find(
+      (candidate) => candidate.instanceId === instanceId,
+    );
+    const options =
+      named.options ??
+      (provider && OrchestrationMcp.savedModelOptions(models.settings, provider, named.model));
+    return { instanceId, model: named.model, ...(options === undefined ? {} : { options }) };
+  };
 
   const projectIdOf = Effect.fn("WorkflowAgentThreads.projectIdOf")(function* (project: string) {
     if (!isProjectPath(project)) return ProjectId.make(project);
@@ -205,7 +231,7 @@ const make = Effect.gen(function* () {
         });
       }
       const projectId = yield* projectIdOf(input.project);
-      const defaults = yield* projectDefaults(projectId);
+      const { defaults, workspaceRoot } = yield* projectDefaults(projectId);
       const models = { settings: defaults, providers: yield* providers.getProviders };
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
@@ -224,11 +250,13 @@ const make = Effect.gen(function* () {
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection ?? undefined)
-          : {
-              instanceId: ProviderInstanceId.make(input.model.instanceId),
-              model: input.model.model,
-              ...(input.model.options === undefined ? {} : { options: input.model.options }),
-            };
+          : namedSelection(
+              input.model,
+              models,
+              input.launch?.workspace?.type === "existing_worktree"
+                ? input.launch.workspace.worktreePath
+                : workspaceRoot,
+            );
       if (modelSelection === undefined) {
         return yield* new WorkflowAgentError({
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,

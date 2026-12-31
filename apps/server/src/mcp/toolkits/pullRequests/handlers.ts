@@ -721,7 +721,9 @@ const make = Effect.gen(function* () {
     ref: PullRequestRef,
     input: { readonly expectedHeadSha: string },
   ) {
-    const read = pullRequests.stack(ref, { bypassCache: true }).pipe(Effect.mapError(forgeFailure));
+    const read = pullRequests
+      .stack(ref, { bypassCache: true, includeDetails: false })
+      .pipe(Effect.mapError(forgeFailure));
     let stack = yield* read;
     if (stack === null) {
       const linked = yield* pullRequests.linkStack(ref).pipe(Effect.mapError(forgeFailure));
