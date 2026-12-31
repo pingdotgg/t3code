@@ -1432,7 +1432,7 @@ export const Composer = memo(function Composer(props: {
         environmentThreadDetails.pendingRequestsAtom(props.threadRef),
       )?.approvals;
       if (
-        answering &&
+        answering?.supportsFeedback &&
         pending &&
         !pending.some((approval) => approval.requestId === answering.requestId)
       ) {

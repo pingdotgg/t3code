@@ -112,8 +112,11 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { readThreadShell } from "../../state/entities";
-import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  startComposerTurn,
+  threadEnvironment,
+} from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -1444,15 +1447,18 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       if (approvalFeedbackTarget !== undefined) {
         if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
-          // After leaving the thread, only its list row still follows its requests.
-          const answeredElsewhere =
-            currentRouteThreadKeyRef.current === routeThreadKey
-              ? !pendingIdsBeforeDecline.includes(approvalFeedbackTarget.requestId)
-              : readThreadShell(scopeThreadRef(environmentId, threadIdForSend))
-                  ?.hasPendingApprovals === false;
+          // After leaving the thread this can be null or an older copy, which still lists the request.
+          const pending = appAtomRegistry.get(
+            environmentThreadDetails.pendingRequestsAtom(
+              scopeThreadRef(environmentId, threadIdForSend),
+            ),
+          )?.approvals;
+          const requestClosed =
+            pending !== undefined &&
+            !pending.some((approval) => approval.requestId === approvalFeedbackTarget.requestId);
           setThreadError(
             threadIdForSend,
-            answeredElsewhere
+            requestClosed
               ? m(
                   msg(
                     "This request is no longer open, so your message wasn't sent. Send it again if you still want to.",
