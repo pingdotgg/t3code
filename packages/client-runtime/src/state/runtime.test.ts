@@ -2484,6 +2484,39 @@ describe("environment query lifecycle", () => {
       expect(fetches).toBe(2);
     }),
   );
+
+  it.effect("retries a failed refresh on remount while its last success is still fresh", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.suspend(() => {
+          attempts += 1;
+          return attempts === 2
+            ? Effect.fail(new TestQueryError({ message: "transient" }))
+            : Effect.succeed(`v${attempts}`);
+        }),
+      );
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const read = readEnvironmentQuery(registry, harness.atom);
+
+      const unmount = registry.mount(harness.atom);
+      expect(yield* read).toBe("v1");
+      registry.refresh(harness.atom);
+      expect(Exit.isFailure(yield* Effect.exit(read))).toBe(true);
+      // The view that stays open keeps the earlier answer and does not retry in a loop.
+      yield* Effect.yieldNow;
+      expect(AsyncResult.getOrElse(registry.get(harness.atom), () => null)).toBe("v1");
+      expect(attempts).toBe(2);
+
+      unmount();
+      yield* Effect.yieldNow;
+      registry.mount(harness.atom);
+      yield* Effect.yieldNow;
+      expect(yield* read).toBe("v3");
+      expect(attempts).toBe(3);
+    }),
+  );
 });
 
 describe("runtime command runner", () => {

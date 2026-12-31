@@ -659,11 +659,11 @@ const refreshEveryUntilFinal =
 
 const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
   if (result.waiting) return false;
-  const success =
-    result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
-  if (success?._tag !== "Success") return result._tag === "Failure";
+  // A failure is stale whatever the age of the success it kept, or a failed refresh would
+  // stand until that success aged out.
+  if (result._tag !== "Success") return result._tag === "Failure";
   // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
-  return Date.now() - success.timestamp >= staleTimeMs;
+  return Date.now() - result.timestamp >= staleTimeMs;
 };
 
 /**
