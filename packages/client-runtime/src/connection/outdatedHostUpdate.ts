@@ -32,6 +32,7 @@ import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import {
+  canonicalHttpOrigin,
   connectionRoutes,
   hasRelayRoute,
   routeEntry,
@@ -208,10 +209,16 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     ).pipe(Effect.mapError(localizeServerSelfUpdateError));
 
     yield* onStage("resuming");
+    const seenOrigins = new Set<string>();
     const pollUrls = [
       prepared.httpBaseUrl,
       ...connectionRoutes(entry).flatMap((route) => routeHttpBaseUrl(route) ?? []),
-    ].filter((url, index, all) => all.indexOf(url) === index);
+    ].filter((url) => {
+      const origin = canonicalHttpOrigin(url);
+      if (seenOrigins.has(origin)) return false;
+      seenOrigins.add(origin);
+      return true;
+    });
     const resumed = yield* Effect.firstSuccessOf(
       pollUrls.map((httpBaseUrl) =>
         fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(

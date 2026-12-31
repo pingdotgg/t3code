@@ -1543,4 +1543,38 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Shell.expectLive(box, { sequence: 2 }),
     );
   });
+
+  it.effect(
+    "does not duplicate a saved direct route when discovery reports the same origin with canonical casing and default port",
+    () => {
+      const box = Story.Host.define("env-canonical-learned", {
+        label: "Tailnet Box",
+        httpBaseUrl: "https://box.ts.net",
+        aliasOrigins: ["https://tunnel-canonical.example.test"],
+      });
+
+      return Story.make({
+        name: "learned-route-canonical-origin-dedup",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: "https://tunnel-canonical.example.test" }),
+        Story.Client.registerBearer(box, {
+          httpBaseUrl: "https://BOX.TS.NET:443/",
+          connectionId: "bearer:canonical-tailnet",
+        }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: "https://box.ts.net/", kind: "tailnet" }],
+        }),
+        Story.settle(12),
+        Connection.expectEntry(box, {
+          alternateRouteCount: 1,
+          hasLearnedBearerRoute: false,
+        }),
+      );
+    },
+  );
 });

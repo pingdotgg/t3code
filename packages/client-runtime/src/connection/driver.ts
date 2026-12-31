@@ -1,3 +1,4 @@
+import { parseUrl } from "@t3tools/shared/url";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Clock from "effect/Clock";
@@ -25,6 +26,7 @@ import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
+  canonicalHttpOrigin,
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
@@ -457,7 +459,7 @@ export const make = Effect.gen(function* () {
     checkDescriptor(
       prepared.httpBaseUrl,
       prepared.environmentId,
-      prepared.httpBaseUrl.startsWith("https:"),
+      parseUrl(prepared.httpBaseUrl)?.protocol === "https:",
     ).pipe(
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
@@ -468,10 +470,11 @@ export const make = Effect.gen(function* () {
   // them. Later connects use a ticket at once. The reason can pass, so each address expires.
   const ticketAddresses = new Map<string, bigint>();
   const needsTicket = Effect.fnUntraced(function* (address: string) {
-    const since = ticketAddresses.get(address);
+    const key = canonicalHttpOrigin(address);
+    const since = ticketAddresses.get(key);
     if (since === undefined) return false;
     if ((yield* Clock.monotonicTimeNanos) - since < TICKET_ADDRESS_TTL_NANOS) return true;
-    ticketAddresses.delete(address);
+    ticketAddresses.delete(key);
     return false;
   });
 
@@ -599,7 +602,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((ready) => (Option.isNone(ready) ? Clock.monotonicTimeNanos : Effect.never)),
       Effect.map((now) => {
         // Leaving the network says nothing about the headers.
-        if (!Deferred.isDoneUnsafe(network)) ticketAddresses.set(address, now);
+        if (!Deferred.isDoneUnsafe(network)) ticketAddresses.set(canonicalHttpOrigin(address), now);
       }),
       // A closed Android app has no timers, so there the socket with the ticket does not wait.
       Effect.raceFirst(appClosed),
@@ -610,7 +613,7 @@ export const make = Effect.gen(function* () {
       });
       // A token that had to be replaced was the reason, not the headers.
       if (first !== undefined && dpopToken(prepared) !== dpopToken(first.prepared)) {
-        ticketAddresses.delete(address);
+        ticketAddresses.delete(canonicalHttpOrigin(address));
       }
       ticketOpens = true;
       const session = yield* sessions.connect(prepared);
@@ -631,7 +634,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* Scope.close(loser, Exit.void);
-    if (loser === ticketScope) ticketAddresses.delete(address);
+    if (loser === ticketScope) ticketAddresses.delete(canonicalHttpOrigin(address));
     yield* opened.session.ready;
     return opened;
   });

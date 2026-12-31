@@ -132,6 +132,27 @@ describe("remote environment projections", () => {
       wsBaseUrl: "wss://catalog-updated.example.test",
       bearerToken: null,
     });
+
+    harness.registry.set(harness.presentationAtom(ENVIRONMENT_ID), {
+      entry: {
+        target: new PrimaryConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          label: "Upper Box",
+          httpBaseUrl: "HTTPS://BOX.TS.NET:443/",
+          wsBaseUrl: "wss://BOX.TS.NET:443/",
+        }),
+        profile: Option.none(),
+        enabled: true,
+      },
+      connection: { phase: "connected", error: null, traceId: null },
+      serverConfig: null,
+      refusedRouteIds: [],
+    });
+
+    expect(harness.registry.get(firstConsumer)).toMatchObject({
+      displayUrl: "HTTPS://BOX.TS.NET:443/",
+      wsBaseUrl: "wss://BOX.TS.NET:443/",
+    });
   });
 
   it("keeps saved environment labels stable across prepared connection and non-label churn while updating on rename and membership changes", () => {

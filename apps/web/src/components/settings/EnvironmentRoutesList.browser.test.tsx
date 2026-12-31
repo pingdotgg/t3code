@@ -3,6 +3,7 @@ import {
   BearerConnectionTarget,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
+  RelayConnectionTarget,
   mergeLearnedRoutes,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -85,4 +86,29 @@ it("does not offer to remove the only route a found-automatically route depends 
   await expect.element(screen.getByText(/found automatically/)).toBeVisible();
 
   expect(screen.getByRole("button", { name: "Remove LAN route" }).elements()).toHaveLength(0);
+});
+
+it("does not show a duplicate found-automatically route for a saved address with different casing or default port", async () => {
+  const savedDirect = direct("saved-tailnet", "https://BOX.TS.NET:443/");
+  const relay: ConnectionRoute = {
+    target: new RelayConnectionTarget({ environmentId: ENVIRONMENT_ID, label: "Desk" }),
+    profile: Option.none(),
+  };
+  const paired: ConnectionCatalogEntry = {
+    target: savedDirect.target,
+    profile: savedDirect.profile,
+    alternateRoutes: [relay],
+    enabled: true,
+  };
+  const merged = mergeLearnedRoutes({
+    entry: paired,
+    activeRoute: relay,
+    reported: [{ httpBaseUrl: "https://box.ts.net/", kind: "tailnet" }],
+    allowInsecure: true,
+  });
+  await using screen = await render(routesList(merged ?? [savedDirect, relay]));
+
+  await expect.element(screen.getByText("https://BOX.TS.NET:443/")).toBeVisible();
+  expect(screen.getByText(/found automatically/).elements()).toHaveLength(0);
+  expect(screen.getByRole("listitem").elements()).toHaveLength(2);
 });
