@@ -72,6 +72,8 @@ function createVisitScrollState(
     // thread switches. LegendList fires scroll events with isAtEnd=false while
     // initialScrollAtEnd is settling; hiding is always immediate.
     showScrollDebouncer: new Debouncer(() => showScrollToBottom(visit), { wait: 150 }),
+    /** The list's offset at the last end report; a change means the list itself moved. */
+    reportedOffset: undefined as number | undefined,
     positionedAnchor: null as MessageId | null,
     settledAnchor: null as MessageId | null,
     releaseAnchorScrollHold: null as (() => void) | null,
@@ -165,6 +167,8 @@ interface TimelineFollowInput {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly timelineAnchorMessageId: MessageId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
+  /** Find in thread is open: the list holds its position instead of chasing the live end. */
+  readonly liveFollowPaused?: boolean;
 }
 
 async function scrollToTimelineBoundary(
@@ -227,6 +231,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
+    liveFollowPaused = false,
   } = input;
   const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
     threadKey: activeThreadKey,
@@ -573,20 +578,35 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   const onIsAtEndChange = (isAtEnd: boolean) => {
     const scroll = visitScroll();
+    const offset = legendListRef.current?.getState().scroll;
+    const listMoved = offset !== scroll.reportedOffset;
+    scroll.reportedOffset = offset;
     if (!isAtEnd && readFollow().mode === "following") {
-      scroll.showScrollDebouncer.cancel();
-      setShowScrollToBottom(false);
+      // A paused list lets a growing reply leave the reader short of the end. Offer the way
+      // back without releasing follow, so closing Find resumes at the live end.
+      if (liveFollowPaused && timelineAnchorMessageId === null) {
+        // A moving list restarts the delay, so its own scroll to the end shows nothing on the
+        // way. Growth under a still list must not, or a steady stream would never show it.
+        if (
+          !showScrollToBottom &&
+          (listMoved || !scroll.showScrollDebouncer.store.state.isPending)
+        ) {
+          scroll.showScrollDebouncer.maybeExecute();
+        }
+      } else {
+        scroll.showScrollDebouncer.cancel();
+        setShowScrollToBottom(false);
+      }
       return;
     }
     const { before, after } = followStore.dispatch(visit, {
       type: isAtEnd ? "reachedEnd" : "leftEnd",
     });
-    if (after === before) return;
     if (after.mode === "following") {
-      setTimelineAnchor(releaseChatTimelineAnchor);
+      if (after !== before) setTimelineAnchor(releaseChatTimelineAnchor);
       scroll.showScrollDebouncer.cancel();
       setShowScrollToBottom(false);
-    } else {
+    } else if (after !== before) {
       scroll.showScrollDebouncer.maybeExecute();
     }
   };
