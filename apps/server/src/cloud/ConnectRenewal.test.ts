@@ -122,7 +122,7 @@ const setUp = Effect.gen(function* () {
   const tryRenew = (
     accessToken: string,
     proofKeyThumbprint = DEVICE,
-    includeRpcWebSocketTicket?: boolean,
+    includeRpcWebSocketTicket = false,
   ) =>
     renew({
       accessToken,
@@ -130,7 +130,7 @@ const setUp = Effect.gen(function* () {
       proofKeyThumbprint,
       consumeProof: Effect.void,
       requestMetadata: { deviceType: "mobile" },
-      ...(includeRpcWebSocketTicket ? { includeRpcWebSocketTicket: true } : {}),
+      includeRpcWebSocketTicket,
     }).pipe(Effect.option);
   return { auth, sessions, secrets, connect, tryRenew };
 });

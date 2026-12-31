@@ -170,54 +170,25 @@ const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const RELAY_PATIENCE_MS = 15_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
-// Monotonic age cap bounds in-memory retention when the client clock lags behind the server's
-// 5-minute ticket TTL; `expiresAt <= now` also filters already-expired or post-suspend tickets.
-const BUNDLED_WEBSOCKET_TICKET_MAX_AGE_NANOS = 60_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
 const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
 
 /** A token with the descriptor its mint read. A cached token has none. */
 type RelayAnswer = "approved" | ManagedRelay.ManagedRelayClientError;
 
-type TakeBundledWebSocketTicket = () => Effect.Effect<
-  Option.Option<AuthWebSocketTicketResult["ticket"]>
->;
-
 interface IssuedDpopToken {
   readonly token: TokenStore.RemoteDpopAccessToken;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
   /** Set when the host renewed this saved token, because the relay was out. */
   readonly renewedFrom?: TokenStore.RemoteDpopAccessToken;
-  /** Single-use in-memory RPC ticket returned with a fresh `/oauth/token` exchange. */
-  readonly takeWebSocketTicket?: TakeBundledWebSocketTicket;
+  /** Came with a fresh token. Never saved, and absent from an older host. */
+  readonly webSocketTicket?: AuthWebSocketTicketResult | undefined;
 }
 
 interface DirectDpopTokenResult {
   readonly credential: DpopConnectionCredential;
-  readonly takeWebSocketTicket?: TakeBundledWebSocketTicket;
+  readonly webSocketTicket?: AuthWebSocketTicketResult | undefined;
 }
-
-const bundleWebSocketTicket = (
-  ticket: AuthWebSocketTicketResult | undefined,
-  receivedAtNanos: bigint,
-): TakeBundledWebSocketTicket | undefined => {
-  if (ticket === undefined) return undefined;
-  let available: AuthWebSocketTicketResult | undefined = ticket;
-  return Effect.fnUntraced(function* () {
-    const next = available;
-    available = undefined;
-    if (next === undefined) return Option.none();
-    const elapsedNanos = (yield* Clock.monotonicTimeNanos) - receivedAtNanos;
-    if (elapsedNanos < 0n || elapsedNanos >= BUNDLED_WEBSOCKET_TICKET_MAX_AGE_NANOS) {
-      return Option.none();
-    }
-    const now = yield* Clock.currentTimeMillis;
-    if (DateTime.toEpochMillis(next.expiresAt) <= now) {
-      return Option.none();
-    }
-    return Option.some(next.ticket);
-  });
-};
 
 const pendingTokenKey = (environmentId: EnvironmentId, directHttpBaseUrl: string | undefined) =>
   JSON.stringify([environmentId, directHttpBaseUrl ?? null]);
@@ -408,16 +379,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly accessToken: string;
       readonly connectionMethod: "relay" | "direct";
       readonly timeoutMs?: number;
-      readonly takeWebSocketTicket?: TakeBundledWebSocketTicket;
+      readonly webSocketTicket: AuthWebSocketTicketResult | undefined;
     }) {
-      const bundledTicket =
-        input.takeWebSocketTicket === undefined
-          ? Option.none()
-          : yield* input.takeWebSocketTicket();
-      if (Option.isSome(bundledTicket)) {
+      const ticket = input.webSocketTicket;
+      if (
+        ticket !== undefined &&
+        DateTime.toEpochMillis(ticket.expiresAt) > (yield* Clock.currentTimeMillis)
+      ) {
         return yield* buildRemoteDpopWebSocketConnectionUrl({
           wsBaseUrl: input.wsBaseUrl,
-          ticket: bundledTicket.value,
+          ticket: ticket.ticket,
           createProof: createSocketProof,
           clientMetadata: presentation.metadata,
           connectionMethod: input.connectionMethod,
@@ -617,10 +588,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         Effect.withSpan("environment.authorization.accessToken.exchange"),
       );
       const issuedAt = yield* Clock.currentTimeMillis;
-      const takeWebSocketTicket = bundleWebSocketTicket(
-        access.websocket_ticket,
-        yield* Clock.monotonicTimeNanos,
-      );
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
         accountId: identity.accountId,
@@ -633,7 +600,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       return {
         token,
         descriptor,
-        ...(takeWebSocketTicket === undefined ? {} : { takeWebSocketTicket }),
+        webSocketTicket: access.websocket_ticket,
       } satisfies IssuedDpopToken;
     },
   );
@@ -678,10 +645,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         clientMetadata: presentation.metadata,
         ...(includeRpcWebSocketTicket ? { websocketTicketUse: "rpc" as const } : {}),
       });
-      const takeWebSocketTicket = bundleWebSocketTicket(
-        access.websocket_ticket,
-        yield* Clock.monotonicTimeNanos,
-      );
       const token = new TokenStore.RemoteDpopAccessToken({
         ...approved,
         label: descriptor.label,
@@ -694,7 +657,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         renewedFrom: approved,
         // A direct route checks its own address.
         ...(directHttpBaseUrl === undefined ? { descriptor } : {}),
-        ...(takeWebSocketTicket === undefined ? {} : { takeWebSocketTicket }),
+        webSocketTicket: access.websocket_ticket,
       });
     },
     Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -976,19 +939,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.withSpan("environment.authorization.directRenewal"),
         );
-        const takeWebSocketTicket = bundleWebSocketTicket(
-          access.websocket_ticket,
-          yield* Clock.monotonicTimeNanos,
-        );
         const renewed = new DpopConnectionCredential({
           accessToken: access.access_token,
           expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
         });
         yield* credentials.put(connection.connectionId, renewed);
-        return {
-          credential: renewed,
-          ...(takeWebSocketTicket === undefined ? {} : { takeWebSocketTicket }),
-        };
+        return { credential: renewed, webSocketTicket: access.websocket_ticket };
       }),
     );
   });
@@ -1058,9 +1014,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           wsBaseUrl: input.wsBaseUrl,
           accessToken: selected.credential.accessToken,
           connectionMethod: "direct",
-          ...(selected.takeWebSocketTicket === undefined
-            ? {}
-            : { takeWebSocketTicket: selected.takeWebSocketTicket }),
+          webSocketTicket: selected.webSocketTicket,
         }).pipe(Effect.result);
       const withTicket = Effect.gen(function* () {
         let selected = minted;
@@ -1153,9 +1107,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         accessToken: issued.token.accessToken,
         connectionMethod,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
-        ...(issued.takeWebSocketTicket === undefined
-          ? {}
-          : { takeWebSocketTicket: issued.takeWebSocketTicket }),
+        webSocketTicket: issued.webSocketTicket,
       }).pipe(Effect.result);
       const known = issued.descriptor ?? directDescriptor;
       if (known !== undefined) {

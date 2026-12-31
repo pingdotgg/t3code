@@ -121,7 +121,7 @@ const make = Effect.gen(function* () {
         {
           proofKeyThumbprint,
           connectApproval,
-          ...(request.includeRpcWebSocketTicket ? { includeRpcWebSocketTicket: true } : {}),
+          includeRpcWebSocketTicket: request.includeRpcWebSocketTicket,
         },
       );
     }),

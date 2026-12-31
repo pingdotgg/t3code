@@ -399,7 +399,7 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
 
 /**
  * A DPoP client's RPC ticket is bound to its key, so the upgrade carries a
- * proof too. A WebSocket cannot set headers, so it rides in the `dpop` query
+ * fresh proof too. A WebSocket cannot set headers, so it rides in the `dpop` query
  * parameter and names the socket URL as the HTTP request the server sees.
  */
 export const buildRemoteDpopWebSocketConnectionUrl = Effect.fn(

@@ -248,10 +248,7 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
   client_os: Schema.optionalKey(TrimmedNonEmptyString),
-  /**
-   * Requests a short-lived proof-bound RPC WebSocket ticket alongside a DPoP access token so a
-   * connecting client skips `/api/auth/websocket-ticket/rpc`. Older hosts ignore this field.
-   */
+  /** Asks for an RPC socket ticket with a DPoP token. Older hosts ignore it. */
   websocket_ticket_use: Schema.optionalKey(Schema.Literal("rpc")),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
 export type AuthTokenExchangeRequest = typeof AuthTokenExchangeRequest.Type;
@@ -262,7 +259,6 @@ export const AuthAccessTokenResult = Schema.Struct({
   token_type: Schema.Literals(["Bearer", "DPoP"]),
   expires_in: Schema.Number,
   scope: TrimmedNonEmptyString,
-  /** Proof-bound RPC ticket returned when requested on a DPoP session. */
   websocket_ticket: Schema.optionalKey(AuthWebSocketTicketResult),
 });
 export type AuthAccessTokenResult = typeof AuthAccessTokenResult.Type;

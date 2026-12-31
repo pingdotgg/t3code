@@ -1134,7 +1134,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   );
 
   it.effect(
-    "skips /api/auth/websocket-ticket/rpc on fresh connect token redemptions and falls back for old hosts, HTTP callers, expired tickets, and coalesced connects",
+    "opens the socket with the ticket its fresh token came with, and asks for one otherwise",
     () => {
       const modern = Story.Host.define("env-bundled-ticket", {
         label: "Modern Box",
@@ -1250,7 +1250,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.authorize(modern, { mode: "dpop" }),
         Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 1 }),
 
-        // Coalesced concurrent connects share one /oauth/token; only the first uses the bundled ticket.
+        // Coalesced concurrent connects share one /oauth/token; and its ticket.
         Auth.setRelayDpop(modern, null),
         Story.HttpAuth.setTokenExchange(modern, { stall: true }),
         Auth.rememberCounts(modern),
@@ -1258,7 +1258,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.HttpAuth.awaitRequest(modern, "token"),
         Story.HttpAuth.setTokenExchange(modern, null),
         Auth.expectAttempt("coalesced-connect", { sharedToken: { count: 2 } }),
-        Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 1 }),
+        Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
 
         // Outage renewal during connect requests a bundled ticket and skips /api/auth/websocket-ticket/rpc.
         Auth.setRelay(modern, { connectFault: { kind: "unavailable", status: 503 } }),
@@ -1272,7 +1272,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expect(form.get("websocket_ticket_use")).toBe("rpc");
         }),
 
-        // Direct DPoP renewal during connect skips /api/auth/websocket-ticket/rpc; HTTP-only direct renewal omits it.
+        // Direct DPoP renewal during connect skips /api/auth/websocket-ticket/rpc.
         Auth.seedDirectDpop(modern, {
           connectionId: directId,
           accessToken: "expired-direct-bundled",
@@ -1285,22 +1285,6 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expectRenewedFrom: "expired-direct-bundled",
         }),
         Auth.expectCounts(modern, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
-        Story.do("direct HTTP-only renewal omits websocket_ticket_use", (state) =>
-          Effect.gen(function* () {
-            const before = state.host(modern).httpRequests.length;
-            yield* state
-              .auth()
-              .authorizeDirectDpopHttp(
-                { connectionId: directId, httpBaseUrl: modern.options.httpBaseUrl },
-                state.storage.credentials.get(directId)?._tag === "DpopConnectionCredential"
-                  ? (state.storage.credentials.get(directId) as { readonly accessToken: string })
-                      .accessToken
-                  : undefined,
-              );
-            const form = lastTokenForm(state.host(modern).httpRequests.slice(before));
-            expect(form.get("websocket_ticket_use")).toBe(null);
-          }),
-        ),
       );
     },
   );

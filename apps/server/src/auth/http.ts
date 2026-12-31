@@ -462,14 +462,14 @@ export const layer = HttpApiBuilder.group(
                   proofKeyThumbprint: proof.thumbprint,
                   consumeProof: proof.consume,
                   requestMetadata,
-                  ...(includeRpcWebSocketTicket ? { includeRpcWebSocketTicket: true } : {}),
+                  includeRpcWebSocketTicket,
                 });
               }
               return yield* serverAuth.renewAccessToken(
                 args.payload.subject_token,
                 proof.thumbprint,
                 proof.consume,
-                includeRpcWebSocketTicket ? { includeRpcWebSocketTicket: true } : undefined,
+                { includeRpcWebSocketTicket },
               );
             }
             if (includeRpcWebSocketTicket && !proof) {
@@ -483,7 +483,7 @@ export const layer = HttpApiBuilder.group(
                 ? {
                     proofKeyThumbprint: proof.thumbprint,
                     consumeProof: proof.consume,
-                    ...(includeRpcWebSocketTicket ? { includeRpcWebSocketTicket: true } : {}),
+                    includeRpcWebSocketTicket,
                     ...(args.payload.account_session === undefined
                       ? {}
                       : {
