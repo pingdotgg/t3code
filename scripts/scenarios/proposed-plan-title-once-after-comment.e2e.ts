@@ -26,6 +26,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/new") {
     send({ id, result: { sessionId } });
   } else if (method === "session/prompt") {
+    update({ sessionUpdate: "user_message", messageId: "user-1", content: [{ type: "text", text: "Propose the release plan." }] });
     update({ sessionUpdate: "plan_update", plan: { type: "markdown", planId: "release", content: ${JSON.stringify(PLAN)} } });
     update({ sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" });
     send({ id, result: {} });

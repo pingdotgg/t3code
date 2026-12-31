@@ -24,6 +24,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/new") {
     respond(id, { sessionId });
   } else if (method === "session/prompt") {
+    update({ sessionUpdate: "user_message", messageId: "user-1", content: [{ type: "text", text: "Compact the context." }] });
     update({ sessionUpdate: "compaction_update", compactionId: "compact-1", status: "in_progress" });
     update({
       sessionUpdate: "compaction_summary_chunk",
