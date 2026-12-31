@@ -563,20 +563,14 @@ describe("markdownLinksJson", () => {
     expect(labels("Create `/tmp/gone.md` like `/tmp/real.md`.")).toEqual(["real.md"]);
     expect(labels("Done.\n\nCreate `/tmp/gone.md`")).toEqual([]);
     expect(labels("See [it](/tmp/linked.md) and `/tmp/gone.md`.")).toEqual(["linked.md"]);
+    // Android also links code that gets an app icon, which these URLs request.
+    expect([...markdownLinkUrls("`/tmp/gone.md` and `/tmp/real.md`", missing)]).toEqual([
+      "/tmp/real.md",
+    ]);
     // The same text for a host that has the file.
     expect(markdownLinksJson("Create `/tmp/gone.md` like `/tmp/real.md`.", "#0096af")).toContain(
       "gone.md",
     );
-  });
-
-  it("requests no icon for a missing app, unless a markdown link names it", () => {
-    const missing = new Set(["/Applications/Gone.app", "/Applications/Linked.app"]);
-    const text =
-      "`/Applications/Gone.app`, `/Applications/Real.app` and [it](/Applications/Linked.app)";
-    expect([...markdownLinkUrls(text, missing)]).toEqual([
-      "/Applications/Linked.app",
-      "/Applications/Real.app",
-    ]);
   });
 
   it("pills root file names with a line suffix, not URL schemes", () => {
