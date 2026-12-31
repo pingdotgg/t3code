@@ -136,6 +136,11 @@ export class WebExtension extends Context.Service<WebExtension, WebExtensionApi>
   "@t3tools/browser-extension/background/WebExtension",
 ) {}
 
+/** Chromium's debugger protocol. Firefox and Safari have none. */
+export class Debugger extends Context.Service<Debugger, NonNullable<WebExtensionApi["debugger"]>>()(
+  "@t3tools/browser-extension/background/WebExtension/Debugger",
+) {}
+
 /** Who sent a `runtime` message: a script this extension put in a tab names that tab. */
 export interface MessageSender {
   readonly id?: string;

@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { pageAgent, type PageCommand, type PageResult } from "./pageAgent.ts";
+import * as PageEngine from "./PageEngine.ts";
 import {
   DIAGNOSTIC_LIMIT,
   DIAGNOSTIC_TEXT_LIMIT,
@@ -20,13 +21,13 @@ import {
   NO_DIAGNOSTICS,
   OPAQUE_ORIGIN,
   type PageDiagnostics,
-  PageEngine,
   type PageTarget,
   SCRIPTED_OPERATIONS,
   toScreenshot,
 } from "./PageEngine.ts";
 import { pageShim, type ShimCommand } from "./pageShim.ts";
-import { call, type WebExtensionApi } from "./WebExtension.ts";
+import * as WebExtension from "./WebExtension.ts";
+import { call } from "./WebExtension.ts";
 
 interface EvaluateOutcome {
   readonly ok: boolean;
@@ -155,7 +156,8 @@ const unsupported = (what: string) =>
   Effect.fail(executionFailure(`This browser cannot ${what} for an extension.`));
 
 /** Drives a page with scripts the extension injects. Works wherever WebExtensions do. */
-export const layer = (api: WebExtensionApi) => {
+const make = Effect.gen(function* () {
+  const api = yield* WebExtension.WebExtension;
   // Untraced, here and below: each is one step of a request that has its own span.
   const run = Effect.fnUntraced(function* (page: PageTarget, command: PageCommand) {
     const [frame] = yield* call("scripting.executeScript", () =>
@@ -250,104 +252,104 @@ export const layer = (api: WebExtensionApi) => {
   const withUser = new Set<number>();
   const givenBackAtMs = new Map<number, number>();
 
-  return Layer.succeed(PageEngine)(
-    PageEngine.of({
-      operations: SCRIPTED_OPERATIONS,
-      run,
-      pointer: Effect.fnUntraced(function* (page, input) {
-        yield* run(page, { kind: "pointer", ...input });
-      }),
-      insertText: Effect.fnUntraced(function* (page, text) {
-        yield* run(page, { kind: "insertText", text });
-      }),
-      press: Effect.fnUntraced(function* (page, key, modifiers) {
-        yield* run(page, { kind: "key", key, modifiers });
-      }),
-      screenshot: Effect.fnUntraced(function* (page, size) {
-        // The tab can go to another site and be back by the second look at its address.
-        let navigated = false;
-        const onUpdated = (tabId: number, change: { status?: string; url?: string }) => {
-          if (tabId !== page.tabId) return;
-          if (change.status === "loading" || change.url !== undefined) navigated = true;
-        };
-        yield* Effect.acquireRelease(
-          Effect.sync(() => api.tabs.onUpdated.addListener(onUpdated)),
-          () => Effect.sync(() => api.tabs.onUpdated.removeListener(onUpdated)),
-        );
-        const before = yield* address(page);
-        const dataUrl = yield* captureOne(page.tabId);
-        // The tab is the agent's own, so only the site can have changed under the capture.
-        const after = yield* address(page);
-        if (navigated || before === undefined || after !== before) return yield* movedFailure;
-        return yield* toScreenshot(dataUrl.slice(dataUrl.indexOf(",") + 1), size);
-      }, Effect.scoped),
-      evaluate: Effect.fnUntraced(function* (page, expression, awaitPromise) {
-        const [frame] = yield* call("scripting.executeScript", () =>
-          api.scripting.executeScript({
-            target: { tabId: page.tabId },
-            world: "MAIN",
-            func: evaluateInPage as (...args: Array<never>) => unknown,
-            args: [expression, page.origin, awaitPromise],
-          }),
-        ).pipe(Effect.mapError(fromApiError));
-        const outcome = frame?.result as EvaluateOutcome | undefined;
-        if (outcome === undefined) return yield* executionFailure("The page did not answer.");
-        if (outcome.moved === true) return yield* movedFailure;
-        if (!outcome.ok) return yield* executionFailure(outcome.error ?? "The script threw.");
-        return outcome.value ?? null;
-      }),
-      setColorScheme: Effect.fnUntraced(function* () {
-        return yield* unsupported("emulate a colour scheme");
-      }),
-      resize: Effect.fnUntraced(function* () {
-        return yield* unsupported("emulate a viewport size");
-      }),
-      dialog: Effect.fnUntraced(function* (tabId) {
-        const read = yield* shim(tabId, { kind: "dialog" }).pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
-        return Option.map(decodeDialog(read), ({ dialog }) => dialog);
-      }),
-      // The page went on when the dialog showed; the answer is the one its next dialog gets.
-      answerDialog: Effect.fnUntraced(function* (tabId, accept, promptText) {
-        const answered = yield* shim(tabId, {
-          kind: "answer",
-          accept,
-          ...(promptText === undefined ? {} : { promptText }),
-        }).pipe(Effect.mapError(fromApiError));
-        if ((answered as { readonly installed?: boolean } | undefined)?.installed !== true) {
-          return yield* executionFailure(
-            "This page's dialogs cannot be answered from here. Reload the page and try again.",
-          );
-        }
-      }),
-      // A page's own dialogs are answered as they open, so nothing waits for one.
-      untilDialog: Effect.fnUntraced(function* (_tabId, effect) {
-        yield* effect;
-      }),
-      adopt: Effect.fnUntraced(function* (tabId) {
-        yield* install(tabId, false);
-      }),
-      prepare: Effect.fnUntraced(function* (tabId, userHas) {
-        if (userHas) withUser.add(tabId);
-        else if (withUser.delete(tabId)) givenBackAtMs.set(tabId, yield* Clock.currentTimeMillis);
-        yield* install(tabId, userHas);
-      }),
-      diagnostics: Effect.fnUntraced(function* (page) {
-        const read = yield* shim(page.tabId, { kind: "diagnostics", origin: page.origin }).pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
-        return Option.match(decodeDiagnostics(read), {
-          onNone: () => NO_DIAGNOSTICS,
-          onSome: capped,
-        });
-      }),
-      // The tab stays open as the user's own, and their page is theirs again.
-      release: Effect.fnUntraced(function* (tabId) {
-        withUser.delete(tabId);
-        givenBackAtMs.delete(tabId);
-        yield* shim(tabId, { kind: "remove" }, true).pipe(Effect.ignore);
-      }),
+  return PageEngine.PageEngine.of({
+    operations: SCRIPTED_OPERATIONS,
+    run,
+    pointer: Effect.fnUntraced(function* (page, input) {
+      yield* run(page, { kind: "pointer", ...input });
     }),
-  );
-};
+    insertText: Effect.fnUntraced(function* (page, text) {
+      yield* run(page, { kind: "insertText", text });
+    }),
+    press: Effect.fnUntraced(function* (page, key, modifiers) {
+      yield* run(page, { kind: "key", key, modifiers });
+    }),
+    screenshot: Effect.fnUntraced(function* (page, size) {
+      // The tab can go to another site and be back by the second look at its address.
+      let navigated = false;
+      const onUpdated = (tabId: number, change: { status?: string; url?: string }) => {
+        if (tabId !== page.tabId) return;
+        if (change.status === "loading" || change.url !== undefined) navigated = true;
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => api.tabs.onUpdated.addListener(onUpdated)),
+        () => Effect.sync(() => api.tabs.onUpdated.removeListener(onUpdated)),
+      );
+      const before = yield* address(page);
+      const dataUrl = yield* captureOne(page.tabId);
+      // The tab is the agent's own, so only the site can have changed under the capture.
+      const after = yield* address(page);
+      if (navigated || before === undefined || after !== before) return yield* movedFailure;
+      return yield* toScreenshot(dataUrl.slice(dataUrl.indexOf(",") + 1), size);
+    }, Effect.scoped),
+    evaluate: Effect.fnUntraced(function* (page, expression, awaitPromise) {
+      const [frame] = yield* call("scripting.executeScript", () =>
+        api.scripting.executeScript({
+          target: { tabId: page.tabId },
+          world: "MAIN",
+          func: evaluateInPage as (...args: Array<never>) => unknown,
+          args: [expression, page.origin, awaitPromise],
+        }),
+      ).pipe(Effect.mapError(fromApiError));
+      const outcome = frame?.result as EvaluateOutcome | undefined;
+      if (outcome === undefined) return yield* executionFailure("The page did not answer.");
+      if (outcome.moved === true) return yield* movedFailure;
+      if (!outcome.ok) return yield* executionFailure(outcome.error ?? "The script threw.");
+      return outcome.value ?? null;
+    }),
+    setColorScheme: Effect.fnUntraced(function* () {
+      return yield* unsupported("emulate a colour scheme");
+    }),
+    resize: Effect.fnUntraced(function* () {
+      return yield* unsupported("emulate a viewport size");
+    }),
+    dialog: Effect.fnUntraced(function* (tabId) {
+      const read = yield* shim(tabId, { kind: "dialog" }).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      return Option.map(decodeDialog(read), ({ dialog }) => dialog);
+    }),
+    // The page went on when the dialog showed; the answer is the one its next dialog gets.
+    answerDialog: Effect.fnUntraced(function* (tabId, accept, promptText) {
+      const answered = yield* shim(tabId, {
+        kind: "answer",
+        accept,
+        ...(promptText === undefined ? {} : { promptText }),
+      }).pipe(Effect.mapError(fromApiError));
+      if ((answered as { readonly installed?: boolean } | undefined)?.installed !== true) {
+        return yield* executionFailure(
+          "This page's dialogs cannot be answered from here. Reload the page and try again.",
+        );
+      }
+    }),
+    // A page's own dialogs are answered as they open, so nothing waits for one.
+    untilDialog: Effect.fnUntraced(function* (_tabId, effect) {
+      yield* effect;
+    }),
+    adopt: Effect.fnUntraced(function* (tabId) {
+      yield* install(tabId, false);
+    }),
+    prepare: Effect.fnUntraced(function* (tabId, userHas) {
+      if (userHas) withUser.add(tabId);
+      else if (withUser.delete(tabId)) givenBackAtMs.set(tabId, yield* Clock.currentTimeMillis);
+      yield* install(tabId, userHas);
+    }),
+    diagnostics: Effect.fnUntraced(function* (page) {
+      const read = yield* shim(page.tabId, { kind: "diagnostics", origin: page.origin }).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      return Option.match(decodeDiagnostics(read), {
+        onNone: () => NO_DIAGNOSTICS,
+        onSome: capped,
+      });
+    }),
+    // The tab stays open as the user's own, and their page is theirs again.
+    release: Effect.fnUntraced(function* (tabId) {
+      withUser.delete(tabId);
+      givenBackAtMs.delete(tabId);
+      yield* shim(tabId, { kind: "remove" }, true).pipe(Effect.ignore);
+    }),
+  });
+});
+
+export const layer = Layer.effect(PageEngine.PageEngine, make);

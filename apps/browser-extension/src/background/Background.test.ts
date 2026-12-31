@@ -27,14 +27,15 @@ import * as TestClock from "effect/testing/TestClock";
 import { PopupRpcs, type PopupSnapshot } from "../shared/PopupRpc.ts";
 import * as Background from "./Background.ts";
 import * as DpopKeyStore from "./DpopKeyStore.ts";
-import { PageEngine } from "./PageEngine.ts";
+import * as PageEngine from "./PageEngine.ts";
 import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { networkResourceTypes, privateNetworkRules } from "./PagePolicy.ts";
 import { pageShim } from "./pageShim.ts";
 import * as Storage from "./Storage.ts";
 import type { HudCommand } from "./pageHud.ts";
-import { type MessageSender, PageMessages, WebExtension } from "./WebExtension.ts";
+import * as WebExtension from "./WebExtension.ts";
+import type { MessageSender } from "./WebExtension.ts";
 
 const SERVER = "http://127.0.0.1:3773";
 const REMOTE = "https://nuc.example";
@@ -429,8 +430,8 @@ const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeo
     Background.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.succeed(WebExtension)(browser.api),
-          Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
+          Layer.succeed(WebExtension.WebExtension)(browser.api),
+          Layer.succeed(WebExtension.PageMessages)(browser.api.runtime.onMessage),
           storage.layer,
           Layer.succeed(Tracer.Tracer)(spans.tracer),
           Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, slow)),
@@ -1183,24 +1184,27 @@ it.effect(
   "an agent reads only what documents of its own site logged and loaded, on its own time",
   () =>
     Effect.gen(function* () {
-      const { api } = makeFakeBrowser();
       const onEvent = makeEvent<[unknown, string, unknown]>();
       const tabId = 100;
       const [app, login] = ["https://app.example", "https://login.example"];
       const attached = makeLog<number | undefined>();
       const services = yield* Layer.build(
-        PageEngineCdp.layer(api, {
-          attach: (target) => {
-            attached.add(target.tabId);
-            return Promise.resolve();
-          },
-          detach: () => Promise.resolve(),
-          sendCommand: () => Promise.resolve({ frameTree: { frame: { url: `${app}/` } } }),
-          onEvent,
-          onDetach: makeEvent<[unknown, string]>(),
-        }),
+        PageEngineCdp.layer.pipe(
+          Layer.provide(
+            Layer.succeed(WebExtension.Debugger)({
+              attach: (target) => {
+                attached.add(target.tabId);
+                return Promise.resolve();
+              },
+              detach: () => Promise.resolve(),
+              sendCommand: () => Promise.resolve({ frameTree: { frame: { url: `${app}/` } } }),
+              onEvent,
+              onDetach: makeEvent<[unknown, string]>(),
+            }),
+          ),
+        ),
       );
-      const engine = Context.get(services, PageEngine);
+      const engine = Context.get(services, PageEngine.PageEngine);
       yield* TestClock.adjust("1 minute");
       yield* engine.adopt(tabId);
       yield* onEvent.listening(1);
@@ -1289,23 +1293,27 @@ it.effect("a capture of what a window shows is dropped unless the tab was in fro
     const get = api.tabs.get;
     const capture = (meanwhile: () => void) =>
       Effect.gen(function* () {
-        const engine = yield* PageEngine;
+        const engine = yield* PageEngine.PageEngine;
         const page = { tabId: tab.id, origin: "https://example.com" };
         const size = { ok: true, url: "", title: "", width: 1, height: 1 } as const;
         return yield* engine.screenshot(page, { ...size, devicePixelRatio: 1 });
       }).pipe(
         Effect.provide(
-          PageEngineDom.layer({
-            ...api,
-            tabs: {
-              ...api.tabs,
-              get: (id) => api.tabs.get(id),
-              captureVisibleTab: () => {
-                meanwhile();
-                return Promise.resolve(`data:image/png;base64,${png}`);
-              },
-            },
-          }),
+          PageEngineDom.layer.pipe(
+            Layer.provide(
+              Layer.succeed(WebExtension.WebExtension)({
+                ...api,
+                tabs: {
+                  ...api.tabs,
+                  get: (id) => api.tabs.get(id),
+                  captureVisibleTab: () => {
+                    meanwhile();
+                    return Promise.resolve(`data:image/png;base64,${png}`);
+                  },
+                },
+              }),
+            ),
+          ),
         ),
         Effect.option,
       );
