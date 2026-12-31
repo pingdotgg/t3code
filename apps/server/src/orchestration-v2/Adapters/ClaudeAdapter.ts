@@ -6701,6 +6701,7 @@ interface ActiveClaudeProviderRetry {
 
 interface ActiveClaudeSubagent {
   task: OrchestrationV2Subagent;
+  readonly inheritedModel?: boolean;
   readonly nativeTaskType: string | undefined;
   readonly confirmedOutcome: ProviderAdapter.ProviderAdapterSubagentOutcome | undefined;
   readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
@@ -9895,7 +9896,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           if (
             registered === undefined ||
-            registered.task.model !== null ||
+            (registered.task.model !== null && !registered.inheritedModel) ||
             registered.task.status === "running"
           ) {
             return undefined;
@@ -10584,7 +10585,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return { cursor, metadata };
         });
 
-        const readSubagentTranscriptEffort = Effect.fnUntraced(function* (
+        const readSettledSubagentMetadata = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           taskId: string,
           completed: boolean,
@@ -10597,11 +10598,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
           if (first === undefined) return undefined;
           // A completed subagent can settle before its first reply is flushed; wait out the flush once.
-          if (!completed || first.metadata.messageId !== undefined) return first.metadata.effort;
+          if (!completed || first.metadata.messageId !== undefined) return first.metadata;
           yield* Effect.sleep(WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS);
           return (
-            (yield* readSubagentTranscriptMetadata(located, taskId, first))?.metadata.effort ??
-            first.metadata.effort
+            (yield* readSubagentTranscriptMetadata(located, taskId, first))?.metadata ??
+            first.metadata
           );
         });
 
@@ -10631,6 +10632,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly title?: string;
           readonly model?: string;
           readonly effort?: string;
+          readonly transcript?: WorkflowAgentMetadata;
           readonly owner?: ActiveClaudeSubagent;
           readonly nativeTaskType?: string;
           readonly progress?: string;
@@ -10745,25 +10747,30 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             workflow === undefined
               ? undefined
               : withWorkflowMemberThreadIds(workflow, childThreadId);
-          // Unstated effort stays unknown until the transcript reports it: a custom agent definition may override the owner's.
-          // Read it before the settle: a run stops consuming events once its subagents settle.
-          const effort =
-            existingSubagent === undefined
-              ? input.effort
-              : (existingSubagent.effort ??
-                input.effort ??
-                (lifecycleChanged &&
-                input.status !== "running" &&
-                existingSubagent.task.modelSelection !== undefined &&
-                (input.nativeTaskType ?? existingSubagent.nativeTaskType) !==
-                  CLAUDE_WORKFLOW_TASK_TYPE
-                  ? yield* readSubagentTranscriptEffort(
-                      input.context,
-                      input.taskId,
-                      input.status === "completed",
-                    )
-                  : undefined));
-          const model = input.model ?? priorTask?.model ?? null;
+          // A custom agent definition can override its owner's model without a streamed reply.
+          const inheritedModel =
+            input.model === undefined &&
+            (existingSubagent?.inheritedModel ?? input.owner?.task.model != null);
+          const knownEffort = existingSubagent?.effort ?? input.effort;
+          // A run stops consuming events once its subagents settle.
+          const transcript =
+            input.transcript ??
+            (lifecycleChanged &&
+            input.status !== "running" &&
+            (knownEffort === undefined || inheritedModel) &&
+            existingSubagent?.task.modelSelection !== undefined &&
+            (input.nativeTaskType ?? existingSubagent.nativeTaskType) !== CLAUDE_WORKFLOW_TASK_TYPE
+              ? yield* readSettledSubagentMetadata(
+                  input.context,
+                  input.taskId,
+                  input.status === "completed",
+                )
+              : undefined);
+          const effort = knownEffort ?? transcript?.effort;
+          const model =
+            inheritedModel && transcript?.model !== undefined
+              ? canonicalClaudeSubagentModel(modelCatalog, transcript.model)
+              : (input.model ?? priorTask?.model ?? input.owner?.task.model ?? null);
           const movesToCurrentRun =
             input.reopen === true && input.status === "running" && existingSubagent !== undefined;
           const task = {
@@ -10834,6 +10841,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? (input.toolUseId ?? null)
                 : (resumeToolUseId ?? existingSubagent.runToolUseId),
             childThread: existingSubagent?.childThread ?? null,
+            inheritedModel: inheritedModel && transcript?.model === undefined,
             effort,
             nextChildItemOrdinal: existingSubagent?.nextChildItemOrdinal ?? 100,
             resultNativeItemId:
@@ -11093,10 +11101,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
-        // Claude Code writes a subagent's effort with its first reply. When the launch named none,
-        // follow the transcript to that reply so a running subagent shows its effort before it settles.
-        const followingSubagentEfforts = new Set<string>();
-        const followSubagentTranscriptEffort = Effect.fnUntraced(function* (
+        // Claude Code writes the model and effort with the first reply.
+        const followingSubagents = new Set<string>();
+        const followSubagentMetadata = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           taskId: string,
         ) {
@@ -11104,14 +11111,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             subagent === undefined ||
             subagent.task.status !== "running" ||
-            subagent.effort !== undefined ||
+            (subagent.effort !== undefined && !subagent.inheritedModel) ||
             subagent.task.modelSelection === undefined ||
             subagent.nativeTaskType === CLAUDE_WORKFLOW_TASK_TYPE ||
-            followingSubagentEfforts.has(taskId)
+            followingSubagents.has(taskId)
           ) {
             return;
           }
-          followingSubagentEfforts.add(taskId);
+          followingSubagents.add(taskId);
           const follow = Effect.gen(function* () {
             let located: Effect.Success<ReturnType<typeof findSubagentTranscriptDir>>;
             let read: {
@@ -11137,20 +11144,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (next === undefined) return;
               read = next;
             }
-            const effort = read.metadata.effort;
-            if (effort === undefined) return;
+            if (
+              read.metadata.effort === undefined &&
+              (!subagent.inheritedModel || read.metadata.model === undefined)
+            )
+              return;
             yield* sdkMessageLock.withPermits(1)(
               updateClaudeSubagentNode({
                 context,
                 taskId,
-                effort,
+                transcript: read.metadata,
                 status: "running",
                 onlyIfRunningInRun: subagent.task.runId,
               }),
             );
           });
           yield* follow.pipe(
-            Effect.ensuring(Effect.sync(() => followingSubagentEfforts.delete(taskId))),
+            Effect.ensuring(Effect.sync(() => followingSubagents.delete(taskId))),
             Effect.forkIn(sessionScope),
           );
         });
@@ -15317,7 +15327,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   parentToolUseId,
                   { model },
                 );
-              } else if (subagent.task.status === "running" && subagent.task.model !== model) {
+              } else if (
+                subagent.task.status === "running" &&
+                (subagent.task.model !== model || subagent.inheritedModel)
+              ) {
                 yield* updateClaudeSubagentNode({
                   context,
                   taskId: subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id),
@@ -15430,8 +15443,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 launch?.ownerToolUseId === undefined
                   ? undefined
                   : yield* resolveSubagentByToolUseId(context, launch.ownerToolUseId);
-              // Nested subagents default to their owner's model.
-              const model = launch?.model ?? owner?.task.model ?? undefined;
               if (
                 message.is_backgrounded === true &&
                 !(yield* isNestedSubagentTask(message.task_id))
@@ -15463,7 +15474,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ...(message.task_type === undefined ? {} : { nativeTaskType: message.task_type }),
                 ...(message.tool_use_id === undefined ? {} : { toolUseId: message.tool_use_id }),
                 ...(message.prompt === undefined ? {} : { prompt: message.prompt }),
-                ...(model === undefined ? {} : { model }),
+                ...(launch?.model === undefined ? {} : { model: launch.model }),
                 ...(launch?.effort === undefined ? {} : { effort: launch.effort }),
                 ...(owner === undefined ? {} : { owner }),
                 ...(isWorkflow
@@ -15514,7 +15525,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? current
                   : new Map(current).set(liveQuery.nativeThreadId, { ...entry, messages });
               });
-              yield* followSubagentTranscriptEffort(context, message.task_id);
+              yield* followSubagentMetadata(context, message.task_id);
             }
           }
 
