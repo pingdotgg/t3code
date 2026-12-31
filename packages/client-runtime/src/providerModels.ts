@@ -14,6 +14,8 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, type Msg, msg, part, plural } from "gt-i18n";
 
 import { readInstanceCustomModels, supportsCustomModels } from "./customModelEditor.ts";
@@ -264,6 +266,55 @@ export const settleModelWrite = (
     write.patch !== patch ? [write] : saved === null ? [] : [{ patch, saved }],
   );
 
+/** The settings with the writes they do not show yet. Returns `settings` itself when none is left. */
+export function applyModelWrites(
+  settings: ServerSettings,
+  writes: ReadonlyArray<ModelPreferenceWrite>,
+): ServerSettings {
+  return outstandingModelWrites(writes, settings).reduce(
+    (applied, { patch }) => applyServerSettingsPatch(applied, patch),
+    settings,
+  );
+}
+
+/** An environment's writes from its model pickers, shared so each of them shows a star at once. */
+export const modelPickerWritesAtom = Atom.family((environmentId: string) =>
+  Atom.make<ReadonlyArray<ModelPreferenceWrite>>([]).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`environment-data:model-picker-writes:${environmentId}`),
+  ),
+);
+
+/** Shows `patch` while `send` runs, then until the settings catch up. A failed one is taken back. */
+export async function showModelWrite<A extends { readonly _tag: string } | undefined>(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: string,
+  readSettings: () => SavedModelLists | null | undefined,
+  patch: ServerSettingsPatch,
+  send: () => Promise<A>,
+): Promise<A> {
+  const writes = modelPickerWritesAtom(environmentId);
+  const settings = readSettings();
+  registry.set(writes, [
+    ...(settings ? outstandingModelWrites(registry.get(writes), settings) : registry.get(writes)),
+    { patch, saved: null },
+  ]);
+  let result: A | undefined;
+  try {
+    result = await send();
+    return result;
+  } finally {
+    registry.set(
+      writes,
+      settleModelWrite(
+        registry.get(writes),
+        patch,
+        result?._tag === "Success" ? (readSettings() ?? null) : null,
+      ),
+    );
+  }
+}
+
 export interface ProviderModelsInput {
   readonly description: ProviderInstanceDescription;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -282,12 +333,8 @@ export function providerModelLists({
   legacyFavorites,
 }: ProviderModelsInput) {
   const { instanceId } = description.row;
-  const current = writes.reduce(
-    (applied, { patch }) => applyServerSettingsPatch(applied, patch),
-    settings,
-  );
   const { favorites, providerModelPreferences } = resolveModelPreferences(
-    current,
+    applyModelWrites(settings, writes),
     legacyFavorites === undefined ? {} : { favorites: legacyFavorites },
   );
   const preferences = providerModelPreferences[instanceId];

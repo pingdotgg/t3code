@@ -1,5 +1,5 @@
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useRef, useSyncExternalStore, use } from "react";
+import { useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -20,6 +20,12 @@ import {
   type UnifiedSettings,
 } from "@t3tools/contracts/settings";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
+import {
+  applyModelWrites,
+  type ModelPreferenceWrite,
+  modelPickerWritesAtom,
+  showModelWrite,
+} from "@t3tools/client-runtime/provider-models";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -478,9 +484,6 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
 export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const registry = use(RegistryContext);
-  const pendingFavorites = useRef(
-    new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
-  );
   const save = useUpdateEnvironmentModelPreferences(environmentId);
   return async (provider: ProviderInstanceId, model: string) => {
     if (!environmentId) return;
@@ -500,52 +503,48 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
       }
     }
     const currentSettings = registry.get(settingsAtom) ?? settings;
-    const favorites = resolveModelPreferences(currentSettings, getClientSettings()).favorites;
-    const key = JSON.stringify([environmentId, provider, model]);
-    const previous = pendingFavorites.current.get(key);
-    // Keep the acknowledged choice until the config stream catches up with the RPC reply.
-    const previousFavorite =
-      previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
-        ? previous.favorite
-        : favorites.some((favorite) => favorite.provider === provider && favorite.model === model);
-    const pending = {
-      favorite: !previousFavorite,
-      settings: currentSettings,
-      pending: true,
+    const favorites = resolveModelPreferences(
+      applyModelWrites(currentSettings, registry.get(modelPickerWritesAtom(environmentId))),
+      getClientSettings(),
+    ).favorites;
+    // The first write claims the list, so what shows meanwhile keeps this device's favorites.
+    const patch = {
+      ...modelPreferencesMigrationPatch(currentSettings, getClientSettings()),
+      setModelFavorites: [
+        {
+          provider,
+          model,
+          favorite: !favorites.some(
+            (favorite) => favorite.provider === provider && favorite.model === model,
+          ),
+        },
+      ],
     };
-    pendingFavorites.current.set(key, pending);
-    const result = await save({
-      setModelFavorites: [{ provider, model, favorite: pending.favorite }],
-    });
-    if (
-      result &&
-      AsyncResult.isSuccess(result) &&
-      registry.get(settingsAtom)?.favorites === currentSettings.favorites
-    ) {
-      pending.pending = false;
-    }
-    if (pending.pending && pendingFavorites.current.get(key) === pending) {
-      if (
-        previous &&
-        !previous.pending &&
-        registry.get(settingsAtom)?.favorites === previous.settings.favorites
-      ) {
-        pendingFavorites.current.set(key, previous);
-      } else {
-        pendingFavorites.current.delete(key);
-      }
-    }
+    await showModelWrite(
+      registry,
+      environmentId,
+      () => registry.get(settingsAtom),
+      patch,
+      () => save(patch),
+    );
   };
 }
 
 const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
+const noModelPickerWritesAtom = Atom.make<ReadonlyArray<ModelPreferenceWrite>>([]);
 
 export function useEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
   const settings = useAtomValue(
     environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
   );
+  const writes = useAtomValue(
+    environmentId ? modelPickerWritesAtom(environmentId) : noModelPickerWritesAtom,
+  );
   const legacy = useClientSettings(selectLegacyModelPreferences);
-  return resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy);
+  return resolveModelPreferences(
+    applyModelWrites(settings ?? DEFAULT_SERVER_SETTINGS, writes),
+    legacy,
+  );
 }
 
 export function readEnvironmentSettings(environmentId: EnvironmentId): UnifiedSettings {

@@ -3,14 +3,18 @@ import {
   describeModelSetting,
   type ModelSettingKey,
   offersPickedModel,
+  type PickedModelSetting,
+  savedModelSettings,
   skipTargetsWithoutModel,
   UNSET_MODEL_LABELS,
   unsetModelSetting,
+  withPickedModelSetting,
 } from "@t3tools/client-runtime/settings-models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -40,27 +44,49 @@ export function ModelSettingRow(props: {
   readonly label: string;
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
   readonly disabled: boolean;
-  readonly onChange: (patch: ServerSettingsPatch, keeps?: KeepsSetting) => void;
+  /** Resolves whether the save landed. */
+  readonly onChange: (patch: ServerSettingsPatch, keeps?: KeepsSetting) => Promise<boolean>;
 }) {
   const m = useMessages();
   const { setting, targets } = props;
   const providers = useAtomValue(
     providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
   );
-  const modelTargets = targets.map(({ environment, projectId, settings }, index) => ({
+  const savedTargets = targets.map(({ environment, projectId, settings }, index) => ({
     environmentId: environment.environmentId,
     label: environment.label,
     projectId,
     settings,
     providers: providers[index] ?? null,
   }));
+  // Shown ahead of the server, on the row and in a reopened picker.
+  const [picked, setPicked] = useState<PickedModelSetting | null>(null);
+  const modelTargets = withPickedModelSetting(savedTargets, setting, picked);
   const { selection, unset, value, note } = describeModelSetting(modelTargets, setting, m);
   // The picker stays open over later renders. Its picks are checked for and saved to the
   // environments selected by then.
-  const latest = useRef({ modelTargets, onChange: props.onChange });
+  const latest = useRef({ savedTargets, modelTargets, onChange: props.onChange });
   useLayoutEffect(() => {
-    latest.current = { modelTargets, onChange: props.onChange };
+    latest.current = { savedTargets, modelTargets, onChange: props.onChange };
   });
+  const pick = (next: ModelSelection | null, keeps: PickedModelSetting["keeps"] = () => false) => {
+    const current = latest.current;
+    const made = {
+      selection: next,
+      keeps,
+      from: savedModelSettings(current.savedTargets, setting),
+      landed: false,
+    };
+    setPicked(made);
+    void current
+      .onChange({ [setting]: next ?? unsetModelSetting(setting) }, ({ environment, projectId }) =>
+        keeps({ environmentId: environment.environmentId, projectId }),
+      )
+      .then((landed) =>
+        // A later pick is still to be saved, and stays shown.
+        setPicked((shown) => (shown !== made ? shown : landed ? { ...made, landed: true } : null)),
+      );
+  };
   const shown = targets[0];
   const shownModels = modelTargets[0];
   const textGeneration = setting === "textGenerationModelSelection";
@@ -82,7 +108,7 @@ export function ModelSettingRow(props: {
           noModel: {
             label: m(UNSET_MODEL_LABELS[setting]),
             selected: unset,
-            onSelect: () => latest.current.onChange({ [setting]: unsetModelSetting(setting) }),
+            onSelect: () => pick(null),
           },
           onSelectModel: (next) => {
             const current = latest.current;
@@ -91,9 +117,7 @@ export function ModelSettingRow(props: {
               offersPickedModel({ shown: shownModels, selection: next, textGeneration }),
               m,
             );
-            current.onChange({ [setting]: next }, ({ environment, projectId }) =>
-              keeps({ environmentId: environment.environmentId, projectId }),
-            );
+            pick(next, keeps);
             if (note !== null) setTimeout(() => alert(note, ""), SHEET_CLOSE_MS);
           },
         });

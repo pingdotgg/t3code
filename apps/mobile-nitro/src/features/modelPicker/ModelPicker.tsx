@@ -5,6 +5,12 @@ import {
 } from "@t3tools/client-runtime/model-option-memory";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
+  applyModelWrites,
+  favoriteModelPatch,
+  modelPickerWritesAtom,
+  showModelWrite,
+} from "@t3tools/client-runtime/provider-models";
+import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
@@ -25,11 +31,7 @@ import {
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import {
-  modelFavoriteChanges,
-  resolveModelFavoriteSlug,
-  resolveModelPreferences,
-} from "@t3tools/shared/serverSettings";
+import { resolveModelFavoriteSlug, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -816,7 +818,10 @@ function ModelPickerContent() {
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
-  const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
+  const modelWrites = useAtomValue(modelPickerWritesAtom(target?.environmentId ?? ""));
+  const favorites = resolveModelPreferences(
+    applyModelWrites(config?.settings ?? DEFAULT_SERVER_SETTINGS, modelWrites),
+  ).favorites;
   const providers = config?.providers ?? [];
   // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
@@ -928,21 +933,26 @@ function ModelPickerContent() {
       toggleFavorite: (option) => {
         const settings = config?.settings;
         if (target === null || !settings) return;
-        void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-          environmentId: target.environmentId,
-          input: {
-            patch: {
-              setModelFavorites: modelFavoriteChanges(
-                providers,
-                favorites,
-                { provider: option.selection.instanceId, model: option.selection.model },
-                !favoriteKeys.has(option.key),
-              ),
-              // A first write claims the list, as apps/mobile's migration does.
-              ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
-            },
-          },
-        });
+        const { environmentId } = target;
+        const patch = favoriteModelPatch(
+          settings,
+          providers,
+          favorites,
+          option.selection.instanceId,
+          option.selection.model,
+          !favoriteKeys.has(option.key),
+        );
+        void showModelWrite(
+          appAtomRegistry,
+          environmentId,
+          () => appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+          patch,
+          () =>
+            runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+              environmentId,
+              input: { patch },
+            }),
+        );
       },
       setOption: (id, value) => {
         if (selection) applySelection(withOption(selection, id, value));

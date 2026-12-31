@@ -2,17 +2,21 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyModelWrites,
   bulkHideModels,
   foldProviderModels,
   forgetModelPatch,
   hideModelsPatch,
   listProviderModels,
+  modelPickerWritesAtom,
   moveProviderModel,
   outstandingModelWrites,
   settleModelWrite,
+  showModelWrite,
 } from "./providerModels.ts";
 
 const model = (slug: string, isCustom = false): ServerProviderModel => ({
@@ -93,6 +97,50 @@ describe("provider models", () => {
     const answered = settleModelWrite(sent, patch, settings);
     expect(outstandingModelWrites(answered, settings)).toBe(answered);
     expect(outstandingModelWrites(answered, applyServerSettingsPatch(settings, patch))).toEqual([]);
+  });
+
+  it("shows a picker's star while it saves, sends it once, and takes back a refused one", async () => {
+    const registry = AtomRegistry.make();
+    const provider = ProviderInstanceId.make("codex");
+    const patch = { setModelFavorites: [{ provider, model: "a", favorite: true }] };
+    let settings = { ...DEFAULT_SERVER_SETTINGS, favorites: [] };
+    const shown = () =>
+      applyModelWrites(settings, registry.get(modelPickerWritesAtom("env"))).favorites;
+    const send = (tag: "Success" | "Failure") => {
+      let sends = 0;
+      const reply = Promise.withResolvers<{ readonly _tag: string }>();
+      const done = showModelWrite(
+        registry,
+        "env",
+        () => settings,
+        patch,
+        () => {
+          sends += 1;
+          return reply.promise;
+        },
+      );
+      return {
+        sends: () => sends,
+        finish: async () => {
+          reply.resolve({ _tag: tag });
+          await done;
+        },
+      };
+    };
+
+    const refused = send("Failure");
+    expect(shown()).toEqual([{ provider, model: "a" }]);
+    await refused.finish();
+    expect(refused.sends()).toBe(1);
+    expect(shown()).toEqual([]);
+    expect(applyModelWrites(settings, registry.get(modelPickerWritesAtom("env")))).toBe(settings);
+
+    const saved = send("Success");
+    await saved.finish();
+    expect(shown()).toEqual([{ provider, model: "a" }]);
+    // Another client's later change shows once the settings stream moves on.
+    settings = { ...settings, favorites: [] };
+    expect(shown()).toEqual([]);
   });
 
   it("keeps the other favorites a device saved when a custom model is removed first", () => {

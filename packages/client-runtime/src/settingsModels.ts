@@ -237,6 +237,62 @@ export function skipTargetsWithoutModel<
   };
 }
 
+type PickTarget = Pick<ModelSettingTarget, "environmentId" | "projectId" | "settings">;
+
+const pickTargetKey = ({
+  environmentId,
+  projectId,
+}: Pick<PickTarget, "environmentId" | "projectId">) => JSON.stringify([environmentId, projectId]);
+
+/** A model picked for a setting, shown on its row and picker ahead of the saved settings. */
+export interface PickedModelSetting {
+  readonly selection: ModelSelection | null;
+  readonly keeps: (target: Pick<PickTarget, "environmentId" | "projectId">) => boolean;
+  /** What each target had saved when the pick was made. */
+  readonly from: ReadonlyMap<string, ModelSelection | null>;
+  /** False while the save is on its way. */
+  readonly landed: boolean;
+}
+
+/** The setting as each target has it saved, for a pick made now. */
+export const savedModelSettings = (
+  targets: ReadonlyArray<PickTarget>,
+  key: ModelSettingKey,
+): PickedModelSetting["from"] =>
+  new Map(targets.map((target) => [pickTargetKey(target), target.settings[key]]));
+
+/**
+ * Whether the pick still stands in for the saved setting: it was made for these targets and, once
+ * its save landed, none of them has reported another value, the pick or a change made elsewhere.
+ */
+export const showsPickedModelSetting = (
+  picked: PickedModelSetting | null,
+  targets: ReadonlyArray<PickTarget>,
+  key: ModelSettingKey,
+): picked is PickedModelSetting =>
+  picked !== null &&
+  picked.from.size === targets.length &&
+  targets.every((target) => {
+    const from = picked.from.get(pickTargetKey(target));
+    return (
+      from !== undefined &&
+      (!picked.landed || picked.keeps(target) || Equal.equals(target.settings[key], from))
+    );
+  });
+
+/** The targets with a pick that still stands in place of what they have saved. */
+export function withPickedModelSetting<Target extends PickTarget>(
+  targets: ReadonlyArray<Target>,
+  key: ModelSettingKey,
+  picked: PickedModelSetting | null,
+): ReadonlyArray<Target> {
+  if (!showsPickedModelSetting(picked, targets, key)) return targets;
+  const value = picked.selection ?? unsetModelSetting(key);
+  return targets.map((target) =>
+    picked.keeps(target) ? target : { ...target, settings: { ...target.settings, [key]: value } },
+  );
+}
+
 const textGenerationConfigs = new WeakMap<ServerConfig, ServerConfig>();
 
 /** The config with only the providers and models that write text such as titles. */

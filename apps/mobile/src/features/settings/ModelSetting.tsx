@@ -1,23 +1,27 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import {
   describeModelSetting,
   type ModelSettingKey,
   offersPickedModel,
+  type PickedModelSetting,
+  savedModelSettings,
+  showsPickedModelSetting,
   skipTargetsWithoutModel,
   textGenerationConfig,
   UNSET_MODEL_LABELS,
   unsetModelSetting,
+  withPickedModelSetting,
 } from "@t3tools/client-runtime/settings-models";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { useGT, useMessages } from "gt-react-native";
-import * as Equal from "effect/Equal";
-import { useRef, useState } from "react";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListRow } from "../../components/ui/ListRow";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import {
@@ -26,6 +30,16 @@ import {
 } from "./settings-scoped-server";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 import { useSettingsWriter } from "./useSettingsWriter";
+
+// Outlives the picker, so the row and a reopened picker show a pick the server has not reported.
+const pickedModelAtom = Atom.family((setting: ModelSettingKey) =>
+  Atom.make<PickedModelSetting | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`mobile:settings-picked-model:${setting}`),
+  ),
+);
+// One save at a time per setting, also across a closed and reopened picker.
+const pickedModelSaves = new Map<ModelSettingKey, Promise<unknown>>();
 
 function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) {
   const configs = useAtomValue(environmentServerConfigsAtom);
@@ -48,8 +62,9 @@ export function ModelSettingRow(props: {
 }) {
   const m = useMessages();
   const navigation = useNavigation();
+  const picked = useAtomValue(pickedModelAtom(props.setting));
   const { value, note } = describeModelSetting(
-    useModelSettingTargets(props.targets),
+    withPickedModelSetting(useModelSettingTargets(props.targets), props.setting, picked),
     props.setting,
     m,
   );
@@ -81,24 +96,9 @@ export function SettingsModelRouteScreen({
   const shown = targets[0];
   const shownModels = modelTargets[0];
   // Shown ahead of the server, so a second option changed right away builds on the first.
-  const [picked, setPicked] = useState<{
-    readonly selection: ModelSelection | null;
-    readonly keeps: ReturnType<typeof skipTargetsWithoutModel>["keeps"];
-    readonly saved: boolean;
-  } | null>(null);
-  // Once the server reports the pick back, later changes from elsewhere show again.
-  if (
-    picked?.saved === true &&
-    modelTargets.every(
-      (target) =>
-        picked.keeps(target) ||
-        Equal.equals(target.settings[setting], picked.selection ?? unsetModelSetting(setting)),
-    )
-  ) {
-    setPicked(null);
-  }
+  const [storedPick, setPicked] = useAtom(pickedModelAtom(setting));
+  const picked = showsPickedModelSetting(storedPick, modelTargets, setting) ? storedPick : null;
   const selection = picked === null ? saved.selection : picked.selection;
-  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const writeSettings = useSettingsWriter();
   const save = (next: ModelSelection | null) => {
     if (targets.length === 0) {
@@ -112,7 +112,12 @@ export function SettingsModelRouteScreen({
         : offersPickedModel({ shown: shownModels, selection: next, textGeneration }),
       m,
     );
-    const pick = { selection: next, keeps, saved: false };
+    const pick = {
+      selection: next,
+      keeps,
+      from: savedModelSettings(modelTargets, setting),
+      landed: false,
+    };
     setPicked(pick);
     if (note !== null) Dialog.alert(note);
     const plan = (current: typeof targets) =>
@@ -124,13 +129,15 @@ export function SettingsModelRouteScreen({
         projectSelected,
         { [setting]: next ?? unsetModelSetting(setting) },
       );
-    saving.current = saving.current.then(async () => {
-      const landed = await writeSettings(targets, plan);
-      // A later pick is still to be saved, and stays shown.
-      setPicked((current) =>
-        current !== pick ? current : landed ? { ...pick, saved: true } : null,
-      );
-    });
+    pickedModelSaves.set(
+      setting,
+      (pickedModelSaves.get(setting) ?? Promise.resolve()).then(async () => {
+        const landed = await writeSettings(targets, plan);
+        // A later pick is still to be saved, and stays shown.
+        if (appAtomRegistry.get(pickedModelAtom(setting)) !== pick) return;
+        appAtomRegistry.set(pickedModelAtom(setting), landed ? { ...pick, landed: true } : null);
+      }),
+    );
   };
 
   const environmentConfig = shown && configs.get(shown.environment.environmentId);

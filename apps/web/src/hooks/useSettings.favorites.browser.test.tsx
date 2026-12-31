@@ -254,6 +254,18 @@ describe("environment favorite toggles", () => {
       expect(pressed()).toBe(String(!initiallyFavorited));
     },
   );
+  it("takes the star back after one request when the server refuses it", async () => {
+    await using fixture = await setup();
+    const { writes, mount, click, pressed } = fixture;
+    await mount();
+    const clicked = click();
+    await act(async () => {});
+    expect(pressed()).toBe("true");
+    writes[0]!.finish(false);
+    await act(() => clicked);
+    expect(writes).toHaveLength(1);
+    expect(pressed()).toBe("false");
+  });
 });
 
 describe("legacy model preferences migration", () => {
