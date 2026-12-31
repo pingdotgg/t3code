@@ -1919,6 +1919,41 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("keeps the chat store under CURSOR_DATA_DIR", () =>
+    Effect.gen(function* () {
+      const { fileSystem, path, home } = yield* liveCursorEnv("cursor-data-dir-");
+      const dataDir = path.join(home, "data");
+      const workspace = path.join(home, "repo");
+      yield* fileSystem.makeDirectory(workspace);
+      vi.stubEnv("CURSOR_DATA_DIR", dataDir);
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      yield* Effect.acquireRelease(
+        runner.open({
+          operation: "create",
+          options: liveAgentOptions(
+            "composer-2",
+            workspace,
+            "cursor-data-dir-thread",
+            "auto-accept-edits",
+          ),
+          threadId: ThreadId.make("cursor-data-dir-thread"),
+          providerSessionId: ProviderSessionId.make("cursor-data-dir-session"),
+        }),
+        (session) => Effect.ignore(session.close),
+      );
+
+      const stores = (yield* fileSystem.readDirectory(home, { recursive: true })).filter(
+        (entry) => path.basename(entry) === "sdk-agent-store",
+      );
+      assert.deepStrictEqual(
+        stores.map((entry) => entry.split(path.sep)[0]),
+        ["data"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("maps runtime modes to the SDK sandbox and auto-review controls", () => {
     const base = { interactionMode: "default" as const, cwd: "/tmp/cursor-adapter" };
     type Policy = Parameters<typeof cursorRuntimeAgentPolicy>[0];
