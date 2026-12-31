@@ -12,6 +12,7 @@ interface CachedTestTask {
     | {
         input: Array<string | { auto: true }>;
         output: Array<string>;
+        env?: Array<string>;
         untrackedEnv: Array<string>;
       };
 }
@@ -28,6 +29,11 @@ interface TaskRunSummary {
 // would miss every cached task; generated commands set this marker to include only the named files.
 // Inspect with `vp run -vv` (each cached run's inputs) or `vp run --dry-run --json` (would it hit).
 const includeMarker = "T3_CACHED_TEST_INCLUDE";
+
+const browserTests = new Set([
+  "apps/server/src/htmlRender/HtmlRender.test.ts",
+  "apps/server/src/preview/ServerBrowser.test.ts",
+]);
 
 /** The literal `test.include` for a generated cached test command, or undefined for any other run. */
 export async function cachedTestInclude(
@@ -177,6 +183,10 @@ export function cachedTestTasks(
                 "!**/node_modules/.vitest-cache/**",
               ],
               output: [],
+              // Keep runs that skipped the live browser tests out of the CI cache.
+              ...(group.some((file) => browserTests.has(file))
+                ? { env: ["T3CODE_TEST_HEADLESS_SHELL"] }
+                : {}),
               // Vite+ withholds GITHUB_* from cached tasks; Vitest needs these for CI annotations
               // and the job summary.
               untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],

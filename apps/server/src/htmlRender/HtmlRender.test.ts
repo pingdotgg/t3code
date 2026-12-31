@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plain local servers stand in for LAN services.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -10,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
@@ -24,29 +25,22 @@ import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 
 const TEST_BROWSER_ENV = "T3CODE_TEST_HEADLESS_SHELL";
 
-const layerHtmlRender = (
-  executable?: string,
-  installed: Effect.Effect<Option.Option<string>> = Effect.succeed(
-    Option.fromUndefinedOr(executable),
-  ),
-) =>
+const layerHtmlRender = (executable?: string) =>
   HtmlRender.layer.pipe(
     Layer.provideMerge(ThreadViewers.layer),
+    Layer.provide(PreviewBrowser.layer),
     Layer.provide(
       Layer.succeed(
-        PreviewBrowser.PreviewBrowser,
-        PreviewBrowser.PreviewBrowser.of({
-          executable:
-            executable === undefined
-              ? Effect.die("This test has no preview browser.")
-              : Effect.succeed(executable),
-          installed,
-        }),
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Unexpected browser download")),
       ),
     ),
     Layer.provideMerge(McpProviderSessions.layer),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-html-render-" })),
-    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(
+      Layer.succeed(HostProcess.Environment, { ...process.env, T3CODE_BROWSER_PATH: executable }),
+    ),
   );
 const layerTest = layerHtmlRender();
 
@@ -538,6 +532,7 @@ describe("HtmlRender", () => {
           ].join(""),
         });
 
+        expect(preview.png).toMatch(/^iVBORw0KGgo/);
         const texts = preview.consoleMessages.map((message) => message.text);
         expect(texts).toContain("secret: none");
         expect(texts.join(" ")).not.toContain("abc123");

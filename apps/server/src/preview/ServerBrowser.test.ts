@@ -4,6 +4,7 @@ import * as NodeVM from "node:vm";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
@@ -22,7 +23,9 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -433,14 +436,21 @@ const asSession = (providerSessionId: string) => ({
   ...scope,
   thread: { ...testThread, providerSessionId },
 });
-const dependencies = Layer.mergeAll(
+const liveDependencies = Layer.mergeAll(
   Broker.layer,
   Manager.layer,
   Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(scope.environmentId),
     getDescriptor: Effect.die("unused descriptor"),
   }),
-  PreviewBrowser.layer.pipe(Layer.provide(FetchHttpClient.layer)),
+  PreviewBrowser.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Unexpected browser download")),
+      ),
+    ),
+  ),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
     awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
@@ -494,11 +504,11 @@ const dependencies = Layer.mergeAll(
     turn: () => Effect.void,
   }),
   PreviewAgentActivity.layer,
-  fakeContextsLayer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
+const dependencies = Layer.merge(liveDependencies, fakeContextsLayer);
 const layer = ServerBrowser.layer.pipe(Layer.provideMerge(dependencies));
 const ready = Effect.gen(function* () {
   const browser = yield* ServerBrowser.ServerBrowser;
@@ -939,6 +949,37 @@ it.effect(
         expect(popup.profileWarning).toContain("no T3 Code window");
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live("loads a remote tab with the configured browser without downloading one", (ctx) =>
+  Effect.gen(function* () {
+    const env = yield* HostProcess.Environment;
+    const executable = env.T3CODE_TEST_HEADLESS_SHELL;
+    if (!executable) return ctx.skip("Set T3CODE_TEST_HEADLESS_SHELL to run this test.");
+
+    yield* HttpServer.serveEffect(
+      Effect.succeed(HttpServerResponse.html("<title>Remote tab</title>")),
+    );
+    const url = HttpServer.formatAddress((yield* HttpServer.HttpServer).address);
+    yield* Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url },
+      });
+      expect(status.title).toBe("Remote tab");
+    }).pipe(
+      Effect.provide(
+        ServerBrowser.layer.pipe(
+          Layer.provide(DesktopChannel.layer),
+          Layer.provideMerge(liveDependencies),
+        ),
+      ),
+      Effect.provideService(HostProcess.Environment, { ...env, T3CODE_BROWSER_PATH: executable }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a server started without the desktop browser channel marks its tabs headless", () =>
