@@ -4330,8 +4330,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         text: payload.text,
         report: {
           kind: "subagent",
-          label: call?.title ?? stringField(payload.metadata, "description"),
-          childThreadId: call?.child?.subagent?.appThread.id,
+          // A failed turn settles its calls before OpenCode reports it.
+          label: call?.title ?? payload.description,
+          childThreadId: (call?.child ?? threads.get(childId))?.subagent?.appThread.id,
           outcome,
         },
       });
