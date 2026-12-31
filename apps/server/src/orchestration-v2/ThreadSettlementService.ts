@@ -987,17 +987,19 @@ export const make = Effect.gen(function* () {
         );
         if (parent?.worktreePath === worktreePath) return yield* dequeue;
       }
-      const worktree = yield* projections.getShellSnapshot({ worktreePath });
-      // The snapshot leaves out a thread whose damaged row hides its worktree. It may work in this one.
-      const unknown = yield* projections.getThreadIdsWithUnknownWorktree(thread.projectId);
-      if (unknown.length > 0 && heldIn === undefined) {
+      const { worktree, unknownThreadIds } = yield* projections.getWorktreeUse(
+        thread.projectId,
+        worktreePath,
+      );
+      // A thread whose damaged row hides its worktree may work in this one.
+      if (unknownThreadIds.length > 0 && heldIn === undefined) {
         yield* Effect.logWarning(
           "settle script waits: a damaged thread may still use the worktree",
-          { threadId, worktreePath, damagedThreadIds: unknown },
+          { threadId, worktreePath, damagedThreadIds: unknownThreadIds },
         );
       }
       // Stays queued: the last thread to leave the worktree retries it.
-      if (unknown.length > 0 || worktreeUsedByOtherThread(threadId, worktree)) {
+      if (unknownThreadIds.length > 0 || worktreeUsedByOtherThread(threadId, worktree)) {
         heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
         return;
       }

@@ -1157,12 +1157,20 @@ export interface ProjectionStoreV2Shape {
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
   /**
-   * Open threads whose damaged row does not say which worktree they use. Any of them may use any
-   * worktree of the project. A thread whose project is unknown too counts for every project.
+   * The worktree's threads, and open threads whose damaged row does not say which worktree they
+   * use. Any of those may use any worktree of the project. A thread whose project is unknown too
+   * counts for every project.
    */
-  readonly getThreadIdsWithUnknownWorktree: (
+  readonly getWorktreeUse: (
     projectId: ProjectId,
-  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+    worktreePath: string,
+  ) => Effect.Effect<
+    {
+      readonly worktree: OrchestrationV2ThreadShellSnapshot;
+      readonly unknownThreadIds: ReadonlyArray<ThreadId>;
+    },
+    ProjectionStoreV2Error
+  >;
   readonly getThreadWorktreePaths: (options?: {
     readonly includeArchived?: boolean;
   }) => Effect.Effect<
@@ -13427,12 +13435,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
+    const trimWhitespace = sql`char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
+      8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)`;
     // A message's text trimmed of JavaScript trim whitespace.
     const trimmedMessageText = (alias: string) =>
-      sql`trim(json_extract(${sql.literal(`${alias}.payload_json`)}, '$.text'),
-        char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
-          8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
-      )`;
+      sql`trim(json_extract(${sql.literal(`${alias}.payload_json`)}, '$.text'), ${trimWhitespace})`;
     // Mirror idleCompactionOf.
     const isIdleCompactionMessage = (alias: string) => {
       const payload = sql.literal(`${alias}.payload_json`);
@@ -14446,25 +14453,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
-    const getThreadIdsWithUnknownWorktree: ProjectionStoreV2Shape["getThreadIdsWithUnknownWorktree"] =
-      (projectId) =>
-        sql<{ readonly thread_id: string }>`
-          SELECT thread_id
-          FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL AND archived_at IS NULL
-            AND (
-              project_id = ${projectId}
-              OR project_id NOT IN (SELECT project_id FROM projection_projects)
-            )
-            AND COALESCE(
-              CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.worktreePath') END,
-              'missing'
-            ) NOT IN ('text', 'null')
-        `.pipe(
-          Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
-          Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
-        );
-
     const getThreadWorktreePaths: ProjectionStoreV2Shape["getThreadWorktreePaths"] = (options) =>
       sql<{ readonly thread_id: string; readonly worktree_path: string }>`
         SELECT thread_id,
@@ -15154,6 +15142,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(readShellSnapshotRows(options))
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
+    const getWorktreeUse: ProjectionStoreV2Shape["getWorktreeUse"] = (projectId, worktreePath) =>
+      // One transaction: a row repaired between two reads would be missing from both.
+      sql
+        .withTransaction(
+          Effect.all({
+            snapshot: readShellSnapshotRows({ worktreePath }),
+            unknown: sql<{ readonly thread_id: string }>`
+              SELECT thread_id
+              FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NULL AND archived_at IS NULL
+                AND (
+                  project_id = ${projectId}
+                  OR project_id NOT IN (SELECT project_id FROM projection_projects)
+                )
+                AND NOT COALESCE(
+                  CASE WHEN json_valid(payload_json) THEN
+                    CASE json_type(payload_json, '$.worktreePath')
+                      WHEN 'null' THEN 1
+                      WHEN 'text' THEN
+                        trim(json_extract(payload_json, '$.worktreePath'), ${trimWhitespace}) <> ''
+                    END
+                  END,
+                  0
+                )
+            `,
+          }),
+        )
+        .pipe(
+          Effect.mapError(shellSnapshotReadError),
+          Effect.flatMap(({ snapshot, unknown }) =>
+            decodeShellSnapshot(snapshot).pipe(
+              Effect.map((worktree) => ({
+                worktree,
+                unknownThreadIds: unknown.map((row) => ThreadId.make(row.thread_id)),
+              })),
+            ),
+          ),
+        );
+
     const latestThreadSequence = sql<{ readonly sequence: number | null }>`
       SELECT MAX(sequence) AS sequence FROM orchestration_events
         INDEXED BY idx_orchestration_events_application_sequence
@@ -15776,7 +15803,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
-      getThreadIdsWithUnknownWorktree: readOnReader(getThreadIdsWithUnknownWorktree),
+      getWorktreeUse: readOnReader(getWorktreeUse),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
