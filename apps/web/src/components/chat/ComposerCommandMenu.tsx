@@ -115,6 +115,8 @@ export type ComposerCommandItem =
 // Mounting every row only gets slow well past this; below it, plain rows cost less than a list.
 const MAX_PLAIN_ROWS = 50;
 
+const DICTATION_PILL_ABOVE_MENU =
+  '[data-composer-drawer-layer="true"] [data-chat-composer-dictation-pill="true"]';
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
 function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
@@ -186,10 +188,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     const composerForm = props.composerFormRef.current;
     if ((list && path.includes(list)) || (composerForm && path.includes(composerForm))) return;
     // Closing the menu moves the dictation pill, which would drop a press on its buttons.
-    const dictationPill = list
-      ?.closest('[data-composer-drawer-layer="true"]')
-      ?.querySelector('[data-chat-composer-dictation-pill="true"]');
-    if (dictationPill && path.includes(dictationPill)) return;
+    if (event.target instanceof Element && event.target.closest(DICTATION_PILL_ABOVE_MENU)) return;
     props.onDismiss();
   });
 

@@ -2613,34 +2613,49 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : null,
     );
   }, [dictationPillFloats]);
+  // Both sit centered above the composer, so the pill moves above the button.
+  const pillClearsScrollToEnd = props.scrollToEndShown && !composerSuggestionsVisible;
   const dictationPill = dictationPillFloats ? (
-    <div
-      data-chat-composer-dictation-pill="true"
-      className={cn(
-        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center",
-        // Both sit centered above the composer, so the pill moves above the button.
-        props.scrollToEndShown && !composerSuggestionsVisible ? "mb-12" : "mb-2",
-      )}
-    >
-      {dictationLevelFloats ? (
-        <ComposerDictationLevelPill
-          ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
-          live={speechInput.state.phase === "recording"}
-        />
-      ) : (
-        <ComposerSpeechNotice
-          state={speechInput.state}
-          download={speechDownload}
-          disabled={
-            dictationDisabled ||
-            (!speechInput.available && speechInput.state.errorAction !== "settings")
-          }
-          onStart={() => void speechInput.start()}
-          onCancel={() => speechInput.cancel()}
-          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-        />
-      )}
+    <div className="pointer-events-none absolute inset-0 z-20">
+      <div
+        className={
+          // A composer taller than the chat would push a notice's buttons out of view, so a notice
+          // stops at the chat's top edge: its height (h-9) plus the margin below it.
+          dictationLevelFloats
+            ? "relative"
+            : pillClearsScrollToEnd
+              ? "sticky top-21"
+              : "sticky top-11"
+        }
+      >
+        <div
+          data-chat-composer-dictation-pill="true"
+          className={cn(
+            "absolute inset-x-0 bottom-full flex justify-center",
+            pillClearsScrollToEnd ? "mb-12" : "mb-2",
+          )}
+        >
+          {dictationLevelFloats ? (
+            <ComposerDictationLevelPill
+              ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
+              live={speechInput.state.phase === "recording"}
+            />
+          ) : (
+            <ComposerSpeechNotice
+              state={speechInput.state}
+              download={speechDownload}
+              disabled={
+                dictationDisabled ||
+                (!speechInput.available && speechInput.state.errorAction !== "settings")
+              }
+              onStart={() => void speechInput.start()}
+              onCancel={() => speechInput.cancel()}
+              onCancelDownload={() => void speechInput.setup.cancelDownload()}
+              onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+            />
+          )}
+        </div>
+      </div>
     </div>
   ) : null;
   const downloadSpeechModel = useStableCallback(() => void speechInput.setup.download());

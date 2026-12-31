@@ -382,8 +382,9 @@ export function ComposerSpeechNotice(props: {
       </VoiceInputPill>
     ) : null;
   // The capsules are translucent; this backs them so text under the notice does not show through.
+  // In a short window the notice can lie over the header, whose drag region would take its clicks.
   return content ? (
-    <div className="pointer-events-auto w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
+    <div className="pointer-events-auto w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg [-webkit-app-region:no-drag]">
       {content}
     </div>
   ) : null;
