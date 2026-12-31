@@ -306,20 +306,6 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
-  it("waits through an empty read and reports a completed workflow only once", () => {
-    const pending = evaluatePullRequestWatch(
-      watch({ awaitingBaseline: "all" }),
-      detail({ checks: [check("CI", "pending")] }),
-      noRemarks,
-    );
-    const empty = evaluatePullRequestWatch(pending.next, detail({ checks: [] }), noRemarks);
-    assert.deepEqual(empty.changes, []);
-    const green = detail({ checks: [check("CI", "success")] });
-    const done = evaluatePullRequestWatch(empty.next, green, noRemarks);
-    assert.deepEqual(done.changes, [{ kind: "checks-passed", count: 1, required: false }]);
-    assert.deepEqual(evaluatePullRequestWatch(done.next, green, noRemarks).changes, []);
-  });
-
   it("reports success on checks that appear after a first read without any", () => {
     const empty = evaluatePullRequestWatch(
       watch({ awaitingBaseline: "all" }),

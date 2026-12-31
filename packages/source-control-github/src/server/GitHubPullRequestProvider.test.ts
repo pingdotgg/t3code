@@ -509,12 +509,13 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             workflowRuns: { awaitingApproval: false, supplemental: [] },
           }),
         // Run 201 is represented by its running job; run 202 is queued before any job exists; run
-        // 203 has a job held by its environment.
+        // 203 has a job held by its environment; a job in the rollup may supersede finished run 204.
         listSupplementalWorkflowRuns: () =>
           Effect.succeed([
             {
               pullRequestNumbers: [],
               id: 201,
+              attempt: 1,
               name: "Lint",
               url: "https://github.com/acme/web/actions/runs/201",
               status: "pending",
@@ -522,6 +523,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             {
               pullRequestNumbers: [],
               id: 202,
+              attempt: 1,
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
               status: "pending",
@@ -529,9 +531,18 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             {
               pullRequestNumbers: [],
               id: 203,
+              attempt: 1,
               name: "deploy",
               url: "https://github.com/acme/web/actions/runs/203/job/9",
               status: "action-required",
+            },
+            {
+              pullRequestNumbers: [],
+              id: 204,
+              attempt: 1,
+              name: "Manual",
+              url: "https://github.com/acme/web/actions/runs/204",
+              status: "failure",
             },
           ]),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
@@ -544,6 +555,48 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             mergeCapabilities: { merge: true, squash: true, rebase: true },
             autoMergeAllowed: true,
           }),
+      }),
+    ),
+  ),
+);
+
+it.effect("shows a finished dispatch when the rollup has no Actions jobs", () =>
+  Effect.gen(function* () {
+    const provider = yield* make;
+    const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+    const { checks } = yield* provider.getChangeRequestChecks!(input);
+
+    expect(checks).toEqual([
+      sameRepositoryChecks[0],
+      {
+        name: "CI",
+        status: "failure",
+        description: null,
+        url: "https://github.com/acme/web/actions/runs/202",
+        attemptId: "202/2",
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      mockApi({
+        revalidateChecks: (_input, read) => read,
+        getPullRequestChecks: () =>
+          Effect.succeed({
+            ...openDetail,
+            checks: sameRepositoryChecks.slice(0, 1),
+            workflowRuns: { awaitingApproval: false, supplemental: [] },
+          }),
+        listSupplementalWorkflowRuns: () =>
+          Effect.succeed([
+            {
+              pullRequestNumbers: [],
+              id: 202,
+              attempt: 2,
+              name: "CI",
+              url: "https://github.com/acme/web/actions/runs/202",
+              status: "failure",
+            },
+          ]),
       }),
     ),
   ),

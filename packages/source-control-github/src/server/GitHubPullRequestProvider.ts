@@ -211,6 +211,8 @@ function withSupplementalWorkflowRuns(
   runs: ReadonlyArray<GitHubSupplementalWorkflowRun>,
 ): ReadonlyArray<PullRequestCheck> {
   const runningRunIds = new Set<number>();
+  // Any Actions job in the rollup could already stand for a finished run, or supersede it.
+  const rollupHasJobs = checks.some((check) => workflowRunIdOf(check.url) !== null);
   for (const check of checks) {
     if (check.status !== "pending" && check.status !== "action-required") continue;
     const id = workflowRunIdOf(check.url);
@@ -222,7 +224,7 @@ function withSupplementalWorkflowRuns(
       .filter((run) =>
         run.status === "pending" || run.status === "action-required"
           ? !runningRunIds.has(run.id)
-          : checks.length === 0,
+          : !rollupHasJobs,
       )
       .map((run): PullRequestCheck => ({
         name: run.name,
@@ -234,6 +236,9 @@ function withSupplementalWorkflowRuns(
               ? "This workflow run has not finished."
               : null,
         url: run.url,
+        ...((run.status === "failure" || run.status === "cancelled") && {
+          attemptId: `${run.id}/${run.attempt}`,
+        }),
       })),
   ];
 }

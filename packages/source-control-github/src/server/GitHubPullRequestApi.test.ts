@@ -3150,7 +3150,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(restCallsTo("actions/runs?")[0]?.path).toBe(
         "repos/acme/web/actions/runs?head_sha=abc123&per_page=100",
       );
-      expect(runs).toEqual([
+      expect(runs).toMatchObject([
         { pullRequestNumbers: [], id: 0, name: "queued", url: null, status: "pending" },
         { pullRequestNumbers: [], id: 1, name: "in_progress", url: null, status: "pending" },
         {

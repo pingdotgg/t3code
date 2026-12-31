@@ -1324,7 +1324,15 @@ describe("pull request watch fingerprints", () => {
 
 describe("head workflow runs", () => {
   const url = "https://github.com/acme/web/actions/runs/51531903326";
-  const run = { __typename: "WorkflowRun", id: "WFR_1", url, workflow: { name: "CI" } };
+  const run = {
+    __typename: "WorkflowRun",
+    id: "WFR_1",
+    event: "push",
+    runAttempt: 1,
+    updatedAt: "2026-07-01T00:00:00Z",
+    url,
+    workflow: { id: "W_1", name: "CI" },
+  };
   const suite = { status: "COMPLETED", conclusion: "SUCCESS", workflowRun: run };
   const read = (
     suites: ReadonlyArray<Record<string, unknown>>,
@@ -1342,19 +1350,35 @@ describe("head workflow runs", () => {
       },
     } as unknown as Parameters<typeof toHeadWorkflowRuns>[0]);
 
-  it("keeps the outcome of a dispatch after its pending placeholder settles", () => {
-    const dispatch = { ...suite, workflowRun: { ...run, event: "workflow_dispatch" } };
-    for (const [conclusion, status] of [
-      ["SUCCESS", "success"],
-      ["FAILURE", "failure"],
-    ]) {
-      expect(read([{ ...dispatch, conclusion }])?.supplemental).toMatchObject([
-        { name: "CI", url, status },
-      ]);
-    }
-    expect(read([dispatch], 1, "previous")).toBeUndefined();
-    expect(read([suite])?.supplemental).toEqual([]);
-    expect(read([{ ...dispatch, conclusion: null }])?.supplemental).toEqual([]);
+  it("reports the last finished dispatch of a workflow unless it is running again", () => {
+    const dispatch = (
+      id: number,
+      conclusion: string | null,
+      updatedAt = `2026-07-01T00:0${id}:00Z`,
+    ) => ({
+      status: conclusion === null ? "IN_PROGRESS" : "COMPLETED",
+      conclusion,
+      workflowRun: {
+        ...run,
+        event: "workflow_dispatch",
+        url: `https://github.com/acme/web/actions/runs/${id}`,
+        updatedAt,
+      },
+    });
+    const outcomes = (...suites: ReadonlyArray<Record<string, unknown>>) =>
+      read(suites)?.supplemental.map(({ id, status }) => [id, status]);
+
+    expect(outcomes(dispatch(1, "FAILURE"), suite)).toEqual([[1, "failure"]]);
+    expect(outcomes(dispatch(2, "SUCCESS"), dispatch(1, "FAILURE"))).toEqual([[2, "success"]]);
+    // A re-run keeps its ID, so an older run can finish last.
+    expect(
+      outcomes(dispatch(2, "SUCCESS"), dispatch(1, "FAILURE", "2026-07-01T00:09:00Z")),
+    ).toEqual([[1, "failure"]]);
+    expect(outcomes(dispatch(2, null), dispatch(1, "SUCCESS"))).toEqual([[2, "pending"]]);
+    // An outcome nobody can act on must not expose the older one it replaced.
+    expect(outcomes(dispatch(2, "STALE"), dispatch(1, "SUCCESS"))).toEqual([]);
+    // The suites can still be the previous head's right after a push.
+    expect(read([dispatch(1, "SUCCESS")], 1, "previous")).toBeUndefined();
   });
 
   // Undefined sends the caller to the runs API, which alone can tell these apart.
@@ -1370,7 +1394,14 @@ describe("head workflow runs", () => {
     expect(read([suite, queued])).toEqual({
       awaitingApproval: false,
       supplemental: [
-        { pullRequestNumbers: [], id: 51531903326, name: "CI", url, status: "pending" },
+        {
+          pullRequestNumbers: [],
+          id: 51531903326,
+          attempt: 1,
+          name: "CI",
+          url,
+          status: "pending",
+        },
       ],
     });
     expect(read([{ ...suite, conclusion: "ACTION_REQUIRED" }])).toEqual({

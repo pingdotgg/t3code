@@ -291,6 +291,9 @@ const RawWorkflowRunsSchema = Schema.Struct({
       head_sha: Schema.optional(Schema.String),
       event: Schema.optional(Schema.String),
       conclusion: Schema.optional(Schema.NullOr(Schema.String)),
+      workflow_id: Schema.optional(Schema.Int),
+      run_attempt: Schema.optional(Schema.Int),
+      updated_at: Schema.optional(Schema.String),
       pull_requests: Schema.optional(Schema.Array(Schema.Struct({ number: Schema.Int }))),
       name: Schema.optional(Schema.NullOr(Schema.String)),
       html_url: Schema.optional(Schema.NullOr(Schema.String)),
@@ -472,6 +475,7 @@ export interface GitHubWorkflowRunApproval {
 }
 
 export type GitHubSupplementalWorkflowRun = GitHubWorkflowRunApproval & {
+  readonly attempt: number;
   readonly status: "pending" | "action-required" | "success" | "failure" | "cancelled";
 };
 
@@ -1488,17 +1492,46 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
 export const workflowRunIdOf = (url: string | null) =>
   url?.match(/\/actions\/runs\/(\d+)(?:\/|$)/)?.[1] ?? null;
 
-// A dispatch may never appear in the PR rollup. Only an explicit outcome on this head
-// can replace its pending placeholder.
-function supplementalStatus(
-  status: string,
-  event: string | undefined,
-  conclusion: string | null | undefined,
-) {
-  if (UNFINISHED_WORKFLOW_RUN_STATUSES.has(status)) return "pending";
-  if (event !== "workflow_dispatch" || status !== "completed") return null;
-  const outcome = toCheckStatus({ conclusion });
-  return outcome === "success" || outcome === "failure" || outcome === "cancelled" ? outcome : null;
+interface HeadWorkflowRun {
+  readonly read: Omit<SupplementalWorkflowRunRead, "status">;
+  readonly workflowId: string;
+  readonly event: string | undefined;
+  readonly status: string;
+  readonly conclusion: string | null | undefined;
+  readonly updatedAt: string;
+}
+
+/**
+ * Unfinished runs, and the outcome of dispatched ones: GitHub can leave those out of the rollup for
+ * good. As in the rollup, a workflow's last finished run counts, and none while another is running.
+ */
+function toSupplementalRuns(
+  runs: ReadonlyArray<HeadWorkflowRun>,
+): ReadonlyArray<SupplementalWorkflowRunRead> {
+  const unfinished = runs.filter((run) => UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status));
+  const running = new Set(unfinished.map((run) => run.workflowId));
+  const finished = new Map<string, HeadWorkflowRun>();
+  for (const run of runs) {
+    if (run.event !== "workflow_dispatch" || run.status !== "completed") continue;
+    if (running.has(run.workflowId)) continue;
+    const kept = finished.get(run.workflowId);
+    if (
+      kept === undefined ||
+      run.updatedAt > kept.updatedAt ||
+      (run.updatedAt === kept.updatedAt && run.read.id > kept.read.id)
+    ) {
+      finished.set(run.workflowId, run);
+    }
+  }
+  return [
+    ...unfinished.map(({ read }) => ({ ...read, status: "pending" as const })),
+    ...Array.from(finished.values()).flatMap(({ read, conclusion }) => {
+      const status = toCheckStatus({ conclusion });
+      return status === "success" || status === "failure" || status === "cancelled"
+        ? [{ ...read, status }]
+        : [];
+    }),
+  ];
 }
 
 export function decodeSupplementalWorkflowRunsJson(
@@ -1509,24 +1542,29 @@ export function decodeSupplementalWorkflowRunsJson(
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   const { workflow_runs: runs, total_count } = decoded.success;
   return Result.succeed(
-    runs.flatMap((run): SupplementalWorkflowRunRead[] => {
-      const status = supplementalStatus(run.status ?? "", run.event, run.conclusion);
-      if (
-        !status ||
-        (status !== "pending" && (run.head_sha !== headSha || total_count !== runs.length))
-      )
-        return [];
-      return [
-        {
-          pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
-          id: run.id,
-          name: trimmed(run.name) ?? `Workflow run ${run.id}`,
-          url: trimmed(run.html_url),
-          status,
-          ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
-        },
-      ];
-    }),
+    toSupplementalRuns(
+      runs
+        // A run past this page could still be going, so a partial listing settles nothing.
+        .filter(
+          (run) =>
+            run.status !== "completed" || (run.head_sha === headSha && total_count === runs.length),
+        )
+        .map((run) => ({
+          read: {
+            pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
+            id: run.id,
+            attempt: run.run_attempt ?? 1,
+            name: trimmed(run.name) ?? `Workflow run ${run.id}`,
+            url: trimmed(run.html_url),
+            ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
+          },
+          workflowId: String(run.workflow_id ?? `run ${run.id}`),
+          event: run.event,
+          status: run.status ?? "",
+          conclusion: run.conclusion,
+          updatedAt: run.updated_at ?? "",
+        })),
+    ),
   );
 }
 
@@ -1543,25 +1581,30 @@ export function toHeadWorkflowRuns(
   const suites = commit.checkSuites;
   const nodes = nodesOf(suites);
   if (suites == null || nodes.length !== suites.totalCount) return undefined;
-  const supplemental: SupplementalWorkflowRunRead[] = [];
+  const runs: HeadWorkflowRun[] = [];
   let awaitingApproval = false;
   for (const { status, conclusion, workflowRun: run } of nodes) {
     if (run === null) return undefined;
     awaitingApproval ||= conclusion === "ACTION_REQUIRED";
-    const outcome = supplementalStatus(status.toLowerCase(), run.event, conclusion);
-    if (!outcome) continue;
     const id = Number(workflowRunIdOf(run.url));
     if (!Number.isSafeInteger(id) || id <= 0) return undefined;
-    supplemental.push({
-      pullRequestNumbers: [],
-      id,
-      name: trimmed(run.workflow.name) ?? `Workflow run ${id}`,
-      url: run.url,
-      status: outcome,
-      ...(status === "WAITING" ? { waitingNodeId: run.id } : {}),
+    runs.push({
+      read: {
+        pullRequestNumbers: [],
+        id,
+        attempt: run.runAttempt,
+        name: trimmed(run.workflow.name) ?? `Workflow run ${id}`,
+        url: run.url,
+        ...(status === "WAITING" ? { waitingNodeId: run.id } : {}),
+      },
+      workflowId: run.workflow.id,
+      event: run.event,
+      status: status.toLowerCase(),
+      conclusion,
+      updatedAt: run.updatedAt,
     });
   }
-  return { awaitingApproval, supplemental };
+  return { awaitingApproval, supplemental: toSupplementalRuns(runs) };
 }
 
 export interface GitHubPullRequestChecksRead extends Pick<
