@@ -26,6 +26,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildThreadFeed,
+  closedLiveWorkGroupId,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
   resolveWorkRowCopyText,
@@ -1757,25 +1758,28 @@ describe("buildThreadFeed", () => {
       [projected({ ...command(), id: TurnItemId.make("loaded"), ordinal: 3 }, 0)],
       { anchorId: anchor.id, nextCursor: null },
     );
-    const opened = deriveThreadFeedPresentation(
-      buildThreadFeed(loaded.visibleTurnItems),
-      latestRun,
-      new Set([earlier!.runId]),
-      new Set(),
-      startedAt,
-      false,
-      undefined,
-      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
-    );
+    const withLiveFold = (closedGroups: ReadonlyArray<string>) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(loaded.visibleTurnItems),
+        latestRun,
+        new Set([earlier!.runId]),
+        new Set(closedGroups),
+        startedAt,
+        false,
+        undefined,
+        { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+      );
+    const activityIds = (rows: ReadonlyArray<ThreadFeedEntry>) =>
+      rows.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities.map((a) => a.projectedItem.item.id) : [],
+      );
+    const opened = withLiveFold([]);
     expect(opened.filter((entry) => entry.type === "run-fold")).toMatchObject([
-      { runId, expanded: false, agents: { active: 1 } },
+      { runId, expanded: true, agents: { active: 1 } },
       { runId: earlier!.runId, expanded: true },
     ]);
-    expect(
-      opened.flatMap((entry) =>
-        entry.type === "activity-group" ? entry.activities.map((a) => a.projectedItem.item.id) : [],
-      ),
-    ).toEqual(["loaded", "live"]);
+    expect(activityIds(opened)).toEqual(["loaded", "live", "review"]);
+    expect(activityIds(withLiveFold([closedLiveWorkGroupId(runId)]))).toEqual(["loaded"]);
     const present = (
       tail: ReadonlyArray<OrchestrationV2TurnItem>,
       toolCallVisibility: "showAll" | "zen" = "showAll",

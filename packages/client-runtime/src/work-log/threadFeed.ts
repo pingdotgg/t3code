@@ -2341,6 +2341,11 @@ function mobileAgentRows(
   return { counts: { active, total: agents.length }, visible, toggle, last };
 }
 
+/** The working row starts open, as on web, so the reader's choice to close it is what gets stored. */
+export function closedLiveWorkGroupId(runId: RunId): string {
+  return `collapsed-work:${runId}`;
+}
+
 export function deriveThreadFeedPresentation(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
@@ -2532,6 +2537,8 @@ export function deriveThreadFeedPresentation(
     !compactionCommandRunIds.has(liveRunId)
       ? liveRunFoldRow(liveRunId, activeWorkStartedAt, resolve)
       : null;
+  const liveFoldOpen =
+    liveFold !== null && !expandedWorkGroupIds.has(closedLiveWorkGroupId(liveFold.runId));
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
   const agentRunByEntry = new Map<string, RunId>();
   if (display.hasSubagents) {
@@ -2556,7 +2563,10 @@ export function deriveThreadFeedPresentation(
         runId,
         mobileAgentRows(
           agents,
-          !zen && (!foldIds.has(runId) || expandedRunIds.has(runId)),
+          !zen &&
+            (runId === liveFold?.runId
+              ? liveFoldOpen
+              : !foldIds.has(runId) || expandedRunIds.has(runId)),
           display,
           `agents:${runId}`,
           expandedWorkGroupIds,
@@ -2569,7 +2579,7 @@ export function deriveThreadFeedPresentation(
   if (liveFold && liveAgents) {
     liveFold = {
       ...liveFold,
-      expanded: expandedRunIds.has(liveFold.runId),
+      expanded: liveFoldOpen,
       agents: liveAgents.counts,
     };
   }
@@ -2665,6 +2675,22 @@ export function deriveThreadFeedPresentation(
       }
       continue;
     }
+    if (
+      liveFold?.agents &&
+      !liveFold.expanded &&
+      !fold &&
+      entry.type === "activity-group" &&
+      !entry.activities[0]?.projectedItem.workAnchorId &&
+      entry.runId === activeRunId &&
+      !staysOutOfFold(entry) &&
+      entry.activities.every(
+        ({ status, workEntry }) =>
+          status !== "failure" &&
+          (workEntry.itemType === "reasoning" ||
+            workEntryHiddenByToolCallVisibility(workEntry, "hideAll")),
+      )
+    )
+      continue;
     if (!collapsedEntryIds.has(entry.id)) {
       let visibleEntry: typeof entry | null = entry;
       if (

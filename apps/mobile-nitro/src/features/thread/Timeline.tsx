@@ -27,6 +27,7 @@ import {
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
+  closedLiveWorkGroupId,
   formatItemFullDetail,
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
@@ -979,7 +980,7 @@ const RunFold = memo(function RunFold(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { toggleFold, openAgents } = useActions();
+  const { toggleFold, toggleGroup, openAgents } = useActions();
   const { entry } = props;
   const active = !entry.expanded && entry.agents?.active;
   const count = !entry.expanded && (active || entry.agents?.total);
@@ -1016,7 +1017,8 @@ const RunFold = memo(function RunFold(props: {
         {entry.agentsOnly ? null : (
           <Pressable
             onPress={() => {
-              if (!working || entry.agents) toggleFold(entry.runId, entry.deferredWorkItemIds);
+              if (!working) toggleFold(entry.runId, entry.deferredWorkItemIds);
+              else if (entry.agents) toggleGroup(closedLiveWorkGroupId(entry.runId));
             }}
             layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
           >
