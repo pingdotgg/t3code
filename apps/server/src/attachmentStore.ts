@@ -133,6 +133,16 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
+/** Both paths must already be canonical. Check the same path that the caller will open. */
+export function isResolvedThreadAttachment(threadId: string, file: string, directory: string) {
+  return (
+    NodePath.dirname(file) === directory &&
+    // Names hold a cleaned id. No other id the apps or server create is cleaned into a plain UUID.
+    THREAD_UUID_PATTERN.test(threadId) &&
+    parseThreadSegmentFromAttachmentId(NodePath.basename(file).split(".", 1)[0] ?? "") === threadId
+  );
+}
+
 /** Whether the path leads to a file attached to this thread, or to the text taken from one. */
 export const canReadThreadAttachment = (
   fileSystem: FileSystem.FileSystem,
@@ -140,13 +150,10 @@ export const canReadThreadAttachment = (
 ) =>
   Effect.fn("canReadThreadAttachment")(
     function* (threadId: string, attachmentPath: string) {
-      const file = yield* fileSystem.realPath(attachmentPath);
-      return (
-        NodePath.dirname(file) === (yield* fileSystem.realPath(attachmentsDir)) &&
-        // Names hold a cleaned id. No other id the apps or server create is cleaned into a plain UUID.
-        THREAD_UUID_PATTERN.test(threadId) &&
-        parseThreadSegmentFromAttachmentId(NodePath.basename(file).split(".", 1)[0] ?? "") ===
-          threadId
+      return isResolvedThreadAttachment(
+        threadId,
+        yield* fileSystem.realPath(attachmentPath),
+        yield* fileSystem.realPath(attachmentsDir),
       );
     },
     Effect.orElseSucceed(() => false),

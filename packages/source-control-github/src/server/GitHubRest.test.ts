@@ -118,6 +118,79 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
+  it.effect("uploads raw media to the base repository and preserves an omitted PR body", () => {
+    const url = "https://github.com/user-attachments/assets/abc";
+    const { layer, requests } = harness((request) => {
+      if (request.method === "GET")
+        return json({
+          body: requests.length === 1 ? "Original" : "Edited during upload",
+          base: { repo: { id: 123 } },
+        });
+      if (request.method === "POST")
+        return request.url.includes("denied") ? json({}, { status: 404 }) : json({ url });
+      return json({});
+    });
+    return Effect.gen(function* () {
+      const api = yield* GitHubPullRequestApi.make.pipe(Effect.provide(GitHubAppAccess.layer));
+      const bytes = new Uint8Array([0, 255, 13]);
+      const input = {
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        attachments: [
+          {
+            name: "before & after.png",
+            path: "shots/before & after.png",
+            mimeType: "image/png",
+            bytes,
+          },
+        ],
+      };
+      yield* api.updatePullRequest(input);
+      expect(requests.map(({ method, url }) => [method, url])).toEqual([
+        ["GET", "https://api.github.com/repos/acme/web/pulls/7"],
+        [
+          "POST",
+          "https://uploads.github.com/user-attachments/assets?name=before+%26+after.png&content_type=image%2Fpng&repository_id=123",
+        ],
+        ["GET", "https://api.github.com/repos/acme/web/pulls/7"],
+        ["PATCH", "https://api.github.com/repos/acme/web/pulls/7"],
+      ]);
+      expect(requests[1]!.headers["content-type"]).toBe("application/octet-stream");
+      expect(requests[1]!.body).toMatchObject({ _tag: "Uint8Array", body: bytes });
+      const patch = requests[3]!.body;
+      expect(
+        patch._tag === "Uint8Array" && JSON.parse(new TextDecoder().decode(patch.body)),
+      ).toEqual({
+        body: `Edited during upload\n\n![before & after.png](${url})`,
+      });
+      const refused = yield* api
+        .updatePullRequest({ ...input, host: "github.example.org" })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("GitHub Cloud");
+      expect(requests).toHaveLength(4);
+      const denied = yield* api
+        .updatePullRequest({
+          ...input,
+          title: "Not published",
+          attachments: [{ ...input.attachments[0]!, name: "denied.png" }],
+        })
+        .pipe(Effect.flip);
+      expect(denied.message).toContain("write access");
+      expect(requests.slice(4).map((request) => request.method)).toEqual(["GET", "POST"]);
+
+      const html = "<div>\n![View](<shots/before & after.png>)\n</div>";
+      yield* api.updatePullRequest({ ...input, body: html });
+      const htmlPatch = requests.at(-1)!.body;
+      expect(
+        htmlPatch._tag === "Uint8Array" && JSON.parse(new TextDecoder().decode(htmlPatch.body)),
+      ).toEqual({ body: `${html}\n\n![before & after.png](${url})` });
+    }).pipe(
+      Effect.provide(Layer.mergeAll(layer, TestSourceControlHost.layer(), NodeServices.layer)),
+    );
+  });
+
   it.effect(
     "uses the REST reserve for explicit Enterprise branch updates in background context",
     () => {

@@ -39,6 +39,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { makeAttachmentReader } from "../../../pullRequest/pullRequestAttachments.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -512,6 +513,7 @@ const make = Effect.gen(function* () {
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const readAttachments = yield* makeAttachmentReader;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
 
   const projects = yield* ProjectService.ProjectService;
@@ -1528,6 +1530,11 @@ const make = Effect.gen(function* () {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
         const cwd = yield* pullRequestCwd(thread, project);
+        const attachments = yield* readAttachments(
+          thread.id,
+          thread.worktreePath ?? project.workspaceRoot,
+          input.attachments,
+        ).pipe(Effect.mapError(forgeFailure));
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1540,6 +1547,7 @@ const make = Effect.gen(function* () {
               projectId: project.id,
               title: input.title,
               body: input.body,
+              attachments,
               baseBranch: input.base,
               draft: input.draft,
               private: input.private,
@@ -1639,6 +1647,9 @@ const make = Effect.gen(function* () {
           ...(stacked !== null && Result.isFailure(stacked)
             ? [`It is open, but not in a native stack: ${stacked.failure.message}`]
             : []),
+          ...(attachments && created.status === "opened_existing"
+            ? ["The PR already existed. Use pull_request_update to attach files."]
+            : []),
           ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
           ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
           ...(created.notDrafted === undefined
@@ -1673,6 +1684,7 @@ const make = Effect.gen(function* () {
         if (
           input.title === undefined &&
           input.body === undefined &&
+          input.attachments === undefined &&
           input.ready === undefined &&
           input.state === undefined &&
           input.addLabels === undefined &&
@@ -1680,14 +1692,25 @@ const make = Effect.gen(function* () {
           input.requestReviewers === undefined
         ) {
           return yield* new PullRequestNothingToDoError({
-            detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
+            detail:
+              "Pass title, body, attachments, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
-        const { target, ref } = yield* locate(input);
-        if (input.title !== undefined || input.body !== undefined) {
+        const { thread, project, target, ref } = yield* locate(input);
+        if (
+          input.title !== undefined ||
+          input.body !== undefined ||
+          input.attachments !== undefined
+        ) {
+          const attachments = yield* readAttachments(
+            thread.id,
+            thread.worktreePath ?? project.workspaceRoot,
+            input.attachments,
+          ).pipe(Effect.mapError(forgeFailure));
           yield* pullRequests
             .update({
               ...ref,
+              ...(attachments === undefined ? {} : { attachments }),
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.body === undefined ? {} : { body: input.body }),
             })

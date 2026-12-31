@@ -230,6 +230,15 @@ function bindProviderContext(
         context: input.context ?? context,
       });
     }),
+    ...(provider.supportsChangeRequestAttachments === undefined
+      ? {}
+      : {
+          supportsChangeRequestAttachments: (input) =>
+            provider.supportsChangeRequestAttachments!({
+              ...input,
+              context: input.context ?? context,
+            }),
+        }),
     ...(provider.privateChangeRequestRemote === undefined
       ? {}
       : {

@@ -4,7 +4,9 @@
 
 import type { ElementContent } from "hast";
 import type { PhrasingContent } from "mdast";
+import { parse, postprocess, preprocess } from "micromark";
 import { decodeString } from "micromark-util-decode-string";
+import type { Event } from "micromark-util-types";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
@@ -1283,6 +1285,39 @@ function visitLinkTails(
       visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
+}
+
+/** Source ranges of inline link and image destinations, excluding code and raw HTML. */
+export function markdownLinkDestinations(text: string) {
+  const links: Array<{ href: string; hrefStart: number; start: number; image: boolean }> = [];
+  if (!text.includes("](")) return links;
+
+  let events: Event[];
+  try {
+    events = postprocess(
+      parse()
+        .document()
+        .write(preprocess()(text, undefined, true)),
+    );
+  } catch {
+    // Deep nesting can exhaust the parser's stack. Leave the source untouched and append instead.
+    return links;
+  }
+  // micromark excludes a leading byte order mark from offsets.
+  const bom = text.startsWith("\uFEFF") ? 1 : 0;
+  const parents: Array<{ start: number; image: boolean }> = [];
+  for (const [kind, { type, start, end }] of events) {
+    if (type === "link" || type === "image") {
+      if (kind === "enter") parents.push({ start: start.offset + bom, image: type === "image" });
+      else parents.pop();
+    } else if (kind === "enter" && type === "resourceDestinationString") {
+      const parent = parents.at(-1);
+      if (!parent) continue;
+      const hrefStart = start.offset + bom;
+      links.push({ ...parent, hrefStart, href: text.slice(hrefStart, end.offset + bom) });
+    }
+  }
+  return links;
 }
 
 /**

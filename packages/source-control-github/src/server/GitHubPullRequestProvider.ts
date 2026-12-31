@@ -867,6 +867,7 @@ export const make = Effect.gen(function* () {
     updateChangeRequest: (input) =>
       cli
         .updatePullRequest({
+          ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
           ...(input.maintainerCanModify === undefined
             ? {}
             : { maintainerCanModify: input.maintainerCanModify }),

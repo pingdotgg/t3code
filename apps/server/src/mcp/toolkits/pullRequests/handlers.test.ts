@@ -2357,6 +2357,55 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect(
+      "accepts an attachment-only edit from the worktree and rejects escaped or mislabeled files before writing",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-files-" });
+          const worktreePath = `${root}/repo`;
+          yield* fs.makeDirectory(worktreePath);
+          const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+          yield* fs.writeFile(`${worktreePath}/view.png`, png);
+          yield* fs.writeFile(`${root}/outside.png`, png);
+          yield* fs.symlink(`${root}/outside.png`, `${worktreePath}/link.png`);
+          yield* fs.writeFileString(`${worktreePath}/invalid.png`, "not an image");
+          const updates: Array<unknown> = [];
+          const harness = yield* makeHarness({
+            thread: { ...branchThread, worktreePath },
+            pullRequests: { update: (input) => Effect.sync(() => void updates.push(input)) },
+          });
+          const mov = new TextEncoder().encode("\0\0\0\x09mdatX\0\0\0\x10moov\0\0\0\x08mvhd");
+          yield* fs.writeFile(`${worktreePath}/demo.mov`, mov);
+          yield* harness.call("pull_request_update", { attachments: ["view.png", "demo.mov"] });
+          expect(updates).toMatchObject([
+            {
+              number: 42,
+              attachments: [
+                { name: "view.png", mimeType: "image/png", bytes: png },
+                { name: "demo.mov", mimeType: "video/quicktime", bytes: mov },
+              ],
+            },
+          ]);
+          const escaped = yield* harness
+            .call("pull_request_create", {
+              title: "Test",
+              body: "",
+              attachments: ["link.png"],
+            })
+            .pipe(Effect.flip);
+          expect(escaped.message).toContain("workspace");
+          const invalid = yield* harness
+            .call("pull_request_update", {
+              attachments: ["view.png", "invalid.png"],
+            })
+            .pipe(Effect.flip);
+          expect(invalid.message).toContain("invalid.png");
+          expect(invalid.message).toContain("format");
+          expect(updates).toHaveLength(1);
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+
     it.effect("updates labels, requests reviewers by login, and closes the PR", () =>
       Effect.gen(function* () {
         const calls: Array<unknown> = [];

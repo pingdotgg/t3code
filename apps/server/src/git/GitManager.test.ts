@@ -4052,6 +4052,31 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const localHead = () =>
         runGit(repoDir, ["rev-parse", "HEAD"]).pipe(Effect.map((result) => result.stdout.trim()));
 
+      const enterprise = yield* makeManager({
+        sourceControlProvider: {
+          ...createFakeSourceControlProvider().service,
+          supportsChangeRequestAttachments: () => Effect.succeed(false),
+        },
+      });
+      const refused = yield* enterprise.manager
+        .createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          attachments: [
+            {
+              path: "view.png",
+              name: "view.png",
+              mimeType: "image/png",
+              bytes: new Uint8Array([1]),
+            },
+          ],
+        })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("GitHub Cloud");
+      expect(yield* remoteHead("feature/unpushed")).toBe("");
+
       // A branch without an upstream is published first.
       const unpublished = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
       yield* unpublished.manager.createPullRequest({

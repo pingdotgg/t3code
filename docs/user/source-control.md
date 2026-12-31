@@ -51,6 +51,7 @@ On web or desktop open **Diff** in the right panel. In the source picker choose 
 
 Use **Git actions** to commit, push and open a PR. In **Pull requests**, draft comments stay local until submitted. **Load new commits** before submitting or merging if the branch changed. On mobile choose **Work on PR** to start a worktree on that branch.
 
+- **PR attachments** — Ask the agent to add screenshots or videos to a new or existing GitHub Cloud PR. Use files in the thread’s workspace or attach them to the thread. Uploads require write access to the repository receiving the PR. You can include up to 50 files, with a limit of 10 MiB per image and 100 MiB total.
 - Enable **Settings → Source control & issues → Review guides**, then **Guide → Write guide** for a Claude or Codex walkthrough. Use **Rewrite guide** after pushes.
 - To route PRs through another machine signed into the same account, enable **Settings → Environments → Pull request sharing** (**Pull request routing** on mobile) on both. Grant **Read and act** only to machines you control.
 

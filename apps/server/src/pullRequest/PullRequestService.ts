@@ -7,6 +7,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import type { PullRequestAttachment } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Function from "effect/Function";
@@ -342,7 +343,11 @@ export class PullRequestService extends Context.Service<
     readonly rerunChecks: (
       input: PullRequestRef & { readonly check?: string },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
-    readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
+    readonly update: (
+      input: PullRequestUpdateInput & {
+        readonly attachments?: ReadonlyArray<PullRequestAttachment>;
+      },
+    ) => Effect.Effect<void, PullRequestError>;
     readonly comment: (input: PullRequestCommentInput) => Effect.Effect<void, PullRequestError>;
     readonly updateComment: (
       input: PullRequestCommentUpdateInput,
@@ -3059,9 +3064,18 @@ const make = Effect.gen(function* () {
             }),
           );
         }
+        if (input.attachments && project.api.kind !== "github") {
+          return Effect.fail(
+            new PullRequestOperationError({
+              operation: "update",
+              detail: "Attachments require a GitHub Cloud pull request.",
+            }),
+          );
+        }
         if (
           input.title === undefined &&
           input.body === undefined &&
+          input.attachments === undefined &&
           input.maintainerCanModify === undefined
         ) {
           return Effect.fail(
@@ -3076,6 +3090,7 @@ const make = Effect.gen(function* () {
           repository: project.repository,
           host: project.host,
           number: input.number,
+          ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
           ...(input.maintainerCanModify === undefined
             ? {}
             : { maintainerCanModify: input.maintainerCanModify }),

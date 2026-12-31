@@ -30,6 +30,7 @@ import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import { bodyWithAttachments } from "./gitHubPullRequestAttachments.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
@@ -1282,6 +1283,14 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+    supportsChangeRequestAttachments: Effect.fn(
+      "GitHubSourceControlProvider.supportsChangeRequestAttachments",
+    )(function* (input) {
+      const { host } = yield* resolveRepository(input).pipe(
+        Effect.mapError(providerError("supportsChangeRequestAttachments", input.cwd)),
+      );
+      return GitHubCredentials.isGitHubDotCom(host);
+    }),
     createsDraftChangeRequests: true,
     refusesDuplicateChangeRequests: true,
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
@@ -1294,6 +1303,26 @@ export const make = Effect.gen(function* () {
               failure("The pull request description could not be read.", cause),
             ),
           );
+        const repository = `${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}`;
+        const description =
+          input.attachments === undefined
+            ? body
+            : yield* asAccountOf(
+                locator,
+                bodyWithAttachments({
+                  host: locator.host,
+                  repository,
+                  body,
+                  attachments: input.attachments,
+                }).pipe(
+                  Effect.provideService(GitHubRest.GitHubRest, api),
+                  Effect.mapError((error) =>
+                    error._tag === "GitHubAttachmentError"
+                      ? failure(error.message, error)
+                      : fromGitHubApiError(error, repositoryUnreadable(locator)),
+                  ),
+                ),
+              );
         const response = yield* asAccountOf(
           locator,
           rest(
@@ -1302,13 +1331,13 @@ export const make = Effect.gen(function* () {
               operation: "createPullRequest",
               method: "POST",
               allowReserve: true,
-              path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls`,
+              path: `repos/${repository}/pulls`,
               // Explicitly allow maintainer edits to match gh; the API default is undocumented.
               body: {
                 base: input.baseRefName,
                 head: input.headSelector,
                 title: input.title,
-                body,
+                body: description,
                 maintainer_can_modify: true,
                 ...(input.draft === true ? { draft: true } : {}),
               },

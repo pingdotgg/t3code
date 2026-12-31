@@ -860,6 +860,13 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
   Schema.isMaxLength(25),
 );
 
+const Attachments = Schema.optional(
+  Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+).annotate({
+  description:
+    "GitHub Cloud with write access. Image or video paths in this thread's workspace or its attachments. Use ![image](path) or [video](path) in body. Unreferenced files are appended.",
+});
+
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
     "Push this thread's branch, or `head`, then open and link its PR or return its open PR. First check `head` out in a worktree.",
@@ -868,6 +875,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
+    attachments: Attachments,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),
     private: Schema.optional(Schema.Boolean).annotate({
@@ -897,6 +905,7 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
     ...ThreadPullRequestInput.fields,
     title: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(Schema.String),
+    attachments: Attachments,
     ready: Schema.optional(Schema.Boolean),
     state: Schema.optional(Schema.Literals(["open", "closed"])),
     addLabels: Schema.optional(UpdateNames),
@@ -910,7 +919,7 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
   .annotate(Tool.Title, "Update pull request")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
