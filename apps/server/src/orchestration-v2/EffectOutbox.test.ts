@@ -26,7 +26,6 @@ import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSettings from "../serverSettings.ts";
-import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -695,82 +694,6 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         );
       }).pipe(Effect.provide(layerWorker), Effect.scoped);
     }),
-  );
-
-  it.effect(
-    "new delegates start at once beside hung turns and a bounded pool of resumed ones",
-    () =>
-      Effect.gen(function* () {
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const makeStarts = (kind: string, count: number, delegate?: "launch" | "accepted") =>
-          Array.from({ length: count }, (_, index) => {
-            const name = `outbox-hung-boots:${kind}-${index}`;
-            return {
-              id: `effect:${name}`,
-              commandId: CommandId.make("command:outbox-hung-boots"),
-              threadId: ThreadId.make(`thread:${name}`),
-              request: {
-                type: "provider-turn.start" as const,
-                runId: RunId.make(`run:${name}`),
-                ...(delegate && { delegate }),
-              },
-            };
-          });
-        type Start = ReturnType<typeof makeStarts>[number];
-        const people = makeStarts("person", 2);
-        const resumed = makeStarts("resumed", 3, "accepted");
-        // As many as may be starting, and one more for `DelegateLaunches` to refuse.
-        const launches = makeStarts("launch", DelegateLaunches.MAX_HELD_STARTS + 1, "launch");
-        const all = [...people, ...resumed, ...launches];
-
-        const started = yield* Queue.unbounded<string>();
-        const gates = new Map<string, Deferred.Deferred<void>>();
-        for (const { id } of all) gates.set(id, yield* Deferred.make<void>());
-        const layerWorker = makeWorkerLayer("hung-boots-worker", outbox, (effect) =>
-          Queue.offer(started, effect.id).pipe(
-            Effect.andThen(Deferred.await(gates.get(effect.id)!)),
-          ),
-        );
-        const enqueue = (starts: ReadonlyArray<Start>) =>
-          Effect.andThen(
-            outbox.enqueue(starts),
-            outbox.notifyAvailable(EffectOutbox.lanesForEffects(starts), starts.length),
-          );
-        const begins = Effect.fnUntraced(function* (starts: ReadonlyArray<Start>) {
-          assert.sameMembers(
-            yield* Queue.takeN(started, starts.length),
-            starts.map(({ id }) => id),
-          );
-        });
-        const statusOf = ({ id }: Start) =>
-          Effect.map(outbox.get(id), (effect) => Option.getOrThrow(effect).status);
-
-        yield* Effect.gen(function* () {
-          yield* EffectWorker.runDaemonWithOptions({
-            lanes: {
-              turns: { concurrency: 2, hardCap: 2 },
-              "resumed-delegates": { concurrency: 2, hardCap: 2 },
-            },
-          }).pipe(Effect.forkScoped);
-          yield* enqueue(people);
-          yield* begins(people);
-          yield* enqueue(resumed);
-          yield* begins(resumed.slice(0, 2));
-          // The clock does not move: nothing has to end or time out before a new launch starts.
-          yield* enqueue(launches);
-          yield* begins(launches);
-
-          // However long the first two take, the third accepted start does not boot beside them.
-          yield* TestClock.adjust("1 minute");
-          assert.equal(yield* statusOf(resumed[2]!), "pending");
-          yield* Deferred.succeed(gates.get(resumed[0]!.id)!, undefined);
-          yield* outbox.awaitSettled(resumed[0]!.id);
-          yield* begins([resumed[2]!]);
-
-          for (const gate of gates.values()) yield* Deferred.succeed(gate, undefined);
-          yield* Effect.forEach(all, ({ id }) => outbox.awaitSettled(id));
-        }).pipe(Effect.provide(layerWorker), Effect.scoped);
-      }),
   );
 
   it.effect("starts turns while slow title generations hold every title slot", () =>

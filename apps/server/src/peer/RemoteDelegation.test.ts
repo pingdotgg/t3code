@@ -1316,6 +1316,28 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a task the box holds for a short limit is accepted, and says so here", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const limitedUntil = DateTime.formatIso(DateTime.add(now, { minutes: 3 }));
+      const { a } = yield* setupDelegation({ box: { limitedUntil } });
+      const accepted = yield* a.call("delegate_task", {
+        task: "Run the full suite on the box.",
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        clientRequestId: "held-by-box",
+      });
+      expect(accepted.structuredContent).toMatchObject({
+        startDelay: { reason: "usage_limit", retryAt: limitedUntil },
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(
     Effect.gen(function* () {

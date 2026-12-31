@@ -797,8 +797,6 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly attempt: OrchestrationV2RunAttempt;
   readonly attemptId: RunAttemptId;
-  /** Set for a delegated start. */
-  readonly startedSignIn?: DelegateLaunches.StartedSignIn | undefined;
   /** Describes a turn its provider refused before it read the prompt. */
   readonly startFailureFor?: (
     error: unknown,
@@ -2352,11 +2350,6 @@ export const layer: Layer.Layer<
                   cwd: input.runtimePolicy.cwd,
                   isUsageReportCurrent: input.session.usageLoginForEvent?.(event),
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
-                  // A session that tracks its own login knows it better than the start did.
-                  startedSignIn:
-                    input.session.isUsageLoginCurrent === undefined
-                      ? input.startedSignIn
-                      : undefined,
                   model:
                     (event.type === "turn_item.updated" && event.retryModel) ||
                     input.run.modelSelection.model,

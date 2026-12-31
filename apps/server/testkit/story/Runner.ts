@@ -51,10 +51,11 @@ export interface StoryOptions extends Pick<
   | "continueThreadsAfterServerUpdate"
   | "responseStreamingMode"
   | "wrapProjectionStore"
-  | "providerInstances"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
+  /** Holds delegated starts to their account's limits, as the daemon does. */
+  readonly admitsDelegates?: boolean;
   readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
   /** Effect types the story makes fail on purpose; any other failed effect fails the story. */
   readonly expectedFailedEffects?: ReadonlyArray<string>;
@@ -79,6 +80,7 @@ const run = Effect.fn("Story.run")(function* (
   {
     name,
     defaultModel,
+    admitsDelegates = false,
     expectedFailedEffects = [],
     providers,
     settings,
@@ -186,16 +188,26 @@ const run = Effect.fn("Story.run")(function* (
     const handoff = quiescence.tracker.enqueue();
     return FiberSet.run(
       workers,
-      quiescence.tracker.busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce()))).pipe(
-        Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
-        Effect.asVoid,
-        Effect.catchCause((cause) =>
-          Effect.sync(() => {
-            if (!Cause.hasInterruptsOnly(cause)) workerFailure ??= String(Cause.squash(cause));
-          }),
+      quiescence.tracker
+        .busy(
+          Effect.sync(handoff).pipe(
+            Effect.andThen(
+              worker.runOnce(
+                admitsDelegates ? { launchSlot: { capacity: 19, release: Effect.void } } : {},
+              ),
+            ),
+          ),
+        )
+        .pipe(
+          Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
+          Effect.asVoid,
+          Effect.catchCause((cause) =>
+            Effect.sync(() => {
+              if (!Cause.hasInterruptsOnly(cause)) workerFailure ??= String(Cause.squash(cause));
+            }),
+          ),
+          Effect.ensuring(Effect.sync(handoff)),
         ),
-        Effect.ensuring(Effect.sync(handoff)),
-      ),
     );
   });
 

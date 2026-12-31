@@ -1217,13 +1217,11 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
-/** Why T3 did not send a delegated launch to its provider. */
+/** Why a delegated launch cannot start yet. */
 export const OrchestrationV2LaunchRefusalReason = Schema.Literals([
   "usage_limit",
   "model_usage_limit",
   "provider_rate_limit",
-  "capacity",
-  "account_changed",
 ]);
 export type OrchestrationV2LaunchRefusalReason = typeof OrchestrationV2LaunchRefusalReason.Type;
 

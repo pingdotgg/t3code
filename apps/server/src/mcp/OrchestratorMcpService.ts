@@ -13,6 +13,7 @@ import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isDelegatedAppThread,
+  type OrchestrationV2LaunchRefusal,
   isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
@@ -161,7 +162,6 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -855,12 +855,25 @@ function delegatedTaskRun(
     : childProjection.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
 
-/** A launch T3 refused before creating anything for it. */
-export const launchRefused = ({
-  message,
-  refusal,
-}: DelegateLaunches.DelegateLaunchRefusedError): OrchestratorMcpFailure =>
-  new OrchestratorMcpFailure({ code: "launch_refused", message, refusal });
+/** Fails a launch whose block outlasts what a start waits for, or gives what it will wait for. */
+export const launchDelay = (known: DelegateLaunches.LaunchBlock | undefined) =>
+  known?.refusal === undefined
+    ? Effect.succeed(known?.block)
+    : Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "launch_refused",
+          message: known.refusal,
+          refusal: known.block,
+        }),
+      );
+
+const withStartDelay = (
+  result: OrchestratorMcpDelegateTaskResult,
+  startDelay: OrchestrationV2LaunchRefusal | undefined,
+): OrchestratorMcpDelegateTaskResult =>
+  startDelay === undefined || isTerminalTaskStatus(result.status)
+    ? result
+    : { ...result, startDelay };
 
 function delegatedTaskWork(
   child: Pick<
@@ -3775,14 +3788,16 @@ const make = Effect.gen(function* () {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
+        const { taskId, startDelay } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
           target: { ...input.target, environmentId },
         });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-          : readTask(scope, taskId, "delegate_task");
+        return yield* (
+          input.mode === "wait"
+            ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+            : readTask(scope, taskId, "delegate_task")
+        ).pipe(Effect.map((result) => withStartDelay(result, startDelay)));
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
@@ -3833,19 +3848,16 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
-      // A launch T3 knows is blocked creates no task. A block found later fails the task instead.
-      // Held through worktree setup, so launches requested together cannot share one place.
-      if (!isRetryOfAcceptedDelegation) {
-        yield* delegateLaunches
-          .reserve({
-            threadId: IdAllocator.derive.delegatedTaskThread({ commandId }),
-            instanceId: target.modelSelection.instanceId,
-            model: target.modelSelection.model,
-            cwd: parentWorkspaceCwd(parent),
-            newLaunch: true,
-          })
-          .pipe(Effect.mapError(launchRefused));
-      }
+      // A launch T3 knows is blocked for long creates no task. A block found later fails the task.
+      const startDelay = isRetryOfAcceptedDelegation
+        ? undefined
+        : yield* delegateLaunches
+            .knownBlock({
+              instanceId: target.modelSelection.instanceId,
+              model: target.modelSelection.model,
+              cwd: parentWorkspaceCwd(parent),
+            })
+            .pipe(Effect.flatMap(launchDelay));
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
@@ -3994,12 +4006,14 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
-            ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
-            : restore(readTask(scope, taskId, "delegate_task"));
+          return yield* (
+            input.mode === "wait"
+              ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
+              : restore(readTask(scope, taskId, "delegate_task"))
+          ).pipe(Effect.map((result) => withStartDelay(result, startDelay)));
         }),
       );
-    }, Effect.scoped),
+    }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, "task_status");
@@ -4851,27 +4865,25 @@ const make = Effect.gen(function* () {
         operation: "thread-send",
       });
       const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
-      if (isDelegatedAppThread(target.thread) && !(yield* threadManagement.hasReceipt(commandId))) {
+      const known = isDelegatedAppThread(target.thread)
+        ? yield* delegateLaunches.knownBlock({
+            instanceId: target.thread.modelSelection.instanceId,
+            model: target.thread.modelSelection.model,
+            cwd: parentWorkspaceCwd(target),
+          })
+        : undefined;
+      // Only a send that starts a turn is held to it, and a repeat of an accepted one is not.
+      if (known?.refusal !== undefined && !(yield* threadManagement.hasReceipt(commandId))) {
         const active = yield* threadManagement
           .getThreadRecords(input.threadId, ["runs"], {
             runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
           })
           .pipe(Effect.mapError(threadManagementFailure));
-        const idle = active.runs.length === 0;
-        // Starting an idle agent is a launch. Joining its turn or waiting behind it is not, and a
-        // restart takes over the place the turn already had.
-        const restarts = mode === "restart" && !ThreadManagementService.sendStartsNewTurn(input);
-        if (idle || restarts) {
-          yield* delegateLaunches
-            .reserve({
-              threadId: input.threadId,
-              instanceId: target.thread.modelSelection.instanceId,
-              model: target.thread.modelSelection.model,
-              cwd: parentWorkspaceCwd(target),
-              newLaunch: idle,
-            })
-            .pipe(Effect.mapError(launchRefused));
-        }
+        if (
+          active.runs.length === 0 ||
+          (mode === "restart" && !ThreadManagementService.sendStartsNewTurn(input))
+        )
+          yield* launchDelay(known);
       }
       const result = yield* threadManagement
         .sendToThread({
@@ -4930,6 +4942,9 @@ const make = Effect.gen(function* () {
         status: result.run.status,
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
+        ...(known !== undefined && result.delivery === "started" && result.run.startedAt === null
+          ? { startDelay: known.block }
+          : {}),
         // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
         ...(input.mode === "queue" &&
         !input.freshContext &&
@@ -4944,7 +4959,7 @@ const make = Effect.gen(function* () {
             }
           : {}),
       } satisfies OrchestratorMcpThreadSendResult;
-    }, Effect.scoped),
+    }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
       // Older linked peers send 50 s wait slices and treat invalid_request as terminal.

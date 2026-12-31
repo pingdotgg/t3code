@@ -670,22 +670,16 @@ const launchesThread = McpToolAccess.startsThreads(
       });
       // A linked environment's task starts here, so what blocks it is known here. Refused before
       // the launch, neither side has a thread or a task for it.
-      if (
-        !replaying &&
-        linkOrigin !== undefined &&
-        input.delegatedFrom !== undefined &&
-        startsTurn
-      ) {
-        yield* (yield* DelegateLaunches.DelegateLaunches)
-          .reserve({
-            threadId,
-            instanceId: modelSelection.instanceId,
-            model: modelSelection.model,
-            cwd: Effect.succeed(cwd),
-            newLaunch: true,
-          })
-          .pipe(Effect.mapError(OrchestrationMcp.launchRefused));
-      }
+      const startDelay =
+        !replaying && linkOrigin !== undefined && input.delegatedFrom !== undefined && startsTurn
+          ? yield* (yield* DelegateLaunches.DelegateLaunches)
+              .knownBlock({
+                instanceId: modelSelection.instanceId,
+                model: modelSelection.model,
+                cwd: Effect.succeed(cwd),
+              })
+              .pipe(Effect.flatMap(OrchestrationMcp.launchDelay))
+          : undefined;
       const result = yield* (
         caller === undefined
           ? launch
@@ -738,8 +732,9 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(startDelay === undefined ? {} : { startDelay }),
       });
-    }).pipe(Effect.scoped),
+    }),
   // The launched thread carries the caller's link, if it has one.
   "stamped",
 );

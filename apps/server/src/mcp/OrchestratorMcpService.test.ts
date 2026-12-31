@@ -96,6 +96,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -3117,6 +3118,63 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
         }),
       ),
+  );
+
+  it.effect("a delegation into an allowance a usage check shows as spent creates no task", () =>
+    Effect.gen(function* () {
+      let dispatched = 0;
+      const resetsAt = "2099-01-01T00:00:00.000Z";
+      const codex = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+      });
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          ...codex,
+          usageLimits: {
+            checkedAt: codex.checkedAt,
+            windows: [
+              { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 100, resetsAt },
+            ],
+          },
+        },
+      ];
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const refused = yield* service
+          .delegateTask(scope, { task: "Review the diff.", clientRequestId: "spent" })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "launch_refused");
+        assert.deepEqual(refused.refusal, { reason: "usage_limit", retryAt: resetsAt });
+        assert.equal(dispatched, 0);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers,
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+                dispatch: () =>
+                  Effect.sync(() => {
+                    dispatched++;
+                    return { sequence: 1, storedEvents: [] };
+                  }),
+              }),
+          }).pipe(
+            Layer.provide(
+              Layer.fresh(DelegateLaunches.layer).pipe(
+                Layer.provide(ProviderInstanceRegistry.layerEmpty),
+                Layer.provide(ProviderRegistryMock.layer(providers)),
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>

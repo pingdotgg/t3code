@@ -11,6 +11,7 @@ import {
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type {
+  OrchestrationV2LaunchRefusal,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2StartFailure,
   OrchestrationV2Subagent,
@@ -115,7 +116,13 @@ export class RemoteDelegation extends Context.Service<
           readonly environmentId: EnvironmentId;
         };
       },
-    ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
+    ) => Effect.Effect<
+      {
+        readonly taskId: NodeId;
+        readonly startDelay?: OrchestrationV2LaunchRefusal | undefined;
+      },
+      OrchestratorMcpFailure
+    >;
     /**
      * Records a new task when a send, or an answer to a question (`answeredRequestId`), started
      * or queued a run on the thread of one of this thread's finished tasks, as a follow-up to a
@@ -494,7 +501,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
-      return { taskId };
+      return { taskId, startDelay: launched.startDelay };
     },
   );
 

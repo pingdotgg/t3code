@@ -302,6 +302,10 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+export const OrchestratorMcpStartDelay = Schema.optional(OrchestrationV2LaunchRefusal).annotate({
+  description: "The child was accepted but waits for this limit first. It then starts by itself.",
+});
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
@@ -344,6 +348,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   startFailure: Schema.optional(OrchestrationV2StartFailure).annotate({
     description: "The child failed before its provider started, so no work was done.",
   }),
+  startDelay: OrchestratorMcpStartDelay,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -783,6 +788,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
   /** With `steered`: whether the provider has read the message yet. */
   read: Schema.optional(Schema.Boolean),
+  startDelay: OrchestratorMcpStartDelay,
   next: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;

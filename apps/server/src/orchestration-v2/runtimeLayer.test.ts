@@ -52,7 +52,6 @@ import {
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  OrchestrationV2DelegatedFrom,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
@@ -4520,7 +4519,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   // A thread fed by agent messages, with helpers to end its runs as a provider would.
-  const queueTestThread = (threadId: ThreadId, delegatedFrom?: OrchestrationV2DelegatedFrom) =>
+  const queueTestThread = (threadId: ThreadId) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -4532,10 +4531,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
         projectId: ProjectId.make(`${threadId}:project`),
         title: "Dispatcher",
-        ...(delegatedFrom && {
-          delegatedFrom,
-          linkOrigin: { sessionId: "session-requester", label: "Requester" },
-        }),
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -4546,7 +4541,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         orchestrator.dispatch({
           type: "message.dispatch",
           createdBy,
-          creationSource: createdBy === "user" ? "web" : delegatedFrom ? "mcp" : "server",
+          creationSource: createdBy === "user" ? "web" : "server",
           commandId: CommandId.make(`${threadId}:message:${key}`),
           threadId,
           messageId: MessageId.make(`${threadId}:message:${key}`),
@@ -4927,31 +4922,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  it.effect("a delegated message is a launch unless it waited its turn", () =>
-    Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const thread = yield* queueTestThread(ThreadId.make("delegated-queue-start"), {
-        environmentId: EnvironmentId.make("requester"),
-        threadId: ThreadId.make("requesting-thread"),
-        title: "Requester",
-      });
-      const claimStart = Effect.fnUntraced(function* (lane: EffectOutbox.EffectLane) {
-        const { id, request } = Option.getOrThrow(
-          yield* outbox.claimNext({ workerId: "worker", lane }),
-        );
-        yield* outbox.succeed({ effectId: id, workerId: "worker" });
-        return request.type === "provider-turn.start" ? request.runId : request.type;
-      });
-      yield* thread.send("now", "agent", true);
-      yield* thread.send("later", "agent", false);
-      const [now, later] = [yield* thread.runFor("now"), yield* thread.runFor("later")];
-      assert.equal(yield* claimStart("delegates"), now.id);
-      yield* thread.end("now", "completed");
-      assert.equal(yield* Queue.take(thread.startedRunIds), later.id);
-      assert.equal(yield* claimStart("resumed-delegates"), later.id);
-    }).pipe(Effect.provide(Layer.fresh(layerTest))),
-  );
-
   it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
@@ -5282,7 +5252,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           );
           assert.deepEqual(
             starts.filter((effect) => effect.status === "pending").map((effect) => effect.request),
-            [{ type: "provider-turn.start", runId: run.id, delegate: "accepted" }],
+            [{ type: "provider-turn.start", runId: run.id }],
           );
         });
         yield* recovery.reconcile(trigger);

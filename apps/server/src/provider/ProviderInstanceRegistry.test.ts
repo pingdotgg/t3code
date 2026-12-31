@@ -670,13 +670,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* Effect.gen(function* () {
         const launches = yield* DelegateLaunches.DelegateLaunches;
         const acquire = (id: ProviderInstanceId, directory = cwd) =>
-          launches.acquire(RunAttemptId.make(id), {
-            threadId: ThreadId.make(id),
-            instanceId: id,
+          launches.acquire(id, ThreadId.make("parent"), RunAttemptId.make(id), {
             cwd: Effect.succeed(directory),
-            newLaunch: false,
+            capacity: 5,
+            release: Effect.void,
           });
-        const refused = { _tag: "DelegateLaunchRefusedError", reason: "usage_limit" };
         const canStart = (id: ProviderInstanceId, directory = cwd) =>
           acquire(id, directory).pipe(
             Effect.flatMap((grant) => grant.valid),
@@ -703,12 +701,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* TestClock.adjust("1 second");
         yield* (yield* registry.getInstance(sameToken))!.snapshot.refresh;
         for (const id of [limited, sameToken]) {
-          expect(yield* Effect.flip(acquire(id))).toMatchObject(refused);
+          expect(yield* Effect.flip(acquire(id))).toMatchObject({ _tag: "DelegateQuotaExceeded" });
         }
         for (const id of [otherToken, savedLogin, settingsToken]) {
           expect(yield* canStart(id)).toBe(true);
         }
-        // Only a change in the delegate's own checkout should let it start.
+        // Only a change in the waiting delegate's own checkout should release it.
         const workspace = {
           cwd,
           timedRetries: new Map<string, number>(),
@@ -721,34 +719,53 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             ...refusal,
             failure: {
               ...refusal.failure,
-              resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+              resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 4 })),
             },
           },
           workspace,
         );
+        const parked = yield* Deferred.make<void>();
+        const waiting = yield* launches
+          .acquire(relative, ThreadId.make("parent"), RunAttemptId.make("parked"), {
+            cwd: Effect.succeed(cwd),
+            capacity: 5,
+            release: Deferred.succeed(parked, undefined),
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(parked);
         expect(yield* canStart(relative, otherCwd)).toBe(true);
-        expect(yield* Effect.flip(acquire(relative))).toMatchObject(refused);
+        expect(waiting.pollUnsafe()).toBeUndefined();
         yield* setWorkspaceToken("fake-token-b");
-        const grant = yield* acquire(relative);
+        expect(yield* canStart(relative, otherCwd)).toBe(true);
+        expect(waiting.pollUnsafe()).toBeDefined();
+        const grant = yield* Fiber.join(waiting);
         expect(yield* grant.valid).toBe(true);
         // A relative file selects B despite the process limit on A. Its refusal belongs to B.
         yield* launches.observe(relative, refusal, workspace);
-        expect(yield* Effect.flip(acquire(otherToken))).toMatchObject(refused);
+        expect(yield* Effect.flip(acquire(otherToken))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         yield* setWorkspaceToken("fake-token-a");
-        expect(yield* Effect.flip(grant.retry)).toMatchObject(refused);
+        expect(yield* Effect.flip(grant.retry)).toMatchObject({ _tag: "DelegateQuotaExceeded" });
         // Project settings override the saved login, local settings override the project,
         // and an explicit --settings token still wins over both.
         const project = yield* fs.makeTempDirectoryScoped();
         yield* fs.makeDirectory(path.join(project, ".claude"));
         yield* setWorkspaceToken("fake-token-b", project, ".claude/settings.json");
-        expect(yield* Effect.flip(acquire(savedLogin, project))).toMatchObject(refused);
+        expect(yield* Effect.flip(acquire(savedLogin, project))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         expect(yield* canStart(settingsToken, project)).toBe(true);
         yield* setWorkspaceToken("fake-token-c", project, ".claude/settings.local.json");
         expect(yield* canStart(savedLogin, project)).toBe(true);
         // This instance explicitly disabled both project and local settings.
-        expect(yield* Effect.flip(acquire(otherToken, project))).toMatchObject(refused);
+        expect(yield* Effect.flip(acquire(otherToken, project))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         yield* launches.observe(savedLogin, refusal, { ...workspace, cwd: project });
-        expect(yield* Effect.flip(acquire(settingsToken))).toMatchObject(refused);
+        expect(yield* Effect.flip(acquire(settingsToken))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         expect(yield* canStart(savedLogin)).toBe(true);
         // A nested checkout uses root-local settings only when Claude trusts their owner.
         const nested = path.join(project, "nested");
@@ -763,7 +780,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* setWorkspaceToken("", project, ".claude/settings.local.json");
         expect(yield* canStart(sameToken, project)).toBe(true);
         yield* launches.observe(sameToken, refusal, { ...workspace, cwd: project });
-        expect(yield* Effect.flip(acquire(sameToken, project))).toMatchObject(refused);
+        expect(yield* Effect.flip(acquire(sameToken, project))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         // The saved login's later probe can confirm only its own pre-restart refusal.
         yield* saved.snapshot.applyUsageLimits({
           checkedAt: DateTime.formatIso(yield* DateTime.now),
@@ -780,7 +799,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         });
         const restored = { updatedAt: now, resetAt: refusal.failure.resetAt, model: "sonnet" };
         yield* launches.observe(savedLogin, restored);
-        expect(yield* Effect.flip(acquire(savedLogin))).toMatchObject(refused);
+        expect(yield* Effect.flip(acquire(savedLogin))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         const setUserToken = (token: string) =>
           fs.writeFileString(
             path.join(fixtures.claudeHomePath, "settings.json"),
@@ -790,7 +811,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* launches.observe(savedLogin, restored);
         expect(yield* canStart(savedLogin)).toBe(true);
         yield* setUserToken("fake-token-a");
-        expect(yield* Effect.flip(acquire(savedLogin))).toMatchObject(refused);
+        expect(yield* Effect.flip(acquire(savedLogin))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         // The same home file is excluded for this instance, so its process token stays usable.
         expect(yield* canStart(projectOnly)).toBe(true);
         // A token edited in Claude's settings while the server runs is another account.
@@ -812,12 +835,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         );
         expect(yield* canStart(sameToken)).toBe(true);
       }).pipe(
-        Effect.provide(
-          DelegateLaunches.layer.pipe(
-            Layer.provide(reports),
-            Layer.provide(SqlitePersistence.layerMemory),
-          ),
-        ),
+        Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(reports))),
         Effect.provideService(ProviderInstanceRegistry, registry),
       );
     }).pipe(Effect.provide(layerTest)),

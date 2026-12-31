@@ -443,9 +443,9 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
     assert.deepEqual(restored, ["readable-model"]);
   }).pipe(
     Effect.provide(
-      DelegateLaunches.layer.pipe(
-        Layer.provide(ProviderInstanceRegistry.layerEmpty),
-        Layer.provideMerge(layerRecoveryTest),
+      Layer.merge(
+        layerRecoveryTest,
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
   ),

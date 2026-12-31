@@ -26,7 +26,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
-  type OrchestrationV2StartFailure,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   RUN_STOPPED_BY_USER_REASON,
@@ -77,6 +76,7 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
+import { startFailureOf } from "./startFailure.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import {
@@ -519,9 +519,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
-    /** A delegated launch's first start, as opposed to a retry or a resend of accepted work. */
-    readonly newLaunch?: boolean;
-    readonly onWaiting?: DelegateLaunches.LaunchRequest["onWaiting"];
+    readonly launchSlot?: DelegateLaunches.LaunchSlot | undefined;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -531,7 +529,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly message?: string;
     /** Names the failure when there is no `message`. */
     readonly cause?: ProviderTurnStartError;
-    readonly refused?: DelegateLaunches.DelegateLaunchRefusedError;
+    readonly resetAt?: string;
     /** Owner of a native thread that was never released; the next start releases it again. */
     readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
@@ -904,30 +902,12 @@ export const layer: Layer.Layer<
     };
 
     const describeStartFailure = Effect.fn("ProviderTurnStartService.describeStartFailure")(
-      function* (input: {
-        readonly run: OrchestrationV2Run;
-        readonly stage: string;
-        readonly attemptId: RunAttemptId;
-        readonly refusal?: OrchestrationV2LaunchRefusal | undefined;
-      }): Effect.fn.Return<OrchestrationV2StartFailure> {
-        const { run, stage, attemptId, refusal } = input;
-        const taskId = yield* projectionStore.getThread(run.threadId).pipe(
-          Effect.map(
-            ({ lineage, forkedFrom }) =>
-              run.delegatedTaskId ??
-              (lineage.relationshipToParent === "subagent" && forkedFrom?.type === "node"
-                ? forkedFrom.nodeId
-                : undefined),
-          ),
-          // The failure is written even when its task cannot be named.
-          Effect.orElseSucceed(() => undefined),
-        );
-        return {
-          stage,
-          attemptId,
-          ...(taskId === undefined ? {} : { taskId }),
-          ...(refusal === undefined ? {} : { refusal }),
-        };
+      function* (input: Omit<Parameters<typeof startFailureOf>[0], "thread">, threadId: ThreadId) {
+        // The failure is written even when its task cannot be named.
+        const thread = yield* projectionStore
+          .getThread(threadId)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        return startFailureOf({ ...input, thread });
       },
     );
 
@@ -964,12 +944,10 @@ export const layer: Layer.Layer<
         const started = input.startedAt === undefined ? {} : { startedAt: input.startedAt };
         const startFailure =
           input.item.type === "error" && status === "failed" && run.startedAt === null
-            ? yield* describeStartFailure({
-                run,
-                stage: input.signal,
-                attemptId: attempt.id,
-                refusal: input.refusal,
-              })
+            ? yield* describeStartFailure(
+                { run, stage: input.signal, attemptId: attempt.id, refusal: input.refusal },
+                run.threadId,
+              )
             : undefined;
         const item: OrchestrationV2TurnItem = {
           id: idAllocator.derive.runSignalTurnItem({ runId, signal: input.signal }),
@@ -1613,7 +1591,6 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
-      let startedSignIn: DelegateLaunches.StartedSignIn | undefined;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1644,7 +1621,6 @@ export const layer: Layer.Layer<
               {
                 timedRetries: new Map(),
                 model: run.modelSelection.model,
-                startedSignIn,
               },
             );
           }
@@ -2087,9 +2063,6 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
-      // Reading the sign-in can touch settings files, so only a delegated start does.
-      if (admissionValid !== undefined)
-        startedSignIn = yield* launches.signIn(run.providerInstanceId, run.modelSelection.model);
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -4378,11 +4351,13 @@ export const layer: Layer.Layer<
         appThread: projection.thread,
         providerSessionId,
         session: deliverySession,
-        startedSignIn,
         run: runningRun,
         startFailureFor: (error) =>
           run.startedAt === null && refusedBeforePrompt(error)
-            ? describeStartFailure({ run, stage: "prompt-refused", attemptId: attempt.id })
+            ? describeStartFailure(
+                { run, stage: "prompt-refused", attemptId: attempt.id },
+                run.threadId,
+              )
             : Effect.undefined,
         rootNode: runningRootNode,
         checkpointScope,
@@ -4509,7 +4484,7 @@ export const layer: Layer.Layer<
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           let admission;
-          if (isDelegatedAppThread(thread)) {
+          if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
               input.threadId,
               ["runs", "messages"],
@@ -4520,30 +4495,34 @@ export const layer: Layer.Layer<
               },
             );
             const run = runs[0];
-            const prompt = messages.find((message) => message.id === run?.userMessageId);
             if (
               run?.status === "starting" &&
               run.activeAttemptId !== null &&
-              prompt?.createdBy === "agent"
+              messages.some(
+                (message) => message.id === run.userMessageId && message.createdBy === "agent",
+              )
             ) {
               captureStartingRun(run);
-              admission = yield* launches.acquire(run.activeAttemptId, {
-                threadId: input.threadId,
-                instanceId: run.providerInstanceId,
-                model: run.modelSelection.model,
-                cwd: runtimePolicy
-                  .resolve({
-                    thread,
-                    modelSelection: run.modelSelection,
-                    includeWorkspace: false,
-                  })
-                  .pipe(
-                    Effect.map((policy) => policy.cwd),
-                    Effect.orElseSucceed(() => null),
-                  ),
-                newLaunch: input.newLaunch === true,
-                onWaiting: input.onWaiting,
-              });
+              admission = yield* launches.acquire(
+                run.providerInstanceId,
+                thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
+                run.activeAttemptId,
+                {
+                  ...input.launchSlot,
+                  cwd: runtimePolicy
+                    .resolve({
+                      thread,
+                      modelSelection: run.modelSelection,
+                      includeWorkspace: false,
+                    })
+                    .pipe(
+                      Effect.map((policy) => policy.cwd),
+                      Effect.orElseSucceed(() => null),
+                    ),
+                },
+                run.modelSelection.model,
+                thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+              );
             }
           }
           const admissionValid = admission?.valid;
@@ -4622,19 +4601,19 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
-          // A known block is the run's result. Retrying the start would only hide it.
           Effect.catchTags({
-            DelegateLaunchRefusedError: (refused) => {
-              const { activeAttemptId: attemptId, rootNodeId } = startingRun ?? {};
-              return attemptId == null || rootNodeId == null
-                ? Effect.fail(new ProviderTurnStartError({ runId: input.runId, cause: refused }))
-                : service.failStartingRun({
-                    threadId: input.threadId,
-                    runId: input.runId,
-                    attemptId,
-                    rootNodeId,
-                    refused,
-                  });
+            DelegateQuotaExceeded: ({ resetAt }) => {
+              if (startingRun?.activeAttemptId == null || startingRun.rootNodeId == null)
+                return Effect.fail(
+                  new ProviderTurnStartRunStateMissingError({ runId: input.runId }),
+                );
+              return service.failStartingRun({
+                threadId: input.threadId,
+                runId: input.runId,
+                attemptId: startingRun.activeAttemptId,
+                rootNodeId: startingRun.rootNodeId,
+                resetAt,
+              });
             },
           }),
           Effect.catchCauseIf(
@@ -4674,7 +4653,7 @@ export const layer: Layer.Layer<
           rootNodeId,
           message,
           cause,
-          refused,
+          resetAt,
           unreleasedProviderThread,
         }) {
           const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
@@ -4705,8 +4684,9 @@ export const layer: Layer.Layer<
             rootNode,
             attempt,
             turnItems: projection.turnItems,
-            signal: refused === undefined ? "provider-turn-start-failure" : "launch-refused",
-            refusal: refused?.refusal,
+            signal: resetAt === undefined ? "provider-turn-start-failure" : "launch-refused",
+            refusal:
+              resetAt === undefined ? undefined : { reason: "usage_limit", retryAt: resetAt },
             status: "failed",
             now,
             ...(unreleasedProviderThread === undefined || providerThread === undefined
@@ -4724,19 +4704,13 @@ export const layer: Layer.Layer<
             item: {
               type: "error",
               title: "Turn failed to start",
-              failure:
-                refused === undefined
-                  ? makeProviderFailure({ message: message ?? startGaveUpMessage(cause) })
-                  : makeProviderFailure({
-                      message: refused.message,
-                      class:
-                        refused.reason === "usage_limit" || refused.reason === "model_usage_limit"
-                          ? "usage_limit"
-                          : "provider_error",
-                      code: refused.reason,
-                      retryable: true,
-                      resetAt: refused.retryAt ?? null,
-                    }),
+              failure: resetAt
+                ? makeProviderFailure({
+                    class: "usage_limit",
+                    message: `Provider usage limit reached. Try again at ${resetAt}.`,
+                    resetAt,
+                  })
+                : makeProviderFailure({ message: message ?? startGaveUpMessage(cause) }),
             },
           });
         },

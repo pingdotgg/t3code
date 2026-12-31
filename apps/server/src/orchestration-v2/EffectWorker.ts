@@ -29,7 +29,7 @@ import {
 } from "../observability/Metrics.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
-import * as DelegateLaunches from "./DelegateLaunches.ts";
+import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -92,11 +92,7 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: {
-      readonly willRetry: boolean;
-      readonly newLaunch?: boolean;
-      readonly onWaiting?: DelegateLaunches.LaunchRequest["onWaiting"];
-    },
+    options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -139,11 +135,9 @@ export const layerExecutor: Layer.Layer<
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
-      admission: Pick<DelegateLaunches.LaunchRequest, "newLaunch" | "onWaiting"> = {
-        newLaunch: false,
-      },
+      launchSlot?: LaunchSlot,
     ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, ...admission }).pipe(
+      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, launchSlot }).pipe(
         Effect.catchCauseIf(
           (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
           (cause) =>
@@ -298,10 +292,7 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "provider-turn.start":
-            return startRun(effect, effect.request.runId, willRetry, {
-              newLaunch: options?.newLaunch === true,
-              onWaiting: options?.onWaiting,
-            }).pipe(
+            return startRun(effect, effect.request.runId, willRetry, options?.launchSlot).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -554,7 +545,7 @@ export const layerExecutor: Layer.Layer<
                 }
               }
               // Failed interruption or detach must not report the old process stopped.
-              yield* startRun(effect, request.runId, willRetry);
+              yield* startRun(effect, request.runId, willRetry, options?.launchSlot);
             }).pipe(
               Effect.mapError(
                 (cause) =>
@@ -859,17 +850,17 @@ const retryWhile =
 const retryWhileLocked = retryWhile(isLocked);
 const retryWhileLockedOrFull = retryWhile(isLockedOrFull);
 
-type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
-
-type RunOnceInput = ClaimFilter & {
-  /** Runs once work is claimed, before it executes. */
-  readonly onClaimed?: Effect.Effect<unknown>;
+type ClaimFilter = Omit<
+  Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0],
+  "workerId"
+> & {
+  readonly launchSlot?: LaunchSlot | undefined;
 };
 
 export interface OrchestrationEffectWorkerV2Shape {
   readonly awaitWork: (lane: EffectOutbox.EffectLane) => Effect.Effect<void>;
   readonly runOnce: (
-    input?: Omit<RunOnceInput, "excludeRestartContinuations">,
+    input?: Omit<ClaimFilter, "excludeRestartContinuations">,
   ) => Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly nextClaimableAt: (
@@ -996,8 +987,7 @@ export const layerWithOptions = (
 
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
-        function* (input: RunOnceInput = {}) {
-          const { onClaimed = Effect.void, ...filter } = input;
+        function* ({ launchSlot, ...filter }: ClaimFilter = {}) {
           const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
@@ -1012,7 +1002,6 @@ export const layerWithOptions = (
             return false;
           }
           const effect = claimed.value;
-          yield* onClaimed;
           // Arm cancellation before rereading durable state to close the read-to-registration race.
           const cancellation = outbox
             .awaitCancellation(effect.id)
@@ -1039,24 +1028,24 @@ export const layerWithOptions = (
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
 
+          const slot =
+            launchSlot &&
+            effect.request.type === "provider-turn.start" &&
+            effect.attemptCount === 1 &&
+            effect.commandId === `command:restart-resend:${effect.request.runId}`
+              ? {
+                  ...launchSlot,
+                  setResendWaiting: (waiting: boolean) =>
+                    // Holds a launch slot, so it does not wait for disk space.
+                    retryWhileLocked(
+                      outbox.setResendWaiting({ effectId: effect.id, workerId, waiting }),
+                    ),
+                }
+              : launchSlot;
           const execution = executor
             .execute(effect, {
               willRetry: effect.attemptCount < maxAttempts,
-              newLaunch:
-                effect.request.type === "provider-turn.start" &&
-                effect.request.delegate === "launch" &&
-                effect.attemptCount === 1,
-              ...(effect.request.type === "provider-turn.start" &&
-              effect.attemptCount === 1 &&
-              effect.commandId === `command:restart-resend:${effect.request.runId}`
-                ? {
-                    // Holds a place in its lane, so it does not wait for disk space.
-                    onWaiting: (waiting: boolean) =>
-                      retryWhileLocked(
-                        outbox.setResendWaiting({ effectId: effect.id, workerId, waiting }),
-                      ).pipe(Effect.orDie),
-                  }
-                : {}),
+              ...(slot && { launchSlot: slot }),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
@@ -1129,7 +1118,7 @@ export const layerWithOptions = (
           }
           return true;
         },
-        (effect, _input?: RunOnceInput) =>
+        (effect, _filter?: ClaimFilter) =>
           effect.pipe(
             Effect.mapError((cause) =>
               isOrchestrationEffectWorkerError(cause)
@@ -1188,15 +1177,6 @@ const DEFAULT_EFFECT_LANE_OPTIONS: Record<EffectOutbox.EffectLane, Orchestration
     // A provider request can hang indefinitely; release the soft slot sooner while the hard
     // cap bounds this lane's in-flight executions.
     turns: { concurrency: 20, hardCap: 64, slotWait: Duration.seconds(10) },
-    // Claims a launch as soon as it is there: one left waiting would show its agent as starting
-    // with nobody told why. `DelegateLaunches` lets fewer start than this and refuses the rest at
-    // once, so there is always room to claim the next.
-    delegates: {
-      concurrency: DelegateLaunches.MAX_HELD_STARTS + 1,
-      hardCap: DelegateLaunches.MAX_HELD_STARTS + 1,
-      slotWait: Duration.seconds(30),
-    },
-    "resumed-delegates": { concurrency: 20, hardCap: 64, slotWait: Duration.seconds(10) },
     // Equal caps keep at most three generations running even after their slots time out.
     titles: { concurrency: 3, hardCap: 3, slotWait: Duration.seconds(30) },
     housekeeping: { concurrency: 4, hardCap: 8, slotWait: Duration.seconds(30) },
@@ -1207,6 +1187,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
   Effect.scoped(
     Effect.gen(function* () {
       const worker = yield* OrchestrationEffectWorkerV2;
+      const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
       const scope = yield* Effect.scope;
       const requestedLivenessPollIntervalMs =
         options.livenessPollIntervalMs ?? DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
@@ -1221,37 +1202,38 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         const override = options.lanes?.[lane];
         const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
-        // Most servers rarely delegate, so one claimer serves each of these lanes and an empty lane
-        // sleeps until it is woken. Slots bound its executions as workers do in the other lanes.
-        const onDemand = lane === "delegates" || lane === "resumed-delegates";
-        const slots = yield* Semaphore.make(config.concurrency);
+        // Parked starts keep a hard permit. Leave room for other providers and a foreground turn.
+        const delegateFilter = Effect.fnUntraced(function* (free: number) {
+          if (lane !== "turns" || config.hardCap <= 1) return;
+          if (free <= 1) return "foreground" as const;
+          if (free === 2 && config.hardCap > 2) return launches ? yield* launches.quotaBlocks : [];
+        });
+        let inFlight = 0;
+
         const runWorker = Effect.gen(function* () {
           while (true) {
             // Masked so the permit always passes to the forked attempt, which releases it on exit.
             const outcome = yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 yield* restore(hardSemaphore.take(1));
-                if (onDemand) yield* restore(slots.take(1));
-                let holdsSlot = onDemand;
-                const freeSlot = Effect.suspend(() => {
-                  if (!holdsSlot) return Effect.void;
-                  holdsSlot = false;
-                  return slots.release(1);
-                });
+                const free = config.hardCap - inFlight;
+                inFlight++;
                 const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
                 yield* restore(
                   worker
                     .runOnce({
                       lane,
-                      ...(onDemand
-                        ? {
-                            onClaimed: Deferred.succeed(slot, "worked").pipe(
-                              Effect.andThen(
-                                freeSlot.pipe(Effect.delay(config.slotWait), Effect.forkIn(scope)),
+                      delegateFilter: yield* delegateFilter(free),
+                      launchSlot:
+                        lane === "turns"
+                          ? {
+                              capacity: Math.max(
+                                1,
+                                Math.min(config.concurrency, config.hardCap) - 1,
                               ),
-                            ),
-                          }
-                        : {}),
+                              release: Deferred.succeed(slot, "worked"),
+                            }
+                          : undefined,
                     })
                     .pipe(
                       Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
@@ -1262,16 +1244,16 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                       ),
                     ),
                 ).pipe(
-                  Effect.onExit((exit) =>
-                    hardSemaphore
+                  Effect.onExit((exit) => {
+                    inFlight--;
+                    return hardSemaphore
                       .release(1)
                       .pipe(
-                        Effect.andThen(freeSlot),
                         Effect.andThen(
                           Deferred.succeed(slot, Exit.isSuccess(exit) ? exit.value : "idle"),
                         ),
-                      ),
-                  ),
+                      );
+                  }),
                   Effect.forkIn(scope),
                 );
                 // After this wait the slot claims other work while the execution keeps its running
@@ -1296,21 +1278,20 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             }
 
             const nextClaimableAt = yield* worker
-              .nextClaimableAt({ lane })
+              .nextClaimableAt({
+                lane,
+                delegateFilter: yield* delegateFilter(config.hardCap - inFlight),
+              })
               .pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning(
                     "Failed to read the next orchestration effect deadline",
                     cause,
-                  ).pipe(Effect.as(undefined)),
+                  ).pipe(Effect.as(Option.none<DateTime.Utc>())),
                 ),
               );
-            if (onDemand && nextClaimableAt !== undefined && Option.isNone(nextClaimableAt)) {
-              yield* worker.awaitWork(lane);
-              continue;
-            }
             const now = DateTime.toEpochMillis(yield* DateTime.now);
-            const sleepMs = Option.match(nextClaimableAt ?? Option.none(), {
+            const sleepMs = Option.match(nextClaimableAt, {
               onNone: () => livenessPollIntervalMs,
               onSome: (availableAt) => {
                 const untilAvailable = DateTime.toEpochMillis(availableAt) - now;
@@ -1325,7 +1306,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         });
 
         return yield* Effect.all(
-          Array.from({ length: onDemand ? 1 : config.concurrency }, () => runWorker),
+          Array.from({ length: config.concurrency }, () => runWorker),
           {
             concurrency: "unbounded",
             discard: true,
