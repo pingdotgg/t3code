@@ -153,9 +153,23 @@ export function SettingsScopeSubset({
   const targets = value.targets.filter(matches);
   const target = value.target && matches(value.target) ? value.target : (targets[0] ?? null);
   if (target === null) return null;
+  const included = new Set(targets.map(({ environmentId }) => environmentId));
+  const connectedEnvironments = value.connectedEnvironments.filter(({ environmentId }) =>
+    included.has(environmentId),
+  );
   return (
     <SettingsScopeContext
-      value={{ ...value, targets, target, scope: narrowSettingsScope(value.scope, targets) }}
+      value={{
+        ...value,
+        targets,
+        target,
+        scope: narrowSettingsScope(value.scope, targets),
+        connectedEnvironments,
+        environment:
+          connectedEnvironments.find(
+            ({ environmentId }) => environmentId === target.environmentId,
+          ) ?? value.environment,
+      }}
     >
       {children}
     </SettingsScopeContext>
