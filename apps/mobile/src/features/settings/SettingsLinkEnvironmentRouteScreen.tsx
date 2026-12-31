@@ -222,7 +222,11 @@ export function SettingsLinkEnvironmentRouteScreen({
                     },
                   ]
             }
-            onSelect={(choice) => update({ choice })}
+            onSelect={(choice) =>
+              choice === selected
+                ? update({ choice })
+                : update({ choice, address: "", renews: undefined })
+            }
           />
           {needsAddress ? (
             <ListInputRow

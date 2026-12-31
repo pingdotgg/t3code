@@ -407,7 +407,11 @@ function LinkRequestDialog(props: {
                     </span>
                     <Input
                       value={address}
-                      onChange={(event) => setAddress(event.target.value)}
+                      onChange={(event) => {
+                        setAddress(event.target.value);
+                        // Machines found after typing began must not hide the address being typed.
+                        if (choice === null) setChoice(selected);
+                      }}
                       placeholder="https://machine.tailnet.ts.net"
                       disabled={busy}
                       nativeInput

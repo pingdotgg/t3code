@@ -405,7 +405,11 @@ function LinkRequestSheet(props: {
               accessibilityLabel={gt`Address`}
               placeholder="https://machine.tailnet.ts.net"
               value={address}
-              onChangeText={setAddress}
+              onChangeText={(nextAddress) => {
+                setAddress(nextAddress);
+                // Machines found after typing began must not hide the address being typed.
+                if (choice === null) setChoice(selected);
+              }}
               editable={!busy}
               autoCorrect={false}
               autoCapitalize="none"

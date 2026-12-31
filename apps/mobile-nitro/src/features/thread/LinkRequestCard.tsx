@@ -489,7 +489,11 @@ function LinkRequestSheet(props: {
             placeholder="https://machine.tailnet.ts.net"
             defaultValue={address}
             editable={!busy}
-            onChange={setAddress}
+            onChange={(nextAddress) => {
+              setAddress(nextAddress);
+              // Machines found after typing began must not hide the address being typed.
+              if (choice === null) setChoice(selected);
+            }}
           />
           {target.kind === "machine" ? (
             <RequestNote>

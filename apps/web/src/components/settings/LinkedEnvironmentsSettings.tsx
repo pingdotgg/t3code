@@ -640,6 +640,7 @@ export function LinkEnvironmentDialog({
                 onChange={(next) => {
                   // The opt-in names one machine: it does not carry over to another.
                   if (next !== selected) setAlsoLinkBack(false);
+                  if (next !== selected) setAddress("");
                   setChoice(next);
                 }}
               />

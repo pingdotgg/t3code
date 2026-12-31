@@ -233,14 +233,18 @@ export function LinkEnvironmentScreen() {
                       on: selected === ANOTHER_ADDRESS,
                     },
                   ]}
-                  onSelect={(choice) => update({ choice })}
+                  onSelect={(choice) =>
+                    choice === selected
+                      ? update({ choice })
+                      : update({ choice, address: "", renews: undefined })
+                  }
                 />
               )
             }
           />
           {needsAddress ? (
             <FieldRow
-              key="address"
+              key={selected ?? ANOTHER_ADDRESS}
               label={m(msg("Address"))}
               placeholder="https://box.example.ts.net"
               defaultValue={draft.address}
