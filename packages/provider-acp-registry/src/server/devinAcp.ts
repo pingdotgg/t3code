@@ -1,6 +1,7 @@
 import type * as AcpSchema from "effect-acp/compat";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type { AcpAdapterSubagentUpdate } from "@t3tools/provider-acp/server/adapter";
+import { rewriteOutsideExpandedAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { replaceSkillMentions } from "@t3tools/shared/composerInlineTokens";
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -58,7 +59,9 @@ export function extractDevinSubagentUpdate(
 
 // Devin invokes skills as `/name`; T3 composers insert `$name`.
 export function rewriteDevinSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
-  return replaceSkillMentions(text, (name) => (skillNames.has(name) ? `/${name}` : undefined));
+  return rewriteOutsideExpandedAssistantCitations(text, (segment) =>
+    replaceSkillMentions(segment, (name) => (skillNames.has(name) ? `/${name}` : undefined)),
+  );
 }
 
 // Devin's plan exit offers several allow_once options in no promised order; T3 never answers with bypass.

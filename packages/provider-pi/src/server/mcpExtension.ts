@@ -18,6 +18,8 @@ const ANTHROPIC_FAST_MODE_MODELS = new Set<string>(piMcpConfig.ANTHROPIC_FAST_MO
 const PI_SKILL_MENTION_PATTERN = new RegExp(piMcpConfig.SKILL_MENTION_PATTERN, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(piMcpConfig.SKILL_TRAILING_PUNCTUATION);
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
+const EXPANDED_ASSISTANT_CITATION_BLOCK =
+  /\n\n<assistant_citations>\n[\s\S]*?\n<\/assistant_citations>/g;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set<string>(piMcpConfig.FILE_CHANGE_TOOLS);
@@ -370,6 +372,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     inlineContext = undefined;
     const ownText = event.text.slice(context?.length ?? 0);
     const code = context?.code ?? [];
+    const citationRanges = [...ownText.matchAll(EXPANDED_ASSISTANT_CITATION_BLOCK)].map(
+      (match) => ({
+        start: match.index,
+        end: match.index + match[0].length,
+      }),
+    );
     if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
@@ -377,6 +385,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const blocks: string[] = [];
     let passed = 0;
     for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
+      if (citationRanges.some(({ start, end }) => match.index >= start && match.index < end)) {
+        continue;
+      }
       // Inside a range, an odd number of its sorted boundaries has passed.
       while (code[passed] !== undefined && code[passed]! <= match.index) passed++;
       if (passed % 2 === 1) continue;

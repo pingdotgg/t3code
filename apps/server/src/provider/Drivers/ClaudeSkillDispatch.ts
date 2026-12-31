@@ -38,13 +38,12 @@ export function planClaudeSkillDispatch(
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
-  const userPrompt = userTextOfExpandedCitations(prompt);
-  const mentions = matchSkillMentions(userPrompt.slice(mentionsFrom)).flatMap(
-    ({ name, start, end }) => {
-      const skill = skills.get(name);
-      return skill ? [{ name, skill, start: start + mentionsFrom, end: end + mentionsFrom }] : [];
-    },
-  );
+  const history = prompt.slice(0, mentionsFrom);
+  const userPrompt = userTextOfExpandedCitations(prompt.slice(mentionsFrom));
+  const mentions = matchSkillMentions(userPrompt).flatMap(({ name, start, end }) => {
+    const skill = skills.get(name);
+    return skill ? [{ name, skill, start, end }] : [];
+  });
   const last = mentions.at(-1);
   if (!last) {
     return undefined;
@@ -70,15 +69,13 @@ export function planClaudeSkillDispatch(
   const commandSeparator = trailing.length > 0 && !/^\s/.test(trailing) ? " " : "";
   return {
     leadingText: (() => {
-      const citationRange = expandedAssistantCitationRanges(prompt).at(-1);
-      const citationBlock =
-        citationRange === undefined
-          ? undefined
-          : prompt.slice(citationRange.start, citationRange.end);
       const leading =
         userPrompt.slice(0, last.start).trim().length > 0 ? promptWithInlineSlashes : "";
-      if (citationBlock === undefined) return leading === "" ? undefined : leading;
-      return `${leading}${citationBlock}`.trim() || undefined;
+      const citationBlocks = expandedAssistantCitationRanges(prompt.slice(mentionsFrom)).map(
+        (range) => prompt.slice(mentionsFrom + range.start, mentionsFrom + range.end),
+      );
+      const text = `${history}${leading}${citationBlocks.join("")}`.trim();
+      return text === "" ? undefined : text;
     })(),
     commandText: `/${last.name}${commandSeparator}${trailing}`.trimEnd(),
   };

@@ -242,6 +242,21 @@ export function userTextOfExpandedCitations(prompt: string): string {
   return text + prompt.slice(cursor);
 }
 
+/** Apply a text rewrite without changing the provider-only citation blocks. */
+export function rewriteOutsideExpandedAssistantCitations(
+  prompt: string,
+  rewrite: (text: string) => string,
+): string {
+  let cursor = 0;
+  let text = "";
+  for (const range of expandedAssistantCitationRanges(prompt)) {
+    text += rewrite(prompt.slice(cursor, range.start));
+    text += prompt.slice(range.start, range.end);
+    cursor = range.end;
+  }
+  return text + rewrite(prompt.slice(cursor));
+}
+
 export type AssistantTextSelector = {
   readonly text: string;
   readonly start: number;

@@ -8,7 +8,11 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import {
+  rewriteOutsideExpandedAssistantCitations,
+  splitsSurrogatePair,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -3079,19 +3083,25 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         ) {
           // Mentions in inline handoff history are history, not this turn's skill.
           const ownText = rawText.slice(inlineContextLength);
-          if (!hasCursorSkillMention(ownText) && cursorSlashSkillNames(ownText).size === 0)
+          const userText = userTextOfExpandedCitations(ownText);
+          if (!hasCursorSkillMention(userText) && cursorSlashSkillNames(userText).size === 0)
             return rawText;
           const skillsByName = yield* Cache.get(cursorSkills, cwd);
-          const text = rewriteCursorSkillMentions(ownText, new Set(skillsByName.keys()));
-          const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
-            const skill = skillsByName.get(name);
-            return skill?.userInvocationOnly === true
-              ? fileSystem.readFileString(skill.path).pipe(
-                  Effect.map((contents) => [{ name, contents }]),
-                  Effect.orElseSucceed(() => []),
-                )
-              : Effect.succeed([]);
-          });
+          const text = rewriteOutsideExpandedAssistantCitations(ownText, (segment) =>
+            rewriteCursorSkillMentions(segment, new Set(skillsByName.keys())),
+          );
+          const invoked = yield* Effect.forEach(
+            cursorSlashSkillNames(userTextOfExpandedCitations(text)),
+            (name) => {
+              const skill = skillsByName.get(name);
+              return skill?.userInvocationOnly === true
+                ? fileSystem.readFileString(skill.path).pipe(
+                    Effect.map((contents) => [{ name, contents }]),
+                    Effect.orElseSucceed(() => []),
+                  )
+                : Effect.succeed([]);
+            },
+          );
           return appendCursorInvokedSkills(
             rawText.slice(0, inlineContextLength) + text,
             invoked.flat(),

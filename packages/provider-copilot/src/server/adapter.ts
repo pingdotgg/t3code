@@ -567,7 +567,7 @@ const expandCommands = Effect.fnUntraced(function* (
   const command = /^\s*\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text);
   // Mentions in inline handoff history are history, not this turn's skill.
   const mentioned = new Set(
-    matchSkillMentions(userTextOfExpandedCitations(text).slice(inlineContextLength)).map(
+    matchSkillMentions(userTextOfExpandedCitations(text.slice(inlineContextLength))).map(
       ({ name }) => name,
     ),
   );

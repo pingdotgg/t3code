@@ -25,10 +25,19 @@ const citation = {
   suffix: "",
 };
 
+const secondCitation = {
+  ...citation,
+  messageId: "message-2" as never,
+  text: "The second quote is also relevant.",
+};
+
 const expandedCitation = (comment?: string) =>
   expandAssistantCitationsForProvider(
     serializeAssistantCitation(comment === undefined ? citation : { ...citation, comment }),
   );
+
+const expandedSecondCitation = () =>
+  expandAssistantCitationsForProvider(serializeAssistantCitation(secondCitation));
 
 describe("planClaudeSkillDispatch", () => {
   // regression: #9128 skills picked from the composer did not run
@@ -113,5 +122,22 @@ describe("planClaudeSkillDispatch", () => {
     expect(result?.commandText).toBe("/review check this");
     expect(result?.leadingText).toContain("<assistant_citations>");
     expect(result?.leadingText).toContain("You can run $review to check this.");
+  });
+
+  it("keeps every expanded citation block when dispatching across joined steers", () => {
+    const prompt = `$review first quote\n\n${expandedCitation()}\n\nAlso fix ${expandedSecondCitation()}`;
+    const result = planClaudeSkillDispatch(prompt, SKILLS);
+    expect(result?.commandText).toContain("[assistant-quote-1]");
+    expect(result?.leadingText).toContain("<assistant_citations>");
+    expect(result?.leadingText).toContain('"message-2"');
+  });
+
+  it("applies the inline-history offset before removing citation blocks", () => {
+    const history = `${expandedCitation()}\n\n`;
+    const result = planClaudeSkillDispatch(`${history}$review the diff`, SKILLS, history.length);
+    expect(result).toEqual({
+      leadingText: history.trim(),
+      commandText: "/review the diff",
+    });
   });
 });
