@@ -44,6 +44,7 @@ describe("messageLinkTarget", () => {
         "src/http.ts",
         "t3-settings://general",
         "/workflows?env=env-there&run=run-1",
+        "/workflows?env=env-there&run=%20run-1%20",
         "/workflows?env=%20&run=run-1",
       ].map((href) => {
         const target = messageLinkTarget(href);
@@ -68,6 +69,7 @@ describe("messageLinkTarget", () => {
       "file /repo/src/http.ts 42",
       "file src/http.ts undefined",
       "none",
+      "workflowRun env-there run-1",
       "workflowRun env-there run-1",
       "none",
     ]);

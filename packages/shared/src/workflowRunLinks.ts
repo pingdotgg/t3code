@@ -16,5 +16,5 @@ export function parseWorkflowRunHref(href: string): WorkflowRunLink | null {
   const environmentId = params.get("env");
   const runId = params.get("run");
   if (!isEnvironmentId(environmentId) || !runId?.trim()) return null;
-  return { environmentId, runId };
+  return { environmentId, runId: runId.trim() };
 }
