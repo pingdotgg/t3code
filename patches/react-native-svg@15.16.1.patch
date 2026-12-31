@@ -123,6 +123,32 @@ index 9a5db7ad3b7d4478b98a7e4a2ea4ecad6a531525..d401f5627afc97fef1c69bdd8e3efae8
              : parent.letterSpacing;
    }
  }
+diff --git a/android/src/main/java/com/horcrux/svg/ForeignObjectView.java b/android/src/main/java/com/horcrux/svg/ForeignObjectView.java
+index ea5d150b1620e12998897e8deffb2c16d9418d99..bb204b416399ece1cfdd11ee0a4e2ed0cf67816c 100644
+--- a/android/src/main/java/com/horcrux/svg/ForeignObjectView.java
++++ b/android/src/main/java/com/horcrux/svg/ForeignObjectView.java
+@@ -115,7 +115,7 @@ class ForeignObjectView extends GroupView {
+         }
+       } else if (child instanceof SvgView) {
+         SvgView svgView = (SvgView) child;
+-        svgView.drawChildren(canvas);
++        svgView.drawChildren(canvas, svg.getCurrentBitmap());
+         if (svgView.isResponsible()) {
+           svg.enableTouchEvents();
+         }
+diff --git a/android/src/main/java/com/horcrux/svg/GroupView.java b/android/src/main/java/com/horcrux/svg/GroupView.java
+index 1c90e0afae6905b36da6469cb428c2003758b893..c5e3801ce2d3648410e19bdc00835a669e343ee3 100644
+--- a/android/src/main/java/com/horcrux/svg/GroupView.java
++++ b/android/src/main/java/com/horcrux/svg/GroupView.java
+@@ -160,7 +160,7 @@ class GroupView extends RenderableView {
+             ((GroupView) viewNode).mergeProperties(self);
+           }
+         }
+-        svgView.drawChildren(canvas);
++        svgView.drawChildren(canvas, svg.getCurrentBitmap());
+         if (svgView.isResponsible()) {
+           svg.enableTouchEvents();
+         }
 diff --git a/android/src/main/java/com/horcrux/svg/MarkerView.java b/android/src/main/java/com/horcrux/svg/MarkerView.java
 index 8c796236f9f4b58717ac3fbab65e33d11ba032f2..d886e13d2cd1390a396716ecf4a379205e6a8aeb 100644
 --- a/android/src/main/java/com/horcrux/svg/MarkerView.java
@@ -220,6 +246,19 @@ index c56e98e97c71249ffec01b182302d2c2e66d5122..f94541c2dc6785e258d61261af685c43
      /*
          TODO list
  
+diff --git a/android/src/main/java/com/horcrux/svg/RenderableView.java b/android/src/main/java/com/horcrux/svg/RenderableView.java
+index 791eb57aaf7f7af607a7e4b1e053023eaeba6c3a..b21989ddd7bed93491baac8dbc861bc53dd4a208 100644
+--- a/android/src/main/java/com/horcrux/svg/RenderableView.java
++++ b/android/src/main/java/com/horcrux/svg/RenderableView.java
+@@ -403,7 +403,7 @@ public abstract class RenderableView extends VirtualView implements ReactHitSlop
+
+         // get renderableBounds
+         this.initBounds();
+-        RectF clientRect = this.getClientRect();
++        RectF clientRect = getSvgView().getFilterBounds(getClientRect());
+         if (this instanceof ImageView && clientRect == null) {
+           return;
+         }
 diff --git a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java b/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
 index 06095e45f25703137cc9c6c7b75ab77264550a0b..73372eb15d1e47b17df62763bfad536fb84b5dae 100644
 --- a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
@@ -283,6 +322,91 @@ index 5fe876b22ec20890ab561d2315c56d29646491bb..edfff3fc88ee2ea1cae42dc3d23024e5
            }
            return list;
          }
+diff --git a/android/src/main/java/com/horcrux/svg/SvgView.java b/android/src/main/java/com/horcrux/svg/SvgView.java
+index f04da14fcbc42f05e36839f71256363528169f0b..bbdf675dd9ef974deb4db223a3650273bf4f7967 100644
+--- a/android/src/main/java/com/horcrux/svg/SvgView.java
++++ b/android/src/main/java/com/horcrux/svg/SvgView.java
+@@ -60,6 +60,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+
+   private @Nullable Bitmap mBitmap;
+   private @Nullable Bitmap mCurrentBitmap;
++  private @Nullable Matrix mFilterToBitmap;
+   private boolean mRemovalTransitionStarted;
+
+   public SvgView(ReactContext reactContext) {
+@@ -278,8 +279,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+       return null;
+     }
+     Bitmap bitmap = Bitmap.createBitmap((int) width, (int) height, Bitmap.Config.ARGB_8888);
+-    mCurrentBitmap = bitmap;
+-    drawChildren(new Canvas(bitmap));
++    drawChildren(new Canvas(bitmap), bitmap);
+     return bitmap;
+   }
+
+@@ -299,7 +299,43 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+     return mCanvas.getMatrix();
+   }
+
+-  synchronized void drawChildren(final Canvas canvas) {
++  // Only filters crop in bitmap pixels. Masks and hit testing need the original SVG coordinates.
++  @Nullable
++  RectF getFilterBounds(@Nullable RectF bounds) {
++    if (bounds == null || mFilterToBitmap == null || mFilterToBitmap.isIdentity()) {
++      return bounds;
++    }
++    RectF result = new RectF();
++    mFilterToBitmap.mapRect(result, bounds);
++    return result;
++  }
++
++  // The canvas also carries the transforms around a nested SVG. Client rects must not.
++  Matrix getMatrixInSvg(Canvas canvas) {
++    Matrix matrix = new Matrix(canvas.getMatrix());
++    Matrix bitmapToSvg = new Matrix();
++    if (mFilterToBitmap != null && mFilterToBitmap.invert(bitmapToSvg)) {
++      matrix.postConcat(bitmapToSvg);
++    }
++    return matrix;
++  }
++
++  // Filters read the backdrop from the bitmap being drawn, including for nested SVGs and exports.
++  synchronized void drawChildren(final Canvas canvas, final Bitmap bitmap) {
++    Bitmap previous = mCurrentBitmap;
++    Matrix previousTransform = mFilterToBitmap;
++    mCurrentBitmap = bitmap;
++    try {
++      // A child's client rect already includes its own viewBox.
++      mFilterToBitmap = getParent() instanceof VirtualView ? canvas.getMatrix() : null;
++      drawChildren(canvas);
++    } finally {
++      mCurrentBitmap = previous;
++      mFilterToBitmap = previousTransform;
++    }
++  }
++
++  private void drawChildren(final Canvas canvas) {
+     mRendered = true;
+     mCanvas = canvas;
+     Matrix mViewBoxMatrix = new Matrix();
+@@ -352,7 +388,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+     Bitmap bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+
+     clearChildCache();
+-    drawChildren(new Canvas(bitmap));
++    drawChildren(new Canvas(bitmap), bitmap);
+     clearChildCache();
+     this.invalidate();
+     ByteArrayOutputStream stream = new ByteArrayOutputStream();
+@@ -366,7 +402,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+     Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+
+     clearChildCache();
+-    drawChildren(new Canvas(bitmap));
++    drawChildren(new Canvas(bitmap), bitmap);
+     clearChildCache();
+     this.invalidate();
+     ByteArrayOutputStream stream = new ByteArrayOutputStream();
 diff --git a/android/src/main/java/com/horcrux/svg/SvgViewManager.java b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
 index 1ee4622a147c3a834963073d2cc2d22a13f0e05e..b602a71bbbcd2a7d3cfd1e0f85fa3e6feb6eee15 100644
 --- a/android/src/main/java/com/horcrux/svg/SvgViewManager.java
@@ -422,6 +546,119 @@ index fdf5cb2a063ad4578ae99b563f428636a848d4d9..7cd3afcab6c4728cb5e27324410fdeb6
        } catch (IllegalArgumentException e) {
          mAlignmentBaseline = AlignmentBaseline.baseline;
        }
+diff --git a/android/src/main/java/com/horcrux/svg/UseView.java b/android/src/main/java/com/horcrux/svg/UseView.java
+index 4cf18c282a5d7f116cfa992fa3e2f795908ec078..afb026d419a3bbc6636265b225c05307c9b36433 100644
+--- a/android/src/main/java/com/horcrux/svg/UseView.java
++++ b/android/src/main/java/com/horcrux/svg/UseView.java
+@@ -90,7 +90,7 @@ class UseView extends RenderableView {
+     // TODO: replace getMatrix with mCTM when it will be fixed
+     RectF clientRect = new RectF();
+     this.getPath(canvas, paint).computeBounds(clientRect, true);
+-    canvas.getMatrix().mapRect(clientRect);
++    getSvgView().getMatrixInSvg(canvas).mapRect(clientRect);
+     this.setClientRect(clientRect);
+ 
+     template.restoreCanvas(canvas, count);
+diff --git a/apple/Filters/RNSVGFilter.mm b/apple/Filters/RNSVGFilter.mm
+index 105065508d660f845c15b293c67abdd949a863af..a81db8a9dbc50cb22ca74ddf3fbc5cfbe90b5c06 100644
+--- a/apple/Filters/RNSVGFilter.mm
++++ b/apple/Filters/RNSVGFilter.mm
+@@ -107,6 +107,9 @@ - (CIImage *)applyFilter:(CIImage *)img
+   [cropFilter setDefaults];
+   [cropFilter setValue:nil forKey:@"inputBackgroundImage"];
+   CGContext *cropContext = [self openContext:canvasBounds.size];
++  if (!cropContext) {
++    return nil;
++  }
+   CIImage *mask;
+ 
+   CGRect filterRegionRect = [self.filterRegion getCropRect:self units:self.filterUnits bounds:renderableBounds];
+@@ -146,7 +149,11 @@ - (CIImage *)applyFilter:(CIImage *)img
+ 
+ - (CGContext *)openContext:(CGSize)size
+ {
+-  RNSVGUIGraphicsBeginImageContextWithOptions(size, NO, 1.0);
++  @try {
++    RNSVGUIGraphicsBeginImageContextWithOptions(size, NO, 1.0);
++  } @catch (NSException *exception) {
++    return NULL;
++  }
+   CGContextRef cropContext = UIGraphicsGetCurrentContext();
+ #if TARGET_OS_OSX
+   CGFloat scale = [RNSVGRenderUtils getScreenScale];
+diff --git a/apple/RNSVGRenderable.mm b/apple/RNSVGRenderable.mm
+index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..37a1ab57dcd1347e5d0e3dab63df377d2f45853d 100644
+--- a/apple/RNSVGRenderable.mm
++++ b/apple/RNSVGRenderable.mm
+@@ -286,7 +286,7 @@ UInt32 saturate(CGFloat value)
+     CGImage *contentImage = [RNSVGRenderUtils renderToImage:self ctm:currentCTM rect:rect clip:nil];
+ #endif
+ 
+-    if (filterNode) {
++    if (contentImage && filterNode) {
+       // https://www.w3.org/TR/SVG11/filters.html#FilterElement
+ 
+       CIImage *content = [CIImage imageWithCGImage:contentImage];
+@@ -302,9 +302,9 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+                                     ctm:currentCTM];
+ 
+       CGImageRelease(contentImage);
+-      contentImage = [[RNSVGRenderUtils sharedCIContext] createCGImage:content fromRect:scaledRect];
++      contentImage = content ? [[RNSVGRenderUtils sharedCIContext] createCGImage:content fromRect:scaledRect] : NULL;
+ 
+-      if (!maskNode) {
++      if (!maskNode && contentImage) {
+         CGContextConcatCTM(context, CGAffineTransformInvert(currentCTM));
+ #if TARGET_OS_OSX
+         CGContextDrawImage(context, rect, contentImage);
+@@ -317,7 +317,7 @@ UInt32 saturate(CGFloat value)
+ 
+       CGImageRelease(backgroundImage);
+     }
+-    if (maskNode) {
++    if (contentImage && maskNode) {
+       // https://www.w3.org/TR/SVG11/masking.html#MaskElement
+ 
+       // Allocate pixel buffer and bitmap context for mask
+@@ -327,8 +327,11 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+       CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+       UInt32 *pixels = (UInt32 *)calloc(npixels, sizeof(UInt32));
+       CGBitmapInfo bitmapInfo = (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
+-      CGContextRef bcontext = CGBitmapContextCreate(
+-          pixels, scaledWidth, scaledHeight, bitsPerComponent, bytesPerRow, colorSpace, bitmapInfo);
++      CGContextRef bcontext = pixels
++          ? CGBitmapContextCreate(
++                pixels, scaledWidth, scaledHeight, bitsPerComponent, bytesPerRow, colorSpace, bitmapInfo)
++          : NULL;
++      if (bcontext) {
+ #if TARGET_OS_OSX // [macOS]
+       // on macOS currentCTM is not scaled properly with screen scale so we need to scale it manually
+       CGContextConcatCTM(bcontext, screenScaleCTM);
+@@ -370,12 +373,15 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+         }
+       }
+ 
++      }
++
+       // Create mask image and release memory
+-      CGImageRef maskImage = CGBitmapContextCreateImage(bcontext);
++      CGImageRef maskImage = bcontext ? CGBitmapContextCreateImage(bcontext) : NULL;
+       CGColorSpaceRelease(colorSpace);
+       CGContextRelease(bcontext);
+       free(pixels);
+ 
++      if (maskImage) {
+ #if !TARGET_OS_OSX // [macOS]
+       UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+       UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:rect.size format:format];
+@@ -421,6 +427,7 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+       CGContextDrawImage(context, rect, blendedImage);
+       CGImageRelease(blendedImage);
+ #endif // macOS]
++      }
+       CGImageRelease(maskImage);
+     }
+     CGImageRelease(contentImage);
 diff --git a/apple/Text/RNSVGGlyphContext.mm b/apple/Text/RNSVGGlyphContext.mm
 index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075affe07fe 100644
 --- a/apple/Text/RNSVGGlyphContext.mm
@@ -452,6 +689,24 @@ index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075
    CTFontRef ref = (__bridge CTFontRef)font;
  
    double weight = topFont_->absoluteFontWeight;
+diff --git a/apple/Utils/RNSVGRenderUtils.mm b/apple/Utils/RNSVGRenderUtils.mm
+index 21347a6af7aaad73b33829771ba3b3115278dda4..ef59f17e9bde4aebaf3eba186ca06b66ad0fa276 100644
+--- a/apple/Utils/RNSVGRenderUtils.mm
++++ b/apple/Utils/RNSVGRenderUtils.mm
+@@ -39,7 +39,12 @@
+ #if TARGET_OS_OSX // [macOS
+   RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, 1.0);
+ #else // macOS]
+-  RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, scale);
++  // UIKit throws for a size it cannot allocate (empty or too large) and documents no limits to check first
++  @try {
++    RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, scale);
++  } @catch (NSException *exception) {
++    return NULL;
++  }
+ #endif // [macOS]
+   CGContextRef cgContext = UIGraphicsGetCurrentContext();
+   CGContextConcatCTM(cgContext, CGAffineTransformInvert(CGContextGetCTM(cgContext)));
 diff --git a/lib/commonjs/elements/Svg.js b/lib/commonjs/elements/Svg.js
 index 6fa971878af4cba2d925e5c2d8f567eff0049895..717b5d18821b4d24443e2cdabbefefaae074ab14 100644
 --- a/lib/commonjs/elements/Svg.js
