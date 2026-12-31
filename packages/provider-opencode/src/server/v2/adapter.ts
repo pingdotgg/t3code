@@ -3923,6 +3923,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           if (shellId !== undefined) shellInfo.delete(shellId);
           const output = textOf(event.data.content);
+          yield* settleCancelledSubagents(state, tool, output);
           yield* emitTool(state, turn, event.data.id, "completed", {
             output,
             files: event.data.content.flatMap((part) => (part.type === "file" ? [part] : [])),
@@ -4159,6 +4160,42 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         ),
       );
+    });
+
+    // OpenCode drops every report still owed by a subagent its agent cancelled, so this result settles them.
+    const settleCancelledSubagents = Effect.fnUntraced(function* (
+      state: ThreadState,
+      tool: { readonly name: string; readonly input: Record<string, unknown> } | undefined,
+      output: string,
+    ) {
+      if (tool?.name !== "cancel" || !Array.isArray(tool.input["ids"])) return;
+      // OpenCode repeats unknown IDs in its answer, so only a whole line confirms a cancel.
+      const lines = new Set(output.split("\n"));
+      for (const id of new Set<unknown>(tool.input["ids"])) {
+        if (typeof id !== "string" || !lines.has(`Cancelled ${id}.`)) continue;
+        // The subagent's own call can have settled already while its background work went on.
+        const child = threads.get(id);
+        if (child === undefined || child.subagent?.call.state !== state) continue;
+        const sessions = sessionsOf(child).toReversed();
+        const calls = [
+          ...sessions.flatMap((session) => [...session.calls.values()]),
+          ...callsAttachedTo(child),
+        ];
+        for (const session of sessions) {
+          session.scriptJobs.clear();
+          for (const [jobID, job] of session.imageJobs) {
+            if (job.status !== "running") continue;
+            yield* imageReport(session, { text: output, metadata: { jobID, state: "cancelled" } });
+          }
+        }
+        for (const call of calls) {
+          // An open call from before the session's latest run had finished and only awaited its report.
+          if (call.run === call.child?.subagent?.call.run) yield* settleCall(call, "interrupted");
+          else yield* settleCall(call, "completed", call.answer);
+        }
+        for (const session of sessions) yield* syncRoster(session);
+        yield* syncRosterAncestors(state);
+      }
     });
 
     const onReport = Effect.fnUntraced(function* (
@@ -5006,6 +5043,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               if (part.type !== "tool") continue;
               turn.closingText = undefined;
+              const alreadyRead = turn.startedAt.has(part.id) && !turn.tools.has(part.id);
               // Background shell launches record as completed in history while the shell still runs.
               if (
                 [...shells.values()].some(
@@ -5037,8 +5075,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   moved.awaited = true;
                   yield* syncRosterAncestors(state);
                 }
+                const output = textOf(part.state.content);
+                // A cancel that was already applied must not stop a later run of the same subagent.
+                if (!alreadyRead) yield* settleCancelledSubagents(state, tool, output);
                 yield* emitTool(state, turn, part.id, "completed", {
-                  output: textOf(part.state.content),
+                  output,
                   files: part.state.content.flatMap((content) =>
                     content.type === "file" ? [content] : [],
                   ),
