@@ -12401,24 +12401,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  // Only while nothing in it differs from its commit, ignored files too: Git would delete those.
-  const discardStagedRestore = (cwd: string, staged: string) => {
-    const operation = "GitVcsDriver.discardStagedRestore";
-    const status = ["-c", "core.fsmonitor=false", "status", "--porcelain", "--ignored", "-uall"];
-    return runGitStdout(operation, staged, status).pipe(
-      Effect.filterOrFail((changes) => changes === ""),
-      Effect.andThen(runGit(operation, cwd, ["worktree", "remove", "--", staged])),
-      Effect.ignore,
-      Effect.andThen(fileSystem.exists(staged)),
-      Effect.tap((left) =>
-        left ? Effect.logWarning(`A failed worktree restore left ${staged} behind.`) : Effect.void,
-      ),
-      Effect.ignore,
-    );
-  };
-
-  // The worktree's own folder stays missing until every file is there, so one that was stopped at
-  // any point is restored again like any other missing worktree.
+  // The worktree's own folder stays missing until every file is there. A copy that was stopped
+  // halfway is kept: a person can add files or a lock to it between any check and its removal.
   const restoreDeletedWorktree: GitVcsDriver.GitVcsDriver["Service"]["restoreDeletedWorktree"] =
     Effect.fn("GitVcsDriver.restoreDeletedWorktree")(
       function* (input) {
@@ -12443,9 +12427,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const { saved } = held;
         const sparsePatterns = yield* readWorktreeSparsePatterns(cwd, saved.refName);
         // Next to the worktree for the rename. Detached: one left behind must not hold the branch.
-        const suffix = `.t3-restore-${yield* random.uuidV4()}`;
+        const suffix = `${GitVcsDriver.STAGED_RESTORE}${yield* random.uuidV4()}`;
         const staged = `${worktreePath}${suffix}`;
-        yield* Effect.addFinalizer(() => discardStagedRestore(cwd, staged));
         const add = ["worktree", "add", "--detach", "--no-checkout", "--", staged, saved.refName];
         yield* runGit(operation, cwd, [...quiet, ...add], {
           runsAgainAfter: STOPPED_AT_UNFINISHED_WORKTREE,
@@ -12483,19 +12466,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], checkout);
         return true;
       },
-      Effect.scoped,
-      (restored, input) =>
-        Effect.mapError(restored, (cause) =>
-          cause._tag === "GitCommandError"
-            ? cause
-            : new GitCommandError({
-                operation: "GitVcsDriver.restoreDeletedWorktree",
-                command: "git worktree move",
-                cwd: input.cwd,
-                detail: "Could not put the restored worktree in place.",
-                cause,
-              }),
-        ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );

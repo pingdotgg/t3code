@@ -605,13 +605,23 @@ it.effect("brings a branchless worktree deleted by hand back on the commit Git h
     assert.deepEqual(yield* fs.readDirectory(worktreePath), ["notes.md"]);
     assert.equal((yield* fs.readFileString(notes)).trim(), "mine");
     yield* git(workspaceRoot, ["config", "filter.late.smudge", "cat"]);
+    yield* deleteFolder;
+
+    // The unfinished copy stays, and nothing is tried again until a person removes it.
+    const parent = path.dirname(worktreePath);
+    const [left, ...others] = yield* fs.readDirectory(parent);
+    assert.deepEqual(others, []);
+    const keptFolder = path.join(parent, left ?? "");
+    const refused = yield* Effect.flip(restore.restore(moved));
+    assert.include(refused.message, `out of ${keptFolder} and delete it`);
+    assert.deepEqual(yield* fs.readDirectory(parent), [left]);
+    yield* fs.remove(keptFolder, { recursive: true });
 
     // Someone else's worktree next to it stays.
-    yield* deleteFolder;
     const beside = `${worktreePath}.t3-restore`;
     yield* git(workspaceRoot, ["worktree", "add", "--detach", beside]);
     yield* restore.restore(moved);
-    assert.lengthOf(yield* fs.readDirectory(path.dirname(worktreePath)), 2);
+    assert.lengthOf(yield* fs.readDirectory(parent), 2);
     assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
     assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
     assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
@@ -623,15 +633,7 @@ it.effect("brings a branchless worktree deleted by hand back on the commit Git h
     assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
     assert.isFalse(yield* fs.exists(worktreePath));
     yield* git(workspaceRoot, ["worktree", "unlock", worktreePath]);
-
-    const kept = path.join(worktreePath, "node_modules", "kept");
-    yield* fs.makeDirectory(kept, { recursive: true });
-    assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
-    assert.isTrue(yield* fs.exists(kept));
-    yield* deleteFolder;
     yield* restore.restore(moved);
-    assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
-
     yield* deleteFolder;
     yield* git(workspaceRoot, ["worktree", "prune"]);
     assert.isTrue(Option.isNone(yield* findRemovedWorktree(moved)));

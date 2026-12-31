@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { linkedAdminDir, REMOVAL_MARK, undoStoppedRemoval } from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -31,12 +31,14 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
     worktreePath: Schema.String,
     /** Null when only the commit Git held for this folder could come back. */
     branch: Schema.NullOr(Schema.String),
+    /** The unfinished copy a failed restore left beside the worktree. */
+    keptFolder: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
     if (this.branch === null)
-      return `Could not recreate the worktree at ${this.worktreePath} with all of its files. Move anything you need out of that folder and delete it, then send a message to try again.`;
+      return `Could not recreate the worktree at ${this.worktreePath} with all of its files. Move anything you need out of ${this.keptFolder ?? "that folder"} and delete it, then send a message to try again.`;
     return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
   }
 }
@@ -500,9 +502,23 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       return yield* new WorktreeRecreateError({ worktreePath, branch: null, cause });
     }
     if (branch === null) {
-      const restored = yield* gitWorkflow.restoreDeletedWorktree(target).pipe(
+      const parent = path.dirname(worktreePath);
+      const stagedPrefix = worktreePath + GitVcsDriver.STAGED_RESTORE;
+      const findKeptFolder = fileSystem.readDirectory(parent).pipe(
+        Effect.map((names) => names.map((name) => path.join(parent, name))),
+        Effect.map((all) => all.find((folder) => folder.startsWith(stagedPrefix))),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const restored = yield* findKeptFolder.pipe(
+        Effect.filterOrFail((kept) => kept === undefined),
+        Effect.andThen(gitWorkflow.restoreDeletedWorktree(target)),
         Effect.tapError(() => markRetainedCheckout(worktreePath)),
-        Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
+        Effect.catch(
+          Effect.fnUntraced(function* (cause) {
+            const keptFolder = yield* findKeptFolder;
+            return yield* new WorktreeRecreateError({ worktreePath, branch, keptFolder, cause });
+          }),
+        ),
       );
       // With nothing held, turn start reports the missing folder.
       if (!restored) return;

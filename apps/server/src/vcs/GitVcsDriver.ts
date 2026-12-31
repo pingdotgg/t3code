@@ -3,6 +3,7 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 
 import * as Arr from "effect/Array";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -464,6 +465,8 @@ export interface SavedWorktreeHead {
   readonly refName: string;
 }
 
+export const STAGED_RESTORE = ".t3-restore-";
+
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
@@ -675,11 +678,15 @@ export class GitVcsDriver extends Context.Service<
     /**
      * Checks a worktree whose folder is gone out on what Git still holds for it. The folder appears
      * only once complete and never replaces one that has files. False with nothing to restore.
+     * A failure can leave a `STAGED_RESTORE` folder beside it, which only a person removes.
      */
     readonly restoreDeletedWorktree: (input: {
       readonly cwd: string;
       readonly path: string;
-    }) => Effect.Effect<boolean, GitCommandError>;
+    }) => Effect.Effect<
+      boolean,
+      GitCommandError | PlatformError.PlatformError | Cause.UnknownError | Cause.NoSuchElementError
+    >;
     readonly forgetWorktreeHead: (input: {
       readonly cwd: string;
       readonly saved: SavedWorktreeHead;
