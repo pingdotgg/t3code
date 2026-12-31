@@ -17,7 +17,7 @@ import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { DumeWordmark } from "../DumeWordmark";
+import { DumeMark } from "../brand/DumeMark";
 import { Button } from "../ui/button";
 import {
   SidebarFooter,
@@ -156,7 +156,7 @@ function SidebarBrand() {
 function SidebarBrandMark() {
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <DumeWordmark aria-hidden className="h-[1cap] w-auto shrink-0" />
+      <DumeMark aria-hidden className="h-[1cap] w-auto shrink-0" />
       <span className="truncate text-muted-foreground [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
         {"Dum-E"}
       </span>

@@ -82,7 +82,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { DumeWordmark } from "../DumeWordmark";
+import { DumeMark } from "../brand/DumeMark";
 
 export type { HandoffTimelineRun } from "@dume/client-runtime/handoff";
 
@@ -191,7 +191,7 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<DumeWordmark className="size-4 text-icon-muted" aria-hidden />}
+        icon={<DumeMark className="size-4 text-icon-muted" aria-hidden />}
         label={
           item.title ? (
             <T>
