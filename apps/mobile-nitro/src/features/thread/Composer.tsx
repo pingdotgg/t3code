@@ -1324,7 +1324,7 @@ export const Composer = memo(function Composer(props: {
   ) => {
     setError(null);
     clearQueuedEditExitNotice(props.threadRef);
-    let approvals = props.run?.approvals ?? [];
+    const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
       props.run !== undefined &&
@@ -1426,16 +1426,26 @@ export const Composer = memo(function Composer(props: {
         setError(uploaded.message);
         return;
       }
-      references = uploaded.references;
-      // One answered elsewhere during the upload takes no reply anymore, so it holds nothing back.
+      // The text replies to the request shown at send, never to another one or as a new message.
+      const answering = approvals[0];
       const pending = appAtomRegistry.get(
         environmentThreadDetails.pendingRequestsAtom(props.threadRef),
       )?.approvals;
-      if (pending) {
-        approvals = approvals.filter(({ requestId }) =>
-          pending.some((approval) => approval.requestId === requestId),
+      if (
+        answering &&
+        pending &&
+        !pending.some((approval) => approval.requestId === answering.requestId)
+      ) {
+        setError(
+          m(
+            msg(
+              "This request was already answered, so your message wasn't sent. Send it again if you still want to.",
+            ),
+          ),
         );
+        return;
       }
+      references = uploaded.references;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.

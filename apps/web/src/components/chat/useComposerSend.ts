@@ -1396,13 +1396,7 @@ export function useComposerSend(input: ComposerSendInput) {
             sendCtx?.shownPendingApprovalIds.includes(approval.requestId),
           )
         : [];
-    // An approval answered elsewhere while the uploads were checked takes no feedback anymore, so
-    // this goes out as an ordinary message.
-    const openFeedbackTarget =
-      currentRouteThreadKeyRef.current === routeThreadKey && approvalsToDecline.length === 0
-        ? undefined
-        : approvalFeedbackTarget;
-    if (approvalsToDecline.length > 0 || openFeedbackTarget !== undefined) {
+    if (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined) {
       // A draft edited since send, or a paste still landing in it, is no longer the message
       // the user sent.
       const attachmentIdsAtSend = composerAttachmentsSnapshot.map((attachment) => attachment.id);
@@ -1446,11 +1440,20 @@ export function useComposerSend(input: ComposerSendInput) {
       const approvalResponding = approvalsToDecline.some((approval) =>
         respondingRequestIdsRef.current.includes(approval.requestId),
       );
-      if (openFeedbackTarget !== undefined) {
+      if (approvalFeedbackTarget !== undefined) {
         if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
+          const answeredElsewhere =
+            currentRouteThreadKeyRef.current === routeThreadKey &&
+            !pendingIdsBeforeDecline.includes(approvalFeedbackTarget.requestId);
           setThreadError(
             threadIdForSend,
-            m(msg("Send approval feedback without attachments or added context.")),
+            answeredElsewhere
+              ? m(
+                  msg(
+                    "This request was already answered, so your message wasn't sent. Send it again if you still want to.",
+                  ),
+                )
+              : m(msg("Send approval feedback without attachments or added context.")),
           );
           sendInFlightRef.current = false;
           return;
@@ -1464,7 +1467,7 @@ export function useComposerSend(input: ComposerSendInput) {
           return;
         }
         const sent = await sendApprovalFeedback(
-          openFeedbackTarget,
+          approvalFeedbackTarget,
           messageTextForSend,
           onRespondToApprovalStable,
         ).catch(() => false);
