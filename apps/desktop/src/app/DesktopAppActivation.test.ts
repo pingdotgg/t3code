@@ -119,8 +119,13 @@ describe("desktop app control server", () => {
           new Promise<void>((resolve) => {
             const watcher = NodeFS.watch(target.directory!, (_, filename) => {
               if (filename?.toString() !== NodePath.basename(target.address)) return;
-              watcher.close();
-              resolve();
+              void NodeFSP.stat(target.address).then(
+                () => {
+                  watcher.close();
+                  resolve();
+                },
+                () => undefined,
+              );
             });
             void NodeFSP.stat(target.address).then(
               () => {
