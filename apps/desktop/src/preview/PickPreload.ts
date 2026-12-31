@@ -45,6 +45,7 @@ import {
   POINTER_DOWN_HOST_CHANNEL,
   RELEASE_SECURE_INPUT_CHANNEL,
   REPORT_FOCUS_CHANNEL,
+  SECURE_INPUT_HELD_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_POINTER_CHANNEL,
@@ -252,20 +253,36 @@ ipcRenderer.on(REPORT_FOCUS_CHANNEL, reportFrameFocus);
 
 /**
  * Chromium keeps macOS Secure Event Input on when a focused password field's page goes away, until
- * a text field takes focus: https://crbug.com/567613584. Decided in the page, so it cannot turn it
- * off under a password field the new page has focused.
+ * a text field takes focus: https://crbug.com/567613584. The host remembers across pages that one
+ * was focused, and the next page decides, so it never turns it off under its own password field.
  */
-const releaseSecureInput = (): void => {
-  if (document.activeElement !== document.body) return;
-  const host = document.createElement("div");
-  const field = document.createElement("input");
-  host.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0";
-  host.attachShadow({ mode: "closed" }).append(field);
-  document.documentElement.append(host);
-  field.focus({ preventScroll: true });
-  // A new renderer reports the field only once a frame has been drawn with it.
-  requestAnimationFrame(() => requestAnimationFrame(() => host.remove()));
+const reportSecureInput = (event: FocusEvent): void => {
+  const target = event.composedPath()[0];
+  if (target instanceof HTMLInputElement && target.type === "password") {
+    ipcRenderer.sendToHost(SECURE_INPUT_HELD_CHANNEL, true);
+  }
 };
+const releaseSecureInput = (): void => {
+  // Chromium applies `autofocus` before frame callbacks, and skips it once anything has focus.
+  requestAnimationFrame(() => {
+    if (document.activeElement !== document.body) return;
+    const host = document.createElement("div");
+    const field = document.createElement("input");
+    host.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0";
+    host.attachShadow({ mode: "closed" }).append(field);
+    document.documentElement.append(host);
+    field.focus({ preventScroll: true });
+    // A new renderer reports the field only once a frame has been drawn with it.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const released = document.activeElement === host;
+        host.remove();
+        if (released) ipcRenderer.sendToHost(SECURE_INPUT_HELD_CHANNEL, false);
+      }),
+    );
+  });
+};
+window.addEventListener("focusin", reportSecureInput, true);
 ipcRenderer.on(RELEASE_SECURE_INPUT_CHANNEL, releaseSecureInput);
 
 // Capture runs before a page can stop the event; the task delay lets every page

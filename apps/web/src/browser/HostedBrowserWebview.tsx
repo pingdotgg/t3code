@@ -209,15 +209,16 @@ export function HostedBrowserWebview(props: {
         new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
       );
     };
-    const guestPointerDown = (event: Event) => {
-      // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
-      if ((event as Event & { channel?: string }).channel === "preview:pointer-down") {
-        dismissHostPopups();
-      }
+    let secureInputHeld = false;
+    // The channels mirror apps/desktop/src/preview/GuestProtocol.ts.
+    const guestMessage = (event: Event) => {
+      const { channel, args } = event as Event & { channel?: string; args?: readonly unknown[] };
+      if (channel === "preview:pointer-down") dismissHostPopups();
+      if (channel === "preview:secure-input-held") secureInputHeld = args?.[0] === true;
     };
     const releaseGuestSecureInput = () => {
-      if (!isMacPlatform(navigator.platform) || document.activeElement !== webview) return;
-      // Mirrors RELEASE_SECURE_INPUT_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
+      if (!secureInputHeld || !isMacPlatform(navigator.platform)) return;
+      if (document.activeElement !== webview) return;
       void webview.send("preview:release-secure-input").catch(() => undefined);
     };
     // A guest that dies before the desktop registers it gets no state event.
@@ -253,7 +254,7 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("render-process-gone", recoverGuest);
     webview.addEventListener("destroyed", guestDestroyed);
     webview.addEventListener("focus", dismissHostPopups);
-    webview.addEventListener("ipc-message", guestPointerDown);
+    webview.addEventListener("ipc-message", guestMessage);
     webview.addEventListener("dom-ready", releaseGuestSecureInput);
     register();
     return () => {
@@ -265,7 +266,7 @@ export function HostedBrowserWebview(props: {
       webview.removeEventListener("render-process-gone", recoverGuest);
       webview.removeEventListener("destroyed", guestDestroyed);
       webview.removeEventListener("focus", dismissHostPopups);
-      webview.removeEventListener("ipc-message", guestPointerDown);
+      webview.removeEventListener("ipc-message", guestMessage);
       webview.removeEventListener("dom-ready", releaseGuestSecureInput);
     };
   }, [
