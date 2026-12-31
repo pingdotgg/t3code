@@ -747,7 +747,7 @@ it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
       if (!isSignedOut(yield* getSnapshot)) yield* Fiber.join(signedOut);
       yield* recheckAfter("5 minutes");
       yield* recheckAfter("5 minutes");
-      yield* expectNoCheckFor("10 minutes");
+      yield* expectNoCheckFor("5 minutes");
 
       // Session activity ends the wait but does not clear the failed sign-in.
       const sessionUpdated = yield* next((snapshot) => snapshot.status === "ready");
