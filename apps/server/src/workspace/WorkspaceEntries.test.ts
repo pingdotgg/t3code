@@ -77,6 +77,44 @@ const appendSeparator = (input: string) =>
       : `${input}${platform === "win32" ? "\\" : "/"}`,
   );
 
+/** A folder with fewer than 100 files, most of them tracked, some against the ignore rules. */
+const makeMixedFolder = Effect.fn(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cwd = yield* makeTempDir();
+  // The index size stays unknown behind a `.git` file, so this counts as a large repository.
+  const gitDir = path.join(yield* makeTempDir(), "repo");
+  yield* git(cwd, ["init", `--separate-git-dir=${gitDir}`]);
+  yield* writeTextFile(cwd, ".gitignore", "*.log\n");
+  yield* writeTextFile(cwd, "src/.gitignore", "*.dat\nout/\npinned/\ndeep/\n");
+  for (let index = 0; index < 32; index++) yield* writeTextFile(cwd, `src/file-${index}.ts`);
+  yield* writeTextFile(cwd, "src/forced.log");
+  yield* writeTextFile(cwd, "src/pinned/kept.ts");
+  yield* writeTextFile(cwd, "src/deep/a/b/leaf.ts");
+  yield* git(cwd, ["add", "--force", "."]);
+  // Git still applies the rules of a .gitignore that sparse checkout left out.
+  yield* git(cwd, ["update-index", "--skip-worktree", "src/.gitignore"]);
+  yield* fileSystem.remove(path.join(cwd, "src/.gitignore"));
+  for (const untracked of ["debug.log", "new.ts", "state.dat", "out/built.js"]) {
+    yield* writeTextFile(cwd, `src/${untracked}`);
+  }
+  return cwd;
+});
+
+/** Lists `src` with every Git call going through `run`. */
+const listSrcThrough = (cwd: string, run: VcsProcess.VcsProcess["Service"]["run"]) =>
+  Effect.gen(function* () {
+    const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+    return yield* workspaceEntries.list({ cwd, directoryPath: "src" });
+  }).pipe(
+    Effect.provide(
+      Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+        Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+        Layer.provide(Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run }))),
+      ),
+    ),
+  );
+
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   describe("list", () => {
     it.effect("lists immediate children including ignored and empty directories", () =>
@@ -141,6 +179,59 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           entries: [],
           truncated: false,
         });
+      }),
+    );
+
+    it.effect("labels a mixed folder the same when the tracked file lookup fails", () =>
+      Effect.gen(function* () {
+        const { run } = yield* VcsProcess.VcsProcess;
+        const cwd = yield* makeMixedFolder();
+        const listed = yield* listSrcThrough(cwd, run);
+        const listedAfterFailure = yield* listSrcThrough(cwd, (input) =>
+          input.args.includes("ls-files")
+            ? Effect.succeed({
+                exitCode: ChildProcessSpawner.ExitCode(128),
+                stdout: "src/debug.log\0src/out/built.js\0",
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              })
+            : run(input),
+        );
+
+        expect(listed.entries).toHaveLength(39);
+        expect(
+          listed.entries
+            .filter((entry) => entry.ignored)
+            .toSorted((a, b) => a.path.localeCompare(b.path)),
+        ).toEqual([
+          { path: "src/debug.log", kind: "file", ignored: true },
+          { path: "src/out", kind: "directory", ignored: true },
+          { path: "src/state.dat", kind: "file", ignored: true },
+        ]);
+        expect(listedAfterFailure).toEqual(listed);
+      }),
+    );
+
+    it.effect("scans the Git index only for children it may not track", () =>
+      Effect.gen(function* () {
+        const { run } = yield* VcsProcess.VcsProcess;
+        const cwd = yield* makeMixedFolder();
+        const scanned: Array<string> = [];
+        yield* listSrcThrough(cwd, (input) => {
+          if (input.args.includes("check-ignore")) {
+            scanned.push(...(input.stdin ?? "").split("\0").filter(Boolean));
+          }
+          return run(input);
+        });
+
+        expect(scanned.toSorted(), "children scanned against the Git index").toEqual([
+          "./src/debug.log",
+          "./src/deep",
+          "./src/new.ts",
+          "./src/out",
+          "./src/state.dat",
+        ]);
       }),
     );
 

@@ -127,6 +127,12 @@ const IGNORE_CHECK_CHUNK_SIZE = 1000;
 /** Below this many files, another Git process can cost more than the index lookups it saves. */
 const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
 
+/** With a large index, the lookup already pays off for a folder with this many children. */
+const MIN_CHILDREN_FOR_TRACKED_LOOKUP = 32;
+
+/** Roughly 10,000 tracked files. */
+const LARGE_GIT_INDEX_BYTES = 1024 * 1024;
+
 /** A branch HEAD is `ref: refs/heads/<name>`; a longer file is not one to trust. */
 const HEAD_READ_LIMIT = 512;
 
@@ -237,6 +243,21 @@ export const make = Effect.gen(function* () {
       }
     } catch {
       return false;
+    }
+  };
+
+  // Only a hint for whether another Git process pays off. A `.git` link is not followed here
+  // either, so its index counts as large. Outside a repository there is nothing to look up.
+  const mayHaveLargeGitIndex = async (cwd: string) => {
+    for (let directory = cwd; ; directory = path.dirname(directory)) {
+      const gitDir = path.join(directory, ".git");
+      const info = await NodeFSP.lstat(gitDir).catch(() => undefined);
+      if (info?.isDirectory()) {
+        const index = await NodeFSP.lstat(path.join(gitDir, "index")).catch(() => undefined);
+        return index !== undefined && index.size >= LARGE_GIT_INDEX_BYTES;
+      }
+      if (info !== undefined) return true;
+      if (path.dirname(directory) === directory) return false;
     }
   };
 
@@ -696,13 +717,35 @@ export const make = Effect.gen(function* () {
         }
         // check-ignore scans the index per path. A single glob lists only direct tracked files,
         // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
-        if (!throughSymlink && plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP) {
-          const pathspec = directoryGitPath ? `:(glob)${directoryGitPath}/*` : ":(glob)*";
+        const isWide = plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP;
+        if (
+          !throughSymlink &&
+          (isWide ||
+            (directoryGitPath !== "" &&
+              plainPaths.length >= MIN_CHILDREN_FOR_TRACKED_LOOKUP &&
+              (yield* Effect.promise(() =>
+                mayHaveLargeGitIndex(path.join(normalizedCwd, gitRoot)),
+              ))))
+        ) {
+          const directoryPrefix = directoryGitPath && `${directoryGitPath}/`;
+          const pathspecs = [`:(glob)${directoryPrefix}*`];
+          // A folder counts as tracked once a file in it is. One tracked only deeper stays unknown.
+          if (!isWide && plainFileCount < plainPaths.length) {
+            pathspecs.push(`:(glob)${directoryPrefix}*/*`);
+          }
           const tracked = yield* vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
-              args: ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--", pathspec],
+              args: [
+                "-c",
+                "core.fsmonitor=false",
+                "ls-files",
+                "-z",
+                "--cached",
+                "--",
+                ...pathspecs,
+              ],
               cwd: path.join(normalizedCwd, gitRoot),
               allowNonZeroExit: true,
               timeoutMs: 10_000,
@@ -711,7 +754,12 @@ export const make = Effect.gen(function* () {
             })
             .pipe(Effect.orElseSucceed(() => undefined));
           if (tracked?.exitCode === 0 && !tracked.stdoutInvalidUtf8) {
-            const trackedPaths = new Set(tracked.stdout.split("\0"));
+            const trackedPaths = new Set(
+              tracked.stdout.split("\0").map((trackedPath) => {
+                const slash = trackedPath.indexOf("/", directoryPrefix.length);
+                return slash === -1 ? trackedPath : trackedPath.slice(0, slash);
+              }),
+            );
             plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
           }
         }
