@@ -435,7 +435,7 @@ export function selectHistory(input: {
     !message.automatedPrompt && isInstruction(message);
   tryAdd(messages.findLastIndex(isUserInstruction));
   tryAdd(messages.findIndex(isUserInstruction));
-  // An automated prompt may carry the thread's brief when no one typed one.
+  // An automated prompt may be the thread's brief: it yields to typed instructions, not to a reply.
   tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
