@@ -4926,3 +4926,270 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapter read repair", () => {
+  it.effect(
+    "preserves in-flight file-read repair state across mid-turn prompt steers and resets between turns",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-ag-steer-read-",
+        });
+        const servedPath = path.join(workspace, "served.ts");
+        const inFlightPath = path.join(workspace, "inflight.ts");
+        const earlyPath = path.join(workspace, "early.ts");
+        yield* fileSystem.writeFileString(servedPath, "export const served = 1;\n");
+        yield* fileSystem.writeFileString(inFlightPath, "export const inFlight = 2;\n");
+        yield* fileSystem.writeFileString(earlyPath, "export const early = 3;\n");
+
+        const readyForSteer = yield* Deferred.make<void>();
+        const steerSent = yield* Deferred.make<void>();
+        const finishTurn1 = yield* Deferred.make<void>();
+        let promptCount = 0;
+
+        const agy = yield* openAgyHarness({
+          cwd: workspace,
+          runtime: {
+            onPrompt: Effect.fn("steerReadRepair.onPrompt")(function* (_p, _o, ctrl) {
+              const attempt = ++promptCount;
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              const serveRead = (filePath: string) =>
+                ctrl.readTextFile({ sessionId: SESSION_ID, path: filePath }).pipe(Effect.orDie);
+
+              if (attempt === 1) {
+                // 1. Announced and served before steer; spurious failed update arrives after steer.
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call_served_before_steer",
+                  kind: "read",
+                  title: "Running client_view_file",
+                  status: "in_progress",
+                  locations: [{ path: servedPath }],
+                });
+                yield* serveRead(servedPath);
+
+                // 2. Announced before steer; fs/read_text_file finishes after steer.
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call_inflight_across_steer",
+                  kind: "read",
+                  title: "Running client_view_file",
+                  status: "in_progress",
+                  locations: [{ path: inFlightPath }],
+                });
+
+                // 3. Early fs/read_text_file served before steer; tool_call arrives after steer.
+                yield* serveRead(earlyPath);
+
+                yield* Deferred.succeed(readyForSteer, undefined);
+                yield* Deferred.await(finishTurn1);
+                return END_TURN;
+              }
+
+              if (attempt === 2) {
+                // Concurrent mid-turn steer prompt.
+                yield* Deferred.succeed(steerSent, undefined);
+                yield* Deferred.await(finishTurn1);
+                return END_TURN;
+              }
+
+              // Turn 2: fresh turn after all Turn 1 prompts settled.
+              // Leave an unserved read that fails; it must NOT inherit credit from Turn 1.
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_turn2_unserved",
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: servedPath }],
+              });
+              yield* emit(
+                u.tcu("call_turn2_unserved", "failed", { rawOutput: "Tool execution failed" }),
+              );
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn1 = yield* agy.thread.startTurn("Read the files");
+        yield* Deferred.await(readyForSteer);
+        yield* turn1.steer("Also summarize exports");
+        yield* Deferred.await(steerSent);
+
+        // Now complete the in-flight read, announce the early read, and emit spurious failed updates.
+        yield* agy
+          .controller()
+          .readTextFile({ sessionId: SESSION_ID, path: inFlightPath })
+          .pipe(Effect.orDie);
+        yield* agy.send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_early_before_steer",
+          kind: "read",
+          title: "Running client_view_file",
+          status: "in_progress",
+          locations: [{ path: earlyPath }],
+        });
+        for (const toolCallId of [
+          "call_served_before_steer",
+          "call_inflight_across_steer",
+          "call_early_before_steer",
+        ]) {
+          yield* agy.send(u.tcu(toolCallId, "failed", { rawOutput: "Tool execution failed" }));
+        }
+        // Also leave a stray early outcome in Turn 1 to confirm Turn 2 resets it.
+        yield* agy
+          .controller()
+          .readTextFile({ sessionId: SESSION_ID, path: servedPath })
+          .pipe(Effect.orDie);
+
+        yield* Deferred.succeed(finishTurn1, undefined);
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const statusesFor = (toolCallId: string) =>
+          agy.harness
+            .events()
+            .flatMap((event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === toolCallId
+                ? [event.turnItem.status]
+                : [],
+            );
+
+        assert.deepEqual(statusesFor("call_served_before_steer"), [
+          "running",
+          "completed",
+          "completed",
+        ]);
+        assert.deepEqual(statusesFor("call_inflight_across_steer"), [
+          "running",
+          "completed",
+          "completed",
+        ]);
+        assert.deepEqual(statusesFor("call_early_before_steer"), ["completed", "completed"]);
+
+        // Turn 2 must reset stale Turn 1 read state so an unserved failed read stays failed.
+        yield* agy.thread.turn("Next turn");
+        assert.deepEqual(statusesFor("call_turn2_unserved"), ["running", "failed"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "preserves in-flight file-read repair state when a steer queued behind startup runs",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        const readPath = path.join(profileDirectory, "startup.ts");
+        const firstArrived = yield* Deferred.make<void>();
+        const steerArrived = yield* Deferred.make<void>();
+        const finishFirst = yield* Deferred.make<void>();
+        const projected: Array<EffectAcpSchema.SessionNotification["update"]> = [];
+        let emit: Parameters<
+          AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+        >[0] = () => Effect.void;
+        let readHandler: Parameters<
+          AcpSessionRuntime.AcpSessionRuntime["Service"]["handleReadTextFile"]
+        >[0] = () => Effect.succeed({ content: "ok" });
+
+        const inner = {
+          prompt: (
+            payload: { prompt: ReadonlyArray<{ text?: string }> },
+            options?: { dispatched?: Deferred.Deferred<void> },
+          ) =>
+            Effect.gen(function* () {
+              const text = payload.prompt[0]?.text ?? "";
+              if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
+              if (text === "A") {
+                yield* Deferred.succeed(firstArrived, undefined);
+                yield* Deferred.await(finishFirst);
+              } else {
+                yield* Deferred.succeed(steerArrived, undefined);
+              }
+              return END_TURN;
+            }),
+          cancel: Effect.void,
+          handleSessionUpdate: (handler: typeof emit) => Effect.sync(() => void (emit = handler)),
+          handleReadTextFile: (handler: typeof readHandler) =>
+            Effect.sync(() => void (readHandler = handler)),
+        } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-startup-steer-read-test"),
+          random,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: undefined as never,
+          makeRuntime: () => Effect.succeed(inner),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          profileDirectory,
+        });
+        const runtime = yield* flavor.makeRuntime({
+          cwd: profileDirectory,
+          mcpServers: [],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        yield* runtime.handleSessionUpdate((notification) =>
+          Effect.sync(() => void projected.push(notification.update)),
+        );
+        yield* runtime.handleReadTextFile(() => Effect.succeed({ content: "ok" }));
+
+        const first = yield* Effect.forkChild(
+          runtime.prompt({ prompt: [{ type: "text", text: "A" }] }),
+          { startImmediately: true },
+        );
+        yield* Deferred.await(firstArrived);
+        // Queue a steer before startupDone flips so it enters the startup startOrder path.
+        const steer = yield* Effect.forkChild(
+          runtime.prompt({ prompt: [{ type: "text", text: "B" }] }),
+          { startImmediately: true },
+        );
+        yield* Effect.yieldNow;
+
+        // First prompt's startup activity is a client_view_file call, releasing the waiting steer.
+        yield* emit({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_startup_read",
+            title: "Running client_view_file",
+            kind: "read",
+            status: "in_progress",
+            locations: [{ path: readPath }],
+          },
+        });
+        yield* Deferred.await(steerArrived);
+        yield* Fiber.join(steer);
+
+        // Now fs/read_text_file completes and agy sends a spurious failed update.
+        yield* readHandler({ sessionId: SESSION_ID, path: readPath }, undefined as never);
+        yield* emit({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_startup_read",
+            status: "failed",
+            rawOutput: "Tool execution failed",
+          },
+        });
+        yield* Deferred.succeed(finishFirst, undefined);
+        yield* Fiber.join(first);
+
+        assert.deepEqual(
+          projected.flatMap((update) =>
+            update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update"
+              ? [update.status]
+              : [],
+          ),
+          ["in_progress", "completed", "completed"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});

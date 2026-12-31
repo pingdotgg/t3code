@@ -244,8 +244,22 @@ export function makeAntigravityAcpAdapterFlavor(
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       const profileMcpLogFile = runtime.profileMcpLogFile ?? newLogFile;
+      // Repair keeps state across updates, so each runtime must have one session-update handler.
+      const reads = makeAntigravityReadRepair();
+      let inFlightPrompts = 0;
       const prompt: typeof runtime.prompt = (...args) =>
-        runtime.prompt(...args).pipe(
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            // Concurrent steer prompts share the active turn's open reads.
+            if (inFlightPrompts === 0) reads.reset();
+            inFlightPrompts += 1;
+          }),
+          () => runtime.prompt(...args),
+          () =>
+            Effect.sync(() => {
+              inFlightPrompts -= 1;
+            }),
+        ).pipe(
           Effect.catchTags({
             AcpProcessExitedError: (error) =>
               diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
@@ -253,8 +267,6 @@ export function makeAntigravityAcpAdapterFlavor(
               ),
           }),
         );
-      // Repair keeps state across updates, so each runtime must have one session-update handler.
-      const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
@@ -297,7 +309,6 @@ export function makeAntigravityAcpAdapterFlavor(
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
           if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
-            reads.reset();
             return yield* prompt(payload, promptOptions);
           }
           // A steer sent while the first prompt starts up must reach agy after that prompt.
@@ -330,7 +341,6 @@ export function makeAntigravityAcpAdapterFlavor(
                 }
                 profileMcpChecked = true;
               }
-              reads.reset();
               const first = startupDone ? undefined : yield* Deferred.make<void>();
               startupActivity = first;
               const sending = yield* prompt(payload, { ...promptOptions, dispatched }).pipe(
