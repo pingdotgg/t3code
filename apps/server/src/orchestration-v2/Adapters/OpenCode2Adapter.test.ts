@@ -4162,6 +4162,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    { listed: "running", active: { [SESSION]: { type: "running" } }, requests: openRequests() },
+    { listed: "idle", active: {}, requests: [] },
+  ])(
+    "asks for no run when a stopped prompt's start arrives after a reconnect that found it $listed",
+    ({ active, requests }) =>
+      Effect.gen(function* () {
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        let subscriptions = 0;
+        const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(active),
+            ...interruptSeq(),
+            ...requests,
+            execStart(),
+            execInt(),
+            modelSel(SESSION, "after"),
+          ],
+          {
+            beforeResponse: (path) => {
+              if (path.endsWith("/event")) subscriptions += 1;
+              return subscriptions === 2 && path.endsWith("/session/active")
+                ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+                : Effect.void;
+            },
+          },
+        ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+        const turn = yield* thread.startTurn("hi");
+        yield* Deferred.await(reading);
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(resume, undefined);
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+        );
+        assert.lengthOf(offers, 0);
+      }),
+  );
+
   it.effect.each(["completed", "failed"] as const)(
     "retains a background child's question past a %s parent turn and lets cancel carry on",
     (status) =>
