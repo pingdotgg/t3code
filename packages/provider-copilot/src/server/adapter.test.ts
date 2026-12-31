@@ -24,6 +24,7 @@ import {
 import { copilotProviderModels } from "./models.ts";
 import {
   CopilotSdk,
+  copilotCall,
   copilotEnvironmentProvider,
   copilotInstanceEnvironment,
   type CopilotMessageOptions,
@@ -164,6 +165,22 @@ describe("copilotEnvironmentProvider", () => {
       copilotEnvironmentProvider({ ...environment, COPILOT_PROVIDERS_CONFIG: "/p.json" }),
     );
   });
+});
+
+describe("copilotCall", () => {
+  it.effect.each([
+    "CLI server connection failed: Error: write EPIPE",
+    "CLI server exited with code 127",
+  ])("says to install the CLI when VS Code's copilot shim finds none (%s)", (failure) =>
+    Effect.gen(function* () {
+      const stderr =
+        "GitHub Copilot CLI was not found. Run copilot in a terminal to install it, or see https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli";
+      const error = yield* copilotCall("start", () =>
+        Promise.reject(new Error(`${failure}\nstderr: ${stderr}`)),
+      ).pipe(Effect.flip);
+      assert.strictEqual(error.reason, "not_installed");
+    }),
+  );
 });
 
 describe("CopilotAdapter", () => {
