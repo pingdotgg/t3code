@@ -28,6 +28,7 @@ interface RevealState {
   pagingPosition: { key: string; entries: FindEntries; top: number } | null;
   revealedMatch: string | null;
   positionedEntries: FindEntries | null;
+  jumpedMatch: string | null;
 }
 
 /**
@@ -41,9 +42,10 @@ function revealThreadFindMatch(
     readonly state: RevealState;
     readonly listRef: RefObject<LegendListRef | null>;
     readonly readInputs: () => RevealInputs;
+    readonly onJump?: (() => void) | undefined;
   },
 ): void {
-  const { state, listRef, readInputs } = context;
+  const { state, listRef, readInputs, onJump } = context;
   const {
     matchKey,
     rowIndex,
@@ -60,6 +62,7 @@ function revealThreadFindMatch(
     state.settledMatch = null;
     state.revealedMatch = null;
     state.pagingPosition = null;
+    state.jumpedMatch = null;
     return;
   }
   const list = listRef.current;
@@ -96,6 +99,11 @@ function revealThreadFindMatch(
   if (historyError) state.pagingPosition = null;
   if (state.revealedMatch === matchKey) return;
   if (!listReady || rowIndex < 0) return;
+  const notifyJump = () => {
+    if (state.jumpedMatch === matchKey) return;
+    state.jumpedMatch = matchKey;
+    onJump?.();
+  };
   const materialize = () => {
     const previous = state.positioning;
     if (
@@ -103,6 +111,7 @@ function revealThreadFindMatch(
       (previous?.key === matchKey && previous.rowIndex === rowIndex && previous.entries === entries)
     )
       return;
+    notifyJump();
     // Activity can insert rows during LegendList layout; retarget pending jumps.
     const request = { key: matchKey, rowIndex, entries };
     state.positioning = request;
@@ -167,10 +176,11 @@ function revealThreadFindMatch(
     materialize();
     return;
   }
-  const scroll = list?.getState?.().scroll;
   state.positionedEntries = entries;
 
   state.revealedMatch = matchKey;
+  notifyJump();
+  const scroll = list?.getState?.().scroll;
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
   if (Math.abs(delta) >= 1 && typeof scroll === "number") {
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
@@ -199,6 +209,7 @@ export function useThreadFindNavigation({
   listReady,
   historyControls,
   deferredTurnKey = null,
+  onJump,
 }: {
   container: HTMLElement | null;
   query: string;
@@ -219,6 +230,7 @@ export function useThreadFindNavigation({
       }
     | undefined;
   deferredTurnKey?: string | null;
+  onJump?: (() => void) | undefined;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
@@ -230,6 +242,7 @@ export function useThreadFindNavigation({
     pagingPosition: null,
     revealedMatch: null,
     positionedEntries: null,
+    jumpedMatch: null,
   });
   const readInputs = useEffectEvent((): RevealInputs => ({
     matchKey,
@@ -295,7 +308,7 @@ export function useThreadFindNavigation({
     historyControls.onLoadEarlier(match.entryId, match.runId);
   }, [deferredTurnKey, entries, historyControls, listReady, match, matchKey, rowIndex]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
-    revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
+    revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs, onJump }),
   );
 
   useThreadFindHighlights({

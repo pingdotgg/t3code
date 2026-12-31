@@ -80,6 +80,7 @@ function createVisitScrollState(
       readonly offset: number;
     } | null,
     anchorScrollRestoreFrame: null as number | null,
+    activeEndScroll: null as symbol | null,
   };
 }
 type VisitScrollState = ReturnType<typeof createVisitScrollState>;
@@ -165,6 +166,8 @@ interface TimelineFollowInput {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly timelineAnchorMessageId: MessageId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
+  /** Live follow is temporarily paused externally (e.g. while Find in thread is open). */
+  readonly liveFollowPaused?: boolean;
 }
 
 async function scrollToTimelineBoundary(
@@ -227,6 +230,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
+    liveFollowPaused = false,
   } = input;
   const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
     threadKey: activeThreadKey,
@@ -287,10 +291,20 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const anchorPending =
     timelineAnchorMessageId !== null && laidOutAnchor !== timelineAnchorMessageId;
   const viewportRef = useRef<TimelineViewport | null>(null);
-  const releaseFollowForNavigation = () => {
+  const boundaryScrollRef = useRef<{
+    key: "Home" | "End";
+    visit: TimelineFollowVisit;
+    controller: AbortController;
+  } | null>(null);
+  const isEndScrollInFlight = (scroll: VisitScrollState) =>
+    scroll.activeEndScroll !== null ||
+    (boundaryScrollRef.current?.visit === visit && boundaryScrollRef.current.key === "End");
+  const releaseFollowForNavigation = (interruptedBoundaryEnd = false) => {
+    const scroll = visitScroll();
+    const interruptedEndScroll = interruptedBoundaryEnd || isEndScrollInFlight(scroll);
+    scroll.activeEndScroll = null;
     const { before } = followStore.dispatch(visit, { type: "navigated" });
     if (before.mode === "following") viewportRef.current?.followReleased();
-    const scroll = visitScroll();
     stopAnchorPositioning(scroll);
     scroll.pendingAnchorScrollRestore = null;
     if (scroll.anchorScrollRestoreFrame !== null) {
@@ -298,6 +312,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       scroll.anchorScrollRestoreFrame = null;
     }
     if (before.mode === "following") legendListRef.current?.cancelScroll();
+    if (
+      interruptedEndScroll &&
+      resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false
+    ) {
+      const { before: releasedBefore, after } = followStore.dispatch(visit, { type: "leftEnd" });
+      if (after !== releasedBefore && after.mode === "released") {
+        scroll.showScrollDebouncer.maybeExecute();
+      }
+    }
   };
 
   // A run that starts while the live end is followed anchors its user message
@@ -354,39 +377,66 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     // Stops a running position restore; follow itself is re-armed below.
     viewportRef.current?.navigate({ releasesFollow: false });
     followStore.dispatch(visit, { type: "followEnd" });
-    visitScroll().showScrollDebouncer.cancel();
+    const scroll = visitScroll();
+    scroll.activeEndScroll = null;
+    scroll.showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
     setTimelineAnchor(releaseChatTimelineAnchor);
   };
+  const syncPausedFollowAfterEndScroll = useStableCallback(
+    (completedVisit: TimelineFollowVisit) => {
+      if (!liveFollowPaused || visit !== completedVisit) return;
+      if (timelineAnchorMessageId !== null || readFollow().mode !== "following") return;
+      const scroll = visitScroll();
+      if (isEndScrollInFlight(scroll)) return;
+      if (resolveTimelineIsAtEnd(legendListRef.current?.getState()) !== false) return;
+      releaseFollowForNavigation();
+      const { before, after } = followStore.dispatch(visit, { type: "leftEnd" });
+      if (after !== before && after.mode === "released") {
+        scroll.showScrollDebouncer.maybeExecute();
+      }
+    },
+  );
   const scrollToEnd = (animated: boolean = false) => {
     followEnd();
+    const scroll = visitScroll();
+    const token = Symbol("end-scroll");
+    scroll.activeEndScroll = token;
+    const finishEndScroll = () => {
+      if (scroll.activeEndScroll === token) {
+        scroll.activeEndScroll = null;
+        syncPausedFollowAfterEndScroll(visit);
+      }
+    };
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end.
     requestAnimationFrame(() => {
       const list = legendListRef.current;
       const isCancelled = () =>
-        readCurrentVisit() !== visit || readCurrentFollow().mode !== "following";
-      if (!list || isCancelled()) return;
+        readCurrentVisit() !== visit ||
+        readCurrentFollow().mode !== "following" ||
+        scroll.activeEndScroll !== token;
+      if (!list || isCancelled()) {
+        finishEndScroll();
+        return;
+      }
       void Promise.resolve(
         list.scrollToEnd?.({
           animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
         }),
-      ).then(() =>
-        settleListScroll(
-          list,
-          measuredEndOffset,
-          () => isCancelled() || legendListRef.current !== list,
-        ),
-      );
+      )
+        .then(() =>
+          settleListScroll(
+            list,
+            measuredEndOffset,
+            () => isCancelled() || legendListRef.current !== list,
+          ),
+        )
+        .finally(finishEndScroll);
     });
   };
   const scrollToEndStable = useStableCallback(scrollToEnd);
 
-  const boundaryScrollRef = useRef<{
-    key: "Home" | "End";
-    visit: TimelineFollowVisit;
-    controller: AbortController;
-  } | null>(null);
   const cancelBoundaryScroll = () => {
     boundaryScrollRef.current?.controller.abort();
     boundaryScrollRef.current = null;
@@ -410,7 +460,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     boundaryScrollRef.current = { key, visit, controller: scroll };
     void scrollToTimelineBoundary(viewport, list, key, scroll.signal, loadOldestHistory).finally(
       () => {
-        if (boundaryScrollRef.current?.controller === scroll) boundaryScrollRef.current = null;
+        if (boundaryScrollRef.current?.controller === scroll) {
+          boundaryScrollRef.current = null;
+          if (key === "End") syncPausedFollowAfterEndScroll(visit);
+        }
       },
     );
   };
@@ -444,13 +497,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   }, [composerTimelineInset, readCurrentFollow, scrollToEndStable]);
 
   const handleNavigation = (navigation: TimelineNavigation) => {
+    const interruptedBoundaryEnd =
+      boundaryScrollRef.current?.visit === visit && boundaryScrollRef.current.key === "End";
     cancelBoundaryScroll();
     const awayFromEnd = () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false;
     const releases = navigationReleasesFollow(navigation, {
       contentScrollsUp: timelineRealContentOverflowsViewport,
       awayFromEnd,
     });
-    if (releases) releaseFollowForNavigation();
+    if (releases) releaseFollowForNavigation(interruptedBoundaryEnd);
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
   /**
@@ -567,16 +622,22 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // The list ignores footer layout, so a new queued turn or status line there would land
   // under the composer. Follow it when the reader was following the end.
   const onTimelineFooterGrow = () => {
-    if (readFollow().mode === "following") scrollToEndStable();
+    if (!liveFollowPaused && readFollow().mode === "following") scrollToEndStable();
   };
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 
   const onIsAtEndChange = (isAtEnd: boolean) => {
     const scroll = visitScroll();
     if (!isAtEnd && readFollow().mode === "following") {
-      scroll.showScrollDebouncer.cancel();
-      setShowScrollToBottom(false);
-      return;
+      // While live follow is paused (Find open), the list does not chase new
+      // content; once no explicit end-scroll or sent-turn anchor holds it,
+      // release follow so Scroll to end reappears instead of staying hidden.
+      if (!liveFollowPaused || isEndScrollInFlight(scroll) || timelineAnchorMessageId !== null) {
+        scroll.showScrollDebouncer.cancel();
+        setShowScrollToBottom(false);
+        return;
+      }
+      releaseFollowForNavigation();
     }
     const { before, after } = followStore.dispatch(visit, {
       type: isAtEnd ? "reachedEnd" : "leftEnd",
@@ -628,7 +689,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
     if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScroll();
     followStore.dispatch(visit, { type: "followEnd" });
-    visitScroll().showScrollDebouncer.cancel();
+    const scroll = visitScroll();
+    scroll.activeEndScroll = null;
+    scroll.showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
     setTimelineAnchor({ threadKey, messageId });
   };
