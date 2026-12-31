@@ -16,6 +16,7 @@ import * as NetService from "@t3tools/shared/Net";
 
 import {
   ensureTailscaleServe,
+  isPrivateTailscaleHttpsRootRoute,
   manageTailscaleServe,
   parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
@@ -350,6 +351,69 @@ describe("tailscale", () => {
     );
     assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);
     assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
+  });
+
+  it("recognizes private foreground HTTPS Serve routes while keeping them unclaimable", () => {
+    const target = { host: "127.0.0.1", port: 3773 };
+    const route = { servePort: 443, magicDnsName: "box.tailnet.ts.net", target };
+    const privateForeground = JSON.stringify({
+      Foreground: {
+        session1: {
+          TCP: { "443": { HTTPS: true } },
+          Web: {
+            "box.tailnet.ts.net:443": {
+              Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+            },
+          },
+        },
+      },
+    });
+    const funneledForeground = JSON.stringify({
+      Foreground: {
+        session1: {
+          TCP: { "443": { HTTPS: true } },
+          Web: {
+            "box.tailnet.ts.net:443": {
+              Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+            },
+          },
+          AllowFunnel: { "box.tailnet.ts.net:443": true },
+        },
+      },
+    });
+    const foregroundWithBackgroundFunnel = JSON.stringify({
+      AllowFunnel: { "box.tailnet.ts.net:443": true },
+      Foreground: {
+        session1: {
+          TCP: { "443": { HTTPS: true } },
+          Web: {
+            "box.tailnet.ts.net:443": {
+              Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+            },
+          },
+        },
+      },
+    });
+    const plainHttpForeground = JSON.stringify({
+      Foreground: {
+        session1: {
+          TCP: { "443": { HTTP: true } },
+          Web: {
+            "box.tailnet.ts.net:443": {
+              Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+            },
+          },
+        },
+      },
+    });
+
+    assert.isTrue(isPrivateTailscaleHttpsRootRoute(privateForeground, route));
+    assert.deepEqual(parseTailscaleServeRootHolders(privateForeground, 443, target), [
+      { ours: false },
+    ]);
+    assert.isFalse(isPrivateTailscaleHttpsRootRoute(funneledForeground, route));
+    assert.isFalse(isPrivateTailscaleHttpsRootRoute(foregroundWithBackgroundFunnel, route));
+    assert.isFalse(isPrivateTailscaleHttpsRootRoute(plainHttpForeground, route));
   });
 
   it.effect("parses status facts", () =>
@@ -705,6 +769,21 @@ describe("tailscale", () => {
         Web: {
           "desktop.tail.ts.net:8443": {
             Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+          },
+        },
+      }),
+    },
+    {
+      name: "private foreground Serve session",
+      serveStatus: JSON.stringify({
+        Foreground: {
+          session1: {
+            TCP: { "8443": { HTTPS: true } },
+            Web: {
+              "desktop.tail.ts.net:8443": {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+              },
+            },
           },
         },
       }),

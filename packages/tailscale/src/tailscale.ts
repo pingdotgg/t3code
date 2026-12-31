@@ -785,23 +785,12 @@ const matchManagedRootProxy = (
   return reachesTarget(url, target)?.reach;
 };
 
-/**
- * What answers at the root of `servePort` outside any Tailscale Service, where
- * `ensureTailscaleServe` publishes, or undefined when the status cannot be read.
- * Only a private (non-Funnel) HTTPS Web root route proxying directly to `target` over HTTP
- * counts as ours.
- */
-export const parseTailscaleServeRootHolders = (
-  rawServeStatusJson: string,
+const parseConfigRootHolders = (
+  config: typeof TailscaleServeConfigJson.Type | undefined,
   servePort: number,
   target: { readonly host: string; readonly port: number },
-): ReadonlyArray<TailscaleServeRootHolder> | undefined => {
-  const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
-  if (Option.isNone(status)) return undefined;
-  const config = status.value ?? undefined;
-  // A foreground Serve/Funnel session or any Funnel port is never ours or safe to claim:
-  // `tailscale serve` would end Funnel for every path on that port.
-  if (foregroundUsesServePort(status.value, servePort) || isFunneledOnPort(config, servePort)) {
+): ReadonlyArray<TailscaleServeRootHolder> => {
+  if (isFunneledOnPort(config, servePort)) {
     return [{ ours: false }];
   }
   const tcpHandler = config?.TCP?.[String(servePort)];
@@ -809,7 +798,7 @@ export const parseTailscaleServeRootHolders = (
   if (tcpHandler !== undefined && !httpsPort) {
     return [{ ours: false }];
   }
-  const web = Object.entries(config?.Web ?? {}).flatMap(
+  return Object.entries(config?.Web ?? {}).flatMap(
     ([hostPort, site]): ReadonlyArray<TailscaleServeRootHolder> => {
       const parsed = parseHostPort(hostPort);
       const root = site.Handlers?.["/"];
@@ -840,12 +829,33 @@ export const parseTailscaleServeRootHolders = (
       ];
     },
   );
-  return web;
+};
+
+/**
+ * What answers at the root of `servePort` outside any Tailscale Service, where
+ * `ensureTailscaleServe` publishes, or undefined when the status cannot be read.
+ * Only a private (non-Funnel) HTTPS Web root route proxying directly to `target` over HTTP
+ * counts as ours.
+ */
+export const parseTailscaleServeRootHolders = (
+  rawServeStatusJson: string,
+  servePort: number,
+  target: { readonly host: string; readonly port: number },
+): ReadonlyArray<TailscaleServeRootHolder> | undefined => {
+  const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
+  if (Option.isNone(status)) return undefined;
+  // A foreground Serve/Funnel session is never ours to claim or disable, and any Funnel port is
+  // unsafe to touch: `tailscale serve` would end Funnel for every path on that port.
+  if (foregroundUsesServePort(status.value, servePort)) {
+    return [{ ours: false }];
+  }
+  return parseConfigRootHolders(status.value ?? undefined, servePort, target);
 };
 
 /**
  * Whether `rawServeStatusJson` configures a private (non-Funnel) Tailscale Serve HTTPS root route
- * on `servePort` for `magicDnsName` forwarding directly to `target`, or undefined when unreadable.
+ * (background or foreground) on `servePort` for `magicDnsName` forwarding directly to `target`, or
+ * undefined when unreadable.
  */
 export const isPrivateTailscaleHttpsRootRoute = (
   rawServeStatusJson: string,
@@ -855,10 +865,19 @@ export const isPrivateTailscaleHttpsRootRoute = (
     readonly target: { readonly host: string; readonly port: number };
   },
 ): boolean | undefined => {
-  const holders = parseTailscaleServeRootHolders(rawServeStatusJson, input.servePort, input.target);
-  if (holders === undefined) return undefined;
+  const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
+  if (Option.isNone(status)) return undefined;
+  const configs = [status.value ?? undefined, ...Object.values(status.value?.Foreground ?? {})];
+  // Funnel is port-wide across background and foreground Serve configs on this node.
+  if (configs.some((config) => isFunneledOnPort(config, input.servePort))) {
+    return false;
+  }
   const expectedHost = input.magicDnsName.toLowerCase();
-  return holders.some((holder) => holder.ours && holder.host === expectedHost);
+  return configs.some((config) =>
+    parseConfigRootHolders(config, input.servePort, input.target).some(
+      (holder) => holder.ours && holder.host === expectedHost,
+    ),
+  );
 };
 
 export const readTailscalePrivateHttpsRootOwned = Effect.fn(
