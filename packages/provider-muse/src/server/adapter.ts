@@ -1031,19 +1031,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 }
               : {}),
           });
-          const base = baseItem(turn, `failure:${turn.nativeId}`, completedAt);
-          yield* emit({
-            type: "turn_item.updated",
-            driver: MUSE_PROVIDER,
-            turnItem: {
-              ...base,
-              type: "error",
-              status: "failed",
-              title: usageLimited ? "Usage limit reached" : null,
-              completedAt,
-              failure,
-            },
-          });
+          // The orchestrator stores the failure row from this event; an item here would show it twice.
           yield* emit({
             type: "turn.terminal",
             driver: MUSE_PROVIDER,
@@ -1052,7 +1040,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure,
-            failureItemOrdinal: base.ordinal,
+            failureItemOrdinal: baseItem(turn, `failure:${turn.nativeId}`, completedAt).ordinal,
             threadDisposition: disposition,
           });
         } else {
@@ -1064,6 +1052,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure: null,
+            // An earlier turn's work outlives this Stop, and only this run can store its end.
+            ...(status === "interrupted" && disposition === "reusable" && observedChildren.size > 0
+              ? { childTurnsContinue: true as const }
+              : {}),
             threadDisposition: disposition,
           });
         }
@@ -1991,6 +1983,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ...existing,
                 providerSessionId: input.providerSessionId,
                 nativeThreadRef: nativeRef(result.session.sessionId),
+                // Work ends with its host, and this one is new.
+                pendingBackgroundTasks: [],
                 status: "idle",
                 updatedAt: createdAt,
               }
@@ -2148,7 +2142,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           compact,
         };
         yield* Effect.gen(function* () {
-          thread = turnInput.providerThread;
+          // The caller's roster can list work whose end is still queued behind the last run's events.
+          thread = {
+            ...turnInput.providerThread,
+            pendingBackgroundTasks: thread?.pendingBackgroundTasks,
+          };
           active = turn;
           yield* emit({
             type: "provider_turn.updated",
@@ -2295,6 +2293,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         hasPendingBackgroundWork: Effect.sync(
           () => observedChildren.size > 0 || wake !== undefined,
         ),
+        // Muse's Stop ends the turn, not a workflow an earlier turn left running.
+        backgroundTaskProbeAfterStop: () =>
+          Effect.sync(() => {
+            const running = new Set<string>();
+            for (const [itemId, owner] of observedChildren) {
+              const item = owner.items.get(itemId);
+              running.add(item ? backgroundTaskId(item) : itemId);
+              for (const child of item?.children ?? [])
+                if (child.terminal === undefined) running.add(child.childId);
+            }
+            return (nativeTaskId) => running.has(nativeTaskId);
+          }),
         ensureThread: (args) =>
           register(args).pipe(
             commands.withPermits(1),
