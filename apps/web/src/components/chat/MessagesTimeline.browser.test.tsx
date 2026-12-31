@@ -1877,7 +1877,7 @@ describe("MessagesTimeline citations", () => {
     for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
   });
 
-  it("keeps a long selection's text endpoints pinned while rows recycle", async () => {
+  it("mounts the middle of a long selection only to copy it", async () => {
     setup();
     const routeThreadKey = `environment-local:thread-long-select-${Math.random().toString(36).slice(2)}`;
     const entries = Array.from({ length: 120 }, (_, index) => [
@@ -1885,20 +1885,21 @@ describe("MessagesTimeline citations", () => {
       message(`Marker[${index}] reply`, { role: "assistant" }, `long-assistant-${index}`),
     ]).flat();
     await using screen = await renderElement(
-      <CitationFollowTimeline
-        entries={entries}
-        routeThreadKey={routeThreadKey}
-        citationRequest={null}
-      />,
+      <>
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={null}
+        />
+        <textarea aria-label="Paste target" />
+      </>,
     );
     const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-    const countRows = () => screen.container.querySelectorAll("[data-timeline-row-id]").length;
     const reply = (index: number) =>
       screen.container.querySelector<HTMLElement>(
         `[data-timeline-row-id="entry-long-assistant-${index}"] p`,
       );
     await vi.waitFor(() => expect(reply(117)).not.toBeNull());
-    const mountedAtStart = countRows();
     const start = reply(117)!.firstChild!;
     const selection = getSelection()!;
     selection.setBaseAndExtent(start, 12, start, 4);
@@ -1907,36 +1908,26 @@ describe("MessagesTimeline citations", () => {
     await vi.waitFor(() => {
       expect(viewport.scrollTop).toBe(0);
       expect(reply(1)).not.toBeNull();
-      expect(reply(117)).not.toBeNull();
       expect(reply(60)).toBeNull();
     });
-    const mountedAtTop = countRows();
     await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
-
-    await vi.waitFor(() => {
-      expect(selection.anchorNode).toBe(start);
-      expect(selection.focusNode).not.toBe(start);
-    });
-    const focusNode = selection.focusNode;
-    const focusOffset = selection.focusOffset;
-    const mountedBound = Math.max(mountedAtStart, mountedAtTop) + 4;
-    expect(selection.anchorOffset).toBe(12);
-    expect(reply(1)!.contains(focusNode)).toBe(true);
-    expect(countRows()).toBeLessThanOrEqual(mountedBound);
-
     await userEvent.wheel(viewport, { delta: { y: 5_000 } });
-    await vi.waitFor(() => {
-      expect(viewport.scrollTop).toBeGreaterThan(0);
-      expect(reply(2)).toBeNull();
-    });
-    expect(countRows()).toBeLessThanOrEqual(mountedBound);
+    // Row 2 leaving proves the list recycled rows with the selection in place.
+    await vi.waitFor(() => expect(reply(2)).toBeNull());
+    expect(reply(60)).toBeNull();
     expect(selection.anchorNode).toBe(start);
     expect(selection.anchorOffset).toBe(12);
-    expect(selection.focusNode).toBe(focusNode);
-    expect(selection.focusOffset).toBe(focusOffset);
-    expect(start.isConnected).toBe(true);
     expect(reply(1)!.contains(selection.focusNode)).toBe(true);
-    expect(reply(117)).not.toBeNull();
+
+    await userEvent.copy();
+    const pasteTarget = screen
+      .getByRole("textbox", { name: "Paste target" })
+      .element() as HTMLTextAreaElement;
+    pasteTarget.focus();
+    await userEvent.paste();
+    expect(pasteTarget.value.match(/(?<=Question )\d+/g)).toEqual(
+      Array.from({ length: 116 }, (_, index) => String(index + 2)),
+    );
   });
 });
 

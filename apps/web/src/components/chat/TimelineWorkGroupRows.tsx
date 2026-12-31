@@ -43,7 +43,7 @@ import { cn } from "~/lib/utils";
 import { textDirection, type TextDirection } from "~/textDirection";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import {
-  SelectedTimelineRowIdsCtx,
+  SelectedTimelineRowsCtx,
   TimelineRowCtx,
   TimelineRowActivityCtx,
   WorkGroupViewCtx,
@@ -205,7 +205,7 @@ function ExpandedWorkGroupEntries({
     // Measure the restored row even when an intra-row offset puts its
     // estimated bounds outside the list's small bootstrap render window.
     ...(restoringPosition && initialScrollIndex ? [initialScrollIndex.index] : []),
-    ...timelineRowSpanIndices(entries, use(SelectedTimelineRowIdsCtx)),
+    ...timelineRowSpanIndices(entries, use(SelectedTimelineRowsCtx)),
   ];
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
