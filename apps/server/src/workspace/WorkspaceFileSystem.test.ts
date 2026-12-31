@@ -11,7 +11,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -73,126 +72,17 @@ const writeTextFile = Effect.fn("writeTextFile")(function* (
 });
 
 // A started OS call keeps its libuv thread after the caller gives up, and the default pool has four.
-it.effect("keeps a pool thread free while chip lookups and file reads stall on a mount", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fs.realPath(yield* makeTempDir);
-    yield* writeTextFile(cwd, "file.txt", "hello");
-    const file = path.join(cwd, "file.txt");
-    const mount = path.join(cwd, "mount");
-    for (const name of ["a.txt", "b.txt", "script"]) yield* writeTextFile(mount, name, "text");
-
-    const lookups = { started: 0, first: yield* Deferred.make<void>() };
-    const lookupsAnswer = yield* Deferred.make<void>();
-    yield* Effect.addFinalizer(() => Deferred.succeed(lookupsAnswer, undefined));
-    const service = yield* WorkspaceFileSystem.make.pipe(
-      Effect.provideService(
-        FileSystem.FileSystem,
-        FileSystem.FileSystem.of({
-          ...fs,
-          stat: (requestedPath) =>
-            requestedPath.startsWith(path.join(mount, "chip"))
-              ? Effect.gen(function* () {
-                  lookups.started++;
-                  yield* Deferred.succeed(lookups.first, undefined);
-                  yield* Deferred.await(lookupsAnswer);
-                  return yield* fs.stat(file);
-                })
-              : fs.stat(requestedPath),
-        }),
-      ),
-      Effect.provide(layerKnownWorkspacesTest),
-    );
-
-    // The service opens through node:fs/promises, whose ESM exports follow this object.
-    const fsPromises: {
-      open: (target: string, ...rest: Array<never>) => Promise<unknown>;
-    } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
-    const { open } = fsPromises;
-    const reads = {
-      started: 0,
-      first: Promise.withResolvers<void>(),
-      second: Promise.withResolvers<void>(),
-    };
-    const readsAnswer = Promise.withResolvers<void>();
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        fsPromises.open = async (target, ...rest) => {
-          if (target.startsWith(mount)) {
-            reads.started++;
-            reads.first.resolve();
-            if (reads.started === 2) reads.second.resolve();
-            await readsAnswer.promise;
-          }
-          return open(target, ...rest);
-        };
-        NodeModule.syncBuiltinESMExports();
-      }),
-      () =>
-        Effect.sync(() => {
-          readsAnswer.resolve();
-          fsPromises.open = open;
-          NodeModule.syncBuiltinESMExports();
-        }),
-    );
-    const chipPath = (name: string) => path.join(mount, `chip-${name}`);
-    const unavailable = (paths: ReadonlyArray<string>) =>
-      service.getMetadata({ paths }).pipe(
-        Effect.flip,
-        Effect.map((error) => error._tag),
-      );
-
-    // A chip whose header read stalls and chips whose stat stalls hold two lanes between them.
-    const header = yield* service
-      .getMetadata({ paths: [path.join(mount, "script")] })
-      .pipe(Effect.forkChild);
-    yield* Effect.promise(() => reads.first.promise);
-    const chips = yield* Effect.forEach(
-      [0, 1],
-      (request) =>
-        unavailable(Array.from({ length: 8 }, (_, index) => chipPath(`${request}-${index}`))),
-      { concurrency: "unbounded" },
-    ).pipe(Effect.forkChild);
-    yield* Deferred.await(lookups.first);
-    expect((yield* service.readFile({ cwd, relativePath: "file.txt" })).contents).toBe("hello");
-
-    // File reads get the third lane and no fourth.
-    const preview = (name: string) =>
-      service.readFile({ cwd, relativePath: path.join("mount", name) }).pipe(Effect.exit);
-    const stalledPreview = yield* preview("a.txt").pipe(Effect.forkChild);
-    yield* Effect.promise(() => reads.second.promise);
-    const waitingPreview = yield* preview("b.txt").pipe(Effect.forkChild);
-
-    yield* TestClock.adjust("10 seconds");
-    expect(yield* Fiber.join(header)).toEqual({ entries: [{ kind: "file", byteLength: 4 }] });
-    // Unavailable, not missing: clients look for a missing file in other folders.
-    expect(yield* Fiber.join(chips)).toEqual([
-      "FilesystemMetadataUnavailableError",
-      "FilesystemMetadataUnavailableError",
-    ]);
-    expect(Exit.isFailure(yield* Fiber.join(stalledPreview))).toBe(true);
-    // With both lanes stuck, a healthy path is refused at once instead of after the deadline.
-    expect(yield* unavailable([file])).toBe("FilesystemMetadataUnavailableError");
-    // Asking again for a stalled path waits for its running lookup instead of starting another.
-    const again = yield* service.getMetadata({ paths: [chipPath("0-0")] }).pipe(Effect.forkChild);
-    expect([lookups.started, reads.started]).toEqual([1, 2]);
-
-    readsAnswer.resolve();
-    yield* Deferred.succeed(lookupsAnswer, undefined);
-    yield* Fiber.join(waitingPreview);
-    const found = { entries: [{ kind: "file", byteLength: 5 }] };
-    expect(yield* Fiber.join(again)).toEqual(found);
-    expect(yield* service.getMetadata({ paths: [file] })).toEqual(found);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("refuses chip lookups at once while one request's lookups hold both lanes", () =>
+it.effect("keeps a pool thread free while chip lookups stall on a mount", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* makeTempDir;
     yield* writeTextFile(cwd, "file.txt", "hello");
+    const file = path.join(cwd, "file.txt");
+    const found = { kind: "file", byteLength: 5 };
+
+    const started = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const;
+    let lookups = 0;
     const mountAnswers = yield* Deferred.make<void>();
     yield* Effect.addFinalizer(() => Deferred.succeed(mountAnswers, undefined));
     const service = yield* WorkspaceFileSystem.make.pipe(
@@ -202,23 +92,45 @@ it.effect("refuses chip lookups at once while one request's lookups hold both la
           ...fs,
           stat: (requestedPath) =>
             requestedPath.includes("chip")
-              ? Effect.andThen(Deferred.await(mountAnswers), fs.stat(requestedPath))
+              ? Effect.gen(function* () {
+                  lookups++;
+                  if (lookups === 2) yield* Deferred.succeed(started[0], undefined);
+                  if (lookups === 3) yield* Deferred.succeed(started[1], undefined);
+                  yield* Deferred.await(mountAnswers);
+                  return yield* fs.stat(file);
+                })
               : fs.stat(requestedPath),
         }),
       ),
       Effect.provide(layerKnownWorkspacesTest),
     );
-    const tagOf = (paths: ReadonlyArray<string>) =>
-      service.getMetadata({ paths }).pipe(
-        Effect.flip,
-        Effect.map((error) => error._tag),
-      );
-    const chips = yield* tagOf(["a", "b", "c"].map((name) => path.join(cwd, `chip-${name}`))).pipe(
-      Effect.forkChild,
-    );
-    yield* TestClock.adjust("10 seconds");
-    expect(yield* Fiber.join(chips)).toBe("FilesystemMetadataUnavailableError");
-    expect(yield* tagOf([path.join(cwd, "file.txt")])).toBe("FilesystemMetadataUnavailableError");
+    const chips = (request: string, count: number) =>
+      service.getMetadata({
+        paths: Array.from({ length: count }, (_, index) =>
+          path.join(cwd, `chip-${request}-${index}`),
+        ),
+      });
+
+    // Two stuck lookups leave a lane, so another thread's chips are still answered.
+    const two = yield* chips("a", 2).pipe(Effect.forkChild);
+    yield* Deferred.await(started[0]);
+    expect(yield* service.getMetadata({ paths: [file, cwd] })).toEqual({
+      entries: [found, { kind: "directory" }],
+    });
+
+    // Two more requests get the one lane that is left, not the other fourteen threads' worth.
+    const more = yield* Effect.forEach([chips("b", 8), chips("c", 8)], (request) => request, {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkChild);
+    yield* Deferred.await(started[1]);
+    expect((yield* service.readFile({ cwd, relativePath: "file.txt" })).contents).toBe("hello");
+
+    // Lookups nobody waits for any more are dropped from the queue instead of taking the lanes later.
+    yield* Fiber.interrupt(more);
+    yield* Deferred.succeed(mountAnswers, undefined);
+    expect(yield* Fiber.join(two)).toEqual({ entries: [found, found] });
+    expect(yield* service.getMetadata({ paths: [file] })).toEqual({ entries: [found] });
+    expect(lookups).toBe(3);
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -2,11 +2,10 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import {
-  type FilesystemEntryMetadata,
-  type FilesystemGetMetadataInput,
-  type FilesystemGetMetadataResult,
-  FilesystemMetadataUnavailableError,
+import type {
+  FilesystemEntryMetadata,
+  FilesystemGetMetadataInput,
+  FilesystemGetMetadataResult,
 } from "@t3tools/contracts/filesystem";
 import type {
   ProjectReadFileInput,
@@ -20,7 +19,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -41,24 +39,14 @@ import { toHostDrivePath } from "./hostDrivePath.ts";
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // A file that was opened below the read limit can grow past it while somebody types.
 const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
-// A read whose bytes never arrive (a stalled iCloud sync) or a lookup on a mount that stopped answering
-// holds a libuv pool thread until the OS answers; no timeout or interruption frees it. Reads and chip
-// lookups get two lanes each and three between them: neither starves the other, and one thread of
-// the default four stays free for the rest of the server.
+// Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
+// libuv pool thread until the OS answers; no timeout or interruption frees it. Two lanes leave half of
+// the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
-const METADATA_LANES = 2;
-const FILE_SYSTEM_LANES = 3;
+// A lookup on a mount that stopped answering holds its pool thread the same way. Three lanes for all
+// requests keep one thread of the default four free, and a lane free while two lookups are stuck.
+const METADATA_LANES = 3;
 const FILE_READ_TIMEOUT = "10 seconds";
-const METADATA_TIMEOUT = "10 seconds";
-
-interface MetadataLookup {
-  /** Set as soon as it is known, which for a file is before its header is read. */
-  entry: FilesystemEntryMetadata | null | undefined;
-  readonly done: Deferred.Deferred<void>;
-  running: boolean;
-  /** It held its lane when a request's deadline passed. */
-  stuck: boolean;
-}
 const decodeBase64 = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
@@ -173,10 +161,9 @@ export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 export class WorkspaceFileSystem extends Context.Service<
   WorkspaceFileSystem,
   {
-    /** Fails when a path's file system does not answer in time; `null` is only ever a known miss. */
     readonly getMetadata: (
       input: FilesystemGetMetadataInput,
-    ) => Effect.Effect<FilesystemGetMetadataResult, FilesystemMetadataUnavailableError>;
+    ) => Effect.Effect<FilesystemGetMetadataResult>;
 
     readonly readFile: (
       input: ProjectReadFileInput,
@@ -302,86 +289,82 @@ export const make = Effect.gen(function* () {
 
   const readLanes = yield* Semaphore.make(FILE_READ_LANES);
   const metadataLanes = yield* Semaphore.make(METADATA_LANES);
-  const fileSystemLanes = yield* Semaphore.make(FILE_SYSTEM_LANES);
 
-  // The read runs detached, so one the caller stopped waiting for keeps its lanes until the OS call returns.
+  // The work runs detached, so one the caller stopped waiting for keeps its lane until the OS call
+  // returns. A caller that leaves while still queued starts nothing.
+  const inLane =
+    (lanes: Semaphore.Semaphore) =>
+    <A, E>(work: Effect.Effect<A, E>) =>
+      Effect.uninterruptibleMask((restore) =>
+        restore(lanes.take(1)).pipe(
+          Effect.andThen(Effect.forkDetach(Effect.ensuring(work, lanes.release(1)))),
+          Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
+        ),
+      );
   const inReadLane = <A, E>(read: Effect.Effect<A, E>) =>
-    Effect.uninterruptibleMask((restore) =>
-      restore(readLanes.take(1)).pipe(
-        Effect.andThen(
-          restore(fileSystemLanes.take(1)).pipe(Effect.onInterrupt(() => readLanes.release(1))),
-        ),
-        Effect.andThen(
-          Effect.forkDetach(
-            Effect.ensuring(read, Effect.andThen(fileSystemLanes.release(1), readLanes.release(1))),
-          ),
-        ),
-        Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
-      ),
-    ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
+    inLane(readLanes)(read).pipe(Effect.timeout(FILE_READ_TIMEOUT));
+  // No deadline: a lookup has no answer but the file system's, and clients act on "missing".
+  const inMetadataLane = inLane(metadataLanes);
 
-  // One lookup per path, shared by every request that asks while it runs: a client that asks again
-  // for a path whose mount does not answer must not take the second lane with it.
-  const lookups = new Map<string, MetadataLookup>();
-  let stuckLookups = 0;
-
-  // Makes one OS call at a time: a lane stands for one pool thread. Untraced: it runs for every chip path.
-  const runLookup = Effect.fnUntraced(
-    function* (
-      lookup: MetadataLookup,
-      hostPath: string,
-      realInternalDirs: Effect.Effect<{ readonly stateDir: string; readonly secretsDir: string }>,
-    ) {
-      lookup.running = true;
-      const stat = yield* fileSystem.stat(hostPath).pipe(Effect.option);
-      if (stat._tag === "None") return null;
-      // Server state files answer like missing paths, as readFile refuses them.
-      const realPath = yield* serverInternalPaths.realPath(hostPath);
-      if (serverInternalPaths.contains(yield* realInternalDirs, realPath)) return null;
-      if (stat.value.type === "Directory") return { kind: "directory" } as const;
-      if (stat.value.type !== "File") return { kind: "other" } as const;
-      const file = { kind: "file", byteLength: Number(stat.value.size) } as const;
-      if (path.extname(hostPath) !== "" || !(stat.value.size > 0)) return file;
-      // A file whose first bytes never arrive is still a file.
-      lookup.entry = file;
-      const mimeType = yield* Effect.tryPromise({
-        try: async () => {
-          const handle = await NodeFSP.open(
-            hostPath,
-            NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
-          );
-          try {
-            if (!(await handle.stat()).isFile()) return undefined;
-            const buffer = Buffer.alloc(512);
-            const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-            return fileHeaderMimeType(buffer.subarray(0, bytesRead));
-          } finally {
-            await handle.close();
-          }
-        },
-        catch: () => undefined,
-      }).pipe(Effect.orElseSucceed(() => undefined));
-      return mimeType === undefined ? file : { ...file, mimeType };
-    },
-    (work, lookup, hostPath) =>
-      work.pipe(
-        fileSystemLanes.withPermits(1),
-        metadataLanes.withPermits(1),
-        Effect.exit,
-        Effect.map((exit) => {
-          if (exit._tag === "Success") lookup.entry = exit.value;
-          lookups.delete(hostPath);
-          if (lookup.stuck) stuckLookups--;
-          Deferred.doneUnsafe(lookup.done, Effect.void);
+  const metadataForPath = Effect.fnUntraced(function* (
+    requestedPath: string,
+    realInternalDirs: Effect.Effect<{ readonly stateDir: string; readonly secretsDir: string }>,
+  ) {
+    const expandedPath = expandHomePath(
+      yield* toHostPath(requestedPath),
+      yield* HostProcess.HomeDirectory,
+    );
+    // Chips ask as soon as an agent's message renders, and touching a network
+    // path makes Windows sign in to its host with the user's NTLM credentials.
+    if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
+    // One OS call at a time: a lane stands for one pool thread.
+    const stat = yield* inMetadataLane(
+      Effect.gen(function* () {
+        const stat = yield* fileSystem.stat(expandedPath).pipe(Effect.option);
+        if (stat._tag === "None") return stat;
+        // Server state files answer like missing paths, as readFile refuses them.
+        const realPath = yield* serverInternalPaths.realPath(expandedPath);
+        return serverInternalPaths.contains(yield* realInternalDirs, realPath)
+          ? Option.none()
+          : stat;
+      }),
+    );
+    if (stat._tag === "None") return null;
+    if (stat.value.type === "Directory") return { kind: "directory" } as const;
+    if (stat.value.type !== "File") return { kind: "other" } as const;
+    let mimeType: string | undefined;
+    if (path.extname(expandedPath) === "" && stat.value.size > 0) {
+      mimeType = yield* inReadLane(
+        Effect.tryPromise({
+          try: async () => {
+            const handle = await NodeFSP.open(
+              expandedPath,
+              NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
+            );
+            try {
+              if (!(await handle.stat()).isFile()) return undefined;
+              const buffer = Buffer.alloc(512);
+              const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+              return fileHeaderMimeType(buffer.subarray(0, bytesRead));
+            } finally {
+              await handle.close();
+            }
+          },
+          catch: () => undefined,
         }),
-      ),
-  );
+      ).pipe(Effect.orElseSucceed(() => undefined));
+    }
+    return {
+      kind: "file",
+      byteLength: Number(stat.value.size),
+      ...(mimeType === undefined ? {} : { mimeType }),
+    } satisfies FilesystemEntryMetadata;
+  });
 
   const getMetadata: WorkspaceFileSystem["Service"]["getMetadata"] = Effect.fn(
     "WorkspaceFileSystem.getMetadata",
   )(function* (input) {
     const paths = [...new Set(input.paths)];
-    const home = yield* HostProcess.HomeDirectory;
     // Resolved once for the batch, by the first path that exists, inside that path's lane.
     const realInternalDirs = yield* Effect.cached(
       Effect.all({
@@ -389,57 +372,12 @@ export const make = Effect.gen(function* () {
         secretsDir: serverInternalPaths.realPath(serverInternalPaths.secretsDir),
       }),
     );
-    const found = yield* Effect.forEach(
+    const entries = yield* Effect.forEach(
       paths,
-      Effect.fnUntraced(function* (requestedPath) {
-        const hostPath = expandHomePath(yield* toHostPath(requestedPath), home);
-        // Chips ask as soon as an agent's message renders, and touching a network
-        // path makes Windows sign in to its host with the user's NTLM credentials.
-        if (!path.isAbsolute(hostPath) || isNetworkPath(hostPath)) return null;
-        const existing = lookups.get(hostPath);
-        if (existing?.running) return existing;
-        // Both lanes wait on the OS: say so now, so that a file link still opens as written.
-        if (stuckLookups >= METADATA_LANES) {
-          return yield* new FilesystemMetadataUnavailableError({ path: requestedPath });
-        }
-        if (existing) return existing;
-        const lookup: MetadataLookup = {
-          entry: undefined,
-          done: Deferred.makeUnsafe(),
-          running: false,
-          stuck: false,
-        };
-        lookups.set(hostPath, lookup);
-        // Detached: a started OS call cannot be stopped, and the next request may wait for it too.
-        yield* Effect.forkDetach(runLookup(lookup, hostPath, realInternalDirs));
-        return lookup;
-      }),
+      (requestedPath) => metadataForPath(requestedPath, realInternalDirs),
       { concurrency: 8 },
     );
-    yield* Effect.forEach(
-      found,
-      (lookup) =>
-        lookup === null || (lookup.stuck && lookup.entry !== undefined)
-          ? Effect.void
-          : Deferred.await(lookup.done),
-      { discard: true },
-    ).pipe(Effect.timeoutOption(METADATA_TIMEOUT));
-    for (const lookup of found) {
-      if (lookup === null || !lookup.running || lookup.stuck) continue;
-      if (Deferred.isDoneUnsafe(lookup.done)) continue;
-      lookup.stuck = true;
-      stuckLookups++;
-    }
-    const byPath = new Map<string, FilesystemEntryMetadata | null>();
-    for (const [index, lookup] of found.entries()) {
-      const requestedPath = paths[index]!;
-      const entry = lookup === null ? null : lookup.entry;
-      // Not null: a client that is told a path is missing goes looking for the file elsewhere.
-      if (entry === undefined) {
-        return yield* new FilesystemMetadataUnavailableError({ path: requestedPath });
-      }
-      byPath.set(requestedPath, entry);
-    }
+    const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });
 
