@@ -99,23 +99,24 @@ class T3WorkShimmerView(context: Context, appContext: AppContext) : ExpoView(con
     running = next
     handler.removeCallbacks(advance)
     step = 0
-    // The tint only keeps to the row's own pixels when the row is alone in a layer.
-    setLayerType(if (next) LAYER_TYPE_HARDWARE else LAYER_TYPE_NONE, null)
     invalidate()
     if (next) handler.postDelayed(advance, STEP_MS)
   }
 
   override fun dispatchDraw(canvas: Canvas) {
-    super.dispatchDraw(canvas)
-    if (step == 0 || paint.shader == null) return
     // Step 0 and the last step both sit just off the content.
     val x = -bandWidth + step.toFloat() / STEPS * (width + bandWidth)
-    if (x >= width) return
-    canvas.save()
+    if (step == 0 || x >= width || paint.shader == null) {
+      super.dispatchDraw(canvas)
+      return
+    }
+    // The tint only keeps to the row's own pixels when the row is drawn alone into a layer.
+    val layer = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
+    super.dispatchDraw(canvas)
     canvas.clipRect(highlightInset * density, 0f, width.toFloat(), height.toFloat())
     canvas.translate(x, 0f)
     canvas.drawRect(0f, 0f, bandWidth, height.toFloat(), paint)
-    canvas.restore()
+    canvas.restoreToCount(layer)
   }
 
   private companion object {
