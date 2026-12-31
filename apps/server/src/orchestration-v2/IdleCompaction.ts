@@ -8,6 +8,7 @@ import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
+import { isCompactionPrompt } from "@t3tools/shared/composerTrigger";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
@@ -117,7 +118,7 @@ export function idleCompactionWindow(
     return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
-  if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
+  if (message === undefined || isCompactionPrompt(message, "claudeAgent")) return null;
   // Delegated children report later as their own message, so they never count as native work.
   const pendingNativeBackgroundWork = derivePendingBackgroundWork({
     latestRun,

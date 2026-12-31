@@ -130,6 +130,7 @@ import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   formatClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
+import { isCompactionPrompt } from "@t3tools/shared/composerTrigger";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
   TrimmedNonEmptyString,
@@ -15914,11 +15915,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // Claude Code echoes /compact's stdout ("Not enough messages to compact.") as a
           // synthetic assistant message. The compaction item reports that outcome; it is not a
-          // reply.
+          // reply. With instructions, Claude can also refuse before an item exists; that stays.
           if (
             message.type === "assistant" &&
             "local_command_source" in message &&
-            isCompactionCommandMessage({ role: "user", ...context.input.message })
+            (isCompactionCommandMessage({ role: "user", ...context.input.message }) ||
+              (isCompactionPrompt(context.input.message, CLAUDE_PROVIDER) &&
+                (context.compactionFailure !== null ||
+                  (yield* Ref.get(interruptedTurns)).has(context.providerTurnId))))
           ) {
             return;
           }

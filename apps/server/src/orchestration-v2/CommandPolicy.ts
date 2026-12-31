@@ -10,7 +10,7 @@ import {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isCompactionPrompt, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
@@ -90,6 +90,31 @@ export function isNativeMaintenanceCommand(message: {
   );
 }
 
+type RunPromptRecords = Pick<OrchestrationV2ThreadProjection, "messages" | "providerThreads">;
+
+/** Whether the run is a compaction the user asked for, with or without instructions. */
+export function isCompactionRun(
+  { messages, providerThreads }: RunPromptRecords,
+  run: Pick<OrchestrationV2Run, "userMessageId" | "providerInstanceId"> | undefined,
+): boolean {
+  const message = messages.find((candidate) => candidate.id === run?.userMessageId);
+  const driver = providerThreads.find(
+    (candidate) => candidate.providerInstanceId === run?.providerInstanceId,
+  )?.driver;
+  return message !== undefined && isCompactionPrompt(message, driver);
+}
+
+/** Whether the run is a compaction or sign-out, which cannot take steers. */
+export function isNativeMaintenanceRun(
+  records: RunPromptRecords,
+  run: Parameters<typeof isCompactionRun>[1],
+): boolean {
+  const message = records.messages.find((candidate) => candidate.id === run?.userMessageId);
+  return (
+    message !== undefined && (isNativeMaintenanceCommand(message) || isCompactionRun(records, run))
+  );
+}
+
 /**
  * A goal command sent into active work stops that work when it starts or
  * replaces goal work, or ends a goal that is driving the run.
@@ -138,8 +163,7 @@ export function resolveMessageDispatchIntent(
   if (mode.type !== "steer_active") return mode;
   // Compaction and sign-out cannot accept steers; queue follow-ups.
   const target = projection.runs.find((run) => run.id === mode.targetRunId);
-  const targetMessage = projection.messages.find((message) => message.id === target?.userMessageId);
-  if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
+  if (isNativeMaintenanceRun(projection, target)) {
     return { type: "queue_after_active" };
   }
   // A provider that can neither steer nor restart its turn takes the message after the turn.
@@ -237,7 +261,7 @@ export function unattendedSteerAllowed(
   const turns = providerTurnCapabilities(projection, target);
   return (
     targetMessage !== undefined &&
-    !isNativeMaintenanceCommand(targetMessage) &&
+    !isNativeMaintenanceRun(projection, target) &&
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
     ) &&

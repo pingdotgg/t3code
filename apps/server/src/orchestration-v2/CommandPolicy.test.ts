@@ -231,12 +231,22 @@ it.each([
   }
 });
 
-it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
+it.each([
+  ["/compact", "codex", true],
+  ["/compact keep the plan", "claudeAgent", true],
+  // Codex reads instructions as an ordinary message.
+  ["/compact keep the plan", "codex", false],
+  ["/compacting is slow", "claudeAgent", false],
+] as const)("a steer sent while %j runs on %s waits: %s", (text, driver, waits) => {
   const projection = dispatchProjection(baseCapabilities);
   const maintenance = {
     ...projection,
     messages: [{ id: userMessageId, text, attachments: [] }],
+    providerThreads: projection.providerThreads.map((thread) => ({ ...thread, driver })),
   } as unknown as OrchestrationV2ThreadProjection;
+  const expected = waits
+    ? ({ type: "queue_after_active" } as const)
+    : ({ type: "steer_active", targetRunId: activeRunId } as const);
   for (const deliveryIntent of ["auto", "steer"] as const) {
     assert.deepEqual(
       CommandPolicy.resolveMessageDispatchIntent(
@@ -244,7 +254,7 @@ it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
         { type: "start_immediately" },
         deliveryIntent,
       ),
-      { type: "queue_after_active" },
+      expected,
     );
   }
   assert.deepEqual(
@@ -252,7 +262,7 @@ it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
       type: "steer_active",
       targetRunId: activeRunId,
     }),
-    { type: "queue_after_active" },
+    expected,
   );
   assert.deepEqual(
     CommandPolicy.resolveMessageDispatchIntent(
