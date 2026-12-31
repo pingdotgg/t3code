@@ -2437,6 +2437,15 @@ function paletteSettling(
   );
 }
 
+/** apps/web's `holdOrder`: the pointer touched the results while the order could still move. */
+const touchedResults = (
+  model: CommandPaletteModel,
+  queries: Pick<PaletteResults, "messages" | "messagesAcross">,
+) =>
+  paletteSettling(model, queries)
+    ? CommandPaletteMessage.SettledMessageOrder({ query: model.query.trim() })
+    : undefined;
+
 const CommandPaletteDef = Html.component({
   name: "CommandPalette",
   props: CommandPaletteProps,
@@ -3117,13 +3126,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       }).run(...revealRow(itemsOf($)[0]?.id)),
     HoveredItem: ($, { index }) => {
       const items = itemsOf($);
-      return index === activeIndexIn($.model, items)
-        ? $.model
-        : $.evolve({
-            activeIndex: index,
-            activeItem: items[index]?.id ?? null,
-            messageOrder: messageOrderNow($, true),
-          });
+      if (index === activeIndexIn($.model, items)) {
+        // apps/web: the pointer on the highlighted row still holds the results' order.
+        return paletteSettling($.model, $.queries)
+          ? $.evolve({ messageOrder: messageOrderNow($, true) })
+          : $.model;
+      }
+      return $.evolve({
+        activeIndex: index,
+        activeItem: items[index]?.id ?? null,
+        messageOrder: messageOrderNow($, true),
+      });
     },
     PressedEnd: ($) => {
       const items = itemsOf($);
@@ -4060,6 +4073,10 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                 : h.div
                     .attr("id", "command-palette-results")
                     .attr("role", "listbox")
+                    // apps/web: touching the results, even the highlighted row, holds their order.
+                    .on("pointermove", () => touchedResults(model, h.queries))
+                    .on("pointerdown", () => touchedResults(model, h.queries))
+                    .on("scroll", () => touchedResults(model, h.queries))
                     .class(
                       "max-h-[min(28rem,70vh)] min-h-0 scroll-py-2 overflow-y-auto overflow-x-hidden overscroll-y-contain rounded-t-xl not-empty:p-2",
                     )

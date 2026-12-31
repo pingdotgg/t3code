@@ -490,7 +490,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedRowLeases: { rows: Schema.Array(Schema.String) },
   EnteredSearchResultFileDrop: { thread: ScopedThreadRef },
   LeftSearchResultFileDrop: { thread: ScopedThreadRef },
-  /** The settle window passed while a machine was still answering `query`. */
+  /** The settle window passed, or the pointer touched the results, while a machine was still answering `query`. */
   SettledMessageOrder: { query: Schema.String },
   FocusedSearch: {},
   BlurredSearch: {},

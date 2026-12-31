@@ -6,6 +6,10 @@ import * as Component from "effect/ui/Component";
 import * as Router from "effect/ui/Router";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as Story from "effect/ui/testing/Story";
+import * as Locator from "effect/ui/testing/Locator";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import type * as View from "effect/ui/View";
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -60,6 +64,7 @@ import {
 
 const saved = SidebarMessage.SavedGroupDialog({ failed: [], message: null });
 import { Toast } from "../ui/index.ts";
+import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 import type { SidebarProps } from "./sidebar/sidebarSchema.ts";
 
 const NOW = "2026-11-26T04:00:00.000Z";
@@ -148,7 +153,9 @@ type SearchArgs = {
 };
 
 /** The message search's args, one per machine it asks, for the search as typed now. */
-const searchArgs = (cursor: ReturnType<typeof story>) =>
+const searchArgs = (cursor: {
+  readonly queryInfo: ReadonlyArray<{ readonly name: string; readonly args: unknown }>;
+}) =>
   ["messageSearch", "messageSearchAcross"].flatMap(
     (name) =>
       (cursor.queryInfo.find((info) => info.name === name)?.args ??
@@ -1424,6 +1431,100 @@ describe("Sidebar", () => {
       }),
     );
   });
+
+  it.effect(
+    "the pointer on the results holds their order while a slower machine answers, as apps/web (#63734)",
+    () =>
+      Effect.gen(function* () {
+        const remote = EnvironmentId.make("remote");
+        const remoteThread = {
+          ...threads[1]!,
+          ref: { environmentId: remote, threadId: ThreadId.make("remote-thread") },
+        };
+        const s = yield* HtmlScene.make(SidebarNoDeps, {
+          ...props,
+          projects: [
+            ...projects,
+            sidebarProjectOf({ ...project("remote-project", "infra"), environmentId: remote }),
+          ],
+          threads: [...threads, remoteThread],
+        });
+        // The list's measuring mounts run in the browser; this scene only checks what it renders.
+        const nodesOf = (
+          node: View.Node<unknown, unknown>,
+        ): ReadonlyArray<View.Node<unknown, unknown>> =>
+          node._tag === "Element" ? [node, ...node.children.flatMap(nodesOf)] : [node];
+        const acknowledgeMounts = () => {
+          for (const node of nodesOf(s.view)) {
+            if (node._tag !== "Element" || node.mount === undefined) continue;
+            const id = node.attrs["id"];
+            if (id === undefined) s.expectMount(node.mount);
+            else s.expectMount(Locator.attr("id", id), node.mount);
+          }
+        };
+        s.shared(I18n, { locale: "en" })
+          .shared(AppClock, NOW)
+          .shared(StoredSidebarWidth, 256)
+          .shared(StoredSettledShelf, false)
+          .shared(StoredSnoozedShelf, false)
+          .shared(StoredWorkingShelf, false)
+          .shared(StoredCollapsedGroups, [])
+          .shared(StoredSearchHistory, searchHistoryFile([]))
+          .shared(StoredWrappedOpened, true)
+          .keepPending("config")
+          .keepPending("configs")
+          .keepPending("finalPullRequests");
+        acknowledgeMounts();
+        s.fire(HtmlLocator.label("Search threads"), "input", { value: "zebra" }).keepPending(
+          "messageSearchAcross",
+        );
+        acknowledgeMounts();
+        const asked = searchArgs(s);
+        s.loaded(
+          "messageSearchAcross",
+          asked.find((args) => args.environmentId === remote)!,
+          {
+            matches: [
+              {
+                thread: remoteThread.ref,
+                snippet: "zebras",
+                source: "user" as const,
+                quality: 0.3,
+              },
+            ],
+            threads: [],
+          },
+        );
+        acknowledgeMounts();
+        // The pointer moves over the only result, which the search already highlighted.
+        const highlighted = Locator.attr("aria-selected", "true");
+        s.fire(highlighted, "pointermove", {
+          button: 0,
+          x: 4,
+          y: 4,
+          shift: false,
+          ctrl: false,
+          alt: false,
+          meta: false,
+        });
+        s.loaded(
+          "messageSearchAcross",
+          asked.find((args) => args.environmentId === LOCAL_ENVIRONMENT_ID)!,
+          {
+            matches: [
+              { thread: first!.ref, snippet: "a zebra", source: "user" as const, quality: 1 },
+            ],
+            threads: [],
+          },
+        );
+        // The better match arrived after the pointer touched the list, so it stays below.
+        const shown = s
+          .all(HtmlLocator.role("option"))
+          .map((option) => (Locator.textOf(option).includes(first!.title) ? "own" : "remote"));
+        assert.deepStrictEqual(shown, ["remote", "own"]);
+        acknowledgeMounts();
+      }),
+  );
 
   it("search skips every machine's No project name and sends machine names, as apps/web", () => {
     const remote = EnvironmentId.make("remote");

@@ -2191,6 +2191,8 @@ export function SearchResultRow(
     readonly highlighted: boolean;
     /** The arrow keys moved the highlight here. */
     readonly keyboardHighlighted: boolean;
+    /** The results can still re-rank, so the pointer on any row, this one too, holds them. */
+    readonly holdsOrder: boolean;
     /** A file drag is over the row. */
     readonly fileDragOver: boolean;
     /** The search as typed, which a pull request number shows for. */
@@ -2263,7 +2265,7 @@ export function SearchResultRow(
       options.fileDragOver && !view.isActive ? "bg-sidebar-row-hover" : "",
     )
     .on("pointermove", () =>
-      options.highlighted
+      options.highlighted && !options.holdsOrder
         ? undefined
         : SidebarMessage.HighlightedSearchResult({ thread: thread.ref }),
     )
