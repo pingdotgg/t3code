@@ -36,6 +36,7 @@ const connected = {
   origin: null,
   protocol: "quic",
   connectedOrConfiguredAt: Effect.succeed(0),
+  tunnelChanged: Effect.succeed(false),
 };
 const notConnected = {
   pid: 1,
@@ -44,6 +45,7 @@ const notConnected = {
   origin: null,
   protocol: null,
   connectedOrConfiguredAt: Effect.succeed(0),
+  tunnelChanged: Effect.succeed(false),
 };
 const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   managedTunnelConfigured: true,
@@ -250,14 +252,14 @@ describe("ConnectReachability latest result", () => {
   );
 
   it.effect("keeps a failure across cloudflared restarts until the tunnel changes", () => {
-    let connectedOrConfiguredAt = 0;
+    let changed = false;
     const layer = reachabilityLayer(
       Effect.die("unexpected HTTP request"),
       () => Effect.succeed(false),
       {
         connector: {
           ...notConnected,
-          connectedOrConfiguredAt: Effect.sync(() => connectedOrConfiguredAt),
+          tunnelChanged: Effect.sync(() => changed),
         },
         edgeReachable: false,
       },
@@ -271,7 +273,7 @@ describe("ConnectReachability latest result", () => {
       expect(
         Option.getOrNull(yield* reachability.latest({ configured: true, connectorPid: null })),
       ).toEqual(failed);
-      connectedOrConfiguredAt = 1;
+      changed = true;
       expect(Option.isNone(yield* reachability.latest(restarted))).toBe(true);
     }).pipe(Effect.provide(layer));
   });

@@ -353,7 +353,7 @@ const make = Effect.gen(function* () {
       readonly hostname: string | null;
       readonly result: EnvironmentConnectReachability;
       readonly notConnectedSince: number | null;
-      /** Whether the tunnel connected, or was set up again, since this check. */
+      /** Whether the tunnel connected, or was set up again, since this check began. */
       readonly tunnelChanged: Effect.Effect<boolean>;
     }>(),
   );
@@ -645,9 +645,6 @@ const make = Effect.gen(function* () {
     const connectedOrConfiguredAt = facts.connector
       ? yield* facts.connector.connectedOrConfiguredAt
       : 0;
-    const tunnelChanged = facts.connector
-      ? Effect.map(facts.connector.connectedOrConfiguredAt, (at) => at !== connectedOrConfiguredAt)
-      : Effect.succeed(true);
     const { previous, result } = yield* SubscriptionRef.modify(latestRef, (current) => {
       const nowMillis = DateTime.toEpochMillis(now);
       const last = Option.getOrNull(current);
@@ -671,7 +668,7 @@ const make = Effect.gen(function* () {
               result,
               hostname,
               notConnectedSince: since,
-              tunnelChanged,
+              tunnelChanged: facts.connector?.tunnelChanged ?? Effect.succeed(true),
             }),
       ];
     });
