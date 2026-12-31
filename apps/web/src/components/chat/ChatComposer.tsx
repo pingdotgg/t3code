@@ -4560,7 +4560,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               ? offersLinks &&
                 mayLink &&
                 appAtomRegistry.get(offersLinkedEnvironmentsAtom(ref.environmentId))
-                ? gt`This thread is too large to attach. Link ${{ here }} to ${{ there }} in Settings → Connections, then drop it again to add it as a reference.`
+                ? gt`This thread is too large to attach. Link ${{ here }} to ${{ there }} in Settings → ${{ page: gt`Environments` }}, then drop it again to add it as a reference.`
                 : gt`This thread exceeds the attachment size limit. Try a shorter thread.`
               : gt`Check that its environment is connected and up to date, then try again.`,
         });
