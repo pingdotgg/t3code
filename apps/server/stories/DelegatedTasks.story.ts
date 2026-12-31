@@ -1556,6 +1556,73 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect.each([
+    { process: "its own process", shared: false },
+    { process: "a shared process", shared: true },
+  ])("a delegated native resume that never answers in $process fails", ({ shared }) => {
+    const parent = Thread.ref(`stalled-resume-parent-${shared}`);
+    const child = Thread.ref(`stalled-resume-child-${shared}`);
+    const resumes = (thread: ThreadId) => [
+      Story.call(Provider.resumeThread, { threadId: thread }),
+      Story.succeed(Provider.resumeThread),
+    ];
+    let nativeThreadId: string | undefined;
+    return Story.make({
+      name: `delegated-stalled-resume-${shared}`,
+      providers: {
+        codex: {
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: shared } },
+          scriptResumeThread: true,
+          idleTimeoutMs: 30 * 60_000,
+        },
+      },
+    })(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      ...(shared ? [Story.emit(Provider.streamEnded(child))] : []),
+
+      Story.when(Thread.send(child, "check the tests")),
+      Story.call(Provider.resumeThread, { threadId: child }),
+      Story.projection(child, (p) => {
+        nativeThreadId = p.providerThreads[0]?.nativeThreadRef?.nativeId ?? undefined;
+        assert.isDefined(nativeThreadId);
+      }),
+      Story.advance("10 minutes"),
+      ...(shared
+        ? [
+            Story.call(Provider.unloadThread, { threadId: child }),
+            Story.runs(child, ["completed", "starting"]),
+            Story.succeed(Provider.unloadThread),
+            ...resumes(parent),
+          ]
+        : []),
+      Story.turnStarts(parent, /did not start the delegated turn/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(child, ["completed", "failed"]),
+      Story.projection(child, (p) => {
+        const error = p.turnItems.findLast((item) => item.type === "error");
+        assert.equal(error?.failure.code, "provider_start_timeout");
+        assert.isEmpty(p.contextHandoffs);
+      }),
+
+      Story.when(Thread.send(child, "try again")),
+      ...resumes(child),
+      Story.turnStarts(child, /try again$/),
+      Story.projection(child, (p) => {
+        assert.equal(p.providerThreads[0]?.nativeThreadRef?.nativeId, nativeThreadId);
+      }),
+      Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /TESTS_REVIEWED/),
+    );
+  });
+
   it.effect("keeps a finished delegate's session until its detached command ends", () => {
     let commandRunning = true;
     const detachedCommandStory = Story.make({
