@@ -1370,14 +1370,16 @@ it("a delegated thread names its source by the environment's current name in bot
 });
 
 it.each([
-  ["its file finishes uploading", true],
-  ["the thread's earlier command is answered", false],
-])("a sent message keeps its prompt in the saved draft until %s", async (_until, hasFile) => {
-  const thread = threadWithHistory(hasFile ? "thread-56383" : "thread-behind-command", 1);
+  ["its file finishes uploading", "upload"],
+  ["the thread's earlier command is answered", "visit"],
+  ["the side chat is created", "fork"],
+])("a sent message keeps its prompt in the saved draft until %s", async (_until, pending) => {
+  const thread = threadWithHistory(`thread-behind-${pending}`, 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    holdCommand: (command) => command.type === "thread.visit",
+    holdCommand: (command) =>
+      command.type === (pending === "fork" ? "thread.fork" : "thread.visit"),
   });
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   using _mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
@@ -1388,7 +1390,7 @@ it.each([
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await userEvent.click(editor);
-  if (hasFile) {
+  if (pending === "upload") {
     const input = document.querySelector<HTMLInputElement>(
       'form[data-chat-composer-form] input[type="file"]',
     );
@@ -1399,14 +1401,41 @@ it.each([
     await expect.element(page.getByText("build.log").first()).toBeVisible();
     await userEvent.click(editor);
   }
-  await insertText("Summarise the slowest steps");
+  const prompt =
+    pending === "fork" ? "/side Summarise the slowest steps" : "Summarise the slowest steps";
+  await insertText(prompt);
   await userEvent.keyboard("{Enter}");
   // The composer is empty again; a reload must still bring back the unsent prompt.
   await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));
+  if (pending === "fork") {
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().map((sent) => sent.type)).toContain("thread.fork"),
+    );
+  }
   expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
-  expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
+  expect(readComposerDraftPrompt(threadRef)).toContain(prompt);
+});
+
+it("/side does not restore a dispatched question while waiting for its reply", async () => {
+  const thread = threadWithHistory("side-dispatched", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("/side Summarise the slowest steps");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().filter((sent) => sent.type === "message.dispatch")).toHaveLength(1),
+  );
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
+  expect(readComposerDraftPrompt(threadRef)).toBe("");
 });
 
 it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", async () => {

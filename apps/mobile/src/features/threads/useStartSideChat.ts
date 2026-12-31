@@ -47,6 +47,7 @@ export type SideChatMessage = Pick<
   "text" | "attachments" | "context"
 > & {
   readonly titleSeed: string;
+  readonly onSent: () => void;
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
 };
 
@@ -194,7 +195,7 @@ export function useStartSideChat() {
         return false;
       }
     }
-    const { titleSeed, draftAttachments: _draftAttachments, ...content } = message;
+    const { titleSeed, draftAttachments: _draftAttachments, onSent, ...content } = message;
     const turnId = CommandId.make(uuidv4());
     const messageId = MessageId.make(uuidv4());
 
@@ -211,6 +212,7 @@ export function useStartSideChat() {
         interactionMode: "default",
         createdAt: new Date().toISOString(),
         resendAfterSocketLoss: false,
+        onSent,
       },
     });
     if (turn._tag === "Failure") {

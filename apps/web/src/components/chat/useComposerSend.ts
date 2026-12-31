@@ -475,6 +475,15 @@ export function useComposerSend(input: ComposerSendInput) {
     composer.resetCursorState({ prompt, ...cursorState });
     return true;
   };
+  const clearDraftForSend = () => {
+    let markMessageSent!: () => void;
+    const messageSent = new Promise<void>((resolve) => {
+      markMessageSent = resolve;
+    });
+    clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent });
+    writeToEditor("");
+    return markMessageSent;
+  };
   const onSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
@@ -757,11 +766,7 @@ export function useComposerSend(input: ComposerSendInput) {
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       const wasFollowUpDraft = sendsDraft && isFollowUpDraft(composerDraftTarget);
-      // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
-      if (sendsDraft) {
-        clearComposerDraftContent(composerDraftTarget);
-        writeToEditor("");
-      }
+      const markMessageSent = sendsDraft ? clearDraftForSend() : undefined;
       const started = await settlePromise(async () => {
         if (!hasSendableContent) return onSideChat(undefined);
         const attachments = await prepareTurnAttachments({
@@ -774,6 +779,7 @@ export function useComposerSend(input: ComposerSendInput) {
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
         return onSideChat({
+          onSent: markMessageSent,
           attachments,
           // In-place image edits retain the draft id but change the cached byte fingerprint.
           draftAttachments: snapshot.attachments.map((attachment) =>
@@ -792,6 +798,7 @@ export function useComposerSend(input: ComposerSendInput) {
           titleSeed: deriveComposerSendTitle(snapshot, m),
         });
       }).finally(() => {
+        markMessageSent?.();
         sendInFlightRef.current = false;
       });
       const startedOk = started._tag === "Success" && started.value;
@@ -1615,12 +1622,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
-    let markMessageSent!: () => void;
-    const messageSent = new Promise<void>((resolve) => {
-      markMessageSent = resolve;
-    });
-    clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent });
-    writeToEditor("");
+    const markMessageSent = clearDraftForSend();
 
     const title = deriveComposerSendTitle(sendSnapshot, m);
     const threadCreateModelSelection = createModelSelection(

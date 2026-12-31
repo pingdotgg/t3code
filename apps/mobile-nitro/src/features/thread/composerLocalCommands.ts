@@ -193,6 +193,7 @@ function failureMessage(
 export async function startSideChat(
   input: {
     readonly source: ScopedThreadRef;
+    readonly onSent: () => void;
     readonly prompt: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
@@ -354,6 +355,7 @@ export async function startSideChat(
         interactionMode: "default",
         createdAt: new Date().toISOString(),
         resendAfterSocketLoss: false,
+        onSent: input.onSent,
       },
     },
     { reportFailure: false },

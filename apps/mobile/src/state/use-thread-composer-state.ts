@@ -99,6 +99,7 @@ import {
   clearComposerDraft,
   clearComposerDraftContent,
   flushComposerDrafts,
+  keepUnsentSideChat,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
   isFreshSessionPending,
@@ -789,6 +790,7 @@ export function useThreadComposerState(input: {
         const fileHolds = attachments
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
+        const onSent = keepUnsentSideChat(threadKey, draft);
         const starting = settlePromise(async () => {
           const prepared = await Effect.runPromise(
             prepareTurnAttachments({
@@ -812,6 +814,7 @@ export function useThreadComposerState(input: {
               ),
               attachments: prepared.attachments,
               draftAttachments: attachments,
+              onSent,
               titleSeed: deriveThreadTitleSeed(
                 { text: sideChatCommand.prompt, attachments },
                 resolve,
@@ -846,6 +849,7 @@ export function useThreadComposerState(input: {
             );
           }
         }
+        onSent();
         startingSideChatRef.current = false;
         for (const release of fileHolds) release();
       }

@@ -250,6 +250,26 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
   expect(await savedText()).toBe("Update the docs");
 });
 
+it("saves the side command and context only until dispatch, separate from newer text", async () => {
+  const key = "env:side";
+  const record = threadContextRecord(ref, "Build");
+  const text = `/side Check ${formatComposerContextReference(record)}`;
+  const saved = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts[key];
+  };
+  setComposerDraftText(key, text);
+  clearComposerDraft(key);
+  const sent = keepUnsentMessage(key, text, [record], { onlyIfEmpty: true });
+  expect(readComposerDraft(key).text).toBe("");
+  expect(await saved()).toMatchObject({ text, context: { records: [record] } });
+  setComposerDraftText(key, "Next question");
+  expect(await saved()).toEqual({ text: "Next question" });
+  clearComposerDraft(key);
+  sent();
+  expect(await saved()).toBeUndefined();
+});
+
 it("drops a removed environment's unsent new chat, picks and files included", async () => {
   const target = {
     environmentId: EnvironmentId.make("removed"),

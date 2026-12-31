@@ -216,6 +216,7 @@ import {
   flushComposerDrafts,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
+  keepUnsentSideChat,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   moveComposerDraftContent,
@@ -1103,6 +1104,50 @@ describe("mobile composer drafts", () => {
     appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
     await releaseUnusedComposerAttachmentFiles([image]);
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledExactlyOnceWith(image.fileUri);
+  });
+
+  it("recovers a pending side question only until dispatch, without replacing a newer draft", async () => {
+    const key = "environment-1:thread-1";
+    const text = "/side Why did this fail?";
+    await waitForComposerDraftsLoaded();
+    const saved = async () => {
+      await flushComposerDrafts();
+      return decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument())).drafts[
+        key
+      ];
+    };
+    setComposerDraftText(key, text);
+    const image = {
+      id: "photo",
+      type: "image" as const,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      dataUrl: "data:image/png;base64,YWJj",
+      previewUri: "file:///photo.png",
+    };
+    appendComposerDraftAttachments(key, [image]);
+    const sent = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
+    onTestFinished(sent);
+    clearComposerDraftContent(key);
+    expect(getComposerDraftSnapshot(key).text).toBe("");
+    expect(await saved()).toMatchObject({ text, attachments: [image] });
+    setComposerDraftText(key, "Next question");
+    expect((await saved())?.text).toBe("Next question");
+    clearComposerDraftContent(key);
+    sent();
+    expect(await saved()).toBeUndefined();
+  });
+
+  it("forgets a pending side question when its environment is removed", async () => {
+    const key = "environment-1:thread-1";
+    await waitForComposerDraftsLoaded();
+    setComposerDraftText(key, "/side Why?");
+    const sent = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
+    onTestFinished(sent);
+    clearComposerDraftContent(key);
+    await clearComposerDraftsEnvironment(EnvironmentId.make("environment-1"));
+    expect(composerDraftFileMocks.getDocument()).not.toContain("/side");
   });
 
   it("retains offline image bytes and newer edits when an early upload finishes", async () => {

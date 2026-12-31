@@ -124,6 +124,7 @@ const unsentMessages = new Set<{
   readonly key: string;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly onlyIfEmpty: boolean;
 }>();
 
 // Drafts no composer can show. They are written back as they were read.
@@ -209,7 +210,9 @@ function save() {
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
-      for (const { key, text, records } of [...unsentMessages].reverse()) {
+      for (const { key, text, records, onlyIfEmpty } of [...unsentMessages].reverse()) {
+        // Appending a newer message to /side would send it as part of the side question.
+        if (onlyIfEmpty && !isEmptyComposerDraft(current[key])) continue;
         current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
       }
       const drafts = Object.fromEntries(
@@ -353,8 +356,9 @@ export function keepUnsentMessage(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  options?: { readonly onlyIfEmpty: boolean },
 ): () => void {
-  const message = { key, text, records };
+  const message = { key, text, records, onlyIfEmpty: options?.onlyIfEmpty ?? false };
   unsentMessages.add(message);
   scheduleSave();
   return () => {
