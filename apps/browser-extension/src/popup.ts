@@ -8,7 +8,7 @@ import * as Socket from "effect/socket/Socket";
 import * as BrowserHost from "effect/ui/html/BrowserHost";
 
 import { Popup } from "./popup/Popup.ts";
-import { PopupClient } from "./popup/PopupClient.ts";
+import * as PopupClient from "./popup/PopupClient.ts";
 import { POPUP_PORT_NAME, PopupRpcs } from "./shared/PopupRpc.ts";
 import * as PortSocket from "./shared/PortSocket.ts";
 
@@ -28,7 +28,7 @@ const layerWorker = Layer.succeed(Socket.Socket)(
 );
 
 const Main = BrowserHost.mount(Popup, {}, root).pipe(
-  Layer.provide(Layer.effect(PopupClient, RpcClient.make(PopupRpcs))),
+  Layer.provide(Layer.effect(PopupClient.PopupClient, RpcClient.make(PopupRpcs))),
   Layer.provide(RpcClient.layerProtocolSocket({ retryTransientErrors: true })),
   Layer.provide(RpcSerialization.layerJson),
   Layer.provide(layerWorker),

@@ -15,7 +15,7 @@ import {
   PopupOriginApproval,
   type PopupSnapshot,
 } from "../shared/PopupRpc.ts";
-import { SessionStore } from "./Storage.ts";
+import * as Storage from "./Storage.ts";
 
 // The browser stops the worker whenever it is idle, so everything that must outlive a stop is
 // written to extension storage on each change and read back when the worker wakes.
@@ -196,140 +196,139 @@ export class WorkerState extends Context.Service<
   }
 >()("@t3tools/browser-extension/background/WorkerState") {}
 
-export const layer = Layer.effect(
-  WorkerState,
-  Effect.gen(function* () {
-    const store = yield* KeyValueStore.KeyValueStore;
-    const paired = KeyValueStore.toSchemaStore(store, Paired);
-    const session = yield* SessionStore;
-    const agents = KeyValueStore.toSchemaStore(session, Agents);
-    const dismissed = KeyValueStore.toSchemaStore(session, DismissedOrigins);
-    const random = yield* SecureRandom.SecureRandom;
+const make = Effect.gen(function* () {
+  const store = yield* KeyValueStore.KeyValueStore;
+  const paired = KeyValueStore.toSchemaStore(store, Paired);
+  const session = yield* Storage.SessionStore;
+  const agents = KeyValueStore.toSchemaStore(session, Agents);
+  const dismissed = KeyValueStore.toSchemaStore(session, DismissedOrigins);
+  const random = yield* SecureRandom.SecureRandom;
 
-    // Storage that cannot be read starts the extension over rather than stopping it.
-    const nothingPaired: typeof Paired.Type = { environments: [] };
-    const { environments, removedEnvironments = [] } = yield* paired.get(PAIRED_KEY).pipe(
-      Effect.map(Option.getOrElse(() => nothingPaired)),
-      Effect.catch((cause) =>
-        Effect.as(
-          Effect.logWarning("paired environments could not be read", { cause }),
-          nothingPaired,
-        ),
+  // Storage that cannot be read starts the extension over rather than stopping it.
+  const nothingPaired: typeof Paired.Type = { environments: [] };
+  const { environments, removedEnvironments = [] } = yield* paired.get(PAIRED_KEY).pipe(
+    Effect.map(Option.getOrElse(() => nothingPaired)),
+    Effect.catch((cause) =>
+      Effect.as(
+        Effect.logWarning("paired environments could not be read", { cause }),
+        nothingPaired,
       ),
-    );
-    const dismissedOrigins = yield* dismissed.get(DISMISSED_ORIGINS_KEY).pipe(
-      Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])),
-      Effect.catch((cause) =>
-        Effect.as(Effect.logWarning("dismissed offers could not be read", { cause }), []),
-      ),
-    );
-    const restored = yield* agents.get(AGENTS_KEY).pipe(
-      Effect.map(Option.getOrElse(() => NO_AGENTS)),
-      Effect.catch((cause) =>
-        Effect.as(Effect.logWarning("agent tabs could not be read", { cause }), NO_AGENTS),
-      ),
-    );
-    const storedClientId = yield* store
-      .get(CLIENT_ID_KEY)
-      .pipe(Effect.orElseSucceed(() => undefined));
-    const clientId = storedClientId ?? `ext-${yield* random.uuidV4()}`;
-    if (storedClientId === undefined) {
-      yield* store.set(CLIENT_ID_KEY, clientId).pipe(Effect.ignore);
-    }
+    ),
+  );
+  const dismissedOrigins = yield* dismissed.get(DISMISSED_ORIGINS_KEY).pipe(
+    Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])),
+    Effect.catch((cause) =>
+      Effect.as(Effect.logWarning("dismissed offers could not be read", { cause }), []),
+    ),
+  );
+  const restored = yield* agents.get(AGENTS_KEY).pipe(
+    Effect.map(Option.getOrElse(() => NO_AGENTS)),
+    Effect.catch((cause) =>
+      Effect.as(Effect.logWarning("agent tabs could not be read", { cause }), NO_AGENTS),
+    ),
+  );
+  const storedClientId = yield* store
+    .get(CLIENT_ID_KEY)
+    .pipe(Effect.orElseSucceed(() => undefined));
+  const clientId = storedClientId ?? `ext-${yield* random.uuidV4()}`;
+  if (storedClientId === undefined) {
+    yield* store.set(CLIENT_ID_KEY, clientId).pipe(Effect.ignore);
+  }
 
-    const browserName = yield* store
-      .get(BROWSER_NAME_KEY)
-      .pipe(Effect.orElseSucceed(() => undefined));
+  const browserName = yield* store
+    .get(BROWSER_NAME_KEY)
+    .pipe(Effect.orElseSucceed(() => undefined));
 
-    const ref = yield* SubscriptionRef.make<State>({
-      ...restored,
+  const ref = yield* SubscriptionRef.make<State>({
+    ...restored,
+    environments,
+    removedEnvironments,
+    browserName: browserName ?? null,
+    pairingOffers: [],
+    dismissedOrigins,
+    connections: {},
+  });
+
+  yield* SubscriptionRef.changes(ref).pipe(
+    Stream.map((current) => current.browserName),
+    Stream.changes,
+    Stream.drop(1),
+    Stream.runForEach((next) =>
+      (next === null ? store.remove(BROWSER_NAME_KEY) : store.set(BROWSER_NAME_KEY, next)).pipe(
+        Effect.catch((cause) => Effect.logWarning("browser name could not be saved", { cause })),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+
+  yield* SubscriptionRef.changes(ref).pipe(
+    Stream.map(({ environments, removedEnvironments }) => ({
       environments,
       removedEnvironments,
-      browserName: browserName ?? null,
-      pairingOffers: [],
-      dismissedOrigins,
-      connections: {},
-    });
-
-    yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map((current) => current.browserName),
-      Stream.changes,
-      Stream.drop(1),
-      Stream.runForEach((next) =>
-        (next === null ? store.remove(BROWSER_NAME_KEY) : store.set(BROWSER_NAME_KEY, next)).pipe(
-          Effect.catch((cause) => Effect.logWarning("browser name could not be saved", { cause })),
+    })),
+    Stream.changesWith(
+      (left, right) =>
+        left.environments === right.environments &&
+        left.removedEnvironments === right.removedEnvironments,
+    ),
+    Stream.drop(1),
+    Stream.runForEach((next) =>
+      paired
+        .set(PAIRED_KEY, next)
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("paired environments could not be saved", { cause }),
+          ),
         ),
-      ),
-      Effect.forkScoped,
-    );
+    ),
+    Effect.forkScoped,
+  );
+  yield* SubscriptionRef.changes(ref).pipe(
+    Stream.map((current) => current.dismissedOrigins),
+    Stream.changes,
+    Stream.drop(1),
+    Stream.runForEach((next) =>
+      dismissed
+        .set(DISMISSED_ORIGINS_KEY, next)
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("dismissed offers could not be saved", { cause }),
+          ),
+        ),
+    ),
+    Effect.forkScoped,
+  );
+  yield* SubscriptionRef.changes(ref).pipe(
+    Stream.map(({ tabs, approvals, allowances }): Agents => ({ tabs, approvals, allowances })),
+    Stream.changesWith(
+      (left, right) =>
+        left.tabs === right.tabs &&
+        left.approvals === right.approvals &&
+        left.allowances === right.allowances,
+    ),
+    Stream.drop(1),
+    Stream.runForEach((next) =>
+      agents
+        .set(AGENTS_KEY, next)
+        .pipe(
+          Effect.catch((cause) => Effect.logWarning("agent tabs could not be saved", { cause })),
+        ),
+    ),
+    Effect.forkScoped,
+  );
 
-    yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map(({ environments, removedEnvironments }) => ({
-        environments,
-        removedEnvironments,
-      })),
-      Stream.changesWith(
-        (left, right) =>
-          left.environments === right.environments &&
-          left.removedEnvironments === right.removedEnvironments,
-      ),
-      Stream.drop(1),
-      Stream.runForEach((next) =>
-        paired
-          .set(PAIRED_KEY, next)
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("paired environments could not be saved", { cause }),
-            ),
-          ),
-      ),
-      Effect.forkScoped,
-    );
-    yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map((current) => current.dismissedOrigins),
-      Stream.changes,
-      Stream.drop(1),
-      Stream.runForEach((next) =>
-        dismissed
-          .set(DISMISSED_ORIGINS_KEY, next)
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("dismissed offers could not be saved", { cause }),
-            ),
-          ),
-      ),
-      Effect.forkScoped,
-    );
-    yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map(({ tabs, approvals, allowances }): Agents => ({ tabs, approvals, allowances })),
-      Stream.changesWith(
-        (left, right) =>
-          left.tabs === right.tabs &&
-          left.approvals === right.approvals &&
-          left.allowances === right.allowances,
-      ),
-      Stream.drop(1),
-      Stream.runForEach((next) =>
-        agents
-          .set(AGENTS_KEY, next)
-          .pipe(
-            Effect.catch((cause) => Effect.logWarning("agent tabs could not be saved", { cause })),
-          ),
-      ),
-      Effect.forkScoped,
-    );
+  return WorkerState.of({
+    clientId,
+    get: SubscriptionRef.get(ref),
+    changes: SubscriptionRef.changes(ref),
+    // Untraced: both are called for every tab event and every request.
+    update: Effect.fnUntraced(function* (change) {
+      yield* SubscriptionRef.update(ref, change);
+    }),
+    modify: Effect.fnUntraced(function* (change) {
+      return yield* SubscriptionRef.modify(ref, change);
+    }),
+  });
+});
 
-    return WorkerState.of({
-      clientId,
-      get: SubscriptionRef.get(ref),
-      changes: SubscriptionRef.changes(ref),
-      // Untraced: both are called for every tab event and every request.
-      update: Effect.fnUntraced(function* (change) {
-        yield* SubscriptionRef.update(ref, change);
-      }),
-      modify: Effect.fnUntraced(function* (change) {
-        return yield* SubscriptionRef.modify(ref, change);
-      }),
-    });
-  }),
-);
+export const layer = Layer.effect(WorkerState, make);

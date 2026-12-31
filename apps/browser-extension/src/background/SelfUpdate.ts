@@ -2,7 +2,8 @@ import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Effect from "effect/Effect";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 
-import { call, WebExtension } from "./WebExtension.ts";
+import * as WebExtension from "./WebExtension.ts";
+import { call } from "./WebExtension.ts";
 
 const RELOADED_FOR_KEY = "selfUpdate.reloadedFor";
 
@@ -53,7 +54,7 @@ export const reloadIfOutdated = Effect.fn("SelfUpdate.reloadIfOutdated")(functio
   if (extensionVersion === undefined || !isLocalLoopbackHost(new URL(httpBaseUrl).hostname)) {
     return;
   }
-  const api = yield* WebExtension;
+  const api = yield* WebExtension.WebExtension;
   const manifest = api.runtime.getManifest();
   // Firefox's manifest has only the numeric core, which would read as a release.
   const built = typeof __T3_EXTENSION_VERSION__ === "string" ? __T3_EXTENSION_VERSION__ : undefined;
