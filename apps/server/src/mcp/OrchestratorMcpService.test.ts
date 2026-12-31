@@ -3205,6 +3205,103 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect("driver-only delegation re-probes the driver's failed instance before refusing", () =>
+    Effect.gen(function* () {
+      const piInstanceId = ProviderInstanceId.make("pi");
+      const codex = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+      });
+      const pi = providerSnapshot({
+        instanceId: piInstanceId,
+        driver: ProviderDriverKind.make("pi"),
+        model: "pi-model",
+      });
+      let providers: ReadonlyArray<ServerProvider> = [
+        codex,
+        { ...pi, status: "error", message: "Pi cannot start new sessions." },
+      ];
+      const refreshedInstances: Array<ProviderInstanceId> = [];
+      const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        providerInstanceId: piInstanceId,
+        childThreadId,
+        prompt: "Summarize the diff.",
+        model: "pi-model",
+        status: "running",
+      });
+      let delegated = false;
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.delegateTask(scope, {
+          task: "Summarize the diff.",
+          target: { driverKind: ProviderDriverKind.make("pi") },
+          mode: "async",
+          clientRequestId: "delegate-driver-recovered-1",
+        });
+        assert.equal(result.status, "running");
+        assert.deepEqual(refreshedInstances, [piInstanceId]);
+        const commands = yield* Ref.get(dispatched);
+        assert.equal(commands.length, 1);
+        const request = commands[0] as { modelSelection: { instanceId: string } };
+        assert.equal(request.modelSelection.instanceId, piInstanceId);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            settings: {
+              providerInstances: {
+                [piInstanceId]: { driver: ProviderDriverKind.make("pi"), enabled: true },
+              },
+            },
+            wrapProviderRegistry: (real) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...real,
+                getProviders: Effect.sync(() => providers),
+                refreshInstance: (instanceId) =>
+                  Effect.sync(() => {
+                    refreshedInstances.push(instanceId);
+                    providers = [codex, pi];
+                    return providers;
+                  }),
+              }),
+            adapterInstanceIds: [codexInstanceId, piInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId
+                      ? parentProjection(delegated ? [task] : [])
+                      : childProjection,
+                  ),
+                isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                assertProviderInstanceEnabled: () => Effect.void,
+                dispatch: (command) =>
+                  Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        delegated = true;
+                      }),
+                    ),
+                    Effect.as({
+                      sequence: 1,
+                      storedEvents: [subagentUpdatedEvent(1, task)],
+                    }),
+                  ),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect.each(["async", "wait"] as const)(
     "prepares a delegated child whose %s caller goes away after its run commits",
     (mode) =>

@@ -25,6 +25,7 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -122,6 +123,15 @@ const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceErro
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
+
+/** The profile check every session runs before `agy` starts did not pass. */
+class AntigravityStartupCheckError extends Schema.TaggedError<AntigravityStartupCheckError>()(
+  "AntigravityStartupCheckError",
+  { cause: Schema.Defect() },
+) {}
+const isAntigravityStartupCheckError = Schema.is(AntigravityStartupCheckError);
+// A health check this soon after a failed startup check repeats its result instead of running it again.
+const STARTUP_CHECK_REUSE_MS = 5_000;
 /**
  * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
  * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
@@ -459,6 +469,8 @@ export const AntigravityDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
+    const hostExecutablePath = yield* HostProcess.ExecutablePath;
+    const hostIsStandalone = yield* HostProcess.IsExecutable;
     const userHome = resolveAntigravityUserHome(
       hostPlatform,
       processEnvironment,
@@ -655,6 +667,47 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
 
+    // The startup check a model refresh last failed. Health checks report it until the check passes.
+    let startupFailure: { readonly detail: string; readonly checkedAt: number } | undefined;
+    const prepareProfile = prepareAntigravityProfile({
+      profileDirectory,
+      baseEnv: processEnvironment,
+      auth,
+      userHome,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          startupFailure = undefined;
+        }),
+      ),
+    );
+    const rememberStartupFailure = Effect.fn("AntigravityDriver.rememberStartupFailure")(function* (
+      cause: AcpErrors.AcpTransportError,
+    ) {
+      // An app replaced on disk while it runs fails its helper until it restarts.
+      const replaced =
+        !hostIsStandalone &&
+        (yield* fileSystem.stat(hostExecutablePath).pipe(
+          Effect.map((info) =>
+            [info.birthtime, info.mtime].some(
+              (time) => Option.isSome(time) && time.value.getTime() > performance.timeOrigin,
+            ),
+          ),
+          Effect.orElseSucceed(() => false),
+        ));
+      const failure = {
+        detail: `Antigravity cannot start new sessions: ${cause.detail ?? "its startup check failed."}${
+          replaced ? " T3 Code changed on disk while it was running. Restart T3 Code." : ""
+        }`,
+        checkedAt: yield* Clock.currentTimeMillis,
+      };
+      startupFailure = failure;
+      return failure;
+    });
+
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
@@ -687,15 +740,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
-        baseEnv: processEnvironment,
-        auth,
-        userHome,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      const profile = yield* prepareProfile.pipe(
         Effect.mapError((cause) =>
           isNodeRuntimeUnavailableError(cause.cause)
             ? new ProviderSetupError({
@@ -711,7 +756,10 @@ export const AntigravityDriver: ProviderDriver<
                   detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
                   cause,
                 })
-              : cause,
+              : new AcpErrors.AcpTransportError({
+                  detail: cause.detail,
+                  cause: new AntigravityStartupCheckError({ cause }),
+                }),
         ),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
@@ -1214,6 +1262,26 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      const remembered = startupFailure;
+      if (remembered !== undefined) {
+        // A periodic check repeats the result. A requested one runs the check again, so a repair
+        // shows without a restart, unless the result is as new as the refresh that asked for it.
+        const current =
+          deferringFailure ||
+          (yield* Clock.currentTimeMillis) - remembered.checkedAt < STARTUP_CHECK_REUSE_MS
+            ? remembered
+            : yield* prepareProfile.pipe(
+                Effect.as(undefined),
+                Effect.catch(rememberStartupFailure),
+              );
+        if (current !== undefined) {
+          return yield* new ProviderSetupError({
+            instanceId,
+            operation: "start",
+            detail: current.detail,
+          });
+        }
+      }
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
@@ -1435,7 +1503,9 @@ export const AntigravityDriver: ProviderDriver<
           : // The health check reports setup failures too, so re-run it to put this one on the card.
             cause._tag === "ProviderSetupError"
             ? provider.snapshot.refresh
-            : Effect.void,
+            : cause._tag === "AcpTransportError" && isAntigravityStartupCheckError(cause.cause)
+              ? rememberStartupFailure(cause).pipe(Effect.andThen(provider.snapshot.refresh))
+              : Effect.void,
       ),
       Effect.mapError((cause) =>
         cause._tag === "ProviderDriverError"

@@ -39,6 +39,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
@@ -802,6 +803,30 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(after.models).toEqual(before.models);
         expect(after.auth.status).toBe("authenticated");
         expect(after.status).toBe("error");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "reports ready again once a requested check finds that sessions can start",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        h.controls.failBrowserHelper = true;
+        yield* h.refresh().pipe(Effect.flip);
+        const failed = yield* h.instance.snapshot.getSnapshot;
+        expect(failed.status).toBe("error");
+        expect(failed.message).toBe(
+          "Antigravity cannot start new sessions: Antigravity browser suppression could not be verified.",
+        );
+
+        h.controls.failBrowserHelper = false;
+        // A check right after the failed refresh repeats its result.
+        expect((yield* h.instance.snapshot.refresh).status).toBe("error");
+        yield* TestClock.adjust("6 seconds");
+        const repaired = yield* h.instance.snapshot.refresh;
+        expect(repaired.status).toBe("ready");
+        expect(repaired.message).toBeUndefined();
       }),
   );
 

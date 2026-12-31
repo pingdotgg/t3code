@@ -2271,7 +2271,39 @@ const make = Effect.gen(function* () {
       ...input,
       providers: withWorkspaceModels(input.providers, input.cwd),
     });
-    if (instanceId === undefined) return resolved;
+    if (instanceId === undefined) {
+      const driver = input.target?.driverKind;
+      // Refused for want of a healthy instance: one of the driver's failed ones may have recovered.
+      return resolved.pipe(
+        Effect.catchIf(
+          (error) => error.code === "provider_unavailable",
+          (error) => {
+            const failed = input.providers.filter(
+              (provider) =>
+                provider.driver === driver &&
+                provider.enabled &&
+                provider.installed &&
+                (provider.status === "error" || provider.auth.status === "unauthenticated"),
+            );
+            return failed.length === 0
+              ? Effect.fail(error)
+              : Effect.forEach(
+                  failed,
+                  (provider) => providerRegistry.refreshInstance(provider.instanceId),
+                  { concurrency: "unbounded", discard: true },
+                ).pipe(
+                  Effect.andThen(loadProviders),
+                  Effect.flatMap((providers) =>
+                    resolveTarget({
+                      ...input,
+                      providers: withWorkspaceModels(providers, input.cwd),
+                    }),
+                  ),
+                );
+          },
+        ),
+      );
+    }
     const cwd = input.cwd;
     return resolved.pipe(
       // The folder can offer options, such as its own agents, that the machine's models lack.
