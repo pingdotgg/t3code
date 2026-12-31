@@ -59,6 +59,7 @@ const clientLaunchHarness = (input: {
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
+  readonly newWorktreesStartFromOrigin?: boolean;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
@@ -120,6 +121,9 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+      ...(input.newWorktreesStartFromOrigin === undefined
+        ? {}
+        : { newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin }),
       ...(input.overrideModel === undefined && input.overrideThreadEnvMode === undefined
         ? {}
         : {
@@ -1047,7 +1051,9 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         runtimeModeCeiling: "auto",
         launched,
         workspaceRoot: repo,
-        ...(source === "setting" ? { defaultThreadEnvMode: "worktree" as const } : {}),
+        ...(source === "setting"
+          ? { defaultThreadEnvMode: "worktree" as const, newWorktreesStartFromOrigin: false }
+          : {}),
       });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       for (const args of [
@@ -1070,6 +1076,7 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         { type: "root" as const },
         { type: "worktree" as const, startFromOrigin: true },
         { type: "worktree" as const, startFromOrigin: false },
+        { type: "worktree" as const },
       ]) {
         yield* call("t3_thread_launch", {
           title: "Fix",
@@ -1086,6 +1093,7 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         { type: "root" },
         { type: "worktree", baseRef: "origin/main" },
         { type: "worktree", baseRef: "main" },
+        { type: "worktree", baseRef: source === "setting" ? "main" : "origin/main" },
       ]);
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
