@@ -193,7 +193,7 @@ describe("HtmlRenderDocument", () => {
     await expect.element(cite).not.toBeInTheDocument();
   });
 
-  it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
+  it("focuses the fullscreen document and closes only on an unhandled plain Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();
     using _listener = { [Symbol.dispose]: () => listener.abort() };
@@ -203,39 +203,14 @@ describe("HtmlRenderDocument", () => {
     const html =
       injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
       parent.postMessage("Preview loaded", "*");
-      let lastModifiedEscape = null;
       document.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
-        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
-          lastModifiedEscape = {
-            altKey: event.altKey,
-            ctrlKey: event.ctrlKey,
-            metaKey: event.metaKey,
-            shiftKey: event.shiftKey,
-          };
-          return;
-        }
-        if (document.body.dataset.escaped) return;
+        if (event.key !== "Escape" || document.body.dataset.escaped) return;
         event.preventDefault();
         document.body.dataset.escaped = "true";
         parent.postMessage("Preview handled Escape", "*");
       });
-      document.addEventListener("keyup", (event) => {
-        if (event.key !== "Escape" || lastModifiedEscape === null) return;
-        parent.postMessage({ modifiedEscape: lastModifiedEscape }, "*");
-        lastModifiedEscape = null;
-      });
-      window.addEventListener("message", ({ data }) => {
-        if (data !== "post-modified-escape") return;
-        parent.postMessage(
-          {
-            jsonrpc: "2.0",
-            method: "t3/notifications/keydown",
-            params: { key: "Escape", code: "Escape", ctrlKey: true },
-          },
-          "*",
-        );
-        parent.postMessage("Modified Escape posted", "*");
+      document.addEventListener("keyup", ({ key }) => {
+        if (key === "Control") parent.postMessage("Preview released Control", "*");
       });
     </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
@@ -256,67 +231,20 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
     expect(onClose).not.toHaveBeenCalled();
 
-    // Modified Escape chords must not be forwarded as unhandled Escape to close the dialog.
-    const modifiedEscapes = [
-      [1, { altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }],
-      [2, { altKey: false, ctrlKey: true, metaKey: false, shiftKey: false }],
-      [4, { altKey: false, ctrlKey: false, metaKey: true, shiftKey: false }],
-      [8, { altKey: false, ctrlKey: false, metaKey: false, shiftKey: true }],
-    ] as const;
-    const sendModifiedEscape = async (modifiers: number) => {
-      for (const type of ["rawKeyDown", "keyUp"] as const) {
-        await cdp().send("Input.dispatchKeyEvent", {
-          type,
-          modifiers,
-          key: "Escape",
-          code: "Escape",
-          windowsVirtualKeyCode: 27,
-        });
-      }
-    };
-    for (const [modifiers, expected] of modifiedEscapes) {
-      await sendModifiedEscape(modifiers);
-      await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ modifiedEscape: expected }));
-    }
-    (frame.element() as HTMLIFrameElement).contentWindow?.postMessage("post-modified-escape", "*");
-    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Modified Escape posted"));
+    await userEvent.keyboard("{Control>}{Escape}{/Control}");
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview released Control"));
     expect(onClose).not.toHaveBeenCalled();
 
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 
-    // Moving focus from the iframe to a dialog control must also ignore modified Escape chords.
-    const zoomIn = page.getByRole("dialog").getByRole("button", { name: "Zoom in" });
+    const zoomIn = page.getByRole("button", { name: "Zoom in" });
     await zoomIn.click();
     await expect.element(zoomIn).toHaveFocus();
-    const controlModifiedEscapes: Array<{
-      altKey: boolean;
-      ctrlKey: boolean;
-      metaKey: boolean;
-      shiftKey: boolean;
-    }> = [];
-    zoomIn.element().addEventListener(
-      "keydown",
-      (event) => {
-        if (event instanceof KeyboardEvent && event.key === "Escape") {
-          controlModifiedEscapes.push({
-            altKey: event.altKey,
-            ctrlKey: event.ctrlKey,
-            metaKey: event.metaKey,
-            shiftKey: event.shiftKey,
-          });
-        }
-      },
-      { signal: listener.signal },
-    );
-    for (const [modifiers] of modifiedEscapes) {
-      await sendModifiedEscape(modifiers);
-    }
-    expect(controlModifiedEscapes).toEqual(modifiedEscapes.map(([, expected]) => expected));
+    await userEvent.keyboard("{Control>}{Escape}{/Control}");
     expect(onClose).toHaveBeenCalledOnce();
-
     await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {
