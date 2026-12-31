@@ -316,9 +316,7 @@ export function IssuesScreen() {
   const capable = environments.filter((environment) => environment.issues);
   const targets = capable
     .filter(
-      (environment) =>
-        environment.connected &&
-        (project === null || environment.environmentId === project.environmentId),
+      (environment) => project === null || environment.environmentId === project.environmentId,
     )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
   const list = useAtomValue(mergedIssueLists.atom(targets));

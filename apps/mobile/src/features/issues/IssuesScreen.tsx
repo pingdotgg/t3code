@@ -173,7 +173,7 @@ export function IssuesScreen(
     project === null
       ? connected
       : connected.filter((environment) => environment.environmentId === project.environmentId);
-  const targets = scopedConnected
+  const targets = scopedCapable
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
   const list = useIssueList(targets);

@@ -88,7 +88,8 @@ export function holdIssuePages(
         ? freshIssuePage(answer, list)
         : previous.answer === answer
           ? previous
-          : Object.keys(previous.depth).length > 0
+          : // A saved list has no cursor to read as deep again with.
+            Object.keys(previous.depth).length > 0 && !("saved" in answer)
             ? { ...previous, rereading: answer }
             : freshIssuePage(answer, list),
     );

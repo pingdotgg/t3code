@@ -15,9 +15,12 @@ import { formatEnvironmentQueryError } from "./query";
 
 export const issueEnvironment = createIssueEnvironmentAtoms(connectionAtomRuntime);
 
-const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment);
+const mergedIssueLists = createMergedIssueListAtoms({
+  ...issueEnvironment,
+  offline: issueEnvironment.offlineList,
+});
 
-/** One listing read across every environment asked. */
+/** One listing across the environments given: read from those connected, the saved list of the rest. */
 export function useIssueList(targets: ReadonlyArray<IssueListTarget>) {
   const list = mergedIssueLists.atom(targets);
   const { failure, ...view } = useAtomValue(list);

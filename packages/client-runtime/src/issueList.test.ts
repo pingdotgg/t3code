@@ -116,6 +116,13 @@ describe("holdIssuePages", () => {
       new Map([[environmentId, continued]]),
     ).get(environmentId)!;
     expect(held.entries.map((issue) => issue.key)).toContain("2");
+    // Its machine dropped: the saved list replaces the pages, so no "Load more" asks it.
+    const saved = { ...answer({ entries: [entry({ key: "3" })] }), saved: true };
+    const offline = holdIssuePages(
+      [[environmentId, saved]],
+      new Map([[environmentId, continued]]),
+    ).get(environmentId)!;
+    expect(offline).toMatchObject({ rereading: null, nextCursors: {} });
   });
 
   it("keeps a continuation that answers after a refresh replaced its first page", () => {

@@ -36,7 +36,9 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
+  environmentConnectionAtom,
   isAwaitingAnswer,
+  queryPersistenceKey,
   selectEnvironmentQueryData,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
@@ -486,8 +488,9 @@ export function createIssueEnvironmentAtoms<R, E>(
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
+  const listLabel = "environment-data:issues:list";
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
-    label: "environment-data:issues:list",
+    label: listLabel,
     persistence: issueListPersistence,
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
@@ -506,11 +509,31 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
   });
   // An issue must carry every label asked for, so their order is not part of the listing's key.
-  const list = ({ environmentId, input }: IssueListTarget) =>
-    listQuery({
-      environmentId,
-      input: input.labels === undefined ? input : { ...input, labels: [...input.labels].sort() },
-    });
+  const listTarget = ({ environmentId, input }: IssueListTarget): IssueListTarget => ({
+    environmentId,
+    input: input.labels === undefined ? input : { ...input, labels: [...input.labels].sort() },
+  });
+  const list = (target: IssueListTarget) => listQuery(listTarget(target));
+  // Read apart from the query, which follows its environment's connection: this reads storage once
+  // and no connection attempt runs it again.
+  const savedLists = Atom.family((key: string) => {
+    const { environmentId, input } = JSON.parse(key) as IssueListTarget;
+    return runtime.atom(
+      Effect.map(
+        issueListPersistence.load(environmentId, queryPersistenceKey(listLabel, input)),
+        Option.getOrNull,
+      ),
+    );
+  });
+  const connected = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        AsyncResult.getOrElse(
+          get(environmentConnectionAtom(runtime, environmentId)),
+          () => null,
+        )?.[0].phase === "connected",
+    ),
+  );
   return {
     /** The threads an issue is linked to, reread when the server signals a link changed. */
     linkedThreads: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -520,6 +543,11 @@ export function createIssueEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) => linkedThreadSignals(environmentId),
     }),
     list,
+    /** What `createMergedIssueListAtoms` reads for an environment that is not connected. */
+    offlineList: {
+      connected,
+      saved: (target: IssueListTarget) => savedLists(JSON.stringify(listTarget(target))),
+    },
     refreshList(
       registry: AtomRegistry.AtomRegistry,
       target: IssueListTarget,
@@ -660,6 +688,7 @@ function refreshFailed<Target, A, E>(
 export function createMergedIssueListAtoms<E>({
   list,
   refreshList,
+  offline,
 }: {
   readonly list: (
     target: IssueListTarget,
@@ -669,6 +698,13 @@ export function createMergedIssueListAtoms<E>({
     target: IssueListTarget,
     mode: IssueListRefreshMode,
   ) => void;
+  /** An environment that is not connected is not asked: it adds the list it last saved, and neither its connection attempts nor their failures reach the listing. */
+  readonly offline?: {
+    readonly connected: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+    readonly saved: (
+      target: IssueListTarget,
+    ) => Atom.Atom<AsyncResult.AsyncResult<IssueListResult | null, unknown>>;
+  };
 }) {
   const empty = Atom.make(NO_ISSUE_LISTS).pipe(Atom.withLabel("issues:merged-list:empty"));
   const family = Atom.family((key: string) =>
@@ -677,23 +713,42 @@ export function createMergedIssueListAtoms<E>({
       let failure: Cause.Cause<unknown> | null = null;
       let isPending = false;
       let awaitingFirstAnswer = false;
+      let readingSaved = false;
+      // Storage answers a moment after an environment connects or drops; its rows stay until then.
+      const shown = new Map(
+        offline === undefined ? [] : Option.getOrUndefined(get.self<MergedIssueList>())?.answers,
+      );
       for (const target of JSON.parse(key) as ReadonlyArray<IssueListTarget>) {
+        const held = shown.get(target.environmentId) ?? null;
+        if (offline !== undefined && !get(offline.connected(target.environmentId))) {
+          const saved = get(offline.saved(target));
+          readingSaved ||= saved.waiting;
+          const value = saved.waiting ? held : AsyncResult.getOrElse(saved, () => null);
+          if (value !== null) answers.push([target.environmentId, value]);
+          continue;
+        }
         const result = get(list(target));
         isPending ||= result.waiting;
         awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure" && failure === null) failure = result.cause;
-        const value = Option.getOrNull(AsyncResult.value(result));
+        const value = Option.getOrNull(AsyncResult.value(result)) ?? held;
         if (value !== null) answers.push([target.environmentId, value]);
       }
+      // A storage read is over in a moment and must not hide a failure that is already known.
+      awaitingFirstAnswer ||= readingSaved && failure === null;
       return { answers, failure, isPending, awaitingFirstAnswer };
     }).pipe(Atom.withLabel(`issues:merged-list:${key}`)),
   );
+  const asked = (registry: AtomRegistry.AtomRegistry, targets: ReadonlyArray<IssueListTarget>) =>
+    offline === undefined
+      ? targets
+      : targets.filter((target) => registry.get(offline.connected(target.environmentId)));
   const refresh = (
     registry: AtomRegistry.AtomRegistry,
     targets: ReadonlyArray<IssueListTarget>,
     mode: IssueListRefreshMode,
   ) => {
-    for (const target of targets) refreshList(registry, target, mode);
+    for (const target of asked(registry, targets)) refreshList(registry, target, mode);
   };
   // The targets behind each listing atom, so a write made elsewhere can refresh the ones still
   // shown. Weak, so a closed search goes with its atom once the registry drops it.
@@ -707,7 +762,7 @@ export function createMergedIssueListAtoms<E>({
     },
     refresh,
     retry: (registry: AtomRegistry.AtomRegistry, targets: ReadonlyArray<IssueListTarget>) =>
-      refreshFailed(registry, targets, list),
+      refreshFailed(registry, asked(registry, targets), list),
     /** Refreshes each listing of `environmentId` that something still reads. */
     refreshEnvironment: (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) => {
       for (const node of registry.getNodes().values()) {

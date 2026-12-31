@@ -201,6 +201,68 @@ describe("createMergedIssueListAtoms", () => {
   });
 });
 
+describe("createMergedIssueListAtoms offline", () => {
+  const laptop = EnvironmentId.make("laptop");
+  const desktop = EnvironmentId.make("desktop");
+  const input = { state: "open" } as const;
+  const targets = [desktop, laptop].map((environmentId) => ({ environmentId, input }));
+  const saved: IssueListResult = {
+    viewers: {},
+    trackers: [],
+    entries: [entry({ key: "1" })],
+    errors: [],
+    nextCursors: {},
+  };
+  const setup = () => {
+    const connected = Atom.make(false);
+    const lookup = Atom.make<AsyncResult.AsyncResult<IssueListResult | null>>(
+      AsyncResult.initial(true),
+    );
+    const lists = {
+      [desktop]: Atom.make<AsyncResult.AsyncResult<IssueListResult, string>>(
+        AsyncResult.initial(true),
+      ),
+      [laptop]: Atom.make<AsyncResult.AsyncResult<IssueListResult, string>>(
+        AsyncResult.initial(true),
+      ),
+    };
+    const refreshed: Array<EnvironmentId> = [];
+    const listings = createMergedIssueListAtoms({
+      list: (target) => lists[target.environmentId]!,
+      refreshList: (_registry, target) => void refreshed.push(target.environmentId),
+      offline: {
+        connected: (environmentId) => (environmentId === laptop ? connected : Atom.make(true)),
+        saved: () => lookup,
+      },
+    });
+    const registry = AtomRegistry.make();
+    const listing = listings.atom(targets);
+    registry.mount(listing);
+    return { connected, lookup, lists, listings, listing, registry, refreshed };
+  };
+
+  it("shows a disconnected environment's saved rows and never waits on its connection", () => {
+    const { connected, lookup, lists, listings, listing, registry, refreshed } = setup();
+    try {
+      registry.set(lists[desktop]!, AsyncResult.failure(Cause.fail("The project list failed.")));
+      // The storage read is short; the failure already known shows through it.
+      expect(registry.get(listing)).toMatchObject({ answers: [], awaitingFirstAnswer: false });
+      expect(registry.get(listing).failure).not.toBeNull();
+
+      registry.set(lookup, AsyncResult.success(saved));
+      expect(registry.get(listing).answers).toEqual([[laptop, saved]]);
+      listings.refresh(registry, targets, "manual");
+      expect(refreshed).toEqual([desktop]);
+
+      // Connected, its query has yet to answer: the rows stay rather than blink out.
+      registry.set(connected, true);
+      expect(registry.get(listing).answers).toEqual([[laptop, saved]]);
+    } finally {
+      registry.dispose();
+    }
+  });
+});
+
 describe("issueListPersistence", () => {
   it.effect("keeps the rows, marked as saved, but no cursor to continue from", () => {
     const records = new Map<string, string>();
