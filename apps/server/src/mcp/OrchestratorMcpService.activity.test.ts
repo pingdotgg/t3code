@@ -1001,7 +1001,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
           });
         const input = "echo /api/hooks/task/token\nprintf '😀'";
-        const output = "😀a".repeat(30_000);
+        // regression: #43474 a raw DEL broke the Claude thread that read it.
+        const output = `\u007f${"😀a".repeat(30_000)}`;
         const rows = Array.from({ length: 60 }, (_, position) =>
           makeTimelineRow({
             position,
@@ -1056,6 +1057,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(positions).toEqual(rows.map((row) => row.position));
 
           const redacted = input.replace("token", "[withheld]");
+          const shownOutput = output.replace("\u007f", "␡");
           const outsideScope = {
             ...makeScope(),
             thread: undefined,
@@ -1084,8 +1086,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             }
             expect(outputs.length).toBeGreaterThan(1);
             expect(inputs.join("")).toBe(redacted);
-            expect(outputs.join("")).toBe(output);
-            if (scope === outsideScope) expect(texts.join("")).toBe(`$ ${redacted}\n${output}`);
+            expect(outputs.join("")).toBe(shownOutput);
+            if (scope === outsideScope)
+              expect(texts.join("")).toBe(`$ ${redacted}\n${shownOutput}`);
             else expect(texts.every((text) => text === undefined)).toBe(true);
           }
 
