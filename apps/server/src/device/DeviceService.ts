@@ -530,6 +530,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       !hosts.has(hostId)
         ? SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state))
         : publish((state) => {
+            if (state.hostStatus === "disabled") return state;
             const previous = state.hostStatuses[hostId];
             const detail =
               status.detail ??
@@ -574,6 +575,48 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       : setHostStatus(host.id, status);
   };
 
+  // Every host shares `lifecycleLock`, so a remote host is probed before its start takes the lock.
+  // One that does not answer then holds up only its own callers until the connection times out.
+  const lockOnceReached =
+    (agent: boolean) =>
+    <A, E>(start: Effect.Effect<A, E>, hostId: DeviceHostId | undefined) =>
+      Effect.gen(function* () {
+        const host = yield* resolveHost(hostId);
+        const wanted = (value: typeof initialSettings) =>
+          value.enabled && (!agent || value.agentAccessEnabled);
+        const probe =
+          host.inspect && wanted(yield* readDeviceSettings) && !(yield* host.current)
+            ? yield* Effect.result(host.inspect)
+            : undefined;
+        return yield* lifecycleLock.withPermit(
+          Effect.gen(function* () {
+            if (hosts.get(host.id) !== host)
+              return yield* new DeviceHostUnavailableError({
+                hostId: host.id,
+                hostLabel: host.label,
+                reason: "Host configuration changed. Retry the operation.",
+              });
+            // The start itself answers for support turned off or a host that connected meanwhile.
+            if (
+              probe?._tag === "Failure" &&
+              wanted(yield* applySettings) &&
+              !(yield* host.current)
+            ) {
+              yield* reportHostFailure(host, probe.failure);
+              return yield* new DeviceHostUnavailableError({
+                hostId: host.id,
+                hostLabel: host.label,
+                reason:
+                  actionableHostFailure(probe.failure) ??
+                  `Device support failed during ${probe.failure.step}.`,
+                cause: probe.failure,
+              });
+            }
+            return yield* start;
+          }),
+        );
+      });
+
   const readiness: DeviceService["Service"]["readiness"] = Effect.fn("DeviceService.readiness")(
     function* (hostId) {
       const host = yield* resolveHost(hostId);
@@ -617,7 +660,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }
       return { hostId: host.id, ...ready };
     },
-    lifecycleLock.withPermit,
+    lockOnceReached(false),
   );
 
   const readinessIfSupported: DeviceService["Service"]["readinessIfSupported"] = Effect.fn(
@@ -667,7 +710,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       yield* publish((state) => ({ ...state, hosts: hostSummaries }));
       yield* setHostStatus(host.id, { status: "ready" });
       return { hostId: host.id, ...ready };
-    }, lifecycleLock.withPermit);
+    }, lockOnceReached(true));
 
   const currentReadiness: DeviceService["Service"]["currentReadiness"] = (hostId) =>
     resolveHost(hostId).pipe(
@@ -829,7 +872,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               if (error._tag === "DeviceHostUnavailableError") {
                 yield* recordListingFailure(host, detail, startedAt);
               }
-              return yield* setHostStatus(host.id, { status: "failed", detail });
+              if (hosts.get(host.id) === host)
+                yield* setHostStatus(host.id, { status: "failed", detail });
             }),
           ),
         );
@@ -895,7 +939,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             if (!agentFailed && error._tag === "DeviceHostUnavailableError") {
               yield* recordListingFailure(host, detail, startedAt);
             }
-            return yield* setHostStatus(hostId, { status: "failed", detail });
+            if (hosts.get(hostId) === host)
+              yield* setHostStatus(hostId, { status: "failed", detail });
           }),
         ),
       );
