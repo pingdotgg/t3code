@@ -18,7 +18,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
@@ -27,7 +27,6 @@ import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { HorizontalChipList } from "../../ui/HorizontalChipList.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
@@ -381,40 +380,40 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
                 />
               </View>
               {kinds.length === 0 ? null : (
-                <HorizontalChipList
+                <ScrollView
                   key="kinds"
-                  items={[
-                    {
-                      key: "all",
-                      node: (
-                        <FilterChip
-                          label={m(
-                            msg({ context: "filter, every kind of workflow question" })`All kinds`,
-                          )}
-                          selected={kind === null}
-                          onPress={() => pickKind(null)}
-                        />
-                      ),
-                    },
-                    ...kinds.map((candidate) => ({
-                      key: `kind:${candidate.kind}`,
-                      node: (
-                        <FilterChip
-                          label={`${
-                            candidate.label ??
-                            m(msg({ context: "workflow questions that have no kind" })`Other`)
-                          } ${candidate.count}`}
-                          selected={kind === candidate.kind}
-                          onPress={() => pickKind(candidate.kind)}
-                        />
-                      ),
-                    })),
-                  ]}
-                  gap={8}
-                  estimatedItemSize={110}
-                  contentPadding={{ left: 20, right: 20 }}
-                  layout={{ height: 32, marginBottom: 8 }}
-                />
+                  showsHorizontalScrollIndicator={false}
+                  layout={{ flex: undefined, flexDirection: "row", height: 40 }}
+                >
+                  <ScrollViewContent
+                    layout={{
+                      flexDirection: "row",
+                      gap: 8,
+                      paddingLeft: 20,
+                      paddingRight: 20,
+                      paddingBottom: 8,
+                    }}
+                  >
+                    <FilterChip
+                      label={m(
+                        msg({ context: "filter, every kind of workflow question" })`All kinds`,
+                      )}
+                      selected={kind === null}
+                      onPress={() => pickKind(null)}
+                    />
+                    {kinds.map((candidate) => (
+                      <FilterChip
+                        key={candidate.kind}
+                        label={`${
+                          candidate.label ??
+                          m(msg({ context: "workflow questions that have no kind" })`Other`)
+                        } ${candidate.count}`}
+                        selected={kind === candidate.kind}
+                        onPress={() => pickKind(candidate.kind)}
+                      />
+                    ))}
+                  </ScrollViewContent>
+                </ScrollView>
               )}
               {withRuns.map(({ environment, snapshot }) => (
                 <EnvironmentRuns

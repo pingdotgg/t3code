@@ -758,7 +758,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.handoff?.state !== "departing";
 
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
-  const pendingSideChats = useMemo(() => sideChats.filter(resolveThreadRequest), [sideChats]);
+  const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
   // Work waiting on the user always shows its own line; the toggle is for the rest.
