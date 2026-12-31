@@ -836,7 +836,7 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
         <span
           className={cn(
             "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
-            state === "running" ? "bg-muted-foreground" : "attention-dot",
+            state === "running" ? "bg-muted-foreground" : "attention-chat-dot",
           )}
           aria-hidden
         />

@@ -1091,6 +1091,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(dume-mob
   box-shadow: 0 0 0 1px var(--attention-dot-outline);
 }
 
+@utility attention-chat-dot {
+  background: var(--attention-chat-dot);
+  box-shadow: 0 0 0 1px var(--attention-dot-outline);
+}
+
 /* Suppress all transitions during theme changes */
 .no-transitions,
 .no-transitions *,
@@ -1170,6 +1175,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(dume-mob
   --attention-dot: #ffd23f;
   --attention-approval-dot: #ffd23f;
   --attention-folder-dot: #ffd23f;
+  --attention-chat-dot: #ffd23f;
   --attention-dot-outline: #0b3b36;
   --sidebar: #e4efea;
   --sidebar-foreground: var(--foreground);
@@ -1348,6 +1354,7 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --attention-dot: var(--color-indigo-500);
   --attention-approval-dot: var(--color-amber-500);
   --attention-folder-dot: var(--warning);
+  --attention-chat-dot: var(--info);
   --attention-dot-outline: transparent;
 
   @variant dark {
