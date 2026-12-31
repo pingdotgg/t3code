@@ -24,9 +24,9 @@ export interface SwipeAction {
 }
 
 /**
- * apps/mobile's thread row swipe: dragging its children left reveals `actions` (the first action
- * determines full swipe behavior). One row is open at a time. A scroll or tap closes it.
- * An empty `actions` disables swiping.
+ * A row swipe. iOS: dragging the children left reveals `actions` (the first action determines full
+ * swipe behavior), one row open at a time. Android, like Gmail: a swipe past the threshold runs the
+ * first action (left) or the second (right). An empty `actions` disables swiping.
  */
 @iOS({ language: "swift", implementation: { className: "HybridSwipeActionsView" } })
 @Android({ language: "kotlin", implementation: { className: "HybridSwipeActionsView" } })

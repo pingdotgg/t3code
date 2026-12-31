@@ -1,21 +1,30 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
-import { openUrl } from "../../platform/native.ts";
+import {
+  notifyClipboardWriteStart,
+  openUrl,
+  randomUUID,
+  subscribeClipboardWriteStart,
+  t3Platform,
+} from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -23,6 +32,7 @@ import {
   confirmAlert,
   impactHaptic,
   mediaLibraryKind,
+  previewCacheFile,
   saveToMediaLibrary,
   shareFile,
   shareUrl,
@@ -36,13 +46,14 @@ export type ImageGalleryItem = {
 
 /** A pinch-to-zoom image fitted to the screen below the navigation bar. */
 export function FittedImage(props: { readonly url: string | null }) {
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   return (
     <View
       layout={{
         flex: 1,
         paddingTop: insets.top + 8,
-        paddingBottom: insets.bottom + 8,
+        paddingBottom: bottomInset + 8,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }}
@@ -58,8 +69,10 @@ export function ExternalFilePreview(props: {
   readonly icon: string;
   readonly title: string;
   readonly detail: string;
+  /** Replaces Open in Safari with the caller's own way to open the file. */
+  readonly onOpen?: () => void;
 }) {
-  const { url } = props;
+  const { url, onOpen } = props;
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   return (
@@ -76,12 +89,23 @@ export function ExternalFilePreview(props: {
       <ListMessage icon={props.icon} title={props.title} detail={props.detail} />
       {url === null ? null : (
         <View layout={{ flexDirection: "row", gap: 12 }}>
-          <Button
-            label={Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))}
-            icon="safari"
-            tone="primary"
-            onPress={() => openUrl(url)}
-          />
+          {onOpen ? (
+            <Button
+              label={m(msg({ context: "verb, opens a file" })`Open`)}
+              icon="doc"
+              tone="primary"
+              onPress={onOpen}
+            />
+          ) : (
+            <Button
+              label={
+                Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))
+              }
+              icon="safari"
+              tone="primary"
+              onPress={() => openUrl(url)}
+            />
+          )}
           <Button
             label={m(msg("Share"))}
             icon="square.and.arrow.up"
@@ -93,6 +117,106 @@ export function ExternalFilePreview(props: {
   );
 }
 
+/** What a card suggests for a file this app cannot draw. Android has no Safari. */
+export function openElsewhereHint(resolve: MessageResolver): string {
+  return Platform.OS === "android"
+    ? resolve(msg("Open it in your browser or share it to another app."))
+    : resolve(msg("Open it in Safari or share it to another app."));
+}
+
+const SYSTEM_VIEWER_MAX_BYTES = 50 * 1024 * 1024;
+
+/**
+ * apps/mobile's native document viewer: a file this app cannot draw is downloaded and handed to
+ * Quick Look or another app. The native call reports no dismissal, so the screen stays behind it.
+ */
+export function SystemFilePreview(props: { readonly url: string | null; readonly name: string }) {
+  const { url, name } = props;
+  const m = useMessages();
+  const [directory] = useState(() => `attachment-previews/${randomUUID()}`);
+  const [state, setState] = useState<"opening" | "opened" | { readonly error: string | null }>(
+    "opening",
+  );
+  const opening = state === "opening";
+  const cached = useRef<string | null>(null);
+  const path = `${directory}/${name.split(/[\\/]/).at(-1)?.trim() || "file"}`;
+  useEffect(() => {
+    if (!opening || url === null) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        // Open pressed again: the first download stays cached until this screen unmounts.
+        // The directory holds only that file; its size is 0 once the system has evicted it.
+        if (cached.current === path) {
+          const size = await t3Platform()
+            .cacheFilesSize(directory)
+            .catch(() => 0);
+          if (controller.signal.aborted) return;
+          if (size > 0) {
+            previewCacheFile(path, name);
+            setState("opened");
+            return;
+          }
+          cached.current = null;
+        }
+        const response = await platformFetch(url, { signal: controller.signal });
+        if (!response.ok)
+          throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
+        const bytes = await readBoundedResponseBytes(response, SYSTEM_VIEWER_MAX_BYTES, () =>
+          controller.abort(),
+        );
+        if (bytes === null) {
+          setState({ error: m(msg("This file is too large to preview.")) });
+          return;
+        }
+        await t3Platform().writeCacheFileBytes(path, bytes.buffer);
+        cached.current = path;
+        if (controller.signal.aborted) return;
+        previewCacheFile(path, name);
+        setState("opened");
+      } catch (error: unknown) {
+        if (controller.signal.aborted) return;
+        setState({ error: error instanceof Error ? error.message : null });
+      }
+    })();
+    return () => controller.abort();
+  }, [opening, url, directory, path, name, m]);
+  useEffect(
+    () => () =>
+      void t3Platform()
+        .removeCacheFiles(directory)
+        .catch(() => undefined),
+    [directory],
+  );
+  if (opening) return <ListMessage icon="ellipsis" title={m(msg("Opening in file viewer..."))} />;
+  if (state !== "opened") {
+    return (
+      <ExternalFilePreview
+        url={url}
+        icon="exclamationmark.triangle"
+        title={m(msg("Could not open document"))}
+        detail={
+          state.error ??
+          m(
+            msg(
+              "No app on this device can show this format. Save or share it to open it elsewhere.",
+            ),
+          )
+        }
+      />
+    );
+  }
+  return (
+    <ExternalFilePreview
+      url={url}
+      icon="doc"
+      title={name}
+      detail={m(msg("This file opens in the file viewer."))}
+      onOpen={() => setState("opening")}
+    />
+  );
+}
+
 export interface UrlMediaInfo {
   readonly name: string;
   readonly mimeType?: string | undefined;
@@ -100,7 +224,6 @@ export interface UrlMediaInfo {
 
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
 const SAVED_TOAST_MS = 2_500;
-let savedToastTimer: ReturnType<typeof setTimeout> | undefined;
 let androidShareSequence = 0;
 
 const SHARE_EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
@@ -168,16 +291,13 @@ export async function saveMediaUrlToLibrary(
     );
     impactHaptic();
     if (Platform.OS === "ios") {
-      clearTimeout(savedToastTimer);
       const dismiss = showToast({
         message: resolve(msg("Saved to Photos")),
         actionTitle: "",
         onAction: () => {},
-        onDismiss: () => {
-          clearTimeout(savedToastTimer);
-        },
+        onDismiss: () => {},
       });
-      savedToastTimer = setTimeout(dismiss, SAVED_TOAST_MS);
+      setTimeout(dismiss, SAVED_TOAST_MS);
     }
     return true;
   } catch (error: unknown) {
@@ -215,7 +335,7 @@ async function readBoundedResponseBytes(
   response: Response,
   maxBytes: number,
   abort: () => void,
-): Promise<Uint8Array | null> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   if (response.body && typeof response.body.getReader === "function") {
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -294,8 +414,31 @@ export async function shareMediaUrl(
   }
 }
 
+async function copyVideoFrame(player: NativeVideoPlayerView, resolve: MessageResolver) {
+  notifyClipboardWriteStart();
+  let superseded = false;
+  const unsubscribe = subscribeClipboardWriteStart(() => {
+    superseded = true;
+    unsubscribe();
+    player.cancelVideoFrameCopy();
+  });
+  try {
+    await player.copyVideoFrame();
+    if (!superseded) impactHaptic();
+  } catch {
+    if (!superseded) alert(resolve(msg("Could not copy video frame")), resolve(msg("Try again.")));
+  } finally {
+    unsubscribe();
+  }
+}
+
 /** The menu items for a file's signed URL, like apps/mobile's media actions. */
-export function urlMenuItems(url: string | null, resolve: MessageResolver, media?: UrlMediaInfo) {
+export function urlMenuItems(
+  url: string | null,
+  resolve: MessageResolver,
+  media?: UrlMediaInfo,
+  player?: NativeVideoPlayerView | null,
+) {
   if (url === null) return [];
   const mimeType = media ? inferMediaMimeType(media.name, url, media.mimeType) : null;
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
@@ -315,6 +458,18 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
         ]
       : [];
   return [
+    ...(player
+      ? [
+          {
+            id: "copy-video-frame",
+            title: resolve(msg("Copy video frame")),
+            icon: "doc.on.doc",
+            onPress: () => {
+              void copyVideoFrame(player, resolve);
+            },
+          },
+        ]
+      : []),
     ...saveItem,
     {
       id: "share",
@@ -388,11 +543,14 @@ export function MediaMenu(props: {
   readonly url: string;
   readonly media: UrlMediaInfo;
   readonly children: ReactNode;
+  readonly player?: NativeVideoPlayerView | null;
+  readonly fill?: boolean;
 }) {
   const m = useMessages();
-  const actions = () => urlMenuItems(props.url, m, props.media);
+  const actions = () => urlMenuItems(props.url, m, props.media, props.player);
   return (
     <ContextMenu
+      layout={props.fill ? { flex: 1 } : undefined}
       items={() =>
         actions().map((action) => ({
           id: action.id,
@@ -453,7 +611,8 @@ function GalleryPreview(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   const clampedInitial = Math.max(0, Math.min(props.items.length - 1, props.initialIndex));
   const [page, setPage] = useState(clampedInitial);
   const [resolvedUrls, setResolvedUrls] = useState<Array<string | null>>(() =>
@@ -508,7 +667,7 @@ function GalleryPreview(props: {
         layout={{
           flex: 1,
           paddingTop: insets.top + 8,
-          paddingBottom: insets.bottom + 8,
+          paddingBottom: bottomInset + 8,
           paddingLeft: insets.left,
           paddingRight: insets.right,
         }}

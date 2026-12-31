@@ -35,8 +35,7 @@ export function createStartupCrashRecord(
   componentStack?: string,
   now = Date.now(),
 ): StartupCrashRecord {
-  const description =
-    error instanceof Error ? `${error.name}: ${error.message}`.trim() : String(error);
+  const description = error instanceof Error ? Error.prototype.toString.call(error) : String(error);
   const errorStack = error instanceof Error ? (error.stack ?? "") : "";
   const rawStack = [errorStack, componentStack ?? ""]
     .filter((part) => part.trim().length > 0)

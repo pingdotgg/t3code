@@ -12,16 +12,17 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
   decideManagedRelayHostRequestCommand,
@@ -145,7 +146,7 @@ function HostRequestRows() {
         color={theme.clerkForegroundMuted}
         layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
       >
-        {m(msg("Machines waiting to join")).toLocaleUpperCase()}
+        {m(msg("Machines waiting to join")).toUpperCase()}
       </Text>
       <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
       {requests.error !== null ? (
@@ -158,6 +159,7 @@ function HostRequestRows() {
         const code = verifiedHostRequestCode(request);
         const observed = hostRequestObservedLabel(request);
         const { hostName, platform, arch, version } = request.reported;
+        const requested = formatRelativeTimeSentence(request.createdAt, requestedAgo, m, now);
         return (
           <ClerkCell key={request.requestId}>
             <View layout={{ flex: 1, gap: 4 }}>
@@ -176,7 +178,7 @@ function HostRequestRows() {
                 ),
               )}
               {observed ? muted("observed", m(msg`Seen from ${{ observed }}`)) : null}
-              {muted("age", m(msg`Requested ${{ time: relativeTime(request.createdAt, now, m) }}`))}
+              {requested ? muted("age", requested) : null}
               {code ? (
                 <>
                   <Text
@@ -248,21 +250,19 @@ function T3ConnectProfilePage() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     pending.current = false;
     setDeregisteringId(null);
+    // Also after a failure: the relay may have removed it first, or another device did.
+    environmentsState.refresh();
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
     if (result._tag === "Success") {
       setRemoved((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
-      void runAtomCommand(
-        appAtomRegistry,
-        relayEnvironmentDiscovery.refreshAfterMutation,
-        undefined,
-      );
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -402,7 +402,7 @@ Trace ID: ${{ traceId }}`)
           color={theme.clerkForegroundMuted}
           layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
         >
-          {m(msg("Registered servers")).toLocaleUpperCase()}
+          {m(msg("Registered servers")).toUpperCase()}
         </Text>
         <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
       </View>

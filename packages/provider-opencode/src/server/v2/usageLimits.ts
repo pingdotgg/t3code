@@ -1,4 +1,4 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import {
   clampPercent,
   makeUnavailableUsageLimits,
@@ -98,6 +98,8 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
     // OpenCode needs no Console workspace, so its absence is not worth a notice.
     if (body.data === null) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     const { go, budgets, workspace } = body.data;
+    // A workspace with no budgets still identifies a successful Console read.
+    const credentialFingerprint = `workspace:${workspace.id}`;
     const usageURL = URL.parse(workspace.usageURL);
     const externalUsage =
       usageURL?.protocol === "http:" || usageURL?.protocol === "https:"
@@ -107,6 +109,7 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
     if (!go && budgets.length === 0)
       return {
         ...makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
+        credentialFingerprint,
         ...externalUsage,
       };
     const consoleProviders = budgets.some(
@@ -192,8 +195,7 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
     }
     return {
       ...makeUsageLimits({ checkedAt, windows }),
-      // OpenCode reports no account email; the workspace is what environments share.
-      credentialFingerprint: `workspace:${workspace.id}`,
+      credentialFingerprint,
       ...externalUsage,
     };
   }).pipe(

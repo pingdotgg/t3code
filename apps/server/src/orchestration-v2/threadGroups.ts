@@ -1,35 +1,19 @@
 // oxlint-disable effecttsgo/node-builtin-import -- newGroupFor is a pure synchronous helper that mints the group id with randomUUID
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as NodeCrypto from "node:crypto";
 
 import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 const NAME_MAX_LENGTH = 80;
 
 /** A thread title as a group name: one line, within the length limit, never empty. */
-const groupName = (title: string) => {
-  const kept: string[] = [];
-  let length = 0;
-  let next = "";
-  // Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
-  for (const { segment } of graphemeSegmenter().segment(
-    title.replace(/[\p{Cc}\s]+/gu, " ").trim(),
-  )) {
-    if (length + segment.length > NAME_MAX_LENGTH) {
-      next = segment;
-      break;
-    }
-    kept.push(segment);
-    length += segment.length;
-  }
-  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
-  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
-  return kept.join("").trim() || "Thread group";
-};
+const groupName = (title: string) =>
+  graphemePrefix(title.replace(/[\p{Cc}\s]+/gu, " ").trim(), NAME_MAX_LENGTH).trim() ||
+  "Thread group";
 
 /** False for a thread that thread lists show under another thread or run, so it shares no group. */
 export const canShareGroup = (

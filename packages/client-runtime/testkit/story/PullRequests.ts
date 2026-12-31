@@ -1,6 +1,6 @@
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { IssueLinkedThreadsResult } from "@t3tools/contracts/issue";
 import {
-  IssueLinkedThreadsResult,
-  ProjectId,
   PullRequestActivity,
   PullRequestChecks,
   PullRequestDetail,
@@ -15,9 +15,7 @@ import {
   PullRequestRoutingResult,
   PullRequestStack,
   PullRequestSummary,
-  SourceControlProviderKind,
-  WS_METHODS,
-  type EnvironmentId,
+  PullRequestUnavailableError,
   type PullRequestActionInput,
   type PullRequestInvalidateInput,
   type PullRequestListEntry,
@@ -26,7 +24,9 @@ import {
   type PullRequestRef,
   type PullRequestRefreshSignal as PullRequestRefreshSignalType,
   type PullRequestUpdateInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { expect } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as PullRequestRefreshes from "../../src/state/pullRequestRefreshes.ts";
@@ -40,7 +40,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   BearerConnectionCredential,
@@ -109,6 +111,7 @@ const enc = {
   issueLinkedThreads: Schema.encodeSync(IssueLinkedThreadsResult),
   refreshSignal: Schema.encodeSync(PullRequestRefreshSignal),
   prError: Schema.encodeSync(PullRequestOperationError),
+  prUnavailable: Schema.encodeSync(PullRequestUnavailableError),
 };
 const decodeJsonUnknown = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -318,7 +321,9 @@ const defaultHostConfig = (traceLabel: string) => {
     listRow: makeListEntry(),
     stack: null as PullRequestStack | null,
     labelCandidates: { candidates: [], truncated: false } as PullRequestLabelCandidateList,
+    comments: [] as PullRequestActivity["comments"],
     unsupportedRouting: false,
+    providerUnsupportedRouting: false,
     failSummary: null as PullRequestOperationError | null,
     failMutation: null as PullRequestOperationError | null,
     failRunActionOnExpectedAccountId: null as {
@@ -430,6 +435,7 @@ interface MountedAtomEntry {
   readonly atom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
   readonly awaitResult: (suspendOnWaiting?: boolean) => Effect.Effect<void, ClientStoryStepError>;
   readonly answeredAtom?: Atom.Atom<boolean>;
+  readonly unmount?: () => void;
 }
 
 const makeMountedEntry = <A, E>(
@@ -646,6 +652,15 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
             );
             return;
           }
+          if (cfg.providerUnsupportedRouting) {
+            socket.sendExitFail(
+              request.id,
+              enc.prUnavailable(
+                new PullRequestUnavailableError({ reason: "provider-unsupported" }),
+              ),
+            );
+            return;
+          }
           replyOk(
             socket,
             request.id,
@@ -765,8 +780,8 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
   onSync(WS_METHODS.pullRequestsActivity, () => {
     sim.counts.activity += 1;
     return enc.activity({
-      comments: [],
-      commentCount: 0,
+      comments: cfg.comments,
+      commentCount: cfg.comments.length,
       commentsTruncated: false,
       reviewThreads: [],
       commits: [],
@@ -1283,11 +1298,9 @@ export const PullRequests = {
           const session = requireClient(state, options.client);
           for (const spec of specs) {
             const entry = mountSpecEntry(session, hostRef.environmentId, spec);
-            session.mounted.set(spec.as, entry);
-            yield* Scope.addFinalizer(
-              session.scope,
-              Effect.sync(session.registry.mount(entry.atom)),
-            );
+            const unmount = session.registry.mount(entry.atom);
+            session.mounted.set(spec.as, { ...entry, unmount });
+            yield* Scope.addFinalizer(session.scope, Effect.sync(unmount));
             if (spec.kind === "retainedList" || loadMode === "none") continue;
             if (loadMode === "execute") {
               yield* Effect.promise(() => executeAtomQuery(session.registry, entry.atom));
@@ -1296,6 +1309,13 @@ export const PullRequests = {
             }
           }
         }),
+    );
+  },
+
+  /** The reader leaves, as a closed view does; the registry keeps what its idle TTLs hold. */
+  unmount(name: string, options: { readonly client?: string } = {}): StoryStep {
+    return doStep(`unmount ${name}`, (state) =>
+      Effect.sync(() => requireMounted(requireClient(state, options.client), name).unmount?.()),
     );
   },
 
@@ -1509,8 +1529,8 @@ export const PullRequests = {
     );
   },
 
-  useFakeTimers(): StoryStep {
-    return doStep("enable fake polling timers", () => useFakePollingTimers());
+  useFakeTimers(options: { readonly withDate?: boolean } = {}): StoryStep {
+    return doStep("enable fake polling timers", () => useFakePollingTimers(options.withDate));
   },
 
   advanceFakeTimers(ms: number): StoryStep {

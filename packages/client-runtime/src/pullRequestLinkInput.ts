@@ -1,4 +1,4 @@
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
@@ -13,10 +13,10 @@ export function parsePullRequestReference(input: string): string | null {
     return null;
   }
 
-  const normalizedInput =
-    sourceControlClients.definitions
-      .map((definition) => definition.checkoutCommandArgument(trimmed))
-      .find((argument) => argument !== null) ?? trimmed;
+  const argument = sourceControlClients.definitions
+    .map((definition) => definition.checkoutCommandArgument(trimmed))
+    .find((value) => value !== null);
+  const normalizedInput = argument?.replace(/^(["'])((?:(?!\1)\S)+)\1$/u, "$2") ?? trimmed;
   if (normalizedInput.length === 0) {
     return null;
   }
@@ -24,14 +24,16 @@ export function parsePullRequestReference(input: string): string | null {
   if (
     sourceControlClients.definitions.some((definition) =>
       definition.isChangeRequestReference(normalizedInput),
-    )
+    ) &&
+    sourceControlClients.parseChangeRequestUrl(normalizedInput) !== null
   ) {
     return normalizedInput;
   }
 
   const numberMatch = PULL_REQUEST_NUMBER_PATTERN.exec(normalizedInput);
   if (numberMatch?.[1]) {
-    return numberMatch[1];
+    const number = Number(numberMatch[1]);
+    return Number.isSafeInteger(number) && number > 0 ? numberMatch[1] : null;
   }
 
   return null;
@@ -88,16 +90,17 @@ export function resolveLinkPullRequestInput(
   if (parsed === null) return null;
   const url = sourceControlClients.parseChangeRequestUrl(parsed)?.link;
   if (url !== undefined) {
-    if (!input.hasProject({ ...url, url: parsed })) {
+    const host = url.authority ?? url.host;
+    if (!input.hasProject({ host, repository: url.repository, number: url.number, url: parsed })) {
       return {
         error: resolve(
-          msg`No project in this environment can read ${{ host: url.host }}/${{ repository: url.repository }}.`,
+          msg`No project in this environment can read ${{ host }}/${{ repository: url.repository }}.`,
         ),
       };
     }
     return {
       link: {
-        host: url.host,
+        host,
         repository: url.repository,
         number: url.number,
         url: canonicalizeGitCafePullRequestUrl(parsed),
@@ -127,7 +130,7 @@ export function resolveLinkPullRequestInput(
   }
   return {
     link: {
-      host: webReference.host,
+      host: webReference.authority ?? webReference.host,
       repository: webReference.repository,
       number: webReference.number,
       url: webUrl,

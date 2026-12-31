@@ -1,21 +1,22 @@
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
 import { plural, part, T, useGT } from "gt-react-native";
 import { ScrollView, TextInput, View } from "react-native";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthSettingsWriteScope,
-  CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechSynthesisProvider,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
-  type CloudSpeechKeys,
-  type EnvironmentId,
+  WORD_TIMING_MODEL_ID,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
-  WORD_TIMING_MODEL_ID,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import { CLOUD_SPEECH_PROVIDER_NAMES, type CloudSpeechKeys } from "@t3tools/contracts/speech";
 import {
   cancelSpeechSynthesisModelDownload,
   downloadSpeechSynthesisModel,
@@ -24,6 +25,7 @@ import {
   isSpeechModelBusyError,
   removeSpeechSynthesisModel,
   setCloudSpeechKey,
+  speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
@@ -90,18 +92,24 @@ export function ReadAloudSection() {
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
   const keyRequestVersion = useRef(0);
+  const installSourceVersion = useRef(0);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
     readAloudController.getSnapshot,
   );
   const change = (patch: Partial<ReadAloudSettings>) => {
     readAloudController.stop();
-    if (patch.provider !== undefined || patch.environmentId !== undefined) {
+    const readAloud = { ...settings, ...patch };
+    if (
+      readAloud.provider !== settings.provider ||
+      readAloud.environmentId !== settings.environmentId
+    ) {
       keyRequestVersion.current++;
+      installSourceVersion.current++;
       setKey("");
       setError("");
     }
-    void savePreferences({ readAloud: { ...settings, ...patch } });
+    void savePreferences({ readAloud });
   };
   const cloud = catalog.apiKeyProvider !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read installed system voices from the native speech engine.
@@ -180,6 +188,7 @@ export function ReadAloudSection() {
   const changeInstall = (action: "download" | "cancel" | "remove", target = selectedTarget) => {
     if (!prepared || !target) return;
     const requestKey = target.key;
+    const sourceVersion = installSourceVersion.current;
     if (action === "download") setInstalling(requestKey);
     setError("");
     void runSpeech(
@@ -189,17 +198,20 @@ export function ReadAloudSection() {
           ? cancelSpeechSynthesisModelDownload(prepared, target.id)
           : removeSpeechSynthesisModel(prepared, target.id),
     )
-      .then(
-        () => {},
-        (cause) =>
-          setError(
-            isSpeechModelBusyError(cause)
-              ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
-              : action === "download"
-                ? gt`Could not download the model. Check the environment’s connection and disk space.`
-                : gt`Could not change the model. Try again.`,
-          ),
-      )
+      .catch((cause) => {
+        if (sourceVersion !== installSourceVersion.current) return;
+        if (isSpeechModelBusyError(cause)) {
+          const busy = gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`;
+          setError((current) => current || busy);
+          return;
+        }
+        setError(
+          action === "download"
+            ? (speechModelDownloadErrorDetail(cause) ??
+                gt`Could not download the model. Check the environment’s connection and disk space.`)
+            : gt`Could not change the model. Try again.`,
+        );
+      })
       .finally(() => {
         if (action === "download")
           setInstalling((current) => (current === requestKey ? null : current));
@@ -484,7 +496,7 @@ export function ReadAloudSection() {
         </ListSection>
       )}
       {(error || keyWarning || catalogError || previewError) && (
-        <Text accessibilityRole="alert" className="text-sm text-danger">
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           {error || keyWarning || catalogError || previewError}
         </Text>
       )}
@@ -504,6 +516,7 @@ export function ReadAloudSection() {
           {/* Starts below the sheet's translucent header, which otherwise covers the first row. */}
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
+            keyboardShouldPersistTaps="handled"
             contentContainerClassName="gap-3 px-5 pt-2 pb-8"
           >
             {sheet === "source" ? (
@@ -530,6 +543,13 @@ export function ReadAloudSection() {
                     {environments.map((environment) => (
                       <ListChoiceRow
                         key={environment.environmentId}
+                        leading={
+                          <EnvironmentMachineSymbol
+                            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                            size={22}
+                            tintColorClassName="accent-icon-muted"
+                          />
+                        }
                         label={environment.label}
                         selected={
                           settings.provider === "local" &&

@@ -1,6 +1,6 @@
 import { Editor, type Extensions } from "@tiptap/core";
 import { redo, undo } from "@tiptap/pm/history";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
@@ -12,7 +12,7 @@ import {
   ComposerTaskItemExtension,
   ComposerTaskListExtension,
   serializeEditorDoc,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
 
@@ -131,6 +131,19 @@ describe("composer list normalization", () => {
     expect(editor.state.doc.textContent).toBe(text);
   });
 
+  it("keeps a changed line below an empty context line literal", () => {
+    const editor = createEditor("@@ -1,3 +1,3 @@\n fn\n\n-before\n+after");
+    let position = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.text === "-before") position = pos + 1;
+    });
+    editor.view.dispatch(editor.state.tr.insertText("  ", position));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "@@ -1,3 +1,3 @@\n fn\n\n-  before\n+after",
+    );
+    expectViewMatchesMarkdown(editor);
+  });
+
   it("keeps the dash gesture available until a task marker is complete", () => {
     const editor = createEditor("");
     for (const ch of "- [x]") {
@@ -211,5 +224,22 @@ describe("composer list normalization", () => {
     ).toBe(true);
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     expect(editor.state.doc.textContent).toBe(marker);
+  });
+
+  it("forgets pending list positions when the editor switches to another draft", () => {
+    const editor = createEditor("12345678901234567\n");
+    editor.view.dispatch(editor.state.tr.insertText("-"));
+    editor.view.updateState(
+      EditorState.create({
+        doc: editor.schema.nodeFromJSON(
+          buildDocJson("", (name) => ({ label: name, description: null })),
+        ),
+        plugins: editor.state.plugins,
+      }),
+    );
+    expect(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    }).not.toThrow();
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("");
   });
 });

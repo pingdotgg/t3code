@@ -1,0 +1,334 @@
+---
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { fitLines } from "../../lib/fitLines";
+import { HARNESSES } from "./harnesses";
+import PromptBox from "./PromptBox.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+const icon = (id: string) => HARNESSES.find((harness) => harness.id === id)?.icon;
+const machines = [t.relayMachines.phone, t.relayMachines.linux, "Mac mini"];
+
+/**
+ * The stops in reading order. `row` is the computer, `col` is the place in time, and `from` is when
+ * a step arrives in the scroll on desktop. Narrow screens show each stop as a box instead.
+ */
+const stops = [
+  { row: 1, steps: [] },
+  {
+    row: 2,
+    steps: [
+      { col: 2, from: 0.3, icon: icon("claude"), who: "Opus", text: t.relaySteps.ask },
+      { col: 4, from: 0.42, icon: icon("codex"), who: "Astra", text: t.relaySteps.review },
+      { col: 6, from: 0.54, icon: icon("claude"), who: "Opus", text: t.relaySteps.fix },
+    ],
+  },
+  {
+    row: 3,
+    steps: [{ col: 7, from: 0.66, icon: icon("antigravity"), who: "Neon", text: t.relaySteps.build }],
+  },
+  { row: 1, done: true, steps: [{ col: 8, from: 0.84, who: t.relayDone, text: t.relaySteps.done }] },
+];
+const wires = [
+  { id: "a", from: 0.25, to: 0.31 },
+  { id: "b", from: 0.38, to: 0.44 },
+  { id: "c", from: 0.5, to: 0.56 },
+  { id: "d", from: 0.62, to: 0.68 },
+  { id: "e", from: 0.74, to: 0.86 },
+];
+---
+
+<section class="relay" style={`--fit: ${fitLines(t.relayTitle, messagesFor("en").home.relayTitle, 0.7)}`}>
+  <div class="stage" data-holds>
+    <h2>
+      {t.relayTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
+    </h2>
+    <div class="lanes">
+      {machines.map((machine, index) => (
+        <div class="lane" style={`grid-row:${index + 1}`} aria-hidden="true"><span>{machine}</span></div>
+      ))}
+      <div class="wires" aria-hidden="true">
+        {wires.map(({ id, from, to }) => <i class={id} data-from={from} data-to={to}></i>)}
+      </div>
+      {stops.map((stop, index) => (
+        <Fragment>
+          {index > 0 && <i class="link" aria-hidden="true"></i>}
+          <div class:list={["stop", { panel: stop.steps.length > 0, done: stop.done }]}>
+            <div class="name">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                {stop.row === 1 ? (
+                  <><rect x="6" y="3" width="12" height="18" rx="2" /><path d="M11 18h2" /></>
+                ) : (
+                  <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>
+                )}
+              </svg>
+              {machines[stop.row - 1]}
+            </div>
+            {stop.steps.length === 0 ? (
+              <div class="box" data-from="0" data-to="0.22"><PromptBox prompt={t.relayPrompt} /></div>
+            ) : (
+              <ol>
+                {stop.steps.map((step) => (
+                  <li
+                    data-from={step.from}
+                    data-to={step.from + 0.09}
+                    style={`grid-row:${stop.row};grid-column:${step.col + 1}/span 2`}
+                  >
+                    {"icon" in step && <span class="tile"><img src={step.icon} alt="" /></span>}
+                    <div><b>{step.who}</b><p>{step.text}</p></div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </Fragment>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script>
+  const section = document.querySelector<HTMLElement>(".relay")!;
+  const stage = section.querySelector<HTMLElement>(".stage")!;
+  const timed = [...section.querySelectorAll<HTMLElement>("[data-from]")];
+  const stacked = [...section.querySelectorAll<HTMLElement>(".link, .panel, li")];
+  // The same conditions as in the styles below.
+  const pins = matchMedia("(min-width: 1081px) and (min-height: 700px)");
+  const stacks = matchMedia("(max-width: 1080px)");
+  const clamp = (value: number) => Math.min(1, Math.max(0, value));
+  const setProgress = (el: HTMLElement, progress: number) =>
+    el.style.setProperty("--p", progress.toFixed(4));
+
+  function draw() {
+    if (stacks.matches) {
+      // The work reaches a piece when it crosses a line three quarters of the way down the screen.
+      const line = innerHeight * 0.74;
+      const tops = stacked.map((el) => el.getBoundingClientRect().top);
+      for (const [index, el] of stacked.entries()) {
+        setProgress(el, clamp((line - tops[index]!) / (el.matches(".link") ? 46 : 70)));
+      }
+      return;
+    }
+
+    let scrolled = 1;
+    if (pins.matches) {
+      const padding = parseFloat(getComputedStyle(section).paddingTop);
+      const { top, height } = section.getBoundingClientRect();
+      const heldAt = parseFloat(getComputedStyle(stage).top);
+      scrolled = clamp((heldAt - top - padding) / (height - padding - stage.offsetHeight));
+    }
+    for (const el of timed) {
+      const from = Number(el.dataset.from);
+      const progress = clamp((scrolled - from) / (Number(el.dataset.to) - from));
+      setProgress(el, 1 - (1 - progress) ** 3);
+    }
+    section.style.setProperty("--scrolled", scrolled.toFixed(4));
+  }
+
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    let frame = 0;
+    const queue = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        draw();
+      });
+    };
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    draw();
+  }
+</script>
+
+<style>
+  .relay {
+    --p: 1;
+    --scrolled: 1;
+    --title: calc(clamp(38px, min(6vw, 10.5vh), 88px) * var(--fit));
+    --gap: 56px;
+    --phone: 236px;
+    --computer: 112px;
+    padding-top: 120px;
+  }
+
+  h2 { font-size: var(--title); }
+  h2 span { display: block; }
+  h2 span + span { margin-left: 0.7em; }
+
+  .lanes {
+    display: grid;
+    grid-template: var(--phone) var(--computer) var(--computer) / 116px repeat(9, minmax(0, 1fr));
+    margin-top: var(--gap);
+  }
+
+  .lane { grid-column: 1 / -1; display: flex; align-items: center; border-top: 1px solid var(--border); }
+  .lane span { width: 108px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
+
+  .box { z-index: 2; grid-area: 1 / 2 / 2 / 7; align-self: center; margin: 0 8px; }
+
+  /* The wires run between the middles of the cards. The nine columns set where those are. */
+  .wires { position: relative; grid-area: 1 / 2 / 4 / 11; }
+  .wires i { position: absolute; width: 1.5px; background: #5a5a60; transform-origin: 0 0; scale: 1 var(--p); }
+  .wires .a { left: calc(100% * 1.5 / 9); top: calc(var(--phone) / 2); height: calc((var(--phone) + var(--computer)) / 2); }
+  .wires .d { left: calc(100% * 6.5 / 9); top: calc(var(--phone) + var(--computer) / 2); height: var(--computer); }
+  .wires .e { left: calc(100% * 7.5 / 9); top: calc(var(--phone) / 2); height: calc(var(--phone) / 2 + var(--computer) * 1.5); transform-origin: 0 100%; }
+  .wires :is(.b, .c) { top: calc(var(--phone) + var(--computer) / 2); width: calc(100% * 0.3 / 9); height: 1.5px; scale: var(--p) 1; }
+  .wires .b { left: calc(100% * 2.85 / 9); }
+  .wires .c { left: calc(100% * 4.85 / 9); }
+
+  /* On desktop the rows name the computers, so the boxes are only there for screen readers. */
+  .stop, ol { display: contents; list-style: none; }
+  .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .link { display: none; }
+
+  li {
+    z-index: 1;
+    display: flex;
+    align-self: center;
+    align-items: center;
+    gap: 14px;
+    margin: 0 8px;
+    padding: 13px 18px;
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    background: #111;
+    font-size: 16px;
+    line-height: 1.3;
+  }
+
+  li b { font-weight: 600; }
+  li p { color: var(--fg-muted); text-wrap: balance; }
+
+  .tile { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 25%; background: #1d1d1f; }
+  .tile img { width: 58%; height: 58%; object-fit: contain; }
+
+  .done li { border-color: #2c6b43; }
+  .done b { color: #4ade80; }
+  .done p { color: var(--fg); }
+
+  @media (min-width: 1081px) and (max-width: 1280px) {
+    .lanes { grid-template-columns: 96px repeat(9, minmax(0, 1fr)); }
+    .lane span { width: 88px; font-size: 15px; }
+    li { gap: 10px; padding: 11px 12px; font-size: 15px; }
+    .tile { width: 34px; height: 34px; }
+  }
+
+  /* The page holds still. The prompt starts big, shrinks into the phone row, and the rest follows. */
+  @media (min-width: 1081px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+    :global(.js) .relay {
+      --gap: clamp(24px, 5vh, 56px);
+      --phone: clamp(190px, 27vh, 236px);
+      --computer: clamp(84px, 13vh, 112px);
+      --stage: calc(var(--title) * 2 + var(--gap) + var(--phone) + var(--computer) * 2);
+      box-sizing: border-box;
+      height: calc(120px + var(--stage) + 230vh);
+    }
+
+    /* It stops in the middle of the space below the menu, and takes no more room than it needs. */
+    :global(.js) .stage { position: sticky; top: calc((100vh + 60px - var(--stage)) / 2); }
+
+    :global(.js) .lane { opacity: calc(var(--scrolled) * 7 - 0.9); }
+
+    :global(.js) .box {
+      transform-origin: 0 0;
+      translate: calc((1 - var(--p)) * 40px) calc((1 - var(--p)) * 34px);
+      scale: calc(1 + (1 - var(--p)) * 0.62);
+      rotate: calc((1 - var(--p)) * -1.5deg);
+    }
+
+    :global(.js) li {
+      opacity: calc(var(--p) * 3);
+      translate: 0 calc((1 - var(--p)) * -70px);
+      rotate: calc((1 - var(--p)) * 7deg);
+    }
+  }
+
+  /* No room for rows, so each computer is a box, and a line runs from one to the next. */
+  @media (max-width: 1080px) {
+    .relay { padding-top: 120px; }
+    .lanes { display: block; max-width: 640px; margin-top: 38px; }
+    .lane, .wires { display: none; }
+    .stop { display: block; }
+
+    .name {
+      position: static;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      width: auto;
+      height: auto;
+      clip-path: none;
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .name svg {
+      width: 21px;
+      height: 21px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .box { margin: 14px 0 0; }
+
+    .link {
+      display: block;
+      width: 2px;
+      height: 46px;
+      margin-left: 41px;
+      background: #6a6a70;
+      transform-origin: 0 0;
+      scale: 1 var(--p);
+    }
+
+    .panel {
+      padding: 18px 20px 20px;
+      border: 1px solid var(--border-strong);
+      border-radius: 24px;
+      background: #0e0e0f;
+      opacity: calc(0.22 + var(--p) * 0.78);
+    }
+
+    .panel.done { border-color: #2c6b43; }
+
+    ol { display: grid; gap: 26px; margin-top: 18px; }
+    .done ol { margin-top: 12px; }
+
+    li {
+      position: relative;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: none;
+      grid-area: auto !important;
+      opacity: calc(0.25 + var(--p) * 0.75);
+    }
+
+    li + li::before {
+      content: "";
+      position: absolute;
+      bottom: calc(100% + 2px);
+      left: 21px;
+      width: 2px;
+      height: 22px;
+      background: #6a6a70;
+      transform-origin: 0 0;
+      scale: 1 var(--p);
+    }
+  }
+
+  /* Two lines do not fit on a phone, so the headline wraps where it reads best. */
+  @media (max-width: 560px) {
+    .relay { --title: 8.6vw; }
+    h2 span { display: inline; }
+    h2 span + span { margin-left: 0; }
+  }
+</style>
