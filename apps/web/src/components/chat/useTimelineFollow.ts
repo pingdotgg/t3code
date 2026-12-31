@@ -392,7 +392,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     }
   };
   const onIsAtEndChangeStable = useStableCallback(onIsAtEndChange);
-  // A scroll that lands short and footer growth emit no list event of their own.
+  // The list may report nothing more after a scroll to the end lands short of it.
   const recheckPausedFollow = useStableCallback((checkedVisit: TimelineFollowVisit) => {
     if (visit !== checkedVisit || !pausedFollowLeftEnd()) return;
     if (resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false) onIsAtEndChange(false);
@@ -623,12 +623,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const onTimelineAnchorSizeChangedStable = useStableCallback(onTimelineAnchorSizeChanged);
 
   // The list ignores footer layout, so a new queued turn or status line there would land
-  // under the composer. Follow it when the reader was following the end; a paused list stays
-  // put, and offers Scroll to end once the footer is measured.
+  // under the composer. Follow it when the reader was following the end.
   const onTimelineFooterGrow = () => {
-    if (readFollow().mode !== "following") return;
-    if (liveFollowPaused) requestAnimationFrame(() => recheckPausedFollow(visit));
-    else scrollToEndStable();
+    if (readFollow().mode === "following") scrollToEndStable();
   };
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 
