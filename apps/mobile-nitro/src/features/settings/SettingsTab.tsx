@@ -39,6 +39,7 @@ import { LabsScreen } from "./LabsScreen.tsx";
 import { LinkedEnvironmentsScreen } from "./LinkedEnvironmentsScreen.tsx";
 import { LinkEnvironmentScreen } from "./LinkEnvironmentScreen.tsx";
 import { PullRequestRoutingScreen } from "./PullRequestRoutingScreen.tsx";
+import { ThemeEditorScreen } from "./ThemeEditorScreen.tsx";
 import {
   TextGeneratorFormScreen,
   TextGeneratorModelsScreen,
@@ -193,6 +194,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Access"
         component={AccessScreen}
+        getId={() => "Access"}
         options={{ title: m(msg("Sharing & access")) }}
       />
       <SettingsStack.Screen
@@ -486,6 +488,11 @@ export function SettingsTab() {
         name="McpServer"
         component={McpServerScreen}
         options={{ title: m(msg("MCP servers")) }}
+      />
+      <SettingsStack.Screen
+        name="ThemeEditor"
+        component={ThemeEditorScreen}
+        options={{ title: m(msg("Edit theme")) }}
       />
       <SettingsStack.Screen
         name="McpServerVariable"
