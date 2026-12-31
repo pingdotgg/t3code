@@ -168,6 +168,20 @@ export function revealThreadPopout(threadRef: ScopedThreadRef): boolean {
   return popout !== undefined;
 }
 
+/**
+ * Raises the window a thread shortcut should land in. True when the thread's own window shows it;
+ * otherwise the caller navigates the main window, which comes forward if the key was pressed in a
+ * pop-out.
+ */
+export function revealShortcutTarget(
+  threadRef: ScopedThreadRef | null,
+  from: ThreadPopout | null,
+): boolean {
+  if (threadRef !== null && revealThreadPopout(threadRef)) return true;
+  if (from !== null) void window.desktopBridge?.revealWindow();
+  return false;
+}
+
 interface WindowControlsOverlay extends EventTarget {
   readonly visible: boolean;
 }

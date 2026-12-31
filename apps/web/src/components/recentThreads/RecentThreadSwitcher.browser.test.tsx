@@ -33,6 +33,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
 import {
   closeAllThreadPopouts,
+  closeThreadPopout,
   openThreadPopout,
   threadPopoutWindow,
   useThreadPopoutStore,
@@ -437,7 +438,9 @@ it("switches between pop-outs and the main window from the window that has focus
     );
   const listIn = (view: Window) => view.document.querySelector('[role="listbox"]');
 
-  // The main window shows C; the user then works in A and in B.
+  // The user leaves C in the main window for settings, then works in A and in B.
+  await act(() => router.navigate({ to: "/settings" }));
+  await expect.element(page.getByText("Settings")).toBeVisible();
   await act(() => {
     for (const view of [window, popoutA, popoutB]) view.dispatchEvent(new Event("focus"));
   });
@@ -450,6 +453,7 @@ it("switches between pop-outs and the main window from the window that has focus
   await act(() => press(popoutB, "keyup", "Control"));
   // Two tabs from B pass A and reach C, which has no window of its own.
   await vi.waitFor(() => expect(revealWindow).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadC)));
   expect(revealThreadPopout).not.toHaveBeenCalled();
   expect(listIn(popoutB)).toBeNull();
 
@@ -462,4 +466,18 @@ it("switches between pop-outs and the main window from the window that has focus
   });
   expect(revealThreadPopout).toHaveBeenCalledExactlyOnceWith(nameOfA);
   expect(router.history.location.pathname).toBe(pathOf(threadC));
+
+  // Bringing A back turns its placeholder in the main window into the chat, which is a visit.
+  await act(() => window.dispatchEvent(new Event("focus")));
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: threadA.id },
+    }),
+  );
+  await act(() => closeThreadPopout(scopeThreadRef(ENVIRONMENT_ID, threadA.id)));
+  for (const thread of [threadC, threadA]) {
+    await userEvent.keyboard("{Control>}{Tab}{/Control}");
+    await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(thread)));
+  }
 });

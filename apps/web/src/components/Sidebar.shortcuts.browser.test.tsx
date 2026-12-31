@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -11,6 +12,13 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
+import { act, stubGlobal } from "../../test/render";
+import {
+  closeAllThreadPopouts,
+  openThreadPopout,
+  threadPopoutWindow,
+  useThreadPopoutStore,
+} from "~/threadPopoutStore";
 
 // The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -72,4 +80,48 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
   expect(app.router.history.location.pathname).toBe(path(second.id));
+});
+
+it("steps through threads from a pop-out and raises the window that shows the next one", async () => {
+  const threads = ["thread-a", "thread-b", "thread-c"].map((id) => threadWithHistory(id, 1));
+  const [first, second, third] = threads as [
+    (typeof threads)[0],
+    (typeof threads)[0],
+    (typeof threads)[0],
+  ];
+  using _environment = installFakeEnvironment(threads);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  await page.viewport(1400, 900);
+  const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
+  await using app = await openApp(path(first.id));
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  const revealWindow = vi.fn(async () => {});
+  const revealThreadPopout = vi.fn(async (_name: string) => {});
+  using _bridge = stubGlobal("desktopBridge", {
+    allowThreadPopout: async () => {},
+    revealWindow,
+    revealThreadPopout,
+  });
+  using _popouts = { [Symbol.dispose]: closeAllThreadPopouts };
+  const ref = scopeThreadRef(ENVIRONMENT_ID, second.id);
+  await act(() =>
+    openThreadPopout(ref, async () => ({
+      ChatView: () => null,
+      ensurePierreIconSprite: () => {},
+    })),
+  );
+
+  await userEvent.keyboard("{Control>}e{/Control}");
+  expect(revealThreadPopout).toHaveBeenCalledExactlyOnceWith(
+    useThreadPopoutStore.getState().popouts[0]!.name,
+  );
+  expect(app.router.history.location.pathname).toBe(path(first.id));
+
+  await act(() => {
+    threadPopoutWindow(ref)!.document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "e", ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
+  expect(revealWindow).toHaveBeenCalledTimes(1);
 });

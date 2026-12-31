@@ -36,7 +36,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
 import { environmentThreadShells } from "../../state/threads";
 import {
-  revealThreadPopout,
+  revealShortcutTarget,
   useThreadPopoutStore,
   type ThreadPopout,
 } from "../../threadPopoutStore";
@@ -126,6 +126,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   let releaseKeys: (() => void) | null = null;
   let stop: (() => void) | null = null;
   const listeners = new Set<() => void>();
+  // Each open pop-out by thread key, with what stops listening to its window.
+  const boundPopouts = new Map<string, () => void>();
 
   // Persisted, non-archived, non-hidden, non-moved threads (includes subagents opened in main view),
   // and visited drafts that are unsent and have content.
@@ -163,21 +165,20 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     if (key !== null) recordThreadVisit(key);
   };
 
-  const navigateTo = (key: string, fromPopout: boolean) => {
+  const navigateTo = (key: string, from: ThreadPopout | null) => {
     const draftId = draftIdOf(key);
     if (draftId !== null) {
-      if (fromPopout) void window.desktopBridge?.revealWindow();
+      revealShortcutTarget(null, from);
       void router.navigate({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) });
       return;
     }
     const ref = parseScopedThreadKey(key);
     if (ref === null) return;
-    if (revealThreadPopout(ref)) {
+    if (revealShortcutTarget(ref, from)) {
       // Its window reports the focus later, and a quick second tap must already see this visit.
       recordVisit(key);
       return;
     }
-    if (fromPopout) void window.desktopBridge?.revealWindow();
     void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 
@@ -196,7 +197,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     }
     // A thread archived or deleted, or a draft discarded, while the list was open is not opened.
     if (result.switchTo !== null && openableKeys().has(result.switchTo))
-      navigateTo(result.switchTo, opening.popout !== null);
+      navigateTo(result.switchTo, opening.popout);
   };
 
   const dispatch: Dispatch = (event) => {
@@ -209,10 +210,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   // A thread with its own window leaves only a placeholder in the main one, which is no visit.
   const mainVisitKey = (location: typeof router.latestLocation = router.latestLocation) => {
     const key = locationVisitKey(location);
-    return key !== null &&
-      !useThreadPopoutStore.getState().popouts.some((entry) => entry.key === key)
-      ? key
-      : null;
+    return key !== null && !boundPopouts.has(key) ? key : null;
   };
 
   const readList = (backwards: boolean, popout: ThreadPopout | null) => {
@@ -254,7 +252,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     // Only Ctrl is held for the list; any other binding switches at once.
     if (!event.ctrlKey) {
       const target = tapTarget(list.keys, list.options);
-      if (target !== null) navigateTo(target, popout !== null);
+      if (target !== null) navigateTo(target, popout);
       return;
     }
     apply(openSwitcher(list.keys, list.options), {
@@ -305,37 +303,35 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const start = () => {
-    const { popouts: initialPopouts, workingKey } = useThreadPopoutStore.getState();
-    recordVisit(workingKey ?? mainVisitKey());
-    const popoutDisposers = new Map<ThreadPopout, () => void>();
     const syncPopouts = (popouts: ReadonlyArray<ThreadPopout>) => {
-      const live = new Set(popouts);
-      for (const [popout, dispose] of popoutDisposers) {
-        if (live.has(popout)) continue;
-        popoutDisposers.delete(popout);
-        dispose();
+      const open = new Set(popouts.map((popout) => popout.key));
+      for (const [key, stopListening] of boundPopouts) {
+        if (open.has(key)) continue;
+        boundPopouts.delete(key);
+        stopListening();
       }
       for (const popout of popouts) {
-        if (!popoutDisposers.has(popout)) popoutDisposers.set(popout, bindWindow(popout));
+        if (!boundPopouts.has(popout.key)) boundPopouts.set(popout.key, bindWindow(popout));
       }
     };
-    syncPopouts(initialPopouts);
-    // Not the store's `workingKey` going back to null: closing a pop-out does that too, whichever
-    // window gets the focus.
-    const onMainFocus = () => recordVisit(mainVisitKey());
-    window.addEventListener("focus", onMainFocus);
+    const initial = useThreadPopoutStore.getState();
+    syncPopouts(initial.popouts);
+    recordVisit(initial.workingKey ?? mainVisitKey());
     const disposers = [
       // onBeforeLoad counts a visit before its route resolves and still fires after redirects like /settings.
       router.subscribe("onBeforeLoad", ({ toLocation }) => recordVisit(mainVisitKey(toLocation))),
       bindWindow(null),
-      useThreadPopoutStore.subscribe((next, previous) => {
-        syncPopouts(next.popouts);
-        if (next.workingKey !== previous.workingKey) recordVisit(next.workingKey);
+      // Once a pop-out has opened, the store also changes on every focus of the main window. The
+      // focus check covers a pop-out that closes and brings its thread back into the main window,
+      // without counting the main window when another pop-out gets the focus.
+      useThreadPopoutStore.subscribe(({ popouts, workingKey }, previous) => {
+        if (popouts !== previous.popouts) syncPopouts(popouts);
+        if (workingKey !== null) recordVisit(workingKey);
+        else if (document.hasFocus()) recordVisit(mainVisitKey());
       }),
     ];
     return () => {
       for (const dispose of disposers) dispose();
-      window.removeEventListener("focus", onMainFocus);
       syncPopouts([]);
     };
   };

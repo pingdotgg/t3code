@@ -6,6 +6,7 @@ export function readThreadVisits(): readonly string[] {
 }
 
 export function recordThreadVisit(threadKey: string): void {
+  if (visits[0] === threadKey) return;
   visits = [threadKey, ...visits.filter((key) => key !== threadKey)];
 }
 
