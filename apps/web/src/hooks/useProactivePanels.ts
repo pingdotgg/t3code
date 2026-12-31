@@ -1,4 +1,6 @@
-import type { RunId, ScopedThreadRef, ThreadLinkedPullRequest } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useEffect, useRef } from "react";
@@ -16,6 +18,7 @@ import {
   observeProactivePanelUserChoice,
   resolveProactiveSubagentsOfferRevision,
   resolveProactiveTurnDiffAction,
+  resolveProactiveTurnDiffRevision,
   shouldOpenProactivePullRequest,
   shouldOpenProactiveSubagents,
   shouldOpenProactiveTurnDiff,
@@ -24,6 +27,8 @@ import {
 
 // Settings and drafts unmount ChatView; remember links until the page reloads.
 const observedThreadPullRequests = new Map<string, ThreadLinkedPullRequest | null>();
+// Diffs waiting for their checkpoint, by thread; see resolveProactiveTurnDiffRevision.
+const deferredTurnDiffRevisions = new Map<string, { turnId: RunId; revision: number }>();
 
 /**
  * Opens the right panel on its own when there is something new to look at:
@@ -255,12 +260,21 @@ export function useProactivePanels(input: {
           ? previousRunningTurnId
           : activeRunningTurnId,
     };
-    if (diffAction !== "open" || newlyCompletedTurnId === null) return;
+    if (newlyCompletedTurnId === null) return;
+    const diff = resolveProactiveTurnDiffRevision({
+      deferral: deferredTurnDiffRevisions.get(threadKey),
+      completedTurnId: newlyCompletedTurnId,
+      diffAction,
+      userActionRevision,
+    });
+    if (diff.deferral === undefined) deferredTurnDiffRevisions.delete(threadKey);
+    else deferredTurnDiffRevisions.set(threadKey, diff.deferral);
+    if (diffAction !== "open") return;
     if (
       !panels.openProactive(
         threadRef,
         { kind: "diff", turnId: newlyCompletedTurnId },
-        userActionRevision,
+        diff.revision,
       )
     ) {
       return;

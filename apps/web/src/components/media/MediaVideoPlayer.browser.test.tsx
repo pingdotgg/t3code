@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp } from "vite-plus/test/browser";
 
-import { act, render, stubGlobal, type Screen } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
 
 // The observer never reports the video as visible, so it keeps preload="none" and never
@@ -25,30 +25,37 @@ async function loadMetadata(screen: Screen) {
 describe("MediaVideoPlayer", () => {
   it("cancels the metadata request when the player closes", async () => {
     const session = cdp();
-    const paused = vi.fn<(event: { networkId?: string }) => void>();
-    const failed = vi.fn();
-    session.on("Fetch.requestPaused", paused);
-    session.on("Network.loadingFailed", failed);
+    // Fetch.enable can reply before interception reaches the test frame, and on a busy runner
+    // CDP events arrive later than waitFor's 1s, so hold the request open and await the events.
+    const sent = Promise.withResolvers<string>();
+    const canceled = new Map<string, PromiseWithResolvers<void>>();
+    const cancellation = (requestId: string) => {
+      const pending = canceled.get(requestId) ?? Promise.withResolvers<void>();
+      canceled.set(requestId, pending);
+      return pending;
+    };
+    const onSent = (event: { requestId: string; request: { url: string } }) => {
+      if (event.request.url.includes("/__test-pending/video.mp4")) sent.resolve(event.requestId);
+    };
+    const onFailed = (event: { requestId: string; canceled?: boolean }) => {
+      if (event.canceled) cancellation(event.requestId).resolve();
+    };
+    session.on("Network.requestWillBeSent", onSent);
+    session.on("Network.loadingFailed", onFailed);
     await session.send("Network.enable");
     try {
-      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-video.mp4" }] });
       await using screen = await render(
         <StrictMode>
-          <MediaVideoPlayer src="/pending-video.mp4" label="clip" preload="metadata" />
+          <MediaVideoPlayer src="/__test-pending/video.mp4" label="clip" preload="metadata" />
         </StrictMode>,
       );
-      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
-      const requestId = paused.mock.calls[0]![0].networkId;
-      expect(requestId).toBeDefined();
-      await expectVideoSrc(screen, "/pending-video.mp4");
+      const requestId = await sent.promise;
+      await expectVideoSrc(screen, "/__test-pending/video.mp4");
       await screen.unmount();
-      await vi.waitFor(() =>
-        expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
-      );
+      await cancellation(requestId).promise;
     } finally {
-      session.off("Fetch.requestPaused", paused);
-      session.off("Network.loadingFailed", failed);
-      await session.send("Fetch.disable");
+      session.off("Network.requestWillBeSent", onSent);
+      session.off("Network.loadingFailed", onFailed);
       await session.send("Network.disable");
     }
   });
@@ -75,5 +82,29 @@ describe("MediaVideoPlayer", () => {
       <MediaVideoPlayer src="/asset/changed-renewed/clip.mp4" label="clip" revision="file-2" />,
     );
     await expectVideoSrc(screen, "/asset/changed/clip.mp4");
+  });
+
+  it("pauses a picture-in-picture video only once nothing shows it", async () => {
+    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
+    await using screen = await render(<MediaVideoPlayer src="/clip.mp4" label="clip" />);
+    const video = screen.getByLabelText("clip").element() as HTMLVideoElement;
+    using _timers = fakeTimers();
+    using pause = vi.spyOn(video, "pause");
+    using hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    using shown = vi.spyOn(document, "pictureInPictureElement", "get").mockReturnValue(video);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(pause).not.toHaveBeenCalled();
+
+    // "Back to tab": Chromium sends the leave event while the tab still counts as hidden.
+    shown.mockReturnValue(null);
+    video.dispatchEvent(new Event("leavepictureinpicture"));
+    hidden.mockReturnValue(false);
+    vi.runAllTimers();
+    expect(pause).not.toHaveBeenCalled();
+
+    hidden.mockReturnValue(true);
+    video.dispatchEvent(new Event("leavepictureinpicture"));
+    vi.runAllTimers();
+    expect(pause).toHaveBeenCalledOnce();
   });
 });

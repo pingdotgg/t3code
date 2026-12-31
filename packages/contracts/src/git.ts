@@ -52,7 +52,8 @@ const GitPushStepStatus = Schema.Literals([
 const GitBranchStepStatus = Schema.Literals(["created", "skipped_not_requested"]);
 const GitPrStepStatus = Schema.Literals(["created", "opened_existing", "skipped_not_requested"]);
 const VcsStatusChangeRequestState = Schema.Literals(["open", "closed", "merged"]);
-const GitPullRequestReference = TrimmedNonEmptyStringSchema;
+/** A number, URL or head branch, whose name may end in Unicode whitespace. */
+const GitPullRequestReference = GitRefName;
 const GitPullRequestState = Schema.Literals(["open", "closed", "merged"]);
 const GitPreparePullRequestThreadMode = Schema.Literals(["local", "worktree"]);
 export const GitRunStackedActionToastRunAction = Schema.Struct({
@@ -167,6 +168,9 @@ export const VcsCreateWorktreeInput = Schema.Struct({
   newRefName: Schema.optional(GitRefName),
   baseRefName: Schema.optional(GitRefName),
   path: Schema.NullOr(NonBlankString),
+  /** Holds it for the next new thread; the request ends once it is used or deleted. */
+  ahead: Schema.optional(Schema.Boolean),
+  startFromOrigin: Schema.optional(Schema.Boolean),
 });
 export type VcsCreateWorktreeInput = typeof VcsCreateWorktreeInput.Type;
 
@@ -385,7 +389,7 @@ export const VcsPullResult = Schema.Struct({
 export type VcsPullResult = typeof VcsPullResult.Type;
 
 // Git stderr can echo credentials from argv and remote URLs. Only a fixed
-// reason reaches the error and its diagnostic suffix; newer, unknown reasons
+// reason and a missing worktree's folder reach the error; newer, unknown reasons
 // decode as absent through GitCommandError.
 export const GitCommandFailureReason = Schema.Literals([
   "authentication_failed",
@@ -415,6 +419,8 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
   stderrLength: Schema.optional(Schema.Number),
   outputLength: Schema.optional(Schema.Number),
   reason: ForwardCompatibleOptional(GitCommandFailureReason),
+  /** A temporary network failure: the same command can succeed later with nothing changed. */
+  retryable: Schema.optional(Schema.Boolean),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {
@@ -508,6 +514,7 @@ const GitActionPhaseStartedEvent = Schema.Struct({
   kind: Schema.Literal("phase_started"),
   phase: GitActionProgressPhase,
   label: TrimmedNonEmptyStringSchema,
+  createdBranch: Schema.optional(GitRefName),
 });
 const GitActionHookStartedEvent = Schema.Struct({
   ...GitActionProgressBase.fields,

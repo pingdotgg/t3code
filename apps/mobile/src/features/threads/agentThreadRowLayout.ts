@@ -1,6 +1,6 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { newestAgentSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";

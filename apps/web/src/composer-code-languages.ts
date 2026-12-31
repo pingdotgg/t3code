@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
@@ -55,6 +56,7 @@ export type CodeBlockLanguage = { readonly id: string; readonly label: string };
 const LANGUAGE_ALIASES: Record<string, string> = {
   assembly: "asm",
   cs: "csharp",
+  "c#": "csharp",
   "c++": "cpp",
   js: "javascript",
   md: "markdown",
@@ -99,11 +101,12 @@ export function filterCodeLanguages<T extends CodeBlockLanguage>(
   const needle = query.trim().toLowerCase();
   if (!needle) return items;
   const aliasId = codeLanguageEntry(needle)?.id;
+  const folded = foldSearchText(needle);
   const aliased = items.find((entry) => entry.id === aliasId);
   const matches = items.filter(
     (entry) =>
       entry !== aliased &&
-      (entry.label.toLowerCase().includes(needle) || entry.id.includes(needle)),
+      (foldSearchText(entry.label).includes(folded) || entry.id.includes(needle)),
   );
   return aliased ? [aliased, ...matches] : matches;
 }

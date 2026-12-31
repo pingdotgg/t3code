@@ -9,8 +9,6 @@ interface Entry {
   newPath: string | null;
   deleted: boolean;
   revision: string | null;
-  /** After the first hunk, content can resemble file headers. */
-  inBody: boolean;
 }
 
 function quotedEnd(rest: string): number {
@@ -69,28 +67,37 @@ function headRevision(rest: string): string | null {
   return head.length === 0 ? null : head;
 }
 
-function parseEntries(patch: string): ReadonlyArray<Omit<Entry, "inBody">> {
-  const entries: Array<Omit<Entry, "inBody">> = [];
+function withoutHunks(patch: string): string {
+  let hunk = patch.indexOf("\n@@");
+  if (hunk === -1) return patch;
+
+  // V8 slices keep their whole source string alive. The leading "" makes join copy even a single
+  // header (with an empty separator it would return that slice as is), so cached paths are small.
+  const headers = [""];
+  let from = 0;
+  while (hunk !== -1) {
+    headers.push(patch.slice(from, hunk));
+    from = nextEntry(patch, hunk);
+    if (from === -1) break;
+    hunk = patch.indexOf("\n@@", from);
+  }
+  if (from !== -1) headers.push(patch.slice(from));
+  return headers.join("\n");
+}
+
+function parseEntries(patch: string): ReadonlyArray<Entry> {
+  const entries: Entry[] = [];
   let entry: Entry | null = null;
 
-  const close = () => {
-    if (entry === null) return;
-    const { inBody: _inBody, ...closed } = entry;
-    entries.push(closed);
-    entry = null;
-  };
-
-  for (const line of patch.split("\n")) {
+  for (const line of withoutHunks(patch).split("\n")) {
     if (line.startsWith(ENTRY)) {
-      close();
       const [oldPath, newPath] = headerPaths(line.slice(ENTRY.length));
-      entry = { oldPath, newPath, deleted: false, revision: null, inBody: false };
+      entry = { oldPath, newPath, deleted: false, revision: null };
+      entries.push(entry);
       continue;
     }
-    if (entry === null || entry.inBody) continue;
-    if (line.startsWith("@@")) {
-      entry.inBody = true;
-    } else if (line.startsWith("index ")) {
+    if (entry === null) continue;
+    if (line.startsWith("index ")) {
       entry.revision = headRevision(line.slice("index ".length));
     } else if (line.startsWith("deleted file mode")) {
       entry.deleted = true;
@@ -110,7 +117,6 @@ function parseEntries(patch: string): ReadonlyArray<Omit<Entry, "inBody">> {
       if (side === null) entry.deleted = true;
     }
   }
-  close();
   return entries;
 }
 
@@ -142,20 +148,37 @@ function nextEntry(patch: string, from: number): number {
 /** The one file's section of a multi-file patch, or null when no section names `path`. */
 export function diffFileSection(patch: string, path: string): string | null {
   let start = patch.startsWith(ENTRY) ? 0 : nextEntry(patch, 0);
+  let deletion: string | null = null;
   while (start !== -1) {
     const end = nextEntry(patch, start);
     const section = end === -1 ? patch.slice(start) : patch.slice(start, end);
     // Only the header names the file; hunks can be megabytes.
     const hunk = section.indexOf("\n@@");
     const [entry] = parseEntries(hunk === -1 ? section : section.slice(0, hunk));
-    if (entry !== undefined && (entry.newPath ?? entry.oldPath) === path) return section;
+    const matches = entry !== undefined && (entry.newPath ?? entry.oldPath) === path;
+    // Git emits a type change as a deletion followed by a creation at the same path.
+    if (deletion !== null) return matches ? deletion + section : deletion;
+    if (matches) {
+      if (!entry.deleted) return section;
+      deletion = section;
+    }
     start = end;
   }
-  return null;
+  return deletion;
 }
 
 /** Cuts hunk lines past `maxLength` and says how much was cut; headers stay whole. */
 export function truncateLongDiffLines(patch: string, maxLength: number): string {
+  // Jump across groups of short lines without allocating a string per line.
+  if (Number.isSafeInteger(maxLength) && maxLength >= 0) {
+    let start = 0;
+    while (start + maxLength + 1 < patch.length) {
+      const newline = patch.lastIndexOf("\n", start + maxLength + 1);
+      if (newline < start) break;
+      start = newline + 1;
+    }
+    if (patch.length - start <= maxLength + 1) return patch;
+  }
   let inBody = false;
   return patch
     .split("\n")

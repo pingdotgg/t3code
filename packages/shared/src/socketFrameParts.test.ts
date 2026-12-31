@@ -65,6 +65,7 @@ describe("socketFrameParts", () => {
       "a".repeat(payload * 2 + 10) + "é€😀".repeat(20 * 1024),
       "a".repeat(payload * 2) + "é€😀".repeat(20 * 1024),
       "é€😀" + "a".repeat(payload * 2) + "é€😀".repeat(20 * 1024) + "a".repeat(payload),
+      "é" + "ab€cdefghijklmnopqrstuv😀xyz".repeat(6 * 1024),
     ]) {
       const parts = splitSocketFrame(frame);
       for (const part of parts.slice(0, -1)) {

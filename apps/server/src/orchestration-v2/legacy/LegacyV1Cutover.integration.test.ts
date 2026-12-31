@@ -4,16 +4,17 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -38,7 +39,6 @@ import Migration0046 from "../../persistence/Migrations/046_RepairAutomaticSettl
 import Migration0047 from "../../persistence/Migrations/047_ProjectionProjectIcon.ts";
 import Migration0048 from "../../persistence/Migrations/048_ProjectionThreadBranchPullRequest.ts";
 import Migration0049 from "../../persistence/Migrations/049_ProjectionThreadsActiveOrderKey.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
@@ -50,6 +50,7 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 
 const PROJECT_ID = "project:cutover";
 const ACTIVE_THREAD = "thread:cutover:active";
@@ -780,7 +781,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const workspace = yield* checkpointWorkspace("legacy-v1-cutover");
-        const stateDir = yield* fs.makeTempDirectory({ prefix: "t3-v1-cutover-state-" });
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v1-cutover-state-" });
         const fixturePath = path.join(stateDir, "v1-source.sqlite");
         const copyPath = path.join(stateDir, "userdata", "state.sqlite");
         yield* fs.makeDirectory(path.join(stateDir, "userdata"), { recursive: true });

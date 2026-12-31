@@ -3,24 +3,25 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CheckpointId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  type RuntimeMode,
-  type ProviderInteractionMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -187,14 +188,18 @@ export interface OpenHarnessOptions {
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: ProviderAdapter.ProviderAdapterOpenSessionInput["resumeFromSession"];
   readonly initialNativeThreadId?: string;
+  readonly requireExistingSession?: boolean;
   readonly initialProviderItemIdentityVersion?: 2;
 }
 
 export interface StartTurnOptions {
+  /** The thread as the server stored it, when that is behind the adapter's latest event. */
+  readonly providerThread?: OrchestrationV2ProviderThread;
   readonly runId?: RunId;
   readonly attemptId?: RunAttemptId;
   readonly rootNodeId?: NodeId;
@@ -210,6 +215,8 @@ export interface StartTurnOptions {
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly inlineContextLength?: number;
+  readonly onPromptOffer?: ProviderAdapter.ProviderAdapterTurnInput["onPromptOffer"];
+  readonly bareCommand?: ProviderAdapter.ProviderAdapterTurnInput["bareCommand"];
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
   readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
@@ -238,6 +245,7 @@ export interface TurnHandle {
     text: string,
     options?: {
       readonly messageId?: MessageId;
+      readonly requeuedIfUnread?: boolean;
       readonly providerTurnId?: ProviderTurnId;
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
@@ -401,6 +409,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     providerSessionId,
     modelSelection: defaultModelSelection,
     runtimePolicy: defaultRuntimePolicy,
+    initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
@@ -413,6 +422,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
+    ...(options.requireExistingSession === true ? { requireExistingSession: true } : {}),
     ...(options.initialProviderItemIdentityVersion === undefined
       ? {}
       : { initialProviderItemIdentityVersion: options.initialProviderItemIdentityVersion }),
@@ -713,7 +723,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         readonly runOrdinal: number;
         readonly providerTurnOrdinal: number;
       } => {
-        const latest = refreshProviderThread();
+        const latest = turnOptions.providerThread ?? refreshProviderThread();
         const ordinal = turnOptions.runOrdinal ?? ++ordinalCounter;
         if (ordinal > ordinalCounter) {
           ordinalCounter = ordinal;
@@ -760,6 +770,12 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
           ...(turnOptions.inlineContextLength === undefined
             ? {}
             : { inlineContextLength: turnOptions.inlineContextLength }),
+          ...(turnOptions.onPromptOffer === undefined
+            ? {}
+            : { onPromptOffer: turnOptions.onPromptOffer }),
+          ...(turnOptions.bareCommand === undefined
+            ? {}
+            : { bareCommand: turnOptions.bareCommand }),
           ...(turnOptions.nativeThreadHasTurns === undefined
             ? {}
             : { nativeThreadHasTurns: turnOptions.nativeThreadHasTurns }),
@@ -864,6 +880,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
                     providerThread: refreshProviderThread(),
                     providerTurnId,
                     message: turnMessage(steerText, { messageId }),
+                    ...(steerOptions.requeuedIfUnread === undefined
+                      ? {}
+                      : { requeuedIfUnread: steerOptions.requeuedIfUnread }),
                     ...(steerOptions.modelSelection === undefined
                       ? {}
                       : { modelSelection: steerOptions.modelSelection }),

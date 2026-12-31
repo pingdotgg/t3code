@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, expect, it } from "@effect/vitest";
+import { assert, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -92,6 +92,32 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
     }),
   );
 
+  it.effect("rebases a clean stack when the user's git config signs commits", () =>
+    Effect.gen(function* () {
+      const repo = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cascade-signing-" });
+      // A signing program that always fails, like gpg with no key for T3 Code's identity.
+      yield* fs.writeFileString(
+        `${home}/gitconfig`,
+        "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n",
+      );
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.stubEnv("GIT_CONFIG_GLOBAL", `${home}/gitconfig`)),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+
+      const completed = yield* cascadeRebaseStack({
+        host: "github.com",
+        repository: "acme/web",
+        base: "main",
+        layers: repo.layers,
+        remote: repo.remote,
+      });
+      assert.strictEqual(completed, 2);
+    }),
+  );
+
   it.effect("drops a squash-merged lower layer's commits from the layer above it", () =>
     Effect.gen(function* () {
       const repo = yield* setup;
@@ -159,6 +185,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
         }),
       );
       expect(error).toMatchObject({ _tag: "GitHubStackRebaseGitError", number: 2, completed: 1 });
+      expect(error.message).toContain("1 layer was rebased");
       expect(yield* repo.head("feat/answer-doc")).toBe(repo.layers[1]!.headSha);
     }),
   );
@@ -201,6 +228,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
         number: 1,
         completed: 0,
       });
+      expect(error.message).toContain("0 layers were rebased");
       expect(yield* repo.head("feat/answer-42")).toBe(repo.layers[0]!.headSha);
     }),
   );

@@ -4,15 +4,20 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2DomainEvent,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -27,13 +32,20 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import {
+  makeTurnItem,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ServerHttp from "../http.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -68,13 +80,7 @@ const archivedEvent = (id: string): OrchestrationV2DomainEvent => ({
   payload: boxProjection.thread,
 });
 
-const createdEvent: OrchestrationV2DomainEvent = {
-  id: EventId.make("event:created"),
-  type: "thread.created",
-  threadId: boxThread,
-  occurredAt: DateTime.makeUnsafe(0),
-  payload: boxProjection.thread,
-};
+const createdEvent = threadCreatedEvent("event:created", boxProjection.thread);
 
 /**
  * B, serving one thread to its links on real ThreadManagement + SQLite: `publish` writes
@@ -124,13 +130,9 @@ const serveBox = <E = never, R = never>(options?: {
     const realThreads = Context.get(coreContext, ThreadManagement.ThreadManagementService);
     const initialEvents: Array<OrchestrationV2DomainEvent> = [
       createdEvent,
-      ...(options?.turnItems ?? []).map((item, index): OrchestrationV2DomainEvent => ({
-        id: EventId.make(`event:turn-item-${index}`),
-        type: "turn-item.updated",
-        threadId: boxThread,
-        occurredAt: item.updatedAt,
-        payload: item,
-      })),
+      ...(options?.turnItems ?? []).map((item, index) =>
+        turnItemUpdatedEvent(`event:turn-item-${index}`, item),
+      ),
     ];
     const seeded = yield* eventSink.write({ events: initialEvents });
     const snapshotSequence = seeded[seeded.length - 1]!.sequence;
@@ -365,33 +367,17 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
-
 it.effect(
   "negotiates compact wire opt-ins and streams live events cleanly behind HTTP compression",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
         const now = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
-        const turnItem = yield* decodeTurnItem({
-          id: "item:peer-compact-1",
-          threadId: boxThread,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
+        const turnItem = makeTurnItem(boxThread, TurnItemId.make("item:peer-compact-1"), now, {
           type: "assistant_message",
-          status: "completed",
-          title: null,
-          messageId: "msg:peer-compact-1",
+          messageId: MessageId.make("msg:peer-compact-1"),
           text: "Peer link compacted payload ".repeat(32),
           streaming: false,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
         });
         const seenUrls = yield* Ref.make<ReadonlyArray<string>>([]);
         const recordUrls = HttpRouter.middleware(
@@ -420,18 +406,18 @@ it.effect(
         const defaultFirst = yield* Queue.take(defaultReceived);
         expect(defaultFirst.kind).toBe("snapshot");
         if (defaultFirst.kind === "snapshot") {
+          expect(defaultFirst.snapshotHash).toBeUndefined();
           expect(defaultFirst.turnItemsOmitLocalVisible).toBeUndefined();
           expect(defaultFirst.projection.turnItems).toHaveLength(1);
         }
         yield* Fiber.interrupt(defaultSub);
 
         const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-        const subscription = yield* a.relay
-          .subscribe({ ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true })
-          .pipe(
-            Stream.runForEach((item) => Queue.offer(received, item)),
-            Effect.forkScoped,
-          );
+        const compact = { ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true };
+        const subscription = yield* a.relay.subscribe({ ...compact, ifSnapshotMatches: null }).pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
 
         const first = yield* Queue.take(received);
         expect(first.kind).toBe("snapshot");
@@ -441,6 +427,20 @@ it.effect(
           const restored = boundedSnapshotProjection(first);
           expect(restored.turnItems).toHaveLength(1);
           expect(restored.turnItems[0]?.id).toBe(turnItem.id);
+          const ifSnapshotMatches = first.snapshotHash;
+          if (!ifSnapshotMatches) throw new Error("Missing linked snapshot hash");
+          const next = (acceptCompactTurnItems: boolean) =>
+            a.relay
+              .subscribe({ ...compact, acceptCompactTurnItems, ifSnapshotMatches })
+              .pipe(Stream.take(1), Stream.runCollect);
+          expect(yield* next(true)).toEqual([{ kind: "synchronized" }]);
+          expect((yield* Ref.get(seenUrls)).at(-1)).toContain(
+            `ifSnapshotMatches=${ifSnapshotMatches}`,
+          );
+          // A different wire representation at the same sequence must replace the snapshot.
+          expect(yield* next(false)).toMatchObject([
+            { kind: "snapshot", snapshotSequence: first.snapshotSequence },
+          ]);
         }
 
         // Live event must flush immediately through HTTP compression while the SSE stream stays open.
@@ -477,6 +477,7 @@ it.effect(
         expect(compactStreamUrl).toContain("compactTurnItems=1");
         expect(compactStreamUrl).toContain("dedupeBodies=1");
         expect(compactStreamUrl).toContain("compactIds=1");
+        expect(compactStreamUrl).not.toContain("ifSnapshotMatches");
         expect(historyUrl).toContain("compactIds=1");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -490,33 +491,16 @@ it.effect("streams linked text ticks as text-delta when the client opts in", () 
       const prefix = "Linked thread streams this sentence. ".repeat(40);
       const chunk = " and then a short tail";
       const replyEvent = (id: string, text: string, updatedAt: DateTime.Utc) =>
-        decodeTurnItem({
-          id: "item:peer-stream-1",
-          threadId: boxThread,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
-          type: "assistant_message",
-          status: "running",
-          title: null,
-          messageId: "msg:peer-stream-1",
-          text,
-          streaming: true,
-          startedAt: now,
-          completedAt: null,
-          updatedAt,
-        }).pipe(
-          Effect.map((payload): OrchestrationV2DomainEvent => ({
-            id: EventId.make(id),
-            type: "turn-item.updated",
-            threadId: boxThread,
-            occurredAt: updatedAt,
-            payload,
-          })),
+        turnItemUpdatedEvent(
+          id,
+          makeTurnItem(boxThread, TurnItemId.make("item:peer-stream-1"), updatedAt, {
+            type: "assistant_message",
+            status: "running",
+            messageId: MessageId.make("msg:peer-stream-1"),
+            text,
+            streaming: true,
+            startedAt: now,
+          }),
         );
       const seenUrls = yield* Ref.make<ReadonlyArray<string>>([]);
       const recordUrls = HttpRouter.middleware(
@@ -537,11 +521,11 @@ it.effect("streams linked text ticks as text-delta when the client opts in", () 
           Effect.forkScoped,
         );
       expect((yield* Queue.take(received)).kind).toBe("snapshot");
-      yield* b.publish(yield* replyEvent("event:stream-1", prefix, now));
+      yield* b.publish(replyEvent("event:stream-1", prefix, now));
       yield* b.publish(archivedEvent("event:flush-1"));
       yield* Queue.take(received);
       yield* Queue.take(received);
-      yield* b.publish(yield* replyEvent("event:stream-2", `${prefix}${chunk}`, later));
+      yield* b.publish(replyEvent("event:stream-2", `${prefix}${chunk}`, later));
       yield* b.publish(archivedEvent("event:flush-2"));
       const deltaTick = yield* Queue.take(received);
       yield* Fiber.interrupt(sub);

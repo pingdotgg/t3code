@@ -56,7 +56,34 @@ interface RunningWorker {
       readonly reject: (error: Error) => void;
     }
   >;
+  readonly end: (kill?: boolean) => void;
 }
+
+const workerError = (message: string) => Object.assign(new Error(message), { code: "EAI_AGAIN" });
+
+const isLookupAddress = (v: unknown): v is NodeDns.LookupAddress =>
+  typeof v === "object" &&
+  v !== null &&
+  typeof (v as NodeDns.LookupAddress).address === "string" &&
+  typeof (v as NodeDns.LookupAddress).family === "number";
+
+const parseWorkerReply = (line: string): PeerNameLookupReply | undefined => {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const { id, addresses, message, code } = raw as Record<string, unknown>;
+  if (typeof id !== "number" || !Number.isInteger(id)) return undefined;
+  if ("addresses" in raw) {
+    if (Array.isArray(addresses) && addresses.every(isLookupAddress)) return { id, addresses };
+  } else if (typeof message === "string" && (code === undefined || typeof code === "string")) {
+    return { id, code, message };
+  }
+  return { id, code: "EAI_AGAIN", message: "Invalid peer name lookup worker reply." };
+};
 
 /**
  * Resolves peer names in an isolated worker process so stalled system lookups cannot block
@@ -79,6 +106,7 @@ export const makeWorkerResolver = (host: {
     new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
   );
   let worker: RunningWorker | undefined;
+  const workers = new Set<RunningWorker>();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   // Without a worker, names resolve in this process, as they did before there was one.
   let cannotStart = false;
@@ -97,6 +125,7 @@ export const makeWorkerResolver = (host: {
     const idle = worker;
     if (idle === undefined || idle.asked.size > 0) return;
     worker = undefined;
+    idle.end();
     idle.process.stdin?.end();
   };
 
@@ -104,6 +133,15 @@ export const makeWorkerResolver = (host: {
     clearIdleTimer();
     idleTimer = setTimeout(stopIdleWorker, idleTimeoutMs);
     idleTimer.unref();
+  };
+
+  /** Sends no more lookups to `target`, which stays until it has answered those it holds. */
+  const retire = (target: RunningWorker) => {
+    if (worker === target) {
+      worker = undefined;
+      clearIdleTimer();
+    }
+    if (target.asked.size === 0) target.end(true);
   };
 
   const start = (): RunningWorker => {
@@ -121,18 +159,24 @@ export const makeWorkerResolver = (host: {
       },
     );
     const asked: RunningWorker["asked"] = new Map();
-    const running: RunningWorker = { process: started, asked };
-    const ended = () => {
+    let lines: NodeReadline.Interface | undefined;
+    let stopped = false;
+    const ended = (kill = false) => {
+      if (stopped) return;
+      stopped = true;
+      workers.delete(running);
+      if (kill) started.kill();
       if (worker === running) {
         worker = undefined;
         clearIdleTimer();
       }
-      const error = Object.assign(new Error("The peer name lookup worker ended."), {
-        code: "EAI_AGAIN",
-      });
+      lines?.close();
+      const error = workerError("The peer name lookup worker ended.");
       for (const waiting of asked.values()) waiting.reject(error);
       asked.clear();
     };
+    const running: RunningWorker = { process: started, asked, end: ended };
+    workers.add(running);
     started.on("error", () => {
       cannotStart = started.pid === undefined;
       ended();
@@ -143,14 +187,21 @@ export const makeWorkerResolver = (host: {
     });
     // A write to a worker that just ended fails here; `exit` already settled its lookups.
     started.stdin?.on("error", () => {});
-    if (started.stdout !== null) {
-      NodeReadline.createInterface({ input: started.stdout }).on("line", (line) => {
-        const reply = JSON.parse(line) as PeerNameLookupReply;
-        const waiting = asked.get(reply.id);
+    // Node leaves the streams undefined when it could not spawn, for example out of file descriptors.
+    if (started.stdout != null) {
+      started.stdout.on("error", () => ended(true));
+      lines = NodeReadline.createInterface({ input: started.stdout });
+      lines.on("close", () => ended(true));
+      lines.on("line", (line) => {
+        const reply = parseWorkerReply(line);
+        const waiting = reply === undefined ? undefined : asked.get(reply.id);
+        if (reply === undefined || waiting === undefined) return;
         asked.delete(reply.id);
-        if ("addresses" in reply) waiting?.resolve(reply.addresses);
-        else waiting?.reject(Object.assign(new Error(reply.message), { code: reply.code }));
-        if (worker === running && asked.size === 0) scheduleIdleShutdown();
+        if ("addresses" in reply) waiting.resolve(reply.addresses);
+        else waiting.reject(Object.assign(new Error(reply.message), { code: reply.code }));
+        if (asked.size > 0) return;
+        if (worker === running) scheduleIdleShutdown();
+        else ended(true);
       });
     }
     return running;
@@ -161,17 +212,26 @@ export const makeWorkerResolver = (host: {
       ? NodeDns.promises.lookup(name, options)
       : new Promise((resolve, reject) => {
           clearIdleTimer();
+          if (worker !== undefined && !worker.process.stdin?.writable) retire(worker);
           const current = (worker ??= start());
+          const { stdin } = current.process;
           const request: PeerNameLookupRequest = { id: nextId++, host: name, options };
+          const failWrite = () => {
+            if (!current.asked.delete(request.id)) return;
+            retire(current);
+            reject(workerError("The peer name lookup worker could not accept the lookup."));
+          };
           current.asked.set(request.id, { resolve, reject });
-          current.process.stdin?.write(`${JSON.stringify(request)}\n`);
+          if (!stdin?.writable) return failWrite();
+          stdin.write(`${JSON.stringify(request)}\n`, (error) => {
+            if (error != null) failWrite();
+          });
         });
 
   const close = () => {
     clearIdleTimer();
-    const current = worker;
     worker = undefined;
-    current?.process.kill();
+    for (const running of workers) running.end(true);
   };
 
   return { lookup, concurrent, close, pid: () => worker?.process.pid };

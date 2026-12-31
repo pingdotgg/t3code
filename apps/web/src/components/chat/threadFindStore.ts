@@ -1,8 +1,6 @@
-import type {
-  OrchestrationThreadSearchMatch,
-  OrchestrationV2SearchThreadResult,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationThreadSearchMatch } from "@t3tools/contracts/threadSearch";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   findMessagePhrase,
@@ -32,6 +30,7 @@ export interface ThreadFindLocalSelection {
 export interface ThreadFindState {
   readonly threadKey: string | null;
   readonly query: string;
+  readonly seed: { readonly threadKey: string; readonly query: string } | null;
   readonly offset: number;
   readonly start: ThreadFindStart | undefined;
   readonly focusRequestId: number;
@@ -43,6 +42,7 @@ export interface ThreadFindState {
 export const CLOSED_THREAD_FIND: ThreadFindState = {
   threadKey: null,
   query: "",
+  seed: null,
   offset: 0,
   start: undefined,
   focusRequestId: 0,
@@ -117,12 +117,15 @@ export function openThreadFind(threadKey: string): void {
   const store = findStoreFor(threadKey);
   const previous = store.getState();
   const current = previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND;
-  const query = current.query.trim();
+  const value = previous.seed?.threadKey === threadKey ? previous.seed.query : current.query;
+  const query = value.trim();
   const start = query ? readThreadFindPosition(threadKey, query) : undefined;
   announceOpening(previous, threadKey);
   store.setState({
     ...current,
     threadKey,
+    query: value,
+    seed: previous.seed?.threadKey === threadKey ? null : previous.seed,
     focusRequestId: previous.focusRequestId + 1,
     ...(query
       ? {
@@ -156,6 +159,7 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
     ...(previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND),
     threadKey,
     query: find.query,
+    seed: previous.seed?.threadKey === threadKey ? null : previous.seed,
     offset: 0,
     start: find.start,
     localSelection: null,
@@ -163,6 +167,13 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
     navigationId: previous.navigationId + 1,
     requestId: previous.navigationId + 1,
   });
+}
+
+/** Cmd+E changes the query without opening or focusing Find. */
+export function setThreadFindSelection(threadKey: string, query: string): void {
+  const store = findStoreFor(threadKey);
+  if (store.getState().threadKey === threadKey) setThreadFindQuery(threadKey, query);
+  else store.setState({ seed: { threadKey, query } });
 }
 
 export function setThreadFindQuery(threadKey: string, query: string): void {
@@ -185,7 +196,9 @@ export function closeThreadFind(): void {
 /** Closes find if it is open in `threadKey`, leaving another thread's find alone. */
 export function closeThreadFindIn(threadKey: string): void {
   const store = findStoreFor(threadKey);
-  if (store.getState().threadKey === threadKey) store.setState(CLOSED_THREAD_FIND);
+  const state = store.getState();
+  if (state.threadKey === threadKey) store.setState({ ...CLOSED_THREAD_FIND, seed: state.seed });
+  else if (state.seed?.threadKey === threadKey) store.setState({ seed: null });
 }
 
 /**
@@ -199,12 +212,20 @@ export function retainThreadFindForRoute(route: {
   readonly threadRef: ScopedThreadRef | null;
 }): void {
   if (route.modalPage) return;
-  const { threadKey } = useThreadFindStore.getState();
-  if (threadKey === null) return;
+  const state = useThreadFindStore.getState();
+  if (!state.threadKey && !state.seed) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
-  const findRef = parseScopedThreadKey(threadKey);
-  const hostKey = findRef ? scopedThreadKey(rightPanelHostRef(findRef)) : threadKey;
-  if (threadKey !== shownKey && hostKey !== shownKey) closeThreadFind();
+  const isShown = (threadKey: string) => {
+    if (threadKey === shownKey) return true;
+    const ref = parseScopedThreadKey(threadKey);
+    return ref !== null && scopedThreadKey(rightPanelHostRef(ref)) === shownKey;
+  };
+  const seed = state.seed && isShown(state.seed.threadKey) ? state.seed : null;
+  if (state.threadKey && !isShown(state.threadKey)) {
+    useThreadFindStore.setState({ ...CLOSED_THREAD_FIND, seed });
+  } else if (seed !== state.seed) {
+    useThreadFindStore.setState({ seed });
+  }
 }
 
 /** Whether find is open in `thread`, as long as find is available there. */
@@ -216,7 +237,8 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
 /**
  * The find a message search result opens, on the snippet's hit: the whole query
  * when the snippet holds it as typed ("vp run dev"), else its longest word in the snippet
- * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café").
+ * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café"). Find reads the
+ * rendered text, so a phrase the snippet shows with Markdown marks opens on a word too.
  */
 export function findForMessageMatch(
   match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality">,
@@ -228,9 +250,19 @@ export function findForMessageMatch(
   const tokens = messageSearchTokens(query);
   const long = tokens.long.toSorted((a, b) => b.length - a.length);
   const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
-  const words = findSearchTokenRanges(snippet, word);
+  const words = findSearchTokenRanges(snippet, word, true);
+  const exactRange = tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined;
+  // An unquoted query's words have only whitespace between them.
+  const formatted =
+    exactRange !== undefined &&
+    tokens.words.length > 1 &&
+    findMessagePhrase(snippet.slice(exactRange.start, exactRange.end), tokens.words.join(" ")) ===
+      null;
   const shown =
-    (tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
+    (formatted
+      ? words.find((range) => range.start >= exactRange.start && range.end <= exactRange.end)
+      : undefined) ??
+    exactRange ??
     (together ? findMessagePhrase(snippet, query) : null) ??
     // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
     words.find((range) => isMessageWordAt(snippet, range)) ??

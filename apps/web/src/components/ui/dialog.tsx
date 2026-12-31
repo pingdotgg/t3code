@@ -22,6 +22,7 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { CloseOnBack, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
@@ -45,12 +46,27 @@ function RetainedWhileClosed({ open, children }: { open: boolean; children: Reac
 function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
   return (
     <div {...props}>
+      <CloseOnBack open={state.open} />
       <RetainedWhileClosed open={state.open}>{props.children}</RetainedWhileClosed>
     </div>
   );
 }
 
+function ignoreHeldEscape(
+  onOpenChange: DialogPrimitive.Root.Props["onOpenChange"],
+): NonNullable<DialogPrimitive.Root.Props["onOpenChange"]> {
+  return (open, details) => {
+    // A nested popup may have closed on the first keydown of this same press.
+    if (!open && details.reason === "escape-key" && details.event.repeat) {
+      details.cancel();
+      return;
+    }
+    onOpenChange?.(open, details);
+  };
+}
+
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
   const portalContainer = usePortalContainer();
   const ownerDoc =
     portalContainer?.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
@@ -69,7 +85,13 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
   return (
     <ControlledOpenContext value={props.open}>
       <DialogOpenerContext value={opener}>
-        <DialogPrimitive.Root {...props} />
+        <PopupActionsProvider value={actionsRef}>
+          <DialogPrimitive.Root
+            {...props}
+            actionsRef={actionsRef}
+            onOpenChange={ignoreHeldEscape(props.onOpenChange)}
+          />
+        </PopupActionsProvider>
       </DialogOpenerContext>
     </ControlledOpenContext>
   );
@@ -174,7 +196,7 @@ function DialogPopup({
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
-        data-slot="dialog-popup"
+        data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
         initialFocus={initialFocus}
         finalFocus={fallbackFinalFocus}
         render={renderRetainedPopup}
@@ -214,6 +236,12 @@ function DialogPopup({
             : undefined
         }
       >
+        {variant === "media" && mediaControlsPlacement === "inside" && nativeTitlebarHeight > 0 && (
+          <div
+            aria-hidden
+            className="absolute inset-x-0 top-0 h-(--media-dialog-titlebar-height) max-h-[50dvh] [-webkit-app-region:drag]"
+          />
+        )}
         {popup}
       </DialogViewport>
     </DialogPortal>
@@ -303,6 +331,7 @@ function DialogPanel({
 
 export {
   ControlledOpenContext,
+  ignoreHeldEscape,
   renderRetainedPopup,
   Dialog,
   DialogTrigger,

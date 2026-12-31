@@ -6,6 +6,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import {
   homebrewOwnershipFromCommandPath,
   isNixStoreCommandPath,
+  lookUpLatestVersion,
   makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
   resolveHomebrewProviderMaintenance,
@@ -13,7 +14,7 @@ import {
   resolveMiseProviderMaintenance,
   type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
-import { FX_DRIVER_KIND } from "./acpSupport.ts";
+import { FX_DRIVER_KIND } from "./constants.ts";
 
 /** The stable release `fx upgrade` and fx's setup script install. */
 const FX_LATEST_RELEASE_URL = "https://releases.fx.sh/latest.txt";
@@ -25,8 +26,7 @@ export const fetchLatestFxVersion = Effect.fn("fetchLatestFxVersion")(function* 
       response.status >= 200 && response.status < 300 ? response.text : Effect.succeed(""),
     ),
     Effect.map((body) => body.trim().match(/^v?(\d+\.\d+\.\d+)$/)?.[1] ?? null),
-    Effect.timeout(4_000),
-    Effect.orElseSucceed(() => null),
+    lookUpLatestVersion,
   );
 });
 

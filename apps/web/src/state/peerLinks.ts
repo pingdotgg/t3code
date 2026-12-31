@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
+  linkedEnvironmentName,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
@@ -9,15 +10,16 @@ import {
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
 } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
-import { useEnvironmentIdentities, useEnvironments } from "./environments";
+import { useEnvironmentIdentities, useEnvironmentLabel, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
@@ -68,6 +70,37 @@ export function useLinkedEnvironments(
   return linkedEnvironmentNames({
     links: offered ? (links.data?.links ?? []) : [],
     environments: identities,
+  });
+}
+
+/**
+ * The display name for `targetEnvironmentId` when `environmentId` links to it, or `undefined`.
+ * Subscribes only to `targetEnvironmentId`'s catalog label so unrelated environment changes do not re-render.
+ */
+export function useLinkedEnvironmentLabel(
+  environmentId: EnvironmentId | null,
+  targetEnvironmentId: EnvironmentId,
+): string | undefined {
+  const offered = useAtomValue(
+    environmentId === null ? offersNoLinksAtom : offersLinkedEnvironmentsAtom(environmentId),
+  );
+  const active = offered && environmentId !== null;
+  const links = useEnvironmentQuery(
+    active ? peerLinkEnvironment.names({ environmentId, input: {} }) : null,
+  );
+  const localLabel = useEnvironmentLabel(active ? targetEnvironmentId : null);
+  const registry = useContext(RegistryContext);
+  const queried = active ? environmentId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links made outside this client are not pushed, so meeting an unknown machine asks the server again
+  useEffect(() => {
+    if (queried === null) return;
+    peerLinkEnvironment.refreshNamesLacking(registry, queried, [targetEnvironmentId]);
+  }, [registry, queried, targetEnvironmentId]);
+  if (!active) return undefined;
+  return linkedEnvironmentName({
+    links: links.data?.links ?? [],
+    environmentId: targetEnvironmentId,
+    localLabel,
   });
 }
 

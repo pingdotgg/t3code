@@ -1,7 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
-  WS_METHODS,
-  type EnvironmentId,
+  IssueListResult,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -11,11 +12,13 @@ import {
   type IssueLabelCandidate,
   type IssueListEntry,
   type IssueListInput,
-  type IssueListResult,
   type IssueRef,
+  type IssueState,
   type IssueSummary,
   type IssueCandidatesInput,
-} from "@t3tools/contracts";
+  type ThreadIssueLink,
+} from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -23,7 +26,9 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   type AtomCommandResult,
@@ -31,9 +36,13 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
+  isAwaitingAnswer,
+  selectEnvironmentQueryData,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
+import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { currentSession, request, requestInSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -50,6 +59,19 @@ class IssueSummaryRequest extends Request.Class<
   | Effect.Error<RpcSession["initialConfig"]>
   | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
 > {}
+
+const savedList = persistQuery(IssueListResult);
+
+/** A cold start shows this until the trackers answer, so it must not continue from an old cursor. */
+export const issueListPersistence: QueryPersistence<IssueListResult> = {
+  load: (environmentId, key) =>
+    Effect.map(
+      savedList.load(environmentId, key),
+      Option.map((list) => ({ ...list, saved: true })),
+    ),
+  save: (environmentId, key, value) =>
+    savedList.save(environmentId, key, { ...value, errors: [], nextCursors: {} }),
+};
 
 type IssueCommentDraft = {
   readonly body: string;
@@ -256,6 +278,21 @@ export function createIssueCommentPager<E>(
   };
 }
 
+const SIDEBAR_PENDING_DETAILS = 4;
+
+const summaryCapabilities = {
+  github: "gitHubIssueSummaries",
+  gitlab: "gitLabIssueSummaries",
+} as const;
+
+export function linkedIssueSummaryTrackers(capabilities: ExecutionEnvironmentCapabilities) {
+  return Object.entries(summaryCapabilities).flatMap(([tracker, capability]) =>
+    capabilities[capability] === true ? [tracker] : [],
+  );
+}
+
+type SummaryTrackers = ReadonlyArray<string>;
+
 type IssueListRefreshMode = "manual" | "background";
 
 /**
@@ -265,7 +302,7 @@ type IssueListRefreshMode = "manual" | "background";
  * the page, which knows which listings it is showing.
  */
 export function createIssueEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | PullRequestRefreshes | R, E>,
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {
@@ -311,14 +348,9 @@ export function createIssueEnvironmentAtoms<R, E>(
       const { session, supervisor } = entries[0].request;
       // Mounted badges can reconnect before the sidebar sees the replacement server's config.
       const config = yield* Effect.exit(session.initialConfig);
-      if (
-        Exit.isFailure(config) ||
-        config.value.environment.capabilities.gitLabIssueSummaries !== true
-      ) {
-        const unavailable = Exit.map(config, () => null);
-        for (const entry of entries) entry.completeUnsafe(unavailable);
-        return;
-      }
+      const supported = Exit.map(config, (value) =>
+        linkedIssueSummaryTrackers(value.environment.capabilities),
+      );
       const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
         JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
@@ -326,6 +358,11 @@ export function createIssueEnvironmentAtoms<R, E>(
         Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
         Effect.fnUntraced(function* (batch) {
           const { key: _key, ...scope } = batch[0].request.ref;
+          if (Exit.isFailure(supported) || !supported.value.includes(scope.tracker)) {
+            const unavailable = Exit.map(supported, () => null);
+            for (const entry of batch) entry.completeUnsafe(unavailable);
+            return;
+          }
           const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
             ...scope,
             keys: [...new Set(batch.map(({ request }) => request.ref.key))],
@@ -358,7 +395,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        if (target.input.tracker !== "gitlab") return;
+        if (!Object.hasOwn(summaryCapabilities, target.input.tracker)) return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
         const linked = summary({
@@ -371,6 +408,8 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (
           current?.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
+          current.state.closeReason !== issue.state.closeReason ||
+          current.state.name !== issue.state.name ||
           current.commentCount !== issue.commentCount
         ) {
           registry.refresh(linked);
@@ -392,6 +431,43 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
+  const queryForLink = (input: IssueRef, trackers: SummaryTrackers) =>
+    trackers.includes(input.tracker) ? summary : detail;
+
+  const sidebarStates = Atom.family((key: string) => {
+    const [environmentId, refs, trackers] = JSON.parse(key) as [
+      EnvironmentId,
+      IssueRef[],
+      SummaryTrackers,
+    ];
+    const queries: Array<ReturnType<typeof summary | typeof detail>> = [];
+    return Atom.make((get): IssueState | null => {
+      let pending = 0;
+      let missing = false;
+      let first: IssueState | undefined;
+      let incomplete: IssueState | undefined;
+      // The first open link decides the badge. Stay subscribed through it so closing
+      // it resumes the scan. Only full details need a window: summaries already batch.
+      for (const [index, ref] of refs.entries()) {
+        const query = queryForLink(ref, trackers);
+        queries[index] ??= query({ environmentId, input: ref }, "sidebar");
+        const result = get(queries[index]);
+        const state = selectEnvironmentQueryData(result)?.state;
+        if (state?.category === "open") return state;
+        if (state === undefined) {
+          missing = true;
+          if (query === detail && AsyncResult.isInitial(result)) {
+            pending++;
+            if (pending === SIDEBAR_PENDING_DETAILS) return null;
+          }
+        } else {
+          first ??= state;
+          if (state.closeReason && state.closeReason !== "completed") incomplete ??= state;
+        }
+      }
+      return missing ? null : (incomplete ?? first ?? null);
+    });
+  });
   const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
     projectId,
     tracker,
@@ -406,12 +482,13 @@ export function createIssueEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
       registry.refresh(detail(target));
-      if (input.tracker === "gitlab") registry.refresh(summary(target));
+      if (Object.hasOwn(summaryCapabilities, input.tracker)) registry.refresh(summary(target));
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
+    persistence: issueListPersistence,
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
       input: IssueListInput,
@@ -467,6 +544,17 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
+    linked: (
+      environmentId: EnvironmentId,
+      link: ThreadIssueLink,
+      trackers: SummaryTrackers,
+      mountScope?: string,
+    ) => queryForLink(link, trackers)({ environmentId, input: detailRef(link) }, mountScope),
+    sidebarState: (
+      environmentId: EnvironmentId,
+      links: ReadonlyArray<ThreadIssueLink>,
+      trackers: SummaryTrackers,
+    ) => sidebarStates(JSON.stringify([environmentId, links.map(detailRef), trackers])),
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
@@ -540,9 +628,16 @@ export interface MergedIssueList {
   /** The first environment that failed outright; the others may still have answered. */
   readonly failure: Cause.Cause<unknown> | null;
   readonly isPending: boolean;
+  /** A target is reading and has not failed; a retry after a failure is pending but not this. */
+  readonly awaitingFirstAnswer: boolean;
 }
 
-const NO_ISSUE_LISTS: MergedIssueList = { answers: [], failure: null, isPending: false };
+const NO_ISSUE_LISTS: MergedIssueList = {
+  answers: [],
+  failure: null,
+  isPending: false,
+  awaitingFirstAnswer: false,
+};
 
 function refreshFailed<Target, A, E>(
   registry: AtomRegistry.AtomRegistry,
@@ -581,14 +676,16 @@ export function createMergedIssueListAtoms<E>({
       const answers: Array<readonly [EnvironmentId, IssueListResult]> = [];
       let failure: Cause.Cause<unknown> | null = null;
       let isPending = false;
+      let awaitingFirstAnswer = false;
       for (const target of JSON.parse(key) as ReadonlyArray<IssueListTarget>) {
         const result = get(list(target));
         isPending ||= result.waiting;
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure" && failure === null) failure = result.cause;
         const value = Option.getOrNull(AsyncResult.value(result));
         if (value !== null) answers.push([target.environmentId, value]);
       }
-      return { answers, failure, isPending };
+      return { answers, failure, isPending, awaitingFirstAnswer };
     }).pipe(Atom.withLabel(`issues:merged-list:${key}`)),
   );
   const refresh = (

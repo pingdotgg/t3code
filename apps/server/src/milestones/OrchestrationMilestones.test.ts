@@ -6,16 +6,17 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
-  type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -23,7 +24,6 @@ import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -31,6 +31,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 import * as OrchestrationMilestones from "./OrchestrationMilestones.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
@@ -152,13 +153,23 @@ it.effect("tells each thread transition once, with its lineage", () =>
       threadId,
       occurredAt: now,
     });
-    const ended = (id: string, run: OrchestrationV2Run, status: OrchestrationV2Run["status"]) =>
+    const ended = (
+      id: string,
+      run: OrchestrationV2Run,
+      status: OrchestrationV2Run["status"],
+      times: Pick<OrchestrationV2Run, "startedAt" | "completedAt"> = {
+        startedAt: now,
+        completedAt: now,
+      },
+    ) =>
       ({
         ...base(id, run.threadId),
         type: "run.updated",
         runId: run.id,
-        payload: { ...run, status, startedAt: now, completedAt: now },
+        payload: { ...run, status, ...times },
       }) satisfies OrchestrationV2DomainEvent;
+    const later = DateTime.add(now, { seconds: 1 });
+    const unstarted = (completedAt: DateTime.Utc) => ({ startedAt: null, completedAt });
     const request = (id: string, status: "pending" | "resolved") =>
       ({
         ...base(id, parentThreadId),
@@ -261,6 +272,10 @@ it.effect("tells each thread transition once, with its lineage", () =>
       shared("event:guest-deleted", [guestMessage("guest:four", "pending")], "thread.deleted"),
       wake,
       wake,
+      ended("event:step-cancelled", stepRun, "cancelled", unstarted(now)),
+      // Stopped while its worktree is set up, retried, failed there, then retried again.
+      ended("event:step-stopped", stepRun, "interrupted", unstarted(now)),
+      ended("event:step-setup-failed", stepRun, "failed", unstarted(later)),
       ended("event:step-done", stepRun, "completed"),
     ]) {
       yield* feeder.handle(event);
@@ -288,14 +303,25 @@ it.effect("tells each thread transition once, with its lineage", () =>
         ["thread.guest_request:guest:four", parentThreadId, null, false],
         ["thread.guest_request_resolved:guest:four", parentThreadId, null, false],
         ["pr.watch_wake:message:pr-wake", parentThreadId, null, false],
+        [`thread.run_settled:${stepRun.id}:${DateTime.formatIso(now)}`, stepThreadId, null, false],
+        [
+          `thread.run_settled:${stepRun.id}:${DateTime.formatIso(later)}`,
+          stepThreadId,
+          null,
+          false,
+        ],
         [`thread.run_settled:${stepRun.id}`, stepThreadId, null, false],
       ],
     );
     assert.deepStrictEqual(
       (yield* hub.recent({ filter: { workflowRunIds: ["workflow-run:milestones"] } })).events.map(
-        (event) => event.threadId,
+        (event) => [event.threadId, event.type === "thread.run_settled" ? event.outcome : null],
       ),
-      [stepThreadId],
+      [
+        [stepThreadId, "interrupted"],
+        [stepThreadId, "failed"],
+        [stepThreadId, "completed"],
+      ],
     );
     const [, child, asked, answered, , sent, , closed, , archived, , deleted, woke] = events;
     assert.deepInclude(child, { outcome: "failed", projectId: parent.projectId });

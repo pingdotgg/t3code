@@ -1,5 +1,4 @@
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg } from "gt-react";
 
 import { cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
@@ -7,19 +6,33 @@ import {
   type ComposerThreadTarget,
   composerDraftHasUserContent,
   composerTargetKey,
+  isFollowUpDraft,
+  markFollowUpDraft,
   resolveComposerDraftKey,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
+import { cancelRawRecordingMatching } from "../speech/voiceInputSession";
+
+// A draft may have become a thread since the attachment started preparing.
+function cancelPendingAttachments(target: ComposerThreadTarget, key: string | null) {
+  const targetKey = composerTargetKey(target);
+  cancelPreparingComposerImages(targetKey);
+  if (key !== null && key !== targetKey) cancelPreparingComposerImages(key);
+  cancelRawRecordingMatching((owner) => {
+    if (owner === targetKey || owner === key) return true;
+    const promoted = useComposerDraftStore.getState().promotedDraftRedirects[owner];
+    return promoted !== undefined && composerTargetKey(promoted) === targetKey;
+  });
+}
 
 /** Drops a draft's content now, with no undo; staged uploads were already started, so release them. */
 export function discardComposerDraftContent(target: ComposerThreadTarget): void {
   const store = useComposerDraftStore.getState();
   const key = resolveComposerDraftKey(store, target);
-  cancelPreparingComposerImages(composerTargetKey(target));
-  if (key !== null) cancelPreparingComposerImages(key);
+  cancelPendingAttachments(target, key);
   const draft = store.getComposerDraft(target);
   if (draft) {
     releaseDraftAttachments([...draft.images, ...draft.files]);
@@ -42,11 +55,9 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
     .map(([logicalProjectKey]) => logicalProjectKey);
   const discardsSession = typeof target === "string";
 
+  const wasFollowUpDraft = isFollowUpDraft(target);
   const claim = ThreadUndo.begin("discard", key);
-  // The composer may key attachments by the target or by its resolved draft id; a late
-  // compression under either would recreate the draft.
-  cancelPreparingComposerImages(composerTargetKey(target));
-  cancelPreparingComposerImages(key);
+  cancelPendingAttachments(target, key);
   if (discardsSession) {
     store.clearDraftThread(target);
   } else {
@@ -71,10 +82,10 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
     undo: async () => {
       const current = useComposerDraftStore.getState().draftsByThreadKey[key];
       if (current && composerDraftHasUserContent(current)) {
-        releaseDiscardedDraft();
-        return AsyncResult.failure(
-          Cause.fail(new Error((await getMessages())(msg("The draft has new content.")))),
-        );
+        return {
+          _tag: "Refused" as const,
+          message: (await getMessages())(msg("The draft has new content.")),
+        };
       }
       useComposerDraftStore.setState((state) => {
         const logicalProjectDraftThreadKeyByLogicalProjectKey = {
@@ -105,6 +116,7 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
           logicalProjectDraftThreadKeyByLogicalProjectKey,
         };
       });
+      if (wasFollowUpDraft) markFollowUpDraft(target);
       return AsyncResult.success(undefined);
     },
     commit: releaseDiscardedDraft,

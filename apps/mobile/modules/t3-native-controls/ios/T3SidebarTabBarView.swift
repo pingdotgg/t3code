@@ -3,6 +3,14 @@ import UIKit
 
 private final class WorkspaceTabBar: UITabBar {
   var onContentLayout: ((CGRect) -> Void)?
+  var onAddPointerInteraction: ((UIPointerInteraction) -> Void)?
+
+  override func addInteraction(_ interaction: any UIInteraction) {
+    super.addInteraction(interaction)
+    if let pointerInteraction = interaction as? UIPointerInteraction {
+      onAddPointerInteraction?(pointerInteraction)
+    }
+  }
 
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -40,10 +48,14 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   private let composeButton = UIButton(type: .system)
   private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
   private var itemsByTab: [String: UITabBarItem] = [:]
+  private let disabledPointerInteractions = NSHashTable<UIPointerInteraction>.weakObjects()
   var tabs = ["threads", "pullRequests", "issues", "usage", "settings"] {
     didSet { if tabs != oldValue { updateItems() } }
   }
   var selectedTab = "threads" { didSet { updateSelection() } }
+  var tabLabels: [String: String] = [:] {
+    didSet { itemsByTab.forEach { tab, item in item.accessibilityLabel = tabLabels[tab] } }
+  }
   var selectedColor: UIColor = .systemBlue { didSet { tabBar.tintColor = selectedColor } }
   var compact = false {
     didSet {
@@ -87,6 +99,10 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     // UIKit's floating row changes with window geometry. Follow its laid-out items
     // instead of estimating their position from a second set of safe-area updates.
     tabBar.onContentLayout = { [weak self] frame in self?.layoutCompose(alongside: frame) }
+    tabBar.onAddPointerInteraction = { [weak self] interaction in
+      guard let self, self.window == nil else { return }
+      self.disablePointerInteraction(interaction)
+    }
     composeButton.addAction(UIAction { [weak self] _ in self?.onCompose() }, for: .touchUpInside)
     composeButton.isHidden = true
     addSubview(composeButton)
@@ -105,25 +121,22 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .label
     configuration.image = tabIcon(UIImage(systemName: "square.and.pencil"))
+    // square.and.pencil sits about 1 pt below the center of its image; the tab symbols do not.
+    configuration.contentInsets.bottom += 2
     composeButton.configuration = configuration
   }
 
   private func prepareItems() {
     let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
     let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
-    let labels = [
-      "threads": "Chats", "pullRequests": "PRs", "issues": "Issues", "workflows": "Workflows",
-      "usage": "Usage", "settings": "Settings",
-    ]
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let symbols = [
       "threads": "text.bubble", "workflows": "point.3.connected.trianglepath.dotted",
       "usage": "chart.bar.xaxis", "settings": "gearshape",
     ]
-    for (tab, label) in labels {
+    for tab in ["threads", "pullRequests", "issues", "workflows", "usage", "settings"] {
       let icon = tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
       let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)
-      item.accessibilityLabel = label
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
       if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
       itemsByTab[tab] = item
@@ -153,9 +166,43 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     return tabBar.hitTest(convert(point, to: tabBar), with: event)
   }
 
+  override func willMove(toWindow newWindow: UIWindow?) {
+    // UIKit's floating UITabBar leaves its pointer interaction's hover driver active after the bar
+    // leaves the window; the next hover update builds UIPreviewTarget(container: tabBar) and aborts.
+    if newWindow == nil {
+      disableTabBarPointerInteractions()
+    }
+    super.willMove(toWindow: newWindow)
+  }
+
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    if window != nil {
+      restorePointerInteractions()
+    } else {
+      disableTabBarPointerInteractions()
+    }
     updateSelection()
+  }
+
+  private func disableTabBarPointerInteractions() {
+    for case let interaction as UIPointerInteraction in tabBar.interactions {
+      disablePointerInteraction(interaction)
+    }
+  }
+
+  private func disablePointerInteraction(_ interaction: UIPointerInteraction) {
+    guard interaction.isEnabled else { return }
+    interaction.isEnabled = false
+    disabledPointerInteractions.add(interaction)
+  }
+
+  private func restorePointerInteractions() {
+    // Skip interactions UIKit removed or moved while the bar was detached.
+    for interaction in disabledPointerInteractions.allObjects where interaction.view === tabBar {
+      interaction.isEnabled = true
+    }
+    disabledPointerInteractions.removeAllObjects()
   }
 
   // Give symbols and bitmap assets the same image box; UIKit otherwise scales symbols independently.

@@ -1,3 +1,4 @@
+import { isEditableFocused } from "~/lib/editableFocus";
 import { observeResize } from "~/lib/observeResize";
 
 const USER_SCROLL_INTENT = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
@@ -28,13 +29,7 @@ export function holdLinkedNodeInView(
   }
   align();
   // Activity can load after the click; by then the user may be typing elsewhere.
-  const active = document.activeElement;
-  if (
-    !(active instanceof HTMLElement) ||
-    !(active.isContentEditable || active.matches("input, textarea, select"))
-  ) {
-    node.focus({ preventScroll: true });
-  }
+  if (!isEditableFocused(node.ownerDocument.activeElement)) node.focus({ preventScroll: true });
   return stop;
 }
 

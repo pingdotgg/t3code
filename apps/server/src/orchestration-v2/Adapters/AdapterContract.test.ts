@@ -1,9 +1,5 @@
-import {
-  ClaudeSettings,
-  CodexSettings,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
   AcpProviderCapabilities,
   makeAcpAdapter,
@@ -31,6 +27,7 @@ import {
   makeFakeClaudeQueryRunner,
   type FakeClaudeQueryOptions,
 } from "./ClaudeQueryFake.ts";
+import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexTransportError,
@@ -208,7 +205,7 @@ const makeTestCodexAdapter = (clientOptions: FakeCodexClientOptions = {}) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeCodexClient(clientOptions);
     const adapter = yield* CodexAdapter.createCodexAdapter({
-      instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+      instanceId: CODEX_DEFAULT_INSTANCE_ID,
       displayName: undefined,
       environment: [],
       enabled: true,
@@ -218,7 +215,7 @@ const makeTestCodexAdapter = (clientOptions: FakeCodexClientOptions = {}) =>
   });
 
 AdapterContract.suite("CodexAdapter", {
-  driver: CodexAdapter.CODEX_DRIVER_KIND,
+  driver: CODEX_DRIVER_KIND,
   defaultModel: "gpt-5.4",
   layer: codexExtraLayer,
   idle: () => makeTestCodexAdapter(),

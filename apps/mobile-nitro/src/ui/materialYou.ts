@@ -1,4 +1,5 @@
 import {
+  iconTileColor,
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
@@ -100,6 +101,10 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-separator": themeColorWithAlpha(palette.outlineVariant, dark ? 0.24 : 0.34),
     "--color-subtle": themeColorWithAlpha(palette.onSurface, 0.05),
     "--color-subtle-strong": themeColorWithAlpha(palette.onSurface, 0.1),
+    "--color-icon-tile": iconTileColor(
+      palette.surfaceContainer,
+      themeColorWithAlpha(palette.onSurface, 0.1),
+    ),
     "--color-inline-skill-background": themeColorWithAlpha(palette.tertiaryContainer, 0.52),
     "--color-inline-skill-border": themeColorWithAlpha(palette.tertiary, 0.38),
     "--color-inline-skill-foreground": palette.onTertiaryContainer,

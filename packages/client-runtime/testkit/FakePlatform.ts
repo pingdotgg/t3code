@@ -1,12 +1,11 @@
-import {
-  type DesktopSshEnvironmentTarget,
-  type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadDetailSnapshot,
-  type ServerConfig,
-  type ThreadId,
-  type VcsListRefsResult,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult } from "@t3tools/contracts/git";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -30,6 +29,12 @@ import {
   type PersistedConnectionTarget,
 } from "../src/connection/model.ts";
 import * as ConnectionProfileStore from "../src/connection/profileStore.ts";
+import { connectionRouteId } from "../src/connection/routes.ts";
+import {
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  markDpopTunnelFailedInCatalog,
+  routesWithoutConnect,
+} from "../src/platform/storageDocument.ts";
 import {
   makePullRequestRoutingPermissions,
   PullRequestRoutingPermissions,
@@ -58,6 +63,11 @@ export interface InMemoryStorage {
   readonly disabledEnvs: Set<EnvironmentId>;
   readonly removedEnvs: Set<EnvironmentId>;
   readonly pinnedEnvs: Set<EnvironmentId>;
+  readonly lastConnectedRoutes: Map<EnvironmentId, string>;
+  readonly awaitLastConnectedRoute: (
+    environmentId: EnvironmentId,
+    expectedRouteId: string | undefined,
+  ) => Effect.Effect<void>;
   readonly profiles: Map<string, ConnectionProfile>;
   readonly credentials: Map<string, ConnectionCredential>;
   readonly dpopTokens: Map<EnvironmentId, TokenStore.RemoteDpopAccessToken>;
@@ -131,7 +141,34 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
   const targetsByEnv = new Map<EnvironmentId, Array<PersistedConnectionTarget>>();
   const disabledEnvs = new Set<EnvironmentId>();
   const removedEnvs = new Set<EnvironmentId>();
+  const unlistedEnvs = new Set<EnvironmentId>();
   const pinnedEnvs = new Set<EnvironmentId>();
+  const lastConnectedRoutes = new Map<EnvironmentId, string>();
+  const lastConnectedRouteWaiters = new Set<() => void>();
+  const notifyLastConnectedRouteWaiters = () => {
+    for (const notify of lastConnectedRouteWaiters) notify();
+  };
+  const awaitLastConnectedRoute = (
+    environmentId: EnvironmentId,
+    expectedRouteId: string | undefined,
+  ) =>
+    Effect.suspend(() => {
+      if (lastConnectedRoutes.get(environmentId) === expectedRouteId) {
+        return Effect.void;
+      }
+      return Effect.callback<void>((resume) => {
+        const check = () => {
+          if (lastConnectedRoutes.get(environmentId) === expectedRouteId) {
+            lastConnectedRouteWaiters.delete(check);
+            resume(Effect.void);
+          }
+        };
+        lastConnectedRouteWaiters.add(check);
+        return Effect.sync(() => {
+          lastConnectedRouteWaiters.delete(check);
+        });
+      });
+    });
   const profiles = new Map<string, ConnectionProfile>();
   const credentials = new Map<string, ConnectionCredential>();
   const dpopTokens = new Map<EnvironmentId, TokenStore.RemoteDpopAccessToken>();
@@ -155,6 +192,8 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     disabledEnvs,
     removedEnvs,
     pinnedEnvs,
+    lastConnectedRoutes,
+    awaitLastConnectedRoute,
     profiles,
     credentials,
     dpopTokens,
@@ -179,7 +218,11 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           }),
           listDisabled: Effect.sync(() => Array.from(disabledEnvs)),
           listRemoved: Effect.sync(() => Array.from(removedEnvs)),
+          listUnlisted: Effect.sync(() => Array.from(unlistedEnvs)),
           listPinned: Effect.sync(() => Array.from(pinnedEnvs)),
+          listLastConnectedRoutes: Effect.sync(
+            () => new Map<EnvironmentId, string>(lastConnectedRoutes),
+          ),
         }),
       );
 
@@ -211,6 +254,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               }
               targetsByEnv.set(environmentId, [...routes]);
               removedEnvs.delete(environmentId);
+              unlistedEnvs.delete(environmentId);
               if ("profile" in registration && registration.profile !== undefined) {
                 profiles.set(registration.profile.connectionId, registration.profile);
               }
@@ -248,6 +292,13 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
                 }
               }
               targetsByEnv.set(environmentId, [...routes]);
+              const remembered = lastConnectedRoutes.get(environmentId);
+              if (
+                remembered !== undefined &&
+                !routes.some((route) => connectionRouteId(route) === remembered)
+              ) {
+                lastConnectedRoutes.delete(environmentId);
+              }
             },
           ),
           remove: Effect.fn("InMemoryRegistrationStore.remove")(function* (environmentId, options) {
@@ -255,19 +306,30 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               yield* storage.beforeRegistrationRemove(environmentId);
             }
             const prevRoutes = targetsByEnv.get(environmentId) ?? [];
+            const kept =
+              options?.connectOnly === true
+                ? routesWithoutConnect(prevRoutes, (connectionId) => profiles.get(connectionId))
+                : [];
             for (const prev of prevRoutes) {
+              if (kept.includes(prev)) continue;
               if (prev._tag === "BearerConnectionTarget" || prev._tag === "SshConnectionTarget") {
                 profiles.delete(prev.connectionId);
                 credentials.delete(prev.connectionId);
               }
             }
+            if (kept.length > 0) {
+              targetsByEnv.set(environmentId, [...kept]);
+              dpopTokens.delete(environmentId);
+              return;
+            }
             targetsByEnv.delete(environmentId);
             disabledEnvs.delete(environmentId);
             dpopTokens.delete(environmentId);
-            removedEnvs.add(environmentId);
+            lastConnectedRoutes.delete(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);
             }
+            (options?.connectOnly === true ? unlistedEnvs : removedEnvs).add(environmentId);
           }),
           setEnabled: (environmentId, enabled) =>
             Effect.sync(() => {
@@ -276,11 +338,25 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }),
           forgetRemoved: Effect.sync(() => {
             removedEnvs.clear();
+            unlistedEnvs.clear();
           }),
           setPinned: (environmentId, pinned) =>
             Effect.sync(() => {
               if (pinned) pinnedEnvs.add(environmentId);
               else pinnedEnvs.delete(environmentId);
+            }),
+          setLastConnectedRoute: (environmentId, routeId) =>
+            Effect.sync(() => {
+              if (routeId === null) {
+                lastConnectedRoutes.delete(environmentId);
+                notifyLastConnectedRouteWaiters();
+                return;
+              }
+              const routes = targetsByEnv.get(environmentId) ?? [];
+              if (routes.some((route) => connectionRouteId(route) === routeId)) {
+                lastConnectedRoutes.set(environmentId, routeId);
+                notifyLastConnectedRouteWaiters();
+              }
             }),
         }),
       );
@@ -332,6 +408,17 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             Effect.sync(() => {
               dpopTokens.set(token.environmentId, token);
             }),
+          markTunnelFailed: (environmentId, tunnelUrl) =>
+            Effect.sync(() => {
+              const document = {
+                ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+                remoteDpopTokens: [...dpopTokens.values()],
+              };
+              for (const token of markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl)
+                .remoteDpopTokens) {
+                dpopTokens.set(token.environmentId, token);
+              }
+            }),
           remove: (environmentId) =>
             Effect.sync(() => {
               dpopTokens.delete(environmentId);
@@ -369,6 +456,23 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             Effect.sync(() => {
               counters.threadSaves += 1;
               threadCache.set(threadKey(environmentId, snapshot.projection.thread.id), snapshot);
+            }),
+          saveThreadIfNewer: (environmentId, snapshot, wanted) =>
+            Effect.sync(() => {
+              const key = threadKey(environmentId, snapshot.projection.thread.id);
+              const stored = threadCache.get(key);
+              const sameLog =
+                stored?.eventLogId === undefined ||
+                snapshot.eventLogId === undefined ||
+                stored.eventLogId === snapshot.eventLogId;
+              if (
+                !wanted() ||
+                (sameLog && (stored?.snapshotSequence ?? -1) >= snapshot.snapshotSequence)
+              )
+                return false;
+              counters.threadSaves += 1;
+              threadCache.set(key, snapshot);
+              return true;
             }),
           removeThread: (environmentId, threadId) =>
             Effect.sync(() => {
@@ -474,6 +578,8 @@ export interface FakePlatform {
     registrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) => Effect.Effect<void>;
   readonly signInCloud: (accountId: string, clerkToken?: string) => void;
+  /** Clerk stops proving the sign-in. This device has not noticed, and still shows the account. */
+  readonly signOutElsewhere: () => void;
   readonly signOutCloud: () => void;
   readonly setCloudPending: () => void;
   readonly setDeviceId: (deviceId: string | null) => void;
@@ -514,6 +620,13 @@ export interface FakePlatform {
   >;
 }
 
+/** An unsigned token in the shape Clerk issues, naming its account. */
+export const fakeClerkToken = (accountId: string) =>
+  [{ alg: "RS256" }, { sub: accountId }]
+    .map((part) => btoa(JSON.stringify(part)).replace(/=+$/u, ""))
+    .concat("c2ln")
+    .join(".");
+
 /** Deterministic Random (returns 1.0 for max jitter) so backoff math is exact under TestClock. */
 export const layerDeterministicRandom = Layer.succeed(Random.Random, {
   nextDoubleUnsafe: () => 1,
@@ -553,9 +666,12 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
       ? {
           kind: "signed-in",
           identity: { accountId: options.initialCloudAccount.accountId },
-          clerkToken: options.initialCloudAccount.clerkToken ?? "clerk-token-1",
+          clerkToken:
+            options.initialCloudAccount.clerkToken ??
+            fakeClerkToken(options.initialCloudAccount.accountId),
         }
       : { kind: "signed-out" };
+  let signedOutElsewhere = false;
   let deviceId: string | null = "device-1";
   let primaryBearerToken: string | null = null;
 
@@ -607,6 +723,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
       }),
       ConnectionWakeups.layer({
         changes: Stream.fromPubSub(wakeupsPubSub),
+        appState,
       }),
       Layer.succeed(
         PlatformConnectionSource.PlatformConnectionSource,
@@ -619,6 +736,16 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
         ClientCapabilities.CloudSession.of({
           identity: Effect.sync(() =>
             cloudState.kind === "signed-in" ? Option.some(cloudState.identity) : Option.none(),
+          ),
+          signIn: Effect.sync(() =>
+            cloudState.kind === "signed-in"
+              ? Option.some({
+                  id: "sign-in-1",
+                  proveLive: Effect.sync(() =>
+                    signedOutElsewhere ? Option.none() : Option.some("live-sign-in-1"),
+                  ),
+                })
+              : Option.none(),
           ),
           clerkToken: Effect.suspend(() =>
             cloudState.kind === "signed-in"
@@ -675,8 +802,11 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     emitWakeup: (wakeup) => PubSub.publish(wakeupsPubSub, wakeup),
     setPlatformRegistrations: (registrations) =>
       SubscriptionRef.set(platformRegistrationsRef, registrations),
-    signInCloud: (accountId, clerkToken = `clerk-token-${accountId}`) => {
+    signInCloud: (accountId, clerkToken = fakeClerkToken(accountId)) => {
       cloudState = { kind: "signed-in", identity: { accountId }, clerkToken };
+    },
+    signOutElsewhere: () => {
+      signedOutElsewhere = true;
     },
     signOutCloud: () => {
       cloudState = { kind: "signed-out" };

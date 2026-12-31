@@ -1,12 +1,22 @@
 import { describe, expect, it } from "@effect/vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, lt } from "drizzle-orm";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as DpopProofs from "../src/auth/DpopProofs.ts";
+import * as CloudflareApiPause from "../src/environments/CloudflareApiPause.ts";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
+import * as ManagedEndpointReleaseQueue from "../src/environments/ManagedEndpointReleaseQueue.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
+import * as PGliteRelayDb from "../testkit/PGliteRelayDb.ts";
+import type * as Boundaries from "../testkit/story/Boundaries.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -23,6 +33,16 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       const wrongHost = Story.Host.impostorOf(box);
       const manual = Story.Host.ref("env-manual-1");
       const dpop = Story.Dpop.ref("connect-mobile");
+      const failedJti = Crypto.randomJti();
+      const setRevokedAt = (label: string, revokedAt: string | null) =>
+        Story.do(label, ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .update(RelaySchema.relayEnvironmentLinks)
+              .set({ revokedAt })
+              .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id)),
+          ),
+        );
 
       return story(
         Story.User.link(alice, box),
@@ -38,6 +58,43 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           });
           expect(typeof (res.body as { readonly credential: string }).credential).toBe("string");
         }),
+
+        // A used proof is refused before the relay contacts the host, which would answer 502 here.
+        Story.Host.respondWith(box, { offline: true }),
+        Story.User.connect(alice, box, { dpop, replayLast: true }),
+        Story.status(401),
+        // The limiter allows one connect per proof at a time, before any database or host work.
+        Story.External.setRateLimit("allowConnectProof", () => false),
+        Story.User.connect(alice, box, { dpop }),
+        Story.status(401),
+        Story.External.setRateLimit("allowConnectProof", () => true),
+        // A proof the relay could not record is refused before the host is contacted too.
+        Story.User.connect(alice, box, { dpop, jti: "x".repeat(256) }),
+        Story.status(401),
+        // A failed connect leaves its proof unspent; it then works once.
+        Story.User.connect(alice, box, { dpop, jti: failedJti }),
+        Story.status(502),
+        Story.expect("no replay row was written for the failed connect", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .select()
+              .from(RelaySchema.relayDpopProofs)
+              .where(eq(RelaySchema.relayDpopProofs.jti, failedJti)),
+          ).pipe(Effect.map((rows) => expect(rows).toEqual([]))),
+        ),
+        Story.Host.respondWith(box, {}),
+        Story.User.connect(alice, box, { dpop, jti: failedJti }),
+        Story.ok(),
+        Story.User.connect(alice, box, { dpop, jti: failedJti }),
+        Story.status(401),
+
+        // A revoked link authorizes nothing, even while its tunnel allocation still exists.
+        setRevokedAt("revoke the link only", TUNNEL_START),
+        Story.User.checkStatus(alice, box, { dpop }),
+        Story.status(403),
+        Story.User.connect(alice, box, { dpop }),
+        Story.status(403),
+        setRevokedAt("restore the link", null),
 
         // Unsigned descriptor mutation in health response is rejected.
         Story.Host.respondWith(box, {
@@ -118,6 +175,106 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
     },
   );
 
+  it.effect("gives one proof one credential while two versions of the relay are running", () => {
+    const alice = Story.User.ref("user_two_versions");
+    const box = Story.Host.ref("env-two-versions");
+    const dpop = Story.Dpop.ref("two-versions");
+    const signal = () => {
+      let fire!: () => void;
+      const fired = new Promise<void>((resolve) => {
+        fire = resolve;
+      });
+      return { fire, fired };
+    };
+    type Ctx = Story.StoryState["ctx"];
+
+    /**
+     * The second connect finds the proof unused, and the first finishes while the machine answers
+     * it. The proof then expires and `cleanUp` runs before the second connect's write lands.
+     */
+    const connectTwice = (
+      label: string,
+      versions: {
+        readonly afterFirst: (ctx: Ctx) => Effect.Effect<unknown>;
+        readonly cleanUp: (ctx: Ctx) => Effect.Effect<unknown>;
+      },
+    ) =>
+      Story.do(label, (state) =>
+        Effect.gen(function* () {
+          const { ctx } = state;
+          const { hostname } = state.getLinkedHost(box);
+          const connect = (proof: { iatOffsetSeconds?: number; replayLast?: boolean }) =>
+            state.dpopHttp(alice, dpop, "POST", `/v1/environments/${box.id}/connect`, {
+              ...proof,
+              body: { clientProofKeyThumbprint: state.ensureDpop(dpop).key.thumbprint },
+            });
+          const statuses: Array<number> = [];
+          const answer = ctx.http.hostResponders.get(hostname)!;
+          ctx.http.hostResponders.set(hostname, (recorded, request) =>
+            Effect.gen(function* () {
+              ctx.http.hostResponders.set(hostname, answer);
+              statuses.push((yield* connect({ replayLast: true })).status);
+              yield* versions.afterFirst(ctx);
+              return yield* answer(recorded, request);
+            }),
+          );
+          const query = ctx.pg.query.bind(ctx.pg);
+          const writing = signal();
+          const resume = signal();
+          let writes = 0;
+          ctx.pg.query = async (text, ...rest) => {
+            if (text.startsWith('insert into "relay_dpop_proofs"')) {
+              writes += 1;
+              if (writes === 2) {
+                writing.fire();
+                await resume.fired;
+              }
+            }
+            return query(text, ...rest);
+          };
+          // The proof has two seconds left.
+          const second = yield* Effect.forkChild(connect({ iatOffsetSeconds: -299 }));
+          yield* Effect.promise(() => writing.fired);
+          yield* TestClock.adjust("8 seconds");
+          yield* versions.cleanUp(ctx);
+          resume.fire();
+          statuses.push((yield* Fiber.join(second)).status);
+          ctx.pg.query = query;
+          expect(statuses).toEqual([200, 401]);
+        }),
+      );
+    const proofs = RelaySchema.relayDpopProofs;
+    return story(
+      Story.User.link(alice, box),
+      Story.User.connect(alice, box, { dpop }),
+      Story.ok(),
+      connectTwice("the previous version recorded the first use", {
+        // It stored the expiry without a margin.
+        afterFirst: (ctx) =>
+          Effect.flatMap(DateTime.now, (now) =>
+            Effect.promise(() =>
+              ctx.db
+                .update(proofs)
+                .set({ expiresAt: DateTime.formatIso(DateTime.add(now, { seconds: 2 })) }),
+            ),
+          ),
+        cleanUp: (ctx) =>
+          ctx
+            .run(Effect.flatMap(DpopProofs.DpopProofReplay, (replay) => replay.pruneExpired))
+            .pipe(PGliteRelayDb.onSeparateConnection, Effect.orDie),
+      }),
+      connectTwice("the previous version cleans up", {
+        afterFirst: () => Effect.void,
+        cleanUp: (ctx) =>
+          Effect.flatMap(DateTime.now, (now) =>
+            Effect.promise(() =>
+              ctx.db.delete(proofs).where(lt(proofs.expiresAt, DateTime.formatIso(now))),
+            ),
+          ),
+      }),
+    );
+  });
+
   it.effect(
     "provisions with checkpointed retries, enforces loopback origins, releases without deleting DNS, and recovers or force-disconnects",
     () => {
@@ -127,6 +284,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       let initialTunnelId = "";
       let initialBaseUrl = "";
       let callsBeforeSecondRecover = 0;
+      let freshConnectorToken = "";
 
       return story(
         Story.User.exists(owner),
@@ -239,10 +397,14 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           expect(res.status).toBe(200);
           const body = res.body as {
             readonly endpoint: { readonly httpBaseUrl: string };
-            readonly endpointRuntime: { readonly tunnelId: string };
+            readonly endpointRuntime: {
+              readonly tunnelId: string;
+              readonly connectorToken: string;
+            };
           };
           expect(body.endpoint.httpBaseUrl).toBe(initialBaseUrl);
           expect(body.endpointRuntime.tunnelId).not.toBe(initialTunnelId);
+          freshConnectorToken = body.endpointRuntime.connectorToken;
         }),
 
         // Second recovery for the same origin reuses the ready tunnel with reads only.
@@ -252,11 +414,43 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.Host.recoverTunnel(box, {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
         }),
-        Story.ok(),
-        Story.expect("no tunnel mutations on idempotent recovery", ({ ctx }) => {
+        Story.response("idempotent recovery returns the cached connector token", (res) => {
+          expect(res.status).toBe(200);
+          const body = res.body as {
+            readonly endpointRuntime: { readonly connectorToken: string };
+          };
+          expect(body.endpointRuntime.connectorToken).toBe(freshConnectorToken);
+        }),
+        Story.expect("no tunnel mutations or token fetch on idempotent recovery", ({ ctx }) => {
           const ops = ctx.cloudflare.calls.slice(callsBeforeSecondRecover).map((c) => c.op);
           expect(ops).not.toContain("tunnel.create");
           expect(ops).not.toContain("tunnel.putConfiguration");
+          expect(ops).not.toContain("tunnel.getToken");
+        }),
+
+        // Once the host reports a lost DNS record, recovery restores it on the same connected tunnel.
+        Story.Cloudflare.setConnections(box, 1),
+        Story.do("lose the DNS record outside the relay", ({ ctx }) => {
+          ctx.cloudflare.dnsRecords.clear();
+        }),
+        Story.Host.recoverTunnel(box, {
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
+          dnsMissing: true,
+        }),
+        Story.response("same connector token", (res) => {
+          expect(res.status).toBe(200);
+          expect(res.body).toMatchObject({
+            endpoint: { httpBaseUrl: initialBaseUrl },
+            endpointRuntime: { connectorToken: freshConnectorToken },
+          });
+        }),
+        Story.expect("DNS record points at the same tunnel again", (state) => {
+          expect(Array.from(state.ctx.cloudflare.dnsRecords.values())).toMatchObject([
+            {
+              name: new URL(initialBaseUrl).hostname,
+              content: `${state.getLinkedHost(box).tunnelId}.cfargotunnel.com`,
+            },
+          ]);
         }),
 
         // Forced deprovision disconnects active connectors and removes both tunnel and DNS.
@@ -287,6 +481,141 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       );
     },
   );
+
+  it.effect("adopts the DNS record a cut-off attempt created, and lists records only then", () => {
+    const owner = Story.User.ref("user_dns_cut_off");
+    const box = Story.Host.ref("env-dns-cut-off");
+    const dnsStory = Story.make({
+      name: "dns-cut-off",
+      startTime: TUNNEL_START,
+      recordSpans: true,
+    });
+    const listings = (ctx: Story.StoryState["ctx"]) =>
+      ctx.cloudflare.calls.filter((call) => call.op === "dns.list").length;
+    /** Cloudflare creates the record, but the relay's deadline passes before it answers. */
+    const cutOffDuringCreate = (recordId: string, request: Story.StoryStep) =>
+      Story.do(`Cloudflare creates ${recordId} too late`, (state) =>
+        Effect.gen(function* () {
+          const { cloudflare } = state.ctx;
+          const created = yield* Deferred.make<void>();
+          cloudflare.onDnsOp = (op, hostname) => {
+            if (op !== "dns.create") return undefined;
+            cloudflare.onDnsOp = undefined;
+            const tunnel = Array.from(cloudflare.tunnels.values()).findLast(
+              ({ deletedAt }) => deletedAt === null,
+            )!;
+            cloudflare.dnsRecords.set(recordId, {
+              id: recordId,
+              name: hostname!,
+              content: `${tunnel.id}.cfargotunnel.com`,
+              proxied: true,
+            });
+            return Deferred.succeed(created, undefined).pipe(Effect.andThen(Effect.never));
+          };
+          const response = yield* Effect.forkChild(request.run(state));
+          yield* Deferred.await(created);
+          yield* TestClock.adjust("9 seconds");
+          yield* Fiber.join(response);
+          expect(state.lastResponse?.status).toBe(504);
+        }),
+      );
+    const adoptedAfter = (recordId: string, refusal: string) =>
+      Story.expect(`${recordId} was adopted after "${refusal}"`, (state) => {
+        const { cloudflare, spans } = state.ctx;
+        expect(Array.from(cloudflare.dnsRecords.values())).toMatchObject([
+          {
+            id: recordId,
+            content: `${state.getLinkedHost(box).tunnelId}.cfargotunnel.com`,
+          },
+        ]);
+        const refusals = spans.flatMap((span) => {
+          const text = span.attributes.get("relay.managed_endpoint.dns_create_refusal");
+          return text === undefined
+            ? []
+            : [[text, span.attributes.get("relay.managed_endpoint.dns_record_found")]];
+        });
+        expect(refusals.at(-1)).toEqual([refusal, true]);
+      });
+    return dnsStory(
+      Story.User.link(owner, box),
+      Story.User.unlink(owner, box),
+      Story.expect("a normal link lists nothing", ({ ctx }) => expect(listings(ctx)).toBe(0)),
+
+      // The next link gets a new tunnel, so the leftover record points at the wrong one.
+      Story.User.startLink(owner),
+      Story.ok(),
+      cutOffDuringCreate("dns-old-tunnel", Story.User.completeLink(owner, box)),
+      Story.User.link(owner, box),
+      adoptedAfter("dns-old-tunnel", "BadRequest"),
+
+      // Recovery keeps the tunnel, so the leftover record is identical.
+      Story.do("lose the DNS record outside the relay", ({ ctx }) => {
+        ctx.cloudflare.dnsRecords.clear();
+      }),
+      cutOffDuringCreate("dns-same-tunnel", Story.Host.recoverTunnel(box, { dnsMissing: true })),
+      Story.Host.recoverTunnel(box, { dnsMissing: true }),
+      Story.status(200),
+      adoptedAfter("dns-same-tunnel", "DnsRecordAlreadyExists"),
+    );
+  });
+
+  it.effect("fails a link with Cloudflare's own error when it cannot create the DNS record", () => {
+    const owner = Story.User.ref("user_dns_failure");
+    const box = Story.Host.ref("env-dns-failure");
+    const failsWith = (tag: string, expected: { readonly listings: number }) =>
+      Story.do(`create fails with ${tag}`, ({ ctx }) =>
+        Effect.gen(function* () {
+          const cause = { _tag: tag, message: "no" };
+          const listed = yield* Queue.unbounded<void>();
+          ctx.cloudflare.calls.length = 0;
+          ctx.cloudflare.onDnsOp = (op) =>
+            op === "dns.create"
+              ? Effect.fail(
+                  new ManagedEndpointProvider.ManagedEndpointDnsClientError({
+                    operation: "create-record",
+                    cause,
+                  }),
+                )
+              : Effect.asVoid(Queue.offer(listed, undefined));
+          const provision = yield* Effect.forkChild(
+            Effect.flip(
+              ctx.run(
+                Effect.flatMap(ManagedEndpointProvider.ManagedEndpointProvider, (provider) =>
+                  provider.provision({
+                    userId: owner.userId,
+                    environmentId: box.id,
+                    origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+                  }),
+                ),
+              ),
+            ),
+          );
+          for (let listing = 1; listing < expected.listings; listing++) {
+            yield* Queue.take(listed);
+            yield* TestClock.adjust("200 millis");
+          }
+          expect(yield* Fiber.join(provision)).toMatchObject({
+            stage: "ensure-dns-record",
+            cause: { operation: "create-record", cause },
+          });
+          expect(ctx.cloudflare.calls.filter((call) => call.op === "dns.list")).toHaveLength(
+            expected.listings,
+          );
+        }),
+      );
+    return story(
+      Story.User.exists(owner),
+      // A refusal lists as often as before, in case the record it met is not listed yet.
+      failsWith("BadRequest", { listings: 5 }),
+      ...[
+        "Unauthorized",
+        "Forbidden",
+        "TooManyRequests",
+        "InternalServerError",
+        "TimeoutError",
+      ].map((tag) => failsWith(tag, { listings: 0 })),
+    );
+  });
 
   it.effect(
     "enforces managed tunnel limits under concurrency, raises caps via T3 Chat plans, and honors manual DB overrides",
@@ -472,7 +801,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           id: "legacy-recent",
           suffix: "1111111111111111",
           status: "down",
-          timestamp: "2026-08-20T12:00:00.000Z",
+          timestamp: "2026-08-24T12:00:00.000Z",
           recoveryEnabled: false,
         }),
         Story.Cloudflare.seedManagedTunnel({
@@ -517,34 +846,194 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         timestamp: "2026-08-25T10:00:00.000Z",
         recoveryEnabled: true,
       }),
-      Story.reap({ mode: "dry-run", scanned: 1, attempted: 0, deleted: 0, wouldDelete: 1 }),
+      Story.reap({ mode: "dry-run", scanned: 1, enqueued: 0, deleted: 0, wouldDelete: 1 }),
       Story.expect("tunnel untouched in dry-run", ({ ctx }) => {
         expect(ctx.cloudflare.tunnels.get("dry-expired")?.deletedAt).toBeNull();
       }),
     );
   });
 
-  it.effect("truncates reaper sweeps on Cloudflare 429 before attempting every wave", () =>
+  it.effect("drops queued tunnel releases once cleanup is turned off", () =>
+    story(
+      Story.Cloudflare.seedManagedTunnel({
+        id: "queued-expired",
+        suffix: "5555555555555555",
+        status: "down",
+        timestamp: "2026-08-25T10:00:00.000Z",
+        recoveryEnabled: true,
+      }),
+      Story.do("sweep queues the expired tunnel", ({ ctx }) =>
+        ctx
+          .run(
+            Effect.flatMap(ManagedEndpointReaper.ManagedEndpointReaper, (reaper) => reaper.sweep),
+          )
+          .pipe(Effect.map((result) => expect(result.enqueued).toBe(1))),
+      ),
+      Story.do("an incident turns cleanup off", ({ ctx }) => {
+        Object.assign(ctx.config, { managedEndpointCleanupMode: "off" });
+      }),
+      Story.do("the consumer drops the queued job", ({ ctx }) =>
+        ctx.drainTunnelReleaseQueue().pipe(
+          Effect.map((result) => {
+            expect(result).toMatchObject({ disabled: 1, deleted: 0, retried: 0 });
+            expect(ctx.cloudflare.tunnels.get("queued-expired")?.deletedAt).toBeNull();
+          }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "backs off queued tunnel releases on a Cloudflare 429 instead of trying every job",
+    () =>
+      story(
+        Story.Cloudflare.seedManagedTunnels(
+          Array.from({ length: 12 }, (_, idx) => ({
+            id: `rl-${idx + 1}`,
+            suffix: `44444444444444${String(idx + 1).padStart(2, "0")}`,
+            status: "down",
+            timestamp: "2026-08-25T10:00:00.000Z",
+            recoveryEnabled: true,
+          })),
+        ),
+        Story.Cloudflare.failTunnelOp("tunnel.delete", {
+          cause: { _tag: "TooManyRequests", status: 429 },
+        }),
+        Story.reap({ enqueued: 12, deleted: 0, rateLimited: true, retried: 12 }),
+        Story.expect("stopped before trying all 12, and kept every job queued", (state) => {
+          expect(state.lastSweep!.failed).toBeGreaterThanOrEqual(1);
+          expect(state.lastSweep!.failed).toBeLessThan(12);
+          expect(state.ctx.queues.tunnelReleaseJobs).toHaveLength(12);
+        }),
+      ),
+  );
+
+  it.effect("holds tunnel releases after a rate limit until hosts have had time to return", () =>
     story(
       Story.Cloudflare.seedManagedTunnels(
         Array.from({ length: 12 }, (_, idx) => ({
-          id: `rl-${idx + 1}`,
-          suffix: `44444444444444${String(idx + 1).padStart(2, "0")}`,
+          id: `quiet-${idx + 1}`,
+          suffix: `55555555555555${String(idx + 1).padStart(2, "0")}`,
           status: "down",
           timestamp: "2026-08-25T10:00:00.000Z",
           recoveryEnabled: true,
         })),
       ),
-      Story.Cloudflare.failTunnelOp("tunnel.delete", {
-        cause: { _tag: "TooManyRequests", status: 429 },
+      Story.Cloudflare.pauseFor("2 minutes"),
+      Story.advance("11 minutes"),
+      Story.reap({ enqueued: 12, deleted: 0, deferred: 12, retried: 0 }),
+      Story.advance("2 minutes"),
+      // This pause ends at once, so only the quiet period can stop the rest of the batch.
+      Story.do("another isolate is rate limited partway through the batch", ({ ctx }) => {
+        ctx.cloudflare.onTunnelOp = (op) =>
+          op === "tunnel.delete"
+            ? Effect.gen(function* () {
+                const pause = yield* CloudflareApiPause.CloudflareApiPause;
+                yield* pause.pauseUntil(yield* Clock.currentTimeMillis);
+              }).pipe(ctx.run, Effect.orDie)
+            : undefined;
       }),
-      Story.reap({ truncated: true, deleted: 0 }),
-      Story.expect("stopped before attempting all 12", (state) => {
-        expect(state.lastSweep!.failed).toBeGreaterThanOrEqual(1);
-        expect(state.lastSweep!.attempted).toBeLessThan(12);
+      Story.reap({ enqueued: 12, failed: 0, retried: 0 }),
+      Story.expect("held the deletions that had not started", (state) => {
+        const { deferred, deleted } = state.lastSweep!;
+        expect(deleted).toBeGreaterThanOrEqual(1);
+        expect(deferred).toBeGreaterThanOrEqual(1);
+        expect(deleted + deferred).toBe(12);
+      }),
+      Story.Cloudflare.clearFailures(),
+      Story.advance("11 minutes"),
+      Story.reap({ deferred: 0, failed: 0 }),
+      Story.expect("deleted every tunnel in the end", ({ ctx }) => {
+        for (let idx = 1; idx <= 12; idx++) {
+          expect(ctx.cloudflare.tunnels.get(`quiet-${idx}`)?.deletedAt).not.toBeNull();
+        }
       }),
     ),
   );
+
+  it.effect(
+    "marks a deleted legacy tunnel released on its last retry, even in a quiet period",
+    () => {
+      const legacyStory = Story.make({
+        name: "reaper-legacy-retry",
+        startTime: TUNNEL_START,
+        config: { legacyManagedEndpointCleanupMode: "enabled" },
+      });
+      const releasedAt = (ctx: Boundaries.RelayTestContext) =>
+        Effect.promise(() =>
+          ctx.db
+            .select()
+            .from(RelaySchema.relayManagedEndpointAllocations)
+            .where(eq(RelaySchema.relayManagedEndpointAllocations.environmentId, "env-legacy-old")),
+        ).pipe(Effect.map((rows) => rows[0]!.tunnelReleasedAt));
+      return legacyStory(
+        Story.Cloudflare.seedManagedTunnel({
+          id: "legacy-old",
+          suffix: "2222222222222222",
+          status: "down",
+          timestamp: "2026-07-16T12:00:00.000Z",
+          recoveryEnabled: false,
+        }),
+        Story.do("commits that record the release start failing", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.pg.exec(`
+            create function fail_commit() returns trigger language plpgsql as
+              $$ begin raise exception 'injected commit failure'; end $$;
+            create constraint trigger fail_commit after update on relay_managed_endpoint_allocations
+              deferrable initially deferred for each row
+              when (new.tunnel_released_at is not null) execute function fail_commit();
+          `),
+          ),
+        ),
+        Story.Cloudflare.pauseFor("2 minutes"),
+        Story.advance("3 minutes"),
+        Story.reap({ deletedLegacy: 0, deferred: 0, failed: 1, retried: 1 }),
+        Story.do("every retry but the last fails too", ({ ctx }) =>
+          Effect.gen(function* () {
+            for (let retry = 1; retry < ManagedEndpointReleaseQueue.RELEASE_MAX_RETRIES; retry++) {
+              expect(yield* ctx.drainTunnelReleaseQueue()).toMatchObject({ failed: 1, retried: 1 });
+            }
+            expect(ctx.cloudflare.tunnels.get("legacy-old")?.deletedAt).not.toBeNull();
+            expect(yield* releasedAt(ctx)).toBeNull();
+          }),
+        ),
+        Story.do("the database recovers for the last one", ({ ctx }) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() =>
+              ctx.pg.exec("drop trigger fail_commit on relay_managed_endpoint_allocations"),
+            );
+            expect(yield* ctx.drainTunnelReleaseQueue()).toMatchObject({ skipped: 1, retried: 0 });
+            expect(yield* releasedAt(ctx)).not.toBeNull();
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect("queues what it listed when Cloudflare is too slow to list every page", () => {
+    const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
+    // Prod once listed 10 pages one at a time at 10-17 s each and deleted nothing while 120k down
+    // tunnels piled up. Pages now list 4 at a time, and three rounds of 20 s calls would outlast
+    // the 55 s sweep timeout, so listing stops starting pages after 25 s and queues what it has.
+    return story(
+      Story.Cloudflare.seedManagedTunnels(
+        (["down", "inactive"] as const).flatMap((status) =>
+          Array.from({ length: 500 }, (_, idx) => ({
+            id: `${status}-slow-${idx}`,
+            suffix: `${status === "down" ? "e" : "f"}${idx.toString(16).padStart(15, "0")}`,
+            status,
+            timestamp: "2026-08-25T10:00:00.000Z",
+            recoveryEnabled: true,
+          })),
+        ),
+      ),
+      Story.Cloudflare.slowTunnelOp("tunnel.list", "20 seconds"),
+      Story.reap(
+        { listRequests: 6, truncated: true, enqueued: limit, deleted: limit },
+        { within: "55 seconds" },
+      ),
+    );
+  });
 
   it.effect("rotates reaper attempt budgets across down and inactive statuses over sweeps", () => {
     const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;

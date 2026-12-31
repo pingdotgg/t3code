@@ -1,0 +1,21 @@
+{
+  "name": "@t3tools/terminal-ghostty",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./core": "./src/core.ts",
+    "./host": "./src/host.ts",
+    "./keyCodes": "./src/keyCodes.ts",
+    "./links": "./src/links.ts",
+    "./renderer": "./src/renderer.ts",
+    "./runtime": "./src/runtime.ts",
+    "./surface": "./src/surface.ts",
+    "./vendor/*": "./src/vendor/*"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@t3tools/shared": "workspace:*"
+  }
+}
