@@ -45,6 +45,55 @@ it("keeps checkbox states as text in the rich copy", () => {
   }
 });
 
+it("pads a table row when copying from the end of an earlier cell", () => {
+  const root = document.createElement("div");
+  root.innerHTML = toHtml(
+    wordsHast(
+      "| Name | Role | Score |\n| :--- | :---: | ---: |\n| Alice | Engineer | 10 |\n| Bob | Designer | 20 |",
+      { math: false, breaks: false, escapeHtml: false, insights: false, extensions: {} },
+    ),
+  );
+  document.body.append(root);
+  const rows = root.querySelectorAll("tr");
+  const alice = rows[1]!.querySelector("td")!.firstChild!;
+  const score = rows[2]!.querySelector("td:last-child")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(alice, alice.textContent!.length);
+  range.setEnd(score, score.textContent!.length);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+    "|  | Engineer | 10 |\n| :--- | :---: | ---: |\n| Bob | Designer | 20 |",
+  );
+  root.remove();
+});
+
+it("does not copy a parent task marker before a nested list", () => {
+  const root = document.createElement("div");
+  root.innerHTML = toHtml(
+    wordsHast("- [x] Parent\n\n  - Child\n- Next", {
+      math: false,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions: {},
+    }),
+  );
+  document.body.append(root);
+  const paragraphs = root.querySelectorAll("li > p");
+  const parent = paragraphs[0]!.lastChild!;
+  const next = paragraphs[1]!.lastChild!;
+  const range = document.createRange();
+  range.setStart(parent, parent.textContent!.length);
+  range.setEnd(next, next.textContent!.length);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  expect(chatMarkdownClipboardPayload(selection)?.text).toBe("- - Child\n- Next");
+  root.remove();
+});
+
 describe("restoring pasted Markdown links", () => {
   it.each([
     {
