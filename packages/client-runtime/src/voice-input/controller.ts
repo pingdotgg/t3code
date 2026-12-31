@@ -533,9 +533,7 @@ export class VoiceInputController {
         ).then(
           (text) => ({ text }),
           (error: unknown) => {
-            if (this.isCurrent(operationToken) && this.state.phase === "recording") {
-              void this.discardRecording(transcriptionFailure(error));
-            }
+            if (this.isCurrent(operationToken)) void this.stop();
             return { error };
           },
         );
@@ -612,6 +610,8 @@ export class VoiceInputController {
       return;
     }
     if (this.state.phase !== "recording") return;
+    // The microphone still works, so finishing keeps the take for a retry.
+    if (failure.code === "transcription-failed") return this.stop();
     this.rememberRecordingUri(completedUri);
     this.recordingUri = completedUri ?? this.recordingUri;
     return this.discardRecording(failure);
@@ -717,12 +717,15 @@ export class VoiceInputController {
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
-      // A live start that resolved without text leaves the recorded file as the only source.
-      let fromFile = false;
+      // A live start that failed to prepare would fail the recorded file the same way.
+      let canRetry = false;
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
-        if (live && "error" in live) throw live.error;
-        fromFile = live?.text == null && !transcription.streaming;
+        if (live && "error" in live) {
+          canRetry = errorCode(live.error) === "transcription-failed";
+          throw live.error;
+        }
+        canRetry = true;
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>
@@ -735,13 +738,20 @@ export class VoiceInputController {
           if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
-            fromFile &&
+            errorCode(error) !== "no-speech" &&
+            canRetry &&
             recordingUri
           ) {
             this.retryRecording = {
               uri: recordingUri,
               ownerKey: capturedDraft.ownerKey,
-              transcription,
+              // The stream is spent; the kept audio is transcribed as a file.
+              transcription: transcription.streaming
+                ? {
+                    locale: transcription.locale,
+                    transcribe: (uri, options) => transcription.transcribe(uri, options),
+                  }
+                : transcription,
             };
           }
           this.setFailure(transcriptionFailure(error), "retry");

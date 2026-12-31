@@ -20,6 +20,8 @@ internal suspend fun <T> withRecordedPcm(
   uri: String,
   transcribe: suspend (File) -> T
 ): T {
+  // LiveVoiceRecorder already writes the decoded format, without a container MediaExtractor can read.
+  Uri.parse(uri).path?.takeIf { it.endsWith(".pcm") }?.let { return transcribe(File(it)) }
   val pcm = File.createTempFile("dictation-", ".pcm", context.cacheDir)
   try {
     try {

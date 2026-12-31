@@ -180,6 +180,50 @@ describe("environment voice input", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
+  it.each(["finishing a stream", "streaming", "transcribing live"] as const)(
+    "keeps the take when %s fails and retries it without recording again",
+    async (stage) => {
+      const failure = new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: "Inference failed.",
+      });
+      const live = deferred<string>();
+      const transcribe = vi.fn(async () => "recovered text");
+      const failed = deferred<void>();
+      const harness = createHarness({
+        retryFailedRecording: true,
+        getTranscriber: () => ({
+          prepare: async () => ({
+            ...preparedTranscription(transcribe),
+            ...(stage === "transcribing live"
+              ? { start: () => live.promise }
+              : { streaming: { finish: () => Promise.reject(failure) } }),
+          }),
+        }),
+        onStateChange: (state) => {
+          if (state.phase === "error") failed.resolve(undefined);
+        },
+      });
+      await harness.controller.start();
+      if (stage === "finishing a stream") await harness.controller.stop();
+      else if (stage === "transcribing live") live.reject(failure);
+      else
+        await harness.controller.interruptRecording({
+          message: failure.message,
+          code: "transcription-failed",
+        });
+      await failed.promise;
+      expect(harness.controller.currentState.errorCode).toBe("transcription-failed");
+      expect(harness.deleted).toEqual([]);
+
+      await harness.controller.start();
+      expect(transcribe).toHaveBeenCalledExactlyOnceWith("file:///voice.m4a", expect.anything());
+      expect(harness.recorder.record).toHaveBeenCalledOnce();
+      expect(harness.commits[0]?.text).toBe("hello recovered text");
+      expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    },
+  );
+
   it("deletes retained failed audio when the user cancels instead of retrying", async () => {
     const harness = createHarness({
       retryFailedRecording: true,

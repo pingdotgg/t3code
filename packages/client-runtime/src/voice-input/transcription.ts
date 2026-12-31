@@ -16,11 +16,11 @@ export type PreparedVoiceTranscription = {
   /**
    * Runs alongside capture once recording starts. Resolves with the transcript when it
    * transcribed live, or null when `transcribe` still runs after the recording stops.
-   * A rejection stops the recording.
+   * A rejection stops the recording; `transcription-failed` keeps it for `transcribe` to retry.
    */
   readonly start?: (uri: string, options: VoiceTranscriptionOptions) => Promise<string | null>;
   readonly transcribe: (uri: string, options: VoiceTranscriptionOptions) => Promise<string>;
-  /** Present when audio streams during capture; `finish` then replaces `transcribe`. */
+  /** Present when audio streams during capture; `transcribe` then only retries a failed `finish`. */
   readonly streaming?: VoiceStreamingSession | undefined;
 };
 
@@ -33,6 +33,7 @@ const VoiceTranscriptionErrorCode = Schema.Literals([
   "unsupported-locale",
   "preparation-failed",
   "transcription-failed",
+  "no-speech",
   "cancelled",
 ]);
 export type VoiceTranscriptionErrorCode = typeof VoiceTranscriptionErrorCode.Type;
