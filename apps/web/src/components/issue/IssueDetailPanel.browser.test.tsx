@@ -159,6 +159,7 @@ vi.mock(import("~/state/issues"), async (original) => {
 });
 import { issueTextKey, refusedIssueTextsAtom } from "@t3tools/client-runtime/state/issues";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { issueEnvironment } from "~/state/issues";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {

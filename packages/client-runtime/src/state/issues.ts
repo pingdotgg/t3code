@@ -118,6 +118,13 @@ function withIssueEdits<T extends IssueSummary>(issue: T, edits: ReadonlyArray<I
   });
 }
 
+/** Pickers and trackers describe and order the same labels and people differently. */
+const comparableChanges = ({ labels, assignees, ...changes }: IssueEdit["changes"]) => ({
+  ...changes,
+  ...(labels && { labels: labels.map(({ name }) => name).sort() }),
+  ...(assignees && { assignees: assignees.map(({ login }) => login).sort() }),
+});
+
 /**
  * A tracker can answer from before a write it accepted, even under a newer date. An `accepted` edit
  * therefore ends only on a read that shows it, shows a later accepted edit of the same field, or
@@ -132,8 +139,9 @@ function confirmIssueEdits(
   const updatedAt = Date.parse(issue.updatedAt);
   const shows = ({ wrote }: IssueEdit) => {
     // `closedAt` is this device's guess, so it never has to match.
-    const own = { ...wrote, closedAt: issue.closedAt };
-    return reuseUnchanged(own, { ...own, ...Struct.pick(issue, Struct.keys(wrote)) }) === own;
+    const own = comparableChanges({ ...wrote, closedAt: issue.closedAt });
+    const read = comparableChanges(Struct.pick(issue, [...Struct.keys(wrote), "closedAt"]));
+    return reuseUnchanged(own, read) === own;
   };
   let oldest = true;
   let settled = false;
@@ -144,15 +152,19 @@ function confirmIssueEdits(
       changes: Struct.pick(issue, Struct.keys(edit.changes)),
       confirmedAt: updatedAt,
     };
-    if (edit.confirmedAt !== undefined) return updatedAt < edit.confirmedAt ? edit : confirmed;
-    const isOldest = oldest;
-    oldest = false;
     const shown = shows(edit);
     const unchanged = reuseUnchanged(edit.before, confirmed.changes) === edit.before;
     const sameField = (other: IssueEdit) =>
       other.issue === edited && Struct.keys(edit.changes).some((key) => key in other.changes);
     const maybeOlder =
       unchanged || edits.slice(0, index).some((one) => sameField(one) && shows(one));
+    if (edit.confirmedAt !== undefined) {
+      const older =
+        updatedAt < edit.confirmedAt || (updatedAt === edit.confirmedAt && maybeOlder && !shown);
+      return older ? edit : confirmed;
+    }
+    const isOldest = oldest;
+    oldest = false;
     const later = edits.slice(index + 1).filter(sameField);
     const taken = later.filter(({ acceptedAfter }) => acceptedAfter !== undefined);
     const showsLater = taken.some(shows);
