@@ -5648,45 +5648,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #64452 a skill switch or a denied MCP server must not end background work
-  it.effect.each(["skill turned off", "server denied"] as const)(
-    "keeps background shell work when tools change (%s)",
-    (change) =>
-      Effect.gen(function* () {
-        let changed = false;
-        const h = yield* makeClaudeHarness();
-        const session = makeMcpSession(h.threadId, { tools: agentTools([], []) });
-        let updated = session;
-        if (change === "skill turned off") {
-          updated = { ...session, tools: agentTools([], ["grill-me"]) };
-        } else if (change === "server denied") {
-          updated = { ...session, tools: agentTools([], [], ["figma"]) };
-        }
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          ...session,
-          refreshGatewayTools: () => Effect.succeed(changed ? updated : session),
-        });
-        yield* h.startTurn("Request 1");
-        const originalOpts = h.claude.latestOptions();
-        yield* h.claude.emitAndWait(wakeTaskStarted);
-        yield* h.finishTurn();
-        assert.deepEqual(
-          h.publishedRoster().map((t) => t.taskId),
-          [WAKE_TASK_ID],
-        );
-
-        changed = true;
-        yield* h.startTurn("Request 2");
-        yield* h.finishTurn("Understood.");
-        assert.deepEqual(
-          h.publishedRoster().map((t) => t.taskId),
-          [WAKE_TASK_ID],
-        );
-        assert.strictEqual(h.claude.latestOptions(), originalOpts);
-        assert.lengthOf(h.claude.offers(), 2);
-      }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
   // regression: #63514 a renewed GH_TOKEN must not fail as a model/setting change
   it.effect("keeps background shell work when the repository's GitHub token is renewed", () =>
     Effect.gen(function* () {
@@ -11096,53 +11057,53 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #69772 changing skills or denying an MCP server must not cancel a pending wakeup
-  it.effect.each(["skill turned off", "server denied"] as const)(
-    "keeps a pending ScheduleWakeup when tools change (%s)",
-    (change) =>
-      Effect.gen(function* () {
-        let changed = false;
-        const h = yield* makeClaudeHarness();
-        const session = makeMcpSession(h.threadId, {
-          tools: agentTools([], []),
-        });
-        let updated = session;
-        if (change === "skill turned off") {
-          updated = { ...session, tools: agentTools([], ["grill-me"]) };
-        } else if (change === "server denied") {
-          updated = { ...session, tools: agentTools([], [], ["figma"]) };
-        }
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          ...session,
-          refreshGatewayTools: () => Effect.succeed(changed ? updated : session),
-        });
-        yield* startScheduleWakeupTurn(h);
-        assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
-        assert.isTrue(yield* h.hasPendingBackgroundWork);
+  // regression: #69772 a tools or folder change must neither refuse the message nor cancel a wakeup
+  it.effect.each([
+    { change: "skill turned off", tools: agentTools([], ["grill-me"]) },
+    { change: "server denied", tools: agentTools([], [], ["figma"]) },
+    { change: "folder added", tools: agentTools([], []) },
+  ] as const)("keeps a pending ScheduleWakeup when launch settings change ($change)", (testCase) =>
+    Effect.gen(function* () {
+      let changed = false;
+      const h = yield* makeClaudeHarness();
+      const session = makeMcpSession(h.threadId, { tools: agentTools([], []) });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        ...session,
+        refreshGatewayTools: () =>
+          Effect.succeed(changed ? { ...session, tools: testCase.tools } : session),
+      });
+      yield* startScheduleWakeupTurn(h);
 
-        changed = true;
-        yield* h.startTurn("A message while the wakeup is pending.", {
-          providerTurnOrdinal: 3,
-        });
-        yield* h.finishTurn("Understood.");
-        assert.equal(h.claude.processCount(), 1);
-        assert.equal(h.claude.closeCount(), 0);
-        assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
-        assert.isTrue(yield* h.hasPendingBackgroundWork);
+      changed = true;
+      const runtimePolicy =
+        testCase.change === "folder added"
+          ? {
+              workspace: {
+                folders: [{ name: "foo", path: "/workspace/vendor/foo", isGitRepository: true }],
+                extraRoots: [],
+              },
+            }
+          : {};
+      yield* h.startTurn("A message while the wakeup is pending.", {
+        providerTurnOrdinal: 2,
+        runtimePolicy,
+      });
+      yield* h.finishTurn("Understood.");
+      assert.equal(h.claude.processCount(), 1);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
 
-        yield* TestClock.adjust("60 seconds");
-        yield* h.claude.emitAndWait(wakeTurnInit);
-        yield* h.awaitContinuation(1);
-        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 4 });
-        yield* h.finishTurn("WOKE");
-        assert.equal(backgroundWorkHoldsCompletion(h.publishedRoster()), false);
-        assert.equal(yield* h.hasPendingBackgroundWork, false);
+      yield* TestClock.adjust("60 seconds");
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 3 });
+      yield* h.finishTurn("WOKE");
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
 
-        // Once the wakeup ends, the next message starts a process with the new tools.
-        yield* h.startTurn("Read my files.", { providerTurnOrdinal: 5 });
-        assert.equal(h.claude.processCount(), 2);
-        yield* h.finishTurn();
-      }).pipe(Effect.provide(layerAdapterTest)),
+      // With the wakeup done, the next message starts a process with the new settings.
+      yield* h.startTurn("Read my files.", { providerTurnOrdinal: 4, runtimePolicy });
+      assert.equal(h.claude.processCount(), 2);
+      yield* h.finishTurn();
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([

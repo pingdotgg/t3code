@@ -17419,8 +17419,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             turnInput.runtimePolicy.workspace,
           );
           const { sdkSettings: _sdkSettings, ...workMcpOverrides } = mcpOverrides;
-          // Skill switches and denied MCP servers apply when the next Claude process starts;
-          // the live one keeps the settings it opened with until the work around it ends.
           const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
             ...workMcpOverrides,
             environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
