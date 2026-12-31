@@ -1251,33 +1251,43 @@ export function createEnvironmentThreadShellAtoms(input: {
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
-    let predecessors: Map<string, string[]> | undefined;
-    const link = (to: string, from: string) => {
-      const copies = (predecessors ??= new Map()).get(to);
-      if (copies === undefined) predecessors.set(to, [from]);
-      else copies.push(from);
-    };
+    const moved: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly thread: OrchestrationV2ThreadShell;
+    }> = [];
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
         if (handoff?.state !== "departed" && thread.movedFrom === undefined) continue;
-        const key = threadKey({ environmentId, threadId: thread.id });
-        if (thread.movedFrom !== undefined) link(key, threadKey(thread.movedFrom));
-        if (handoff?.state !== "departed") continue;
-        const continuationKey = threadKey(handoff);
-        link(continuationKey, key);
+        moved.push({ environmentId, thread });
         if (
+          handoff?.state === "departed" &&
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(continuationGoneAtom(continuationKey))
+          get(continuationGoneAtom(threadKey(handoff)))
         ) {
-          next.add(key);
+          next.add(threadKey({ environmentId, threadId: thread.id }));
         }
       }
     }
-    // Set iteration visits newly added keys once, walking multi-hop chains without looping on cycles.
-    for (const key of next) {
-      for (const copyKey of predecessors?.get(key) ?? []) next.add(copyKey);
+    if (next.size > 0) {
+      const earlierCopies = new Map<string, string[]>();
+      const link = (key: string, earlier: string) => {
+        const copies = earlierCopies.get(key);
+        if (copies === undefined) earlierCopies.set(key, [earlier]);
+        else copies.push(earlier);
+      };
+      for (const { environmentId, thread } of moved) {
+        const { handoff, movedFrom } = thread;
+        const key = threadKey({ environmentId, threadId: thread.id });
+        // Either end may lack its half: a stale source has no `handoff`, an older server no `movedFrom`.
+        if (movedFrom !== undefined) link(key, threadKey(movedFrom));
+        if (handoff?.state === "departed") link(threadKey(handoff), key);
+      }
+      // A Set's iteration also visits keys added during it, so this walks back through every move.
+      for (const key of next) {
+        for (const earlier of earlierCopies.get(key) ?? []) next.add(earlier);
+      }
     }
     if (
       next.size === previousMovedCopyKeys.size &&

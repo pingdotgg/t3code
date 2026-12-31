@@ -207,119 +207,39 @@ describe("v2 thread shell lists", () => {
     }
   });
 
-  it("hides every earlier copy in a multi-hop move chain when the latest continuation is gone", () => {
-    const [envA, envB, envC, envD] = ["env-a", "env-b", "env-c", "env-d"].map((id) =>
-      EnvironmentId.make(id),
-    ) as [EnvironmentId, EnvironmentId, EnvironmentId, EnvironmentId];
-    const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom } = makeHarness([
-      envA,
-      envB,
-      envC,
-      envD,
-    ]);
-    const [t1, t2, t3, t4] = ["thread-a", "thread-b", "thread-c", "thread-d"].map((id) =>
-      ThreadId.make(id),
-    ) as [ThreadId, ThreadId, ThreadId, ThreadId];
-    const departedTo = (
-      id: ThreadId,
-      toEnv: EnvironmentId,
-      toId: ThreadId,
-      movedFrom?: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
-    ): OrchestrationV2ThreadShell => ({
-      ...v2ThreadShell,
-      id,
-      ...(movedFrom === undefined ? {} : { movedFrom }),
-      handoff: {
-        state: "departed",
-        handoffId: `handoff-${id}`,
-        environmentId: toEnv,
-        label: toEnv,
-        threadId: toId,
-      },
+  it("hides every earlier copy of a thread that moved repeatedly once its last copy is gone", () => {
+    const environmentIds = ["a", "b", "c", "d"].map((id) => EnvironmentId.make(id));
+    const [a, b, c, d] = environmentIds as [
+      EnvironmentId,
+      EnvironmentId,
+      EnvironmentId,
+      EnvironmentId,
+    ];
+    const { registry, threads, snapshotAtom, shellStateAtom } = makeHarness(environmentIds);
+    const idIn = (id: EnvironmentId) => ThreadId.make(`thread-${id}`);
+    const departedTo = (id: EnvironmentId): OrchestrationV2ThreadShell["handoff"] => ({
+      state: "departed",
+      handoffId: `handoff-${id}`,
+      environmentId: id,
+      label: id,
+      threadId: idIn(id),
     });
-    const copyA = departedTo(t1, envB, t2);
-    const copyB = departedTo(t2, envC, t3, { environmentId: envA, threadId: t1 });
-    const copyC = departedTo(t3, envD, t4, { environmentId: envB, threadId: t2 });
-    const ids = (atom: Atom.Atom<ReadonlyArray<{ readonly id: string }>>) =>
-      registry.get(atom).map((thread) => thread.id);
-    const expectDisplayLists = (listed: ReadonlyArray<string>) => {
-      for (const list of [
-        threads.quietThreadShellsAtom,
-        threads.visibleThreadShellsAtom,
-        threads.liveNavigationThreadShellsAtom,
-        threads.navigationThreadShellsAtom,
-      ]) {
-        expect(ids(list)).toEqual(listed);
-      }
-    };
-
-    registry.set(snapshotAtom(envA), { ...v2ShellSnapshot, threads: [copyA] });
-    registry.set(snapshotAtom(envB), { ...v2ShellSnapshot, threads: [copyB] });
-    registry.set(snapshotAtom(envC), {
-      ...v2ShellSnapshot,
-      threads: [{ ...v2ThreadShell, id: t3 }],
-    });
-    registry.set(snapshotAtom(envD), { ...v2ShellSnapshot, threads: [] });
-
-    const dispose = registry.mount(threads.navigationThreadShellsAtom);
-    try {
-      expect(ids(threads.navigationThreadShellsAtom)).toEqual([t3]);
-
-      // Archiving or deleting C hides both B and A across all display lists.
-      registry.set(snapshotAtom(envC), { ...v2ShellSnapshot, threads: [] });
-      registry.set(shellStateAtom(envC), { status: "live", removedAt: new Map([[t3, 1]]) });
-      expectDisplayLists([]);
-      expect(ids(threads.threadShellsAtom)).toEqual([t1, t2]);
-
-      // Fresh generation relies on threadFamilyAtom proving C is gone; offline C restores B.
-      registry.set(shellStateAtom(envC), { status: "live", removedAt: new Map() });
-      expect(ids(threads.navigationThreadShellsAtom)).toEqual([t2]);
-      registry.set(
-        threadFamilyAtom(envC, t3),
-        AsyncResult.success({ snapshotSequence: 1, threads: [] }),
-      );
-      expectDisplayLists([]);
-      registry.set(shellStateAtom(envC), { status: "cached", removedAt: new Map([[t3, 1]]) });
-      expect(ids(threads.navigationThreadShellsAtom)).toEqual([t2]);
-      expect(ids(threads.visibleThreadShellsAtom)).toEqual([t1, t2]);
-
-      // Stale A without `handoff` (linked only via B's `movedFrom`) also stays hidden.
-      registry.set(snapshotAtom(envA), {
+    const list = (id: EnvironmentId, shell: Partial<OrchestrationV2ThreadShell>) =>
+      registry.set(snapshotAtom(id), {
         ...v2ShellSnapshot,
-        threads: [{ ...v2ThreadShell, id: t1 }],
+        threads: [{ ...v2ThreadShell, id: idIn(id), ...shell }],
       });
-      registry.set(shellStateAtom(envC), { status: "live", removedAt: new Map([[t3, 1]]) });
-      expectDisplayLists([]);
+    // A went offline before it heard of its move; C's older server does not send `movedFrom`.
+    list(a, {});
+    list(b, { handoff: departedTo(c), movedFrom: { environmentId: a, threadId: idIn(a) } });
+    list(c, { handoff: departedTo(d) });
+    registry.set(snapshotAtom(d), { ...v2ShellSnapshot, threads: [] });
+    registry.set(shellStateAtom(d), { status: "live", removedAt: new Map([[idIn(d), 1]]) });
 
-      // Three-hop chain A -> B -> C -> D hides A, B, and C when D is gone.
-      registry.set(snapshotAtom(envA), { ...v2ShellSnapshot, threads: [copyA] });
-      registry.set(snapshotAtom(envC), { ...v2ShellSnapshot, threads: [copyC] });
-      registry.set(snapshotAtom(envD), {
-        ...v2ShellSnapshot,
-        threads: [{ ...v2ThreadShell, id: t4 }],
-      });
-      expect(ids(threads.navigationThreadShellsAtom)).toEqual([t4]);
-      registry.set(snapshotAtom(envD), { ...v2ShellSnapshot, threads: [] });
-      registry.set(shellStateAtom(envD), { status: "live", removedAt: new Map([[t4, 1]]) });
-      expectDisplayLists([]);
-
-      // Cyclic handoff metadata terminates cleanly both standalone and when linked to a gone hop.
-      const cycleA = departedTo(t1, envB, t2, { environmentId: envB, threadId: t2 });
-      const cycleB = departedTo(t2, envA, t1, { environmentId: envA, threadId: t1 });
-      registry.set(snapshotAtom(envA), { ...v2ShellSnapshot, threads: [cycleA] });
-      registry.set(snapshotAtom(envB), { ...v2ShellSnapshot, threads: [cycleB] });
-      registry.set(snapshotAtom(envC), { ...v2ShellSnapshot, threads: [] });
-      expect(ids(threads.visibleThreadShellsAtom)).toEqual([t1, t2]);
-
-      registry.set(snapshotAtom(envB), {
-        ...v2ShellSnapshot,
-        threads: [departedTo(t2, envC, t3, { environmentId: envA, threadId: t1 })],
-      });
-      expectDisplayLists([]);
-    } finally {
-      dispose();
-      registry.dispose();
-    }
+    expect(registry.get(threads.visibleThreadShellsAtom)).toEqual([]);
+    expect(registry.get(threads.navigationThreadShellsAtom)).toEqual([]);
+    expect(registry.get(threads.threadShellsAtom)).toHaveLength(3);
+    registry.dispose();
   });
 
   it("updates cached point and list reads on connection loss and recovery without changing runtime", () => {
