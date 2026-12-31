@@ -49,6 +49,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
@@ -235,6 +236,51 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         listShells: () => Effect.succeed(options.projects ?? [project]),
       }),
     ),
+    Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      resolve: (cwd) =>
+        Effect.succeed(
+          cwd === "/workspace/tracked"
+            ? {
+                canonicalKey: "github.com/acme/tracked",
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: "https://github.com/acme/tracked.git",
+                },
+                provider: SourceControlProviderKind.make("github"),
+                displayName: "acme/tracked",
+                owner: "acme",
+                name: "tracked",
+              }
+            : cwd === "/workspace/gitlab-tracked"
+              ? {
+                  canonicalKey: "gitlab.corp.example/team/web",
+                  locator: {
+                    source: "git-remote" as const,
+                    remoteName: "origin",
+                    remoteUrl: "https://gitlab.corp.example/team/web.git",
+                  },
+                  provider: SourceControlProviderKind.make("gitlab"),
+                  displayName: "team/web",
+                  owner: "team",
+                  name: "web",
+                }
+              : cwd === "/workspace/azure-tracked"
+                ? {
+                    canonicalKey: "dev.azure.com/org/project/_git/web",
+                    locator: {
+                      source: "git-remote" as const,
+                      remoteName: "origin",
+                      remoteUrl: "https://dev.azure.com/org/project/_git/web",
+                    },
+                    provider: SourceControlProviderKind.make("azure-devops"),
+                    displayName: "org/project/_git/web",
+                    owner: "org",
+                    name: "web",
+                  }
+                : null,
+        ),
+    }),
     Layer.succeed(
       PullRequestReviewGuideService.PullRequestReviewGuideService,
       PullRequestReviewGuideService.PullRequestReviewGuideService.of({
@@ -799,10 +845,18 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             }),
             id: ProjectId.make("project-fork"),
           };
-          const harness = yield* makeHarness({ projects: [makeProject(), other, fork] });
+          const caller = {
+            ...makeProject(),
+            trackedFolders: [{ path: "/workspace/tracked", name: "Tracked" }],
+          };
+          const harness = yield* makeHarness({
+            project: caller,
+            projects: [caller, other, fork],
+          });
           const result = yield* harness.call("write_pull_request_guides", {
             pullRequests: [
               { url: "https://github.com/acme/web/pull/7" },
+              { url: "https://github.com/acme/tracked/pull/8" },
               { repository: "t3tools/t3code", number: 12 },
               { url: "https://github.com/someone/else/pull/1" },
               { url: "https://github.com/someone/web/pull/3" },
@@ -812,19 +866,52 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             result.guides.map((guide) => [guide.repository, guide.number, guide.outcome]),
           ).toEqual([
             ["acme/web", 7, "started"],
+            ["acme/tracked", 8, "started"],
             ["t3tools/t3code", 12, "started"],
             ["someone/else", 1, "failed"],
             ["someone/web", 3, "started"],
           ]);
-          expect(result.guides[2]?.detail).toContain("No project in this environment");
+          expect(result.guides[3]?.detail).toContain("No project in this environment");
           expect(
             (yield* Ref.get(harness.guideRequests)).map((ref) => [ref.projectId, ref.number]),
           ).toEqual([
             ["project-web", 7],
+            [PROJECT_ID, 8],
             [PROJECT_ID, 12],
             ["project-fork", 3],
           ]);
         }),
+    );
+
+    it.effect("resolves guide targets through the identity of a tracked checkout", () =>
+      Effect.gen(function* () {
+        const caller = {
+          ...makeProject(null),
+          trackedFolders: [
+            { path: "/workspace/gitlab-tracked", name: "GitLab" },
+            { path: "/workspace/azure-tracked", name: "Azure" },
+          ],
+        };
+        const harness = yield* makeHarness({ project: caller });
+        const result = yield* harness.call("write_pull_request_guides", {
+          pullRequests: [
+            { host: "gitlab.corp.example", repository: "team/web", number: 5 },
+            { host: "dev.azure.com", repository: "web", number: 7 },
+          ],
+        });
+        expect(
+          result.guides.map((guide) => [guide.repository, guide.number, guide.outcome]),
+        ).toEqual([
+          ["team/web", 5, "started"],
+          ["org/project/_git/web", 7, "started"],
+        ]);
+        expect(
+          (yield* Ref.get(harness.guideRequests)).map((ref) => [ref.projectId, ref.number]),
+        ).toEqual([
+          [PROJECT_ID, 5],
+          [PROJECT_ID, 7],
+        ]);
+      }),
     );
   });
 
