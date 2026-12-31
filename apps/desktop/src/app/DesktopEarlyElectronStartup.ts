@@ -170,6 +170,69 @@ export function resolveEarlyLinuxElectronOptions(
   };
 }
 
+// Chromium matches a bare domain exactly and a leading dot only on subdomains.
+// Keep IP addresses, CIDR ranges, wildcards and scheme-qualified rules intact.
+function expandProxyBypass(entry: string): ReadonlyArray<string> {
+  const domain = entry.replace(/^\./, "");
+  if (!/^[\w.-]+(?::\d+)?$/.test(domain) || !/[a-z_]/i.test(domain)) return [entry];
+  return [domain, `.${domain}`];
+}
+
+/** Chromium on Linux may select the desktop proxy settings even when the shell sets HTTPS_PROXY.
+ * The sign-in and environment-link requests run in the renderer, outside the Node server.
+ */
+export function applyLinuxHttpsProxy(
+  env: NodeJS.ProcessEnv,
+  commandLine: {
+    readonly getSwitchValue: (name: string) => string;
+    readonly hasSwitch: (name: string) => boolean;
+    readonly appendSwitch: (name: string, value: string) => void;
+  },
+): void {
+  if (
+    ["proxy-server", "proxy-pac-url", "no-proxy-server", "proxy-auto-detect"].some((name) =>
+      commandLine.hasSwitch(name),
+    )
+  )
+    return;
+
+  const raw = trimNonEmpty(env.https_proxy) ?? trimNonEmpty(env.HTTPS_PROXY);
+  if (!raw) return;
+  const address = raw.includes("://") ? raw : `http://${raw}`;
+  if (!URL.canParse(address)) return;
+  const proxy = new URL(address);
+  // Chromium cannot read credentials from a proxy rule. Never put them on the command line.
+  if (
+    !["http:", "https:", "socks5:", "socks5h:"].includes(proxy.protocol) ||
+    !proxy.hostname ||
+    proxy.username ||
+    proxy.password ||
+    proxy.pathname.length > 1 ||
+    proxy.search ||
+    proxy.hash
+  )
+    return;
+
+  const scheme = proxy.protocol === "socks5h:" ? "socks5:" : proxy.protocol;
+  const bypass = (trimNonEmpty(env.no_proxy) ?? trimNonEmpty(env.NO_PROXY) ?? "")
+    .split(/[,;]/)
+    .map((host) => host.trim())
+    .filter(Boolean);
+  const explicitBypass = commandLine.hasSwitch("proxy-bypass-list");
+  if (!explicitBypass && bypass.includes("*")) {
+    // Leaving the switch unset would fall back to the desktop proxy.
+    commandLine.appendSwitch("proxy-server", "direct://");
+    return;
+  }
+
+  commandLine.appendSwitch("proxy-server", `https=${scheme}//${proxy.host}`);
+  // Chromium uses the HTTPS proxy for both WebSocket schemes. Keep ws:// direct like HTTP.
+  const rules = explicitBypass
+    ? [commandLine.getSwitchValue("proxy-bypass-list")]
+    : bypass.flatMap(expandProxyBypass);
+  commandLine.appendSwitch("proxy-bypass-list", ["ws://*", ...rules].join(";"));
+}
+
 /** Remember the explicit Chromium scale across AppImage updates, which drop launch arguments. */
 export function restoreEarlyLinuxDeviceScaleFactor(
   input: EarlyDesktopSettingsInput & {

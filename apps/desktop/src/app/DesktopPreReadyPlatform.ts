@@ -173,6 +173,7 @@ export const make = Effect.gen(function* () {
     if (linux !== null) {
       restoreAccessibilityBridgeAfterReady();
       if (x11UrlLaunch) completeX11StartupOnFirstShow();
+      DesktopEarlyElectronStartup.applyLinuxHttpsProxy(process.env, Electron.app.commandLine);
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,

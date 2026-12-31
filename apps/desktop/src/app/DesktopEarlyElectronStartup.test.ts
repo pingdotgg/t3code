@@ -3,12 +3,60 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  applyLinuxHttpsProxy,
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
   resolveDisableFeaturesSwitch,
 } from "./DesktopEarlyElectronStartup.ts";
 
 describe("DesktopEarlyElectronStartup", () => {
+  function proxySwitches(env: NodeJS.ProcessEnv, initial?: Record<string, string>) {
+    const switches = new Map(Object.entries(initial ?? {}));
+    applyLinuxHttpsProxy(env, {
+      hasSwitch: (name) => switches.has(name),
+      getSwitchValue: (name) => switches.get(name) ?? "",
+      appendSwitch: (name, value) => switches.set(name, value),
+    });
+    return switches;
+  }
+
+  const HTTPS_PROXY = "socks5://127.0.0.1:1080";
+
+  it("proxies sign-in but keeps plain WebSockets on the direct HTTP route", () => {
+    const switches = proxySwitches({ HTTPS_PROXY });
+    assert.equal(switches.get("proxy-server"), "https=socks5://127.0.0.1:1080");
+    assert.equal(switches.get("proxy-bypass-list"), "ws://*");
+  });
+
+  it("bypasses domains and their subdomains without expanding other Chromium rules", () => {
+    const switches = proxySwitches({
+      HTTPS_PROXY,
+      NO_PROXY:
+        "internal.example, .corp.example:8443, 127.0.0.1, [::1], 10.0.0.0/8, *.local, https://host",
+    });
+    assert.equal(
+      switches.get("proxy-bypass-list"),
+      "ws://*;internal.example;.internal.example;corp.example:8443;.corp.example:8443;127.0.0.1;[::1];10.0.0.0/8;*.local;https://host",
+    );
+  });
+
+  it("forces direct connections for NO_PROXY=* even with a desktop proxy", () => {
+    const switches = proxySwitches({ HTTPS_PROXY, NO_PROXY: "*" });
+    assert.equal(switches.get("proxy-server"), "direct://");
+  });
+
+  it("preserves explicit Chromium proxy and bypass choices", () => {
+    const env = { HTTPS_PROXY, NO_PROXY: "internal.example" };
+    const pac = proxySwitches(env, { "proxy-pac-url": "https://example.org/proxy.pac" });
+    assert.isFalse(pac.has("proxy-server"));
+    const explicit = proxySwitches(env, { "proxy-bypass-list": "office;*.lan" });
+    assert.equal(explicit.get("proxy-bypass-list"), "ws://*;office;*.lan");
+  });
+
+  it("keeps proxy credentials out of launch arguments", () => {
+    assert.equal(proxySwitches({ HTTPS_PROXY: "http://name:password@proxy.example:8080" }).size, 0);
+  });
+
   const joinPath = NodePath.posix.join;
 
   it("reads the persisted linux password-store preference before Electron is ready", () => {
