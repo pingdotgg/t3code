@@ -1023,9 +1023,26 @@ export function makeBackgroundWorkTurnItemsSelector(
   };
 }
 
+export function backgroundWorkTurnItem(
+  task: OrchestrationV2PendingBackgroundTask,
+  turnItems: ThreadStructure["turnItems"],
+) {
+  const itemKey = task.nativeItemId ?? task.taskId;
+  return turnItems.findLast((candidate) =>
+    task.itemId === undefined
+      ? candidate.id === itemKey ||
+        candidate.nativeItemRef?.nativeId === itemKey ||
+        (task.kind === "subagent" &&
+          candidate.type === "subagent" &&
+          candidate.subagentId === task.taskId)
+      : candidate.id === task.itemId,
+  );
+}
+
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   resolve: M = mSource,
+  turnItems: ThreadStructure["turnItems"] = [],
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
   const waiting = backgroundWorkHoldsCompletion(tasks);
@@ -1061,8 +1078,12 @@ export function presentPendingBackgroundWork(
   if (items.length === 1 && only !== undefined) {
     const noun = resolve(BACKGROUND_WORK_KINDS[only.kind].singular);
     const named = only.label !== noun;
+    // The parent waits for every subagent. Only the matching item tells us the agent is running.
+    const item =
+      only.kind === "subagent" ? backgroundWorkTurnItem(tasks[0]!, turnItems) : undefined;
+    const runningSubagent = item?.type === "subagent" && item.status === "running";
     const title = named
-      ? waiting
+      ? waiting && !runningSubagent
         ? resolve(msg`Waiting · ${{ label: only.label }}`)
         : resolve(msg`Running · ${{ label: only.label }}`)
       : backgroundWorkSingleTitle(only.kind, waiting, resolve);
@@ -1088,6 +1109,7 @@ export function presentPendingBackgroundWork(
 export function splitPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   resolve: M = mSource,
+  turnItems: ThreadStructure["turnItems"] = [],
 ) {
   const forUser = presentPendingBackgroundWork(
     tasks.filter((task) => task.needsUserAction === true),
@@ -1111,6 +1133,7 @@ export function splitPendingBackgroundWork(
     background: presentPendingBackgroundWork(
       tasks.filter((task) => task.needsUserAction !== true),
       resolve,
+      turnItems,
     ),
   };
 }

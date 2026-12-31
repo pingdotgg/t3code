@@ -705,7 +705,14 @@ export function BackgroundWorkLines(props: {
 }) {
   const m = useMessages();
   const { tasks } = usePendingBackgroundWork(props.threadRef, m);
-  const { userAction, background } = splitPendingBackgroundWork(tasks, m);
+  const selectTurnItems = useMemo(
+    () => makeBackgroundWorkTurnItemsSelector(props.showBackground ? tasks : NO_TASKS),
+    [props.showBackground, tasks],
+  );
+  const turnItems = useAtomValue(
+    environmentThreadDetails.structureValueAtom(props.threadRef, selectTurnItems),
+  );
+  const { userAction, background } = splitPendingBackgroundWork(tasks, m, turnItems);
   const [stop, setStop] = useState<{
     readonly taskIds: ReadonlyArray<string>;
     readonly accepted: boolean;
