@@ -294,6 +294,10 @@ export const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
 
+  // Not a read lane: a stalled mount must not hold up file reads. It holds one thread at most, so the
+  // pool keeps one free even while both read lanes are stuck.
+  const metadataProbe = WorkspacePaths.makeFileProbe("metadataProbe");
+
   const metadataForPath = Effect.fnUntraced(function* (requestedPath: string) {
     const expandedPath = expandHomePath(
       yield* toHostPath(requestedPath),
@@ -302,13 +306,18 @@ export const make = Effect.gen(function* () {
     // Chips ask as soon as an agent's message renders, and touching a network
     // path makes Windows sign in to its host with the user's NTLM credentials.
     if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
-    const stat = yield* fileSystem.stat(expandedPath).pipe(Effect.option);
-    // Server state files answer like missing paths, as readFile refuses them.
-    if (stat._tag === "None" || (yield* isServerInternalPath(expandedPath))) return null;
-    if (stat.value.type === "Directory") return { kind: "directory" } as const;
-    if (stat.value.type !== "File") return { kind: "other" } as const;
+    const stat = yield* metadataProbe(
+      Effect.gen(function* () {
+        const info = yield* fileSystem.stat(expandedPath);
+        // Server state files answer like missing paths, as readFile refuses them.
+        return (yield* isServerInternalPath(expandedPath)) ? null : info;
+      }),
+    ).pipe(Effect.orElseSucceed(() => null));
+    if (stat === null) return null;
+    if (stat.type === "Directory") return { kind: "directory" } as const;
+    if (stat.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
-    if (path.extname(expandedPath) === "" && stat.value.size > 0) {
+    if (path.extname(expandedPath) === "" && stat.size > 0) {
       mimeType = yield* inReadLane(
         Effect.tryPromise({
           try: async () => {
@@ -331,7 +340,7 @@ export const make = Effect.gen(function* () {
     }
     return {
       kind: "file",
-      byteLength: Number(stat.value.size),
+      byteLength: Number(stat.size),
       ...(mimeType === undefined ? {} : { mimeType }),
     } satisfies FilesystemEntryMetadata;
   });

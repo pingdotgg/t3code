@@ -127,47 +127,48 @@ export class WorkspacePaths extends Context.Service<
   }
 >()("t3/workspace/WorkspacePaths") {}
 
-const PROJECT_FILE_TIMEOUT_MS = 10_000;
+const FILE_PROBE_TIMEOUT_MS = 10_000;
 // A started file call can't be cancelled: in a folder macOS blocks it holds one of libuv's 4 threads.
-// So one runs at a time and keeps the permit until it returns, also after its caller gave up. The
-// limit counts from when a call gets the permit: slow calls queue, all fail while one is overdue.
+// So each probe runs one at a time and keeps the permit until it returns, also after its caller gave up.
+// The limit counts from when a call gets the permit: slow calls queue, all fail while one is overdue.
+export const makeFileProbe = (method: string) => {
+  const permit = Semaphore.makeUnsafe(1);
+  let callStartedAt: number | undefined;
+  return Effect.fnUntraced(function* <A, E, R>(call: Effect.Effect<A, E, R>) {
+    const timedOut = PlatformError.systemError({
+      _tag: "TimedOut",
+      module: "FileSystem",
+      method,
+    });
+    const overdue = Effect.gen(function* () {
+      while (true) {
+        const now = yield* Clock.currentTimeMillis;
+        const remaining = (callStartedAt ?? now) + FILE_PROBE_TIMEOUT_MS - now;
+        if (remaining <= 0) return yield* timedOut;
+        yield* Effect.sleep(remaining);
+      }
+    });
+    const held = Effect.gen(function* () {
+      callStartedAt = yield* Clock.currentTimeMillis;
+      return yield* call;
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          callStartedAt = undefined;
+        }),
+      ),
+      Effect.uninterruptible,
+      permit.withPermit,
+    );
+    return yield* Effect.acquireUseRelease(
+      Effect.forkDetach(held),
+      (fiber) => Effect.raceFirst(Fiber.join(fiber), overdue),
+      (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
+    );
+  });
+};
 // WorkspaceFolders limits its scans apart from this, because turns wait for those.
-const projectFilePermit = Semaphore.makeUnsafe(1);
-let projectFileCallStartedAt: number | undefined;
-export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
-  call: Effect.Effect<A, E, R>,
-) {
-  const timedOut = PlatformError.systemError({
-    _tag: "TimedOut",
-    module: "FileSystem",
-    method: "projectFileProbe",
-  });
-  const overdue = Effect.gen(function* () {
-    while (true) {
-      const now = yield* Clock.currentTimeMillis;
-      const remaining = (projectFileCallStartedAt ?? now) + PROJECT_FILE_TIMEOUT_MS - now;
-      if (remaining <= 0) return yield* timedOut;
-      yield* Effect.sleep(remaining);
-    }
-  });
-  const held = Effect.gen(function* () {
-    projectFileCallStartedAt = yield* Clock.currentTimeMillis;
-    return yield* call;
-  }).pipe(
-    Effect.ensuring(
-      Effect.sync(() => {
-        projectFileCallStartedAt = undefined;
-      }),
-    ),
-    Effect.uninterruptible,
-    projectFilePermit.withPermit,
-  );
-  return yield* Effect.acquireUseRelease(
-    Effect.forkDetach(held),
-    (fiber) => Effect.raceFirst(Fiber.join(fiber), overdue),
-    (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
-  );
-});
+export const projectFileProbe = makeFileProbe("projectFileProbe");
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
