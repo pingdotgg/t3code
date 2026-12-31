@@ -1,15 +1,14 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId,
-  type ExecutionEnvironmentDescriptor,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -37,6 +36,7 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
 import {
   type EnvironmentRpcInput,
   subscribeDynamicWithInput,
@@ -66,6 +66,7 @@ export interface EnvironmentShellState {
    * so they are read again.
    */
   readonly generation: number;
+  readonly resumedFromCache?: boolean;
   readonly commandHistory?: {
     readonly rewind?: {
       readonly generation: number;
@@ -120,6 +121,11 @@ export const EMPTY_SHELL_STATE: EnvironmentShellState = {
   generation: 0,
   removedAt: EMPTY_REMOVALS,
 };
+
+// The atom starts at EMPTY_SHELL_STATE itself; any state after the cache read is a new object.
+export function isEnvironmentShellPending(state: EnvironmentShellState): boolean {
+  return state === EMPTY_SHELL_STATE || state.status === "synchronizing";
+}
 
 function shellStatusForSnapshot(
   snapshot: Option.Option<OrchestrationV2ShellSnapshot>,
@@ -258,10 +264,13 @@ interface LiveShell {
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
 
-export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* (
+  removedAt = EMPTY_REMOVALS,
+) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
+  const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
@@ -289,6 +298,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   );
   const state = yield* SubscriptionRef.make<EnvironmentShellState>({
     ...EMPTY_SHELL_STATE,
+    removedAt,
     snapshot: cachedSnapshot,
     status: shellStatusForSnapshot(cachedSnapshot),
   });
@@ -547,6 +557,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
+    const deletedThreads = new Map<ThreadId, number>();
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -611,6 +622,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         break;
       }
       if (item.kind !== "snapshot" && item.kind !== "synchronized") {
+        // Noted before the deltas apply: the full list that replaces dropped ones names no deletes.
+        if (
+          item.kind === "thread.removed" &&
+          item.deleted &&
+          item.sequence > (Option.getOrUndefined(next.snapshot)?.snapshotSequence ?? 0)
+        ) {
+          deletedThreads.set(item.threadId, item.sequence);
+        }
         deltas.push(item);
         continue;
       }
@@ -624,7 +643,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           const wasWaiting = waiting;
           waiting = false;
           const currentSnapshot = next.snapshot.value;
-          const snapshot =
+          const caughtUp =
             wasWaiting &&
             allowThroughSequence &&
             !receivedAuthoritativeSnapshot &&
@@ -632,6 +651,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             item.throughSequence > currentSnapshot.snapshotSequence
               ? { ...currentSnapshot, snapshotSequence: item.throughSequence }
               : currentSnapshot;
+          // The server accepted the cursor, so later events extend it under the server's own id.
+          const snapshot =
+            item.eventLogId === undefined || item.eventLogId === caughtUp.eventLogId
+              ? caughtUp
+              : { ...caughtUp, eventLogId: item.eventLogId };
           next = {
             ...next,
             snapshot: snapshot === currentSnapshot ? next.snapshot : Option.some(snapshot),
@@ -639,6 +663,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             error: Option.none(),
             // A cache resume that caught up is as current as a snapshot for generation readers.
             generation: next.generation === 0 ? ++lastShellGeneration : next.generation,
+            ...(next.generation === 0 ? { resumedFromCache: true } : {}),
             ...(session !== undefined && session !== next.commandHistory?.synchronizedSession
               ? { commandHistory: { ...next.commandHistory, synchronizedSession: session } }
               : {}),
@@ -706,7 +731,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
         error: Option.none(),
         generation,
-        removedAt: authoritative ? EMPTY_REMOVALS : next.removedAt,
+        ...(authoritative ? { resumedFromCache: false, removedAt: EMPTY_REMOVALS } : {}),
       };
     }
     flushDeltas();
@@ -723,6 +748,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       nextOrigin =
         identity === null ? undefined : { ...identity, snapshotAt: yield* Clock.currentTimeMillis };
       yield* Ref.set(origin, nextOrigin);
+    }
+    if (deletedThreads.size > 0) {
+      yield* Effect.forEach(
+        deletedThreads,
+        ([threadId, sequence]) => threads.forget({ environmentId, threadId }, sequence),
+        { discard: true },
+      ).pipe(Effect.forkIn(stateScope));
     }
     if (next === initial) return receivedAuthoritativeSnapshot;
     if (pendingLinkIds !== undefined && Option.isSome(next.snapshot)) {
@@ -906,16 +938,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     session: Effect.Effect<RpcSession | undefined>,
   ) {
     const held = yield* SubscriptionRef.get(state);
-    const resumeFrom =
+    const resumable =
       Option.isSome(held.snapshot) &&
       canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis)
-        ? held.snapshot.value.snapshotSequence
+        ? held.snapshot.value
         : undefined;
     // HTTP and the socket must agree, or omitted children would return through the socket.
     const answer = yield* snapshotLoader.load(prepared, {
       omitIdleSubagents: identity?.omitIdleSubagents === true,
       omitOlderSettled: identity?.omitOlderSettled === true,
-      ...(resumeFrom === undefined ? {} : { resumeFrom }),
+      ...(resumable === undefined ? {} : { resumeFrom: resumable.snapshotSequence }),
+      ...(resumable?.eventLogId === undefined ? {} : { eventLogId: resumable.eventLogId }),
     });
     if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
     if ("resumable" in answer.value) return { kind: "resumable" } satisfies HttpShellOutcome;
@@ -1223,6 +1256,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             ? { ...omission, requestCompletionMarker: true as const }
             : {
                 afterSequence: current.snapshot.value.snapshotSequence,
+                ...(current.snapshot.value.eventLogId === undefined
+                  ? {}
+                  : { eventLogId: current.snapshot.value.eventLogId }),
                 // Only rows the client already held may be refused; a cursor from the snapshot just
                 // loaded falls back to the socket snapshot, so a refusal cannot loop.
                 ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
@@ -1349,14 +1385,32 @@ const make = Effect.gen(function* () {
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
-      yield* followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
-        { onRemoved: Stream.make(EMPTY_SHELL_STATE) },
-      ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(state, next)),
-        Effect.forkScoped,
-      );
+      const sync = Effect.gen(function* () {
+        let held = yield* SubscriptionRef.get(state);
+        const shell = yield* makeEnvironmentShellState(held.removedAt);
+        yield* SubscriptionRef.changes(shell).pipe(
+          Stream.runForEach((next) => {
+            // A resume can deliver tag changes and removals before its completion marker.
+            if (
+              next.generation === 0 &&
+              Option.isSome(held.snapshot) &&
+              (shellSnapshotSequence(next) ?? 0) <= held.snapshot.value.snapshotSequence
+            ) {
+              return SubscriptionRef.set(state, {
+                ...next,
+                snapshot: held.snapshot,
+                removedAt: held.removedAt,
+                status: next.status === "empty" ? "cached" : next.status,
+              });
+            }
+            held = EMPTY_SHELL_STATE;
+            return SubscriptionRef.set(state, next);
+          }),
+        );
+      }).pipe(Effect.scoped);
+      yield* followStreamInEnvironment(environmentId, Stream.fromEffect(sync), {
+        onRemoved: Stream.fromEffect(SubscriptionRef.set(state, EMPTY_SHELL_STATE)),
+      }).pipe(Stream.runDrain, Effect.forkScoped);
       return state;
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,

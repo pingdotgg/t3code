@@ -6,13 +6,17 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  readAntigravityTurnUsage,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 const TOOL = 8;
+const CHECKPOINT = 23;
 const ERROR_MESSAGE = 17;
 
 // Error-step payloads trimmed from Antigravity 1.4.5 against a local Gemini endpoint.
@@ -323,6 +327,24 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: true,
         },
       );
+      // A gateway can return the HTTP code as the status. "D" is the protobuf length byte.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [
+            ERROR_MESSAGE,
+            Buffer.from(
+              "\u0012D402 (code 402): insufficient credit balance, add credits to continue\u001a",
+            ),
+          ],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "insufficient credit balance, add credits to continue",
+          code: "402",
+          retryable: false,
+        }),
+      );
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.
       assert.deepEqual(
         (yield* turn(
@@ -594,7 +616,7 @@ describe("watchAntigravityPromptOutcome", () => {
   );
 
   it.effect(
-    "marks a retired prompt completed only for a final DONE planner response without tool calls",
+    "marks a retired prompt completed only for a final DONE planner response without tool calls, and a blank reply failed",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -628,6 +650,7 @@ describe("watchAntigravityPromptOutcome", () => {
         const runRetired = (
           steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
           steered = false,
+          retired = true,
         ) =>
           Effect.gen(function* () {
             const turnStart = steered
@@ -652,7 +675,7 @@ describe("watchAntigravityPromptOutcome", () => {
             } finally {
               database.close();
             }
-            return yield* check({ stopReason: "end_turn" }, { retired: true });
+            return yield* check({ stopReason: "end_turn" }, { retired });
           });
 
         assert.equal(
@@ -689,6 +712,114 @@ describe("watchAntigravityPromptOutcome", () => {
           ),
           "completed",
         );
+
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, protoField(19, protoField(2, Buffer.from("Explain /compact")))],
+            [CHECKPOINT, 3, 0, Buffer.alloc(0)],
+          ]),
+          "the model still replies after an automatic compaction",
+        );
+
+        // agy writes the reply to field 1. Only whitespace there is blank; a missing field is not.
+        const outcomeOf = (payload: Uint8Array, steered = false) =>
+          runRetired(
+            [
+              [USER_INPUT, 3, 0, Buffer.from("Continue")],
+              [PLANNER_RESPONSE, 3, 0, payload],
+            ],
+            steered,
+            false,
+          ).pipe(Effect.map(failureOf));
+        const blank = protoField(1, Buffer.from("\n"));
+        const thought = protoField(3, Buffer.from("Let me think."));
+        for (const steered of [false, true]) {
+          const outcome = yield* outcomeOf(
+            protoField(20, Buffer.concat([blank, thought])),
+            steered,
+          );
+          assert.equal(outcome?.failure.code, "EMPTY_RESPONSE");
+          assert.equal(outcome?.failure.retryable, true);
+          assert.equal(outcome?.threadDisposition, "reusable");
+        }
+        for (const payload of [
+          finalPlannerPayload,
+          protoField(20, Buffer.concat([blank, protoField(7, protoField(1, Buffer.from("call")))])),
+          protoField(20, thought),
+        ]) {
+          assert.isUndefined(yield* outcomeOf(payload));
+        }
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("readAntigravityTurnUsage", () => {
+  it.effect("sums each request once, from where the last read ended, or reports nothing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "d2e5c1f0-4a83-4b92-8e1a-7c9f0b2d3e4f";
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+
+      const varint = (value: number): number[] =>
+        value < 0x80 ? [value] : [(value & 0x7f) | 0x80, ...varint(value >>> 7)];
+      const bytesField = (field: number, body: Uint8Array) =>
+        Buffer.concat([Buffer.from([...varint((field << 3) | 2), ...varint(body.length)]), body]);
+      const usage = (id: string, counters: Record<number, number>) =>
+        Buffer.concat([
+          Buffer.from(
+            Object.entries(counters).flatMap(([field, value]) => [
+              ...varint(Number(field) << 3),
+              ...varint(value),
+            ]),
+          ),
+          bytesField(11, Buffer.from(id)),
+        ]);
+      const retry = (body: Uint8Array) => bytesField(28, bytesField(2, body));
+
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`))),
+        (database) => Effect.sync(() => database.close()),
+      );
+      db.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB)");
+      const insert = db.prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)");
+
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("earlier", { 2: 999, 3: 999 })));
+      const start = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const first = usage("first", { 2: 100, 3: 40, 4: 50, 5: 200, 9: 15 });
+      insert.run(USER_INPUT, null);
+      insert.run(132, bytesField(4, Buffer.alloc(600 * 1024)));
+      insert.run(
+        PLANNER_RESPONSE,
+        Buffer.concat([
+          bytesField(9, first),
+          retry(first),
+          retry(usage("second", { 2: 20, 3: 5, 5: 10, 9: 2 })),
+        ]),
+      );
+      const turn = yield* readAntigravityTurnUsage(start);
+      assert.deepInclude(turn, {
+        usage: {
+          inputTokens: 170,
+          cachedReadTokens: 210,
+          cachedWriteTokens: 50,
+          outputTokens: 45,
+          thoughtTokens: 17,
+          totalTokens: 425,
+        },
+        partial: false,
+      });
+
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("third", { 2: 12, 3: 7 })));
+      insert.run(PLANNER_RESPONSE, null);
+      const continuation = yield* readAntigravityTurnUsage(turn!.end);
+      assert.equal(continuation?.usage.totalTokens, 19);
+      assert.isTrue(continuation?.partial);
+
+      insert.run(PLANNER_RESPONSE, Buffer.from([0x4a, 0xff]));
+      assert.isUndefined(yield* readAntigravityTurnUsage(start));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

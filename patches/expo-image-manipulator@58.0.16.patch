@@ -1,0 +1,18 @@
+diff --git a/ios/ImageManipulatorUtils.swift b/ios/ImageManipulatorUtils.swift
+--- a/ios/ImageManipulatorUtils.swift
++++ b/ios/ImageManipulatorUtils.swift
+@@ -98,6 +98,14 @@ func imageData(from image: UIImage, format: ImageFormat, compression: Double) -> Data? {
+   case .jpeg, .jpg:
+     return image.jpegData(compressionQuality: compression)
+   case .png:
++    // ImageIO can return a 16-bit thumbnail for a screenshot, doubling the upload.
++    if let bitmap = image.cgImage, bitmap.bitsPerComponent > 8 {
++      let data = NSMutableData()
++      if let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) {
++        CGImageDestinationAddImage(destination, bitmap, [kCGImagePropertyDepth: 8] as CFDictionary)
++        if CGImageDestinationFinalize(destination) { return data as Data }
++      }
++    }
+     return image.pngData()
+   case .webp:
+     return SDImageWebPCoder.shared.encodedData(with: image, format: .webP, options: [.encodeCompressionQuality: compression])

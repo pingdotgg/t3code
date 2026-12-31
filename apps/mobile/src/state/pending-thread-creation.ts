@@ -1,9 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread-feed";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { visibleThreadRefs } from "@t3tools/client-runtime/state/threads";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t3tools/client-runtime/state/thread-outbox";
-import { Atom } from "effect/reactivity";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { mSource } from "gt-react-native";
 import type { MessageResolver } from "../i18n/messages";
@@ -94,6 +95,9 @@ export const pendingThreadCreationOutcomesAtom = Atom.make<
   Readonly<Record<string, PendingThreadCreationOutcome>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:outcomes"));
 
+/** New tasks whose launch is on its way to the server; before that, a hold still stops the send. */
+export const launchingCreationIds = new Set<MessageId>();
+
 export function recordPendingThreadCreationOutcome(outcome: PendingThreadCreationOutcome): void {
   const key = scopedThreadKey(outcome.message.environmentId, outcome.message.threadId);
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {
@@ -144,8 +148,8 @@ export function withLaunchingThreads(
 ): ReadonlyArray<EnvironmentThreadShell> {
   if (input.launches.length === 0) return input.threads;
   const launchByKey = new Map<string, QueuedThreadMessage>();
-  for (const message of input.launches) {
-    if (!message.creation || input.hiddenThreadKeys.has(threadKey(message))) continue;
+  for (const message of visibleThreadRefs(input.launches, input.hiddenThreadKeys)) {
+    if (!message.creation) continue;
     launchByKey.set(scopedThreadKey(message.environmentId, message.threadId), message);
   }
   if (launchByKey.size === 0) return input.threads;

@@ -14,14 +14,12 @@ import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -37,14 +35,26 @@ const connected = {
   hostname: "env.example.test",
   origin: null,
   protocol: "quic",
+  connectedOrConfiguredAt: Effect.succeed(0),
+  tunnelChanged: Effect.succeed(false),
 };
-const notConnected = { pid: 1, readyConnections: 0, hostname: null, origin: null, protocol: null };
+const notConnected = {
+  pid: 1,
+  readyConnections: 0,
+  hostname: null,
+  origin: null,
+  protocol: null,
+  connectedOrConfiguredAt: Effect.succeed(0),
+  tunnelChanged: Effect.succeed(false),
+};
 const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   managedTunnelConfigured: true,
   connector: connected,
   endpoint: null,
   edgeReachable: null,
+  edgeErrors: [],
   exitNode: null,
+  connectorStalled: false,
   ...overrides,
 });
 
@@ -80,7 +90,9 @@ const reachabilityLayer = (
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
-    readonly edgeReachable?: boolean;
+    readonly probe?: (host: string) => true | ReadonlyArray<string>;
+    readonly runtimeConfig?: string;
+    readonly requestRecovery?: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["requestRecovery"];
   } = {},
 ) =>
   ConnectReachability.layer.pipe(
@@ -93,7 +105,7 @@ const reachabilityLayer = (
             inspectConnector: Effect.succeed(options.connector ?? connected),
             readinessChanged: Stream.never,
             recoveryRequests: Stream.never,
-            requestRecovery: () => Effect.void,
+            requestRecovery: options.requestRecovery ?? (() => Effect.void),
             restartConnector,
             tunnelConnected: Stream.never,
             tunnelWanted: Stream.empty,
@@ -104,7 +116,7 @@ const reachabilityLayer = (
           Layer.tap((context) =>
             Context.get(context, ServerSecretStore.ServerSecretStore).set(
               CLOUD_ENDPOINT_RUNTIME_CONFIG,
-              new Uint8Array(),
+              new TextEncoder().encode(options.runtimeConfig ?? ""),
             ),
           ),
           Layer.provide(
@@ -112,8 +124,8 @@ const reachabilityLayer = (
           ),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
-        Layer.succeed(ConnectReachability.TcpConnector, () =>
-          Effect.succeed(options.edgeReachable ?? true),
+        Layer.succeed(ConnectReachability.TcpConnector, (host) =>
+          Effect.succeed(options.probe?.(host) ?? true),
         ),
         options.httpClient ??
           Layer.succeed(
@@ -239,6 +251,33 @@ describe("ConnectReachability latest result", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("keeps a failure across cloudflared restarts until the tunnel changes", () => {
+    let changed = false;
+    const layer = reachabilityLayer(
+      Effect.die("unexpected HTTP request"),
+      () => Effect.succeed(false),
+      {
+        connector: {
+          ...notConnected,
+          tunnelChanged: Effect.sync(() => changed),
+        },
+        probe: () => ["ECONNREFUSED"],
+      },
+    );
+    return Effect.gen(function* () {
+      const reachability = yield* ConnectReachability.ConnectReachability;
+      const failed = yield* reachability.check;
+      expect(failed).toMatchObject({ cause: "edge_unreachable" });
+      const restarted = { configured: true, connectorPid: notConnected.pid + 1 };
+      expect(Option.getOrNull(yield* reachability.latest(restarted))).toEqual(failed);
+      expect(
+        Option.getOrNull(yield* reachability.latest({ configured: true, connectorPid: null })),
+      ).toEqual(failed);
+      changed = true;
+      expect(Option.isNone(yield* reachability.latest(restarted))).toBe(true);
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 // undici wraps getaddrinfo's error in `TypeError: fetch failed`. glibc behind
@@ -303,6 +342,65 @@ describe("ConnectReachability DNS failures", () => {
           reason: expect.stringContaining(reason),
         });
       }
+    }),
+  );
+
+  it.effect("asks for recovery only while public DNS keeps missing the name", () =>
+    Effect.gen(function* () {
+      const recoveries = yield* Queue.unbounded<unknown>();
+      const config = {
+        providerKind: "cloudflare_tunnel",
+        connectorToken: "token",
+        tunnelId: "tunnel",
+      } as const;
+      const [found, serverFailure, notFound] = [0, 2, 3];
+      let dnsStatus = found;
+      const layer = reachabilityLayer(
+        (request) =>
+          isPublicDnsQuery(request.url)
+            ? Effect.sync(() => ({ status: 200, body: JSON.stringify({ Status: dnsStatus }) }))
+            : lookupFailed("ENOTFOUND"),
+        () => Effect.die("a missing DNS record must not restart the connector"),
+        {
+          runtimeConfig: JSON.stringify(config),
+          requestRecovery: (requested, reason) =>
+            Queue.offer(recoveries, { requested, reason }).pipe(Effect.asVoid),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const { check } = yield* ConnectReachability.ConnectReachability;
+        const checkAfterMinutes = (minutes: number) =>
+          TestClock.adjust(Duration.minutes(minutes)).pipe(Effect.andThen(check));
+
+        // A stale local answer or a public resolver failure is not a missing record.
+        yield* check;
+        yield* checkAfterMinutes(10);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(4);
+        dnsStatus = serverFailure;
+        yield* checkAfterMinutes(1);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(4);
+        expect(yield* Queue.size(recoveries)).toBe(0);
+
+        yield* checkAfterMinutes(1);
+        // The scheduled check may be the one that asks, so wait for its request.
+        const asked = { requested: config, reason: { dnsMissing: true } };
+        expect(yield* Queue.take(recoveries)).toEqual(asked);
+
+        // Public DNS can repeat the old answer for 30 minutes after a repair, and a resolver
+        // failure in between does not make the next request due sooner.
+        dnsStatus = serverFailure;
+        yield* checkAfterMinutes(1);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(28);
+        expect(yield* Queue.size(recoveries)).toBe(0);
+        yield* checkAfterMinutes(1);
+        expect(yield* Queue.take(recoveries)).toEqual(asked);
+      }).pipe(Effect.provide(layer));
     }),
   );
 
@@ -492,7 +590,19 @@ describe("ConnectReachability tailscale and edge probes", () => {
     );
   const noRestart = () => Effect.succeed(false);
 
-  it.effect("names the exit node when the edge is unreachable", () =>
+  it.effect("accepts a connection to either region despite errors from the other", () =>
+    Effect.gen(function* () {
+      const result = yield* runCheck(
+        reachabilityLayer(Effect.die("unexpected HTTP request"), noRestart, {
+          connector: notConnected,
+          probe: (host) => host.startsWith("region2.") || ["ECONNREFUSED"],
+        }),
+      );
+      expect(result).toMatchObject({ cause: "connector_not_ready" });
+    }),
+  );
+
+  it.effect("reports both regions' errors once and names the exit node", () =>
     Effect.gen(function* () {
       const { counter, spawner } = countingSpawner();
       const result = yield* runCheck(
@@ -500,10 +610,15 @@ describe("ConnectReachability tailscale and edge probes", () => {
           connector: notConnected,
           spawner,
           resolveExecutable: tailscaleOnPath,
-          edgeReachable: false,
+          probe: (host) =>
+            host.startsWith("region1.") ? ["ENETUNREACH", "EACCES"] : ["EACCES", "ECONNREFUSED"],
         }),
       );
-      expect(result).toMatchObject({ cause: "edge_unreachable", hint: exitNodeHint });
+      expect(result).toMatchObject({
+        cause: "edge_unreachable",
+        reason: expect.stringContaining("(EACCES, ECONNREFUSED, ENETUNREACH)"),
+        hint: exitNodeHint,
+      });
       expect(counter.spawns).toBe(1);
     }),
   );

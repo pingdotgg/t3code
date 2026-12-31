@@ -1,13 +1,22 @@
-import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-i18n";
 import {
-  WS_METHODS,
+  CommandId,
+  type RunId,
+  type ThreadId,
   type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { msg } from "gt-i18n";
 
 import { translatableMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
@@ -25,6 +34,7 @@ import {
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
+  type StartThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -147,6 +157,60 @@ export function createThreadEnvironmentAtoms<R, E>(
       threadOf,
     );
   }
+
+  const startTurn = Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
+    if (input.bootstrap || input.dispatchMode === "restart" || input.dispatchMode === "start")
+      return yield* startThreadTurn(input);
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    const ref = { environmentId: supervisor.target.environmentId, threadId: input.threadId };
+    // The run can arrive before its message. The mobile outbox drops its copy of the text on
+    // release, so wait for both.
+    const accepted = threads.changes(ref, { onlyIfOpen: true }).pipe(
+      Stream.filter(
+        (state) =>
+          state.status === "live" &&
+          Option.exists(state.data, (thread) => {
+            // An explicit Queue send may have started already. Auto and Steer can restart a turn,
+            // so only a queued run confirms them.
+            const run = thread.runs.findLast(
+              (run) =>
+                run.userMessageId === input.message.messageId &&
+                (input.dispatchMode === "queue" || run.status === "queued"),
+            );
+            return (
+              run !== undefined &&
+              thread.messages.some(
+                (message) => message.id === run.userMessageId && message.runId === run.id,
+              )
+            );
+          }),
+      ),
+      Stream.runHead,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: ({ sequence }) => Effect.succeed({ sequence }),
+        }),
+      ),
+    );
+    // Session setup and attachment uploads finish before the thread can show the message.
+    const sent = yield* Deferred.make<void>();
+    // Detached: interrupting the request would cancel the host's work after the commit. Its own
+    // timeout, or the environment closing, ends it.
+    const dispatch = yield* startThreadTurn({
+      ...input,
+      onSent: () => {
+        input.onSent?.();
+        Deferred.doneUnsafe(sent, Effect.void);
+      },
+    }).pipe(Effect.forkDetach);
+    return yield* Effect.raceFirst(
+      Fiber.join(dispatch),
+      Deferred.await(sent).pipe(Effect.andThen(accepted)),
+    ).pipe(Effect.onInterrupt(() => Fiber.interrupt(dispatch)));
+  });
+
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
@@ -292,7 +356,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
     confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
-    startTurn: threadCommand("start-turn", startThreadTurn),
+    startTurn: threadCommand("start-turn", startTurn),
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),
@@ -380,6 +444,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setGroup: rowAction(sent.setGroup),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   /**

@@ -1,15 +1,15 @@
 import {
   AuthFilesystemReadScope,
-  type FilesystemBrowseEntry,
-  WS_METHODS,
   sessionGrantsScope,
   type SessionGrantInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { FilesystemBrowseEntry } from "@t3tools/contracts/filesystem";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { request } from "../rpc/client.ts";
 import { foldSearchText } from "@t3tools/shared/path";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import { graphemeCutIndex } from "@t3tools/shared/String";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -163,21 +163,34 @@ export function getFilesystemBrowseTabCompletion(
 ): { readonly name: string; readonly isComplete: boolean } | null {
   const lowerQuery = filterQuery.toLowerCase();
   const lowerNormalizedQuery = filterQuery.normalize("NFC").toLowerCase();
+  const foldedQuery = foldSearchText(filterQuery);
+  const startsAsTyped = (entry: FilesystemBrowseEntry) =>
+    entry.name.normalize("NFC").toLowerCase().startsWith(lowerNormalizedQuery);
+  // Names spelled as typed win. Compared in NFC, so a decomposed "é" does not count as a typed "e".
+  const foldAccents = !visibleEntries.some(startsAsTyped);
   const prefixEntries = visibleEntries.filter(
     (entry) =>
+      startsAsTyped(entry) ||
       entry.name.toLowerCase().startsWith(lowerQuery) ||
-      entry.name.normalize("NFC").toLowerCase().startsWith(lowerNormalizedQuery),
+      (foldAccents && foldSearchText(entry.name).startsWith(foldedQuery)),
   );
   const [first, ...rest] = prefixEntries;
   if (first === undefined) return null;
   if (rest.length === 0) return { name: first.name, isComplete: true };
+  const extendsFolded = (name: string) => {
+    const foldedName = foldSearchText(name);
+    return (
+      foldAccents && foldedName.length > foldedQuery.length && foldedName.startsWith(foldedQuery)
+    );
+  };
   const rawName = sharedNamePrefix(prefixEntries, lowerQuery, (entryName) => entryName);
   if (rawName !== null) {
     const lowerNormalizedRawName = rawName.normalize("NFC").toLowerCase();
     if (
       rawName.toLowerCase().startsWith(lowerQuery) ||
       (lowerNormalizedRawName.length > lowerNormalizedQuery.length &&
-        lowerNormalizedRawName.startsWith(lowerNormalizedQuery))
+        lowerNormalizedRawName.startsWith(lowerNormalizedQuery)) ||
+      extendsFolded(rawName)
     )
       return { name: rawName, isComplete: false };
   }
@@ -186,7 +199,8 @@ export function getFilesystemBrowseTabCompletion(
   const composedName = sharedNamePrefix(prefixEntries, lowerNormalizedQuery, (entryName) =>
     entryName.normalize("NFC"),
   );
-  return composedName?.toLowerCase().startsWith(lowerNormalizedQuery)
+  return composedName !== null &&
+    (composedName.toLowerCase().startsWith(lowerNormalizedQuery) || extendsFolded(composedName))
     ? { name: composedName, isComplete: false }
     : null;
 }

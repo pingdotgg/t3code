@@ -1,24 +1,18 @@
-import type { ServerConfigStreamEvent } from "@t3tools/contracts";
+import type { ServerConfigIssue, ServerConfigStreamEvent } from "@t3tools/contracts/server";
 
-const KEYBINDINGS_TOAST_COOLDOWN_MS = 2_000;
+/** The section of Settings → Keybindings that lists rejected entries. */
+export const KEYBINDING_ISSUES_ANCHOR_ID = "keybindings-issues";
 
 export type KeybindingsUpdateToastDecision =
-  | { readonly _tag: "Success" }
-  | { readonly _tag: "InvalidConfiguration"; readonly message: string };
+  /** Problems went away, so a toast that lists them is out of date. */
+  | { readonly _tag: "Close" }
+  | { readonly _tag: "Warn"; readonly issues: ReadonlyArray<ServerConfigIssue> };
 
-export interface KeybindingsUpdateToastController {
-  readonly handle: (event: ServerConfigStreamEvent | null) => KeybindingsUpdateToastDecision | null;
-}
-
-export function createKeybindingsUpdateToastController(input: {
-  readonly now?: () => number;
-}): KeybindingsUpdateToastController {
-  const now = input.now ?? Date.now;
-  let lastToast: { readonly key: string; readonly at: number } | null = null;
-  let lastInvalidKey: string | null = null;
+export function createKeybindingsUpdateToastController() {
+  let known: ReadonlyArray<string> = [];
 
   return {
-    handle: (event) => {
+    handle: (event: ServerConfigStreamEvent | null): KeybindingsUpdateToastDecision | null => {
       // A file already invalid when the app connects arrives in the snapshot, not as a reload.
       const issues =
         event?.type === "keybindingsUpdated"
@@ -26,36 +20,19 @@ export function createKeybindingsUpdateToastController(input: {
           : event?.type === "snapshot"
             ? event.config.issues
             : null;
-      if (issues === null) {
-        return null;
+      if (issues === null) return null;
+
+      // Reconnects, saves and the file watcher all resend the same issues, and removing one of
+      // several leaves the rest, so only a problem not seen in the last event warns.
+      const previous = known;
+      // Without the index, which shifts when an earlier entry is removed.
+      known = issues.map((issue) =>
+        JSON.stringify([issue.message, "entry" in issue ? issue.entry : null]),
+      );
+      if (known.length > previous.length || known.some((key) => !previous.includes(key))) {
+        return { _tag: "Warn", issues };
       }
-
-      const issue = issues.find((entry) => entry.kind.startsWith("keybindings."));
-      const key = issue ? `invalid:${issue.message}` : "success";
-      const alreadyWarned = key === lastInvalidKey;
-      lastInvalidKey = issue ? key : null;
-      // Every reconnect sends a snapshot: warn once per distinct problem, never a success toast.
-      if (event?.type === "snapshot" && (!issue || alreadyWarned)) {
-        return null;
-      }
-
-      const decision: KeybindingsUpdateToastDecision = issue
-        ? { _tag: "InvalidConfiguration", message: issue.message }
-        : { _tag: "Success" };
-
-      // A save and the server's file watcher each publish the same snapshot,
-      // so an identical toast inside the cooldown is the same change twice.
-      const currentTime = now();
-      if (
-        lastToast !== null &&
-        lastToast.key === key &&
-        currentTime - lastToast.at < KEYBINDINGS_TOAST_COOLDOWN_MS
-      ) {
-        return null;
-      }
-
-      lastToast = { key, at: currentTime };
-      return decision;
+      return known.length === previous.length ? null : { _tag: "Close" };
     },
   };
 }
