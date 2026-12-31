@@ -348,6 +348,7 @@ export function isSnoozed(
   ) {
     return false;
   }
+  // A missing or unreadable mark time wakes the thread, so the wait never stays hidden.
   if (
     (thread.pendingBackgroundTasks ?? []).some(
       (task) =>
