@@ -282,6 +282,13 @@ describe("collectComposerInlineTokens", () => {
     },
   );
 
+  it("reads a bracket in a destination as another link only when one opens there", () => {
+    expect(collectComposerInlineTokens("[a.md](docs/%5Bv2](draft%29/a.md) ")).toMatchObject([
+      { type: "mention", value: "docs/[v2](draft)/a.md", start: 0, end: 33 },
+    ]);
+    expect(collectComposerInlineTokens("[b.md](draft,[b.md](src/b.md) ")).toEqual([]);
+  });
+
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
     expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },
