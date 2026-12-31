@@ -446,11 +446,10 @@ export function openCodeToolTurnItem(
       };
     }
     case "web_search": {
-      if (tool.files?.length) {
-        const result = openCodeToolOutput(output, tool.files);
-        if (typeof result === "object") {
-          return { ...base, type: "dynamic_tool", toolName: tool.name, input, output: result };
-        }
+      // Search results cannot carry images, so a fetched image becomes a tool result.
+      const result = openCodeToolOutput(output, tool.files);
+      if (typeof result === "object") {
+        return { ...base, type: "dynamic_tool", toolName: tool.name, input, output: result };
       }
       const pattern = recordString(input, "query", "url", "pattern");
       const url = recordString(input, "url")?.trim();
