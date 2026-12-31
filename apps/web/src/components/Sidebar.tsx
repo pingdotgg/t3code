@@ -3897,10 +3897,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             className="z-[1]"
             onBlur={(event) => {
               const next = event.relatedTarget;
-              if (
-                next !== null &&
-                (event.currentTarget.contains(next) || next === clearSearchHistoryRef.current)
-              ) {
+              if (next === clearSearchHistoryRef.current) {
                 return;
               }
               setSearchFocused(false);

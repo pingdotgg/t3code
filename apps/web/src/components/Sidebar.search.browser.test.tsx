@@ -175,18 +175,18 @@ it("returns the thread list to the tab order after search focus", async () => {
   const home = page.getByRole("link", { name: "T3 Code home" });
   const projects = page.getByRole("combobox", { name: "Projects" });
   const newThread = page.getByRole("button", { name: "New thread", exact: true });
-  const clearHistory = page.getByRole("button", { name: "Clear search history" });
+  const threadRows = page.getByTestId("sidebar-row-card");
 
   home.element().focus();
   await userEvent.tab();
   await expect.element(search).toHaveFocus();
   await userEvent.tab();
   await expect.element(projects).toHaveFocus();
-  await expect.element(clearHistory).toBeVisible();
+  await expect.element(threadRows).toHaveLength(2);
   await userEvent.tab();
   await expect.element(newThread).toHaveFocus();
   await userEvent.tab();
-  await expect.element(clearHistory).toHaveFocus();
+  await expect.element(threadRows.first()).toHaveFocus();
 });
 
 it("shares recent searches across tabs and keeps them for the session when storage is full", async () => {
