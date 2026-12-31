@@ -234,9 +234,9 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect.each(["unfinished"])(
-    "rejects an oversized %s message using UTF-8 bytes before logging or parsing",
-    (framing) =>
+  it.effect(
+    "rejects an oversized unfinished message using UTF-8 bytes before logging or parsing",
+    () =>
       Effect.gen(function* () {
         const { stdio, input, output } = yield* makeInMemoryStdio();
         const notifications: Array<CodexProtocol.CodexAppServerIncomingNotification> = [];
@@ -275,19 +275,13 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         // Two 16-byte lines must survive; the 17-byte line is only 15 UTF-16 code units.
         const firstLine = '{"method":"xé"}';
         const secondLine = '{"method":"x/a"}';
-        const bytes = encoder.encode(
-          `${firstLine}\n${secondLine}\n{"method":"éé"}${framing === "unfinished" ? "" : "\n"}`,
-        );
+        const bytes = encoder.encode(`${firstLine}\n${secondLine}\n{"method":"éé"}`);
         // Split a UTF-8 sequence on both sides of the byte limit.
         const firstSplit = bytes.indexOf(0xc3) + 1;
         yield* Queue.offer(input, bytes.subarray(0, firstSplit));
-        if (framing === "unfinished") {
-          const lastSplit = bytes.lastIndexOf(0xc3) + 1;
-          yield* Queue.offer(input, bytes.subarray(firstSplit, lastSplit));
-          yield* Queue.offer(input, bytes.subarray(lastSplit));
-        } else {
-          yield* Queue.offer(input, bytes.subarray(firstSplit));
-        }
+        const lastSplit = bytes.lastIndexOf(0xc3) + 1;
+        yield* Queue.offer(input, bytes.subarray(firstSplit, lastSplit));
+        yield* Queue.offer(input, bytes.subarray(lastSplit));
         yield* Queue.end(input);
 
         const error = yield* Deferred.await(termination);

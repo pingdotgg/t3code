@@ -5,7 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -100,6 +100,25 @@ const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.realPath(
     yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-workspace-folders-" }),
+  );
+});
+
+it("keeps a tracked Windows repository once even when discovery uses different casing", () => {
+  const found = { path: "C:\\work\\Api", name: "Api", discovered: true };
+  const tracked = { path: "c:\\work\\api", name: "Backend" };
+  assert.deepEqual(WorkspaceFolders.mergeProjectFolders([found], [tracked]), [found]);
+
+  const others = Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX }, (_, i) => ({
+    path: `C:\\work\\repo${i}`,
+    name: `repo${i}`,
+    discovered: true,
+  }));
+  assert.deepEqual(
+    WorkspaceFolders.mergeProjectFolders(
+      [...others, found],
+      [tracked, { ...found, discovered: false }],
+    ),
+    [...others.slice(0, -1), tracked],
   );
 });
 

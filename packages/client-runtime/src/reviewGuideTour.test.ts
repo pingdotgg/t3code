@@ -5,6 +5,7 @@ import {
   excerptExpansionOldContents,
   excerptRows,
   fileDiffRows,
+  guideDiffFiles,
   rowsToPatch,
 } from "./reviewGuideTour.js";
 
@@ -165,4 +166,26 @@ describe("excerptExpansionOldContents", () => {
       expect(excerptExpansionOldContents(newContents, shown)).toBe(oldContents);
     },
   );
+});
+
+describe("guideDiffFiles", () => {
+  it("finds files by both names and keeps earlier pages' files as more load", () => {
+    const page = (patch: string) => ({ result: { patch, truncated: false, nextCursor: null } });
+    const first = page(PATCH);
+    const renamed = page(`diff --git a/old.ts b/new.ts
+similarity index 90%
+rename from old.ts
+rename to new.ts
+--- a/old.ts
++++ b/new.ts
+@@ -1 +1 @@
+-const a = 1;
++const a = 2;
+`);
+    const before = guideDiffFiles([first]);
+    const after = guideDiffFiles([first, page("not a diff"), renamed]);
+    expect([...after.keys()]).toEqual(["src/tray.ts", "new.ts", "old.ts"]);
+    expect(after.get("old.ts")).toBe(after.get("new.ts"));
+    expect(after.get("src/tray.ts")).toBe(before.get("src/tray.ts"));
+  });
 });

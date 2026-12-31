@@ -3,10 +3,11 @@ import {
   type AccessClientRow,
   type AccessEnvironment,
   type AccessPlace,
-  accessPlaceDetails,
   accessPlaceLabel,
   accessPlacesKey,
+  accessPlaceSummary,
   clientPageNote,
+  clientPermissions,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
@@ -35,6 +36,8 @@ import { runDeviceRevoke, useAccessClients } from "./accessClients.ts";
 import { AccessPage, MachineIcon } from "./AccessScreen.tsx";
 import { ActionRow, Note } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { PairingLinkDetails } from "./PairingLinkDetails.tsx";
+import { PermissionTable } from "./PermissionTable.tsx";
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -42,8 +45,9 @@ const formatDate = (iso: string) =>
 /** One client: what each environment says about it, and how to end its access. */
 export function AccessClientScreen() {
   const m = useMessages();
-  const { clientKey } = useRoute().params as SettingsRoutes["AccessClient"];
-  const access = useAccessClients();
+  const { clientKey, everywhere } = useRoute().params as SettingsRoutes["AccessClient"];
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const access = useAccessClients(everywhere);
   const listed = access.rows.find(({ key }) => key === clientKey);
   const [seen, setSeen] = useState(listed);
   const row = withUnansweredPlaces(listed, seen, access.environments);
@@ -52,11 +56,31 @@ export function AccessClientScreen() {
   const [name, setName] = useState(row?.name);
   if (row !== undefined && row.name !== name) setName(row.name);
   return (
-    <AccessPage title={name ?? m(msg("Client"))}>
+    <AccessPage
+      title={row?.kind === "link" ? m(msg("Pairing link")) : (name ?? m(msg("Client")))}
+      subtitle={row != null && row.machine !== null ? m(msg("Linked machine")) : undefined}
+    >
       {row === undefined ? (
-        <Note>{m(msg("This client isn't listed by any connected environment."))}</Note>
+        <Note>
+          {clientKey.startsWith("link:")
+            ? m(msg("This pairing link has been used, revoked, or has expired."))
+            : m(msg("This client isn't listed by any connected environment."))}
+        </Note>
       ) : (
-        <Client row={row} {...access} />
+        <>
+          {row.kind !== "link" ? (
+            <Client row={row} {...access} />
+          ) : row.link === null ? null : (
+            <PairingLinkDetails
+              environment={row.places[0]!.environment}
+              link={row.link}
+              onRevoked={() => {
+                if (navigation.isFocused()) navigation.goBack();
+              }}
+              onCreateLink={(environmentId) => navigation.push("PairingLink", { environmentId })}
+            />
+          )}
+        </>
       )}
     </AccessPage>
   );
@@ -70,13 +94,14 @@ function Client({
 }: Omit<ReturnType<typeof useAccessClients>, "rows"> & { readonly row: AccessClientRow }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const [busy, setBusy] = useState(false);
+  /** The place being revoked, or "all". */
+  const [busy, setBusy] = useState<string | null>(null);
   const revocation = deviceRevocation(row, environments, deviceKey);
 
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
+  const run = async (id: string, work: () => Promise<void>) => {
+    setBusy(id);
     await work();
-    setBusy(false);
+    setBusy(null);
   };
   const leave = () => {
     if (navigation.isFocused()) navigation.goBack();
@@ -86,7 +111,7 @@ function Client({
     const confirmed = { ...device, targets };
     const { title, message, confirm } = deviceRevocationCopy(confirmed, row, m);
     if (!(await confirmAlert({ title, message, confirmTitle: confirm, destructive: true }))) return;
-    await run(() =>
+    await run(targets.length === 1 ? targets[0]!.environmentId : "all", () =>
       runDeviceRevoke(confirmed, targets, () => {
         if (targets.length === row.places.length) leave();
       }),
@@ -96,12 +121,12 @@ function Client({
     const session = place.sessions[0]!;
     const { environmentId } = place.environment;
     const confirmed = await confirmAlert({
-      ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatDate, m),
+      ...sessionRevocationCopy(place, deviceKey, formatDate, m),
       confirmTitle: m(msg("Revoke")),
       destructive: true,
     });
     if (!confirmed || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
-    await run(async () => {
+    await run(session.sessionId, async () => {
       const result = await runAtomCommand(
         appAtomRegistry,
         authEnvironment.revokeClient,
@@ -120,13 +145,14 @@ function Client({
     });
   };
   const footer = clientPageNote(row, revocation, m);
+  const permissions = clientPermissions(row);
 
   return (
     <>
       <GroupedSection
         separated
         title={
-          row.kind === "sessions" && row.places.length > 1
+          row.kind === "sessions" && row.machine === null && row.places.length > 1
             ? m(msg("Sessions"))
             : m(msg("Has access to"))
         }
@@ -134,9 +160,10 @@ function Client({
       >
         {row.places.map((place) => {
           const { environment, sessions } = place;
+          const summary = accessPlaceSummary(place, row.kind, formatDate, m);
           const revoke =
-            row.kind === "sessions"
-              ? environment.canWrite && environment.read === "ready"
+            row.kind === "sessions" || (row.kind === "device" && revocation === null)
+              ? environment.canWrite && environment.read === "ready" && sessions.length > 0
                 ? () => revokeSession(place)
                 : undefined
               : revocation?.targets.includes(environment)
@@ -147,40 +174,42 @@ function Client({
               key={sessions[0]?.sessionId ?? environment.environmentId}
               leading={<MachineIcon environment={environment} />}
               title={environment.label}
-              note={{ tone: "muted", text: accessPlaceDetails(place, row.kind, formatDate, m) }}
-              value={accessPlaceLabel(place, nowMs, m)}
+              oneLine
               {...(revoke === undefined
-                ? {}
+                ? {
+                    note: summary === null ? null : { tone: "muted" as const, text: summary },
+                    value: accessPlaceLabel(place, nowMs, m),
+                  }
                 : {
-                    menu: {
-                      items: [
-                        {
-                          id: "revoke",
-                          title: m(msg`Revoke on ${{ environment: environment.label }}`),
-                          group: "",
-                          on: false,
-                          destructive: true,
-                          disabled: busy,
-                        },
-                      ],
-                      onSelect: () => void revoke(),
+                    note: {
+                      tone: "muted" as const,
+                      text: [accessPlaceLabel(place, nowMs, m), summary]
+                        .filter(Boolean)
+                        .join(" · "),
                     },
+                    action:
+                      busy === environment.environmentId || busy === sessions[0]?.sessionId
+                        ? m(msg("Revoking…"))
+                        : m(msg("Revoke")),
+                    actionTone: "danger" as const,
+                    disabled: busy !== null,
+                    onPress: () => void revoke(),
                   })}
             />
           );
         })}
       </GroupedSection>
-      {revocation !== null && revocation.targets.length > 0 ? (
+      {permissions.length === 0 ? null : (
+        <PermissionTable title={m(msg("Permissions"))} environments={permissions} />
+      )}
+      {revocation !== null && revocation.targets.length > 1 ? (
         <GroupedSection>
           <ActionRow
             icon="xmark.circle"
             destructive
-            title={
-              revocation.targets.length === 1
-                ? m(msg`Revoke on ${{ environment: revocation.targets[0]!.label }}`)
-                : m(msg`Revoke on ${{ count: revocation.targets.length }} environments`)
-            }
-            busy={busy}
+            title={m(msg`Revoke on ${{ count: revocation.targets.length }} environments`)}
+            busy={busy === "all"}
+            disabled={busy !== null}
             busyTitle={m(msg("Revoking…"))}
             onPress={() => void revokeOn(revocation, revocation.targets)}
           />

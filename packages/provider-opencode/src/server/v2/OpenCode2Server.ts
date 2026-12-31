@@ -7,6 +7,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
+import type * as Path from "effect/Path";
 import * as P from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
@@ -28,6 +29,8 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly environment: NodeJS.ProcessEnv;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
+  /** Ends an owned process once its borrowers let go, and lends it to no one else. */
+  readonly retire?: Effect.Effect<void>;
 }
 
 export class OpenCode2Server extends Context.Service<
@@ -58,6 +61,10 @@ const generatePassword = Effect.gen(function* () {
 });
 
 const decodeInlineConfig = Schema.decodeOption(fromLenientJson(Schema.Unknown));
+
+export const configDirectory = (path: Path.Path, env: NodeJS.ProcessEnv, home: string) =>
+  env.OPENCODE_CONFIG_DIR ??
+  path.join(env.XDG_CONFIG_HOME ?? path.join(env.HOME ?? home, ".config"), "opencode");
 
 /** OPENCODE_PASSWORD overrides OPENCODE_SERVER_PASSWORD; drop the inherited 1.x variable. */
 const serverEnvironment = (
@@ -214,7 +221,11 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
       return owner.withServer((server) =>
         latest?.url === server.url
-          ? use({ ...latest, processExit: server.exitCode.pipe(Effect.asVoid) })
+          ? use({
+              ...latest,
+              processExit: server.exitCode.pipe(Effect.asVoid),
+              retire: owner.retire(server),
+            })
           : Effect.die(new Error("OpenCode 2 server was lent before verification.")),
       );
     }),

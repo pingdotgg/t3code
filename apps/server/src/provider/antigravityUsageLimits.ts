@@ -57,6 +57,7 @@ const UsageOutput = Schema.Struct({
       groups: Schema.Array(
         Schema.Struct({
           name: Schema.optional(Schema.String),
+          description: Schema.optional(Schema.Unknown),
           buckets: Schema.optional(Schema.Array(UsageBucket)),
         }),
       ),
@@ -89,8 +90,33 @@ function antigravityUsageOutputToLimits(
       message: FAILED_MESSAGE,
     });
   }
+  const { groups } = decoded.value.command.data;
+  // Managed accounts can return SUCCESS with instructions instead of quota readings.
+  // An unexplained empty result is still a failed probe, so it preserves the last good limits.
+  if (
+    groups.every((group) => group.buckets?.length === 0) &&
+    groups.some(
+      ({ description }) =>
+        typeof description === "string" &&
+        /contact your administrator for usage details/i.test(description),
+    )
+  ) {
+    return {
+      ...makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "unsupported",
+        message:
+          "Google does not report remaining quota for this account. Ask your administrator for usage details.",
+      }),
+      externalUsage: {
+        label: "Antigravity quota",
+        url: "https://docs.cloud.google.com/gemini-enterprise/client/team/admin/manage-antigravity",
+      },
+    };
+  }
   const windows: ServerProviderUsageWindow[] = [];
-  for (const group of decoded.value.command.data.groups) {
+  let skipped = false;
+  for (const group of groups) {
     const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
@@ -109,6 +135,12 @@ function antigravityUsageOutputToLimits(
         Option.isSome(reset) && DateTime.toEpochMillis(reset.value) > 0
           ? DateTime.formatIso(reset.value)
           : undefined;
+      // Accounts without pooled quota, such as Pay-as-you-go, get a full per-model bucket with
+      // no window or reset for every model. Those rows measure nothing.
+      if (!bucket.window && !resetsAt && fraction >= 1) {
+        skipped = true;
+        continue;
+      }
       windows.push({
         id: bucket.id,
         kind: window?.kind ?? "other",
@@ -124,11 +156,13 @@ function antigravityUsageOutputToLimits(
   }
   return windows.length > 0
     ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
-    : makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: "Antigravity did not return usable quota information.",
-      });
+    : skipped
+      ? makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })
+      : makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: "Antigravity did not return usable quota information.",
+        });
 }
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
@@ -255,7 +289,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     if (Number(exitCode) === 0) {
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
-      if (!limits.windows.length) return limits;
+      if (limits.unavailable?.reason === "probeFailed") return limits;
 
       // The JSON omits identity; prefer this invocation's auth log over a token file without an email.
       const log = yield* collectUint8StreamText({

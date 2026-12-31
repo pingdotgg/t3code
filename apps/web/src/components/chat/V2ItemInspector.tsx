@@ -1,4 +1,5 @@
 import { T, Var, useGT, useMessages } from "gt-react";
+import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
 import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -122,6 +123,7 @@ function StructuredValue({
   const Tag = inline ? "span" : "pre";
   return (
     <Tag
+      aria-keyshortcuts={inline ? undefined : "Space Shift+Space"}
       className={
         inline ? undefined : cn("max-h-80 overflow-auto text-muted-foreground", monoClassName)
       }
@@ -522,7 +524,10 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {fileSearchFailure ? (
-        <pre className={cn("max-h-80 overflow-auto text-destructive", monoClassName)}>
+        <pre
+          aria-keyshortcuts="Space Shift+Space"
+          className={cn("max-h-80 overflow-auto text-destructive", monoClassName)}
+        >
           {fileSearchFailure}
         </pre>
       ) : item.type === "file_search" && item.results?.length ? (
@@ -583,7 +588,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           output={outputState.output ?? (outputState.empty ? item.summary : null)}
         />
       ) : null}
-      {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
+      {item.type === "system_notice" ? (
+        <StructuredValue value={systemNoticeLabel(item.message, m)} />
+      ) : null}
       {item.type === "error" ? (
         <StructuredValue value={providerErrorPresentation(item, m, locale).detail} />
       ) : null}

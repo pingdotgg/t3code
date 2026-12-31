@@ -2,7 +2,7 @@ import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { preloadPatchFile } from "@pierre/diffs/ssr";
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import {
   type ComposerPromptEditorHandle,
 } from "../ComposerPromptEditorTiptap";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
-import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
+import { terminalThemeFromApp, trackTerminalTheme } from "../ThreadTerminalDrawer";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
@@ -35,6 +35,7 @@ function noop() {}
 
 export function PromptFontPreview() {
   const gt = useGT();
+  const m = useMessages();
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [prompt, setPrompt] = useState(PROMPT_PREVIEW_TEXT);
   const [cursor, setCursor] = useState(PROMPT_PREVIEW_TEXT.length);
@@ -52,7 +53,7 @@ export function PromptFontPreview() {
         contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
         skills={PREVIEW_SKILLS}
         disabled={false}
-        placeholder={DEFAULT_COMPOSER_PLACEHOLDER}
+        placeholder={m(DEFAULT_COMPOSER_PLACEHOLDER)}
         className="max-h-42"
         onChange={onChange}
         onPaste={noop}
@@ -168,8 +169,9 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount || !surface) return;
-    surface.setTheme(terminalThemeFromApp(mount));
-    const observer = new MutationObserver(() => surface.setTheme(terminalThemeFromApp(mount)));
+    const trackedTheme = trackTerminalTheme(mount);
+    surface.setTheme(trackedTheme.theme);
+    const observer = new MutationObserver(() => trackedTheme.sync(surface));
     observer.observe(document.documentElement, { attributeFilter: ["class", "style"] });
     return () => observer.disconnect();
   }, [surface]);

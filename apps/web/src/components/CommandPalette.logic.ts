@@ -3,7 +3,7 @@ import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/th
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
-  isWholeNameMatch,
+  isNamePhraseMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   projectSearchPathTerm,
@@ -479,6 +479,7 @@ export type BuildThreadActionItemsThread = Pick<
       | "latestUserAuthoredMessageAt"
       | "delegatedFrom"
       | "handoff"
+      | "movedFrom"
       | "settledOverride"
       | "pinnedAt"
     >
@@ -607,8 +608,8 @@ function scorePaletteItem(
 
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
- * Exact message phrases go after whole names and before weaker matches. The leading message match
- * joins the threads, above those matched only by project or environment name.
+ * Exact message phrases go after names that hold the phrase and before weaker matches. The leading
+ * message match joins the threads, above those matched only by project or environment name.
  */
 export function filterCommandPaletteGroups(
   input: {
@@ -625,6 +626,8 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** After interaction, only phrases already shown above the other results can stay there. */
+    heldPhraseValues?: ReadonlySet<string> | undefined;
     /** The value of the message item that leads; see `leadFor`. */
     leadingMessageValue?: string | null;
     now?: number;
@@ -703,6 +706,7 @@ export function filterCommandPaletteGroups(
   const phraseItems = messageItems.filter(
     (item) =>
       item.threadContentMatch?.query === currentQuery &&
+      (input.heldPhraseValues === undefined || input.heldPhraseValues.has(item.value)) &&
       isMessagePhraseMatch(item.threadContentMatch.quality),
   );
   const phraseValues = new Set(phraseItems.map((item) => item.value));
@@ -723,7 +727,7 @@ export function filterCommandPaletteGroups(
     (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
-  const wholeNames: CommandPaletteGroup[] = [];
+  const namePhrases: CommandPaletteGroup[] = [];
   const groups: CommandPaletteGroup[] = [];
   const contextOnly = new Set<string>();
   for (const { group, ranked: entries } of ranked) {
@@ -741,22 +745,23 @@ export function filterCommandPaletteGroups(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (exactItems.length + items.length >= limit) break;
-      const wholeName = !item.secondary && phraseValues.size > 0 && isWholeNameMatch(match.quality);
-      if (!wholeName && phraseValues.has(item.value)) continue;
+      const namePhrase =
+        !item.secondary && phraseValues.size > 0 && isNamePhraseMatch(match.quality);
+      if (!namePhrase && phraseValues.has(item.value)) continue;
       const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
       const result = matchHint ? { ...item, matchHint } : item;
-      (wholeName ? exactItems : items).push(result);
+      (namePhrase ? exactItems : items).push(result);
       if (match.contextOnly) contextOnly.add(item.value);
     }
     if (exactItems.length > 0) {
-      wholeNames.push({ ...group, value: `${group.value}-exact`, items: exactItems });
+      namePhrases.push({ ...group, value: `${group.value}-exact`, items: exactItems });
     }
     if (items.length > 0) groups.push({ ...group, items });
   }
 
   if (messageItems.length === 0) return groups;
   const listed = new Set(
-    [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
+    [...namePhrases, ...groups].flatMap((group) => group.items.map((item) => item.value)),
   );
   const phrases = phraseItems.filter((item) => !listed.has(item.value));
   const unlistedMessages = messageItems.filter(
@@ -769,7 +774,7 @@ export function filterCommandPaletteGroups(
   const otherMessages = unlistedMessages.filter((item) => item !== lead);
   const label = resolve(msg("In messages"));
   return [
-    ...wholeNames,
+    ...namePhrases,
     ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
     ...groups.map((group) =>
       lead === undefined || group.value !== "threads-search"

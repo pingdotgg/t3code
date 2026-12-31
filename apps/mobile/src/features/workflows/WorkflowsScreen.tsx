@@ -58,14 +58,14 @@ const NOTHING: Record<WorkflowListTab, string> = {
 export const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
   input: "text-warning-foreground",
   failed: "text-danger-foreground",
-  working: "text-primary",
+  working: "text-primary-text",
   quiet: "text-foreground-muted",
   done: "text-foreground-muted",
 };
 
 // The same few colours every time for one workflow, so a list is read by its marks.
 const CHIP_CLASS = [
-  "bg-primary/15 text-primary",
+  "bg-primary/15 text-primary-text",
   "bg-warning/20 text-warning-foreground",
   "bg-danger/15 text-danger-foreground",
   "bg-subtle-strong text-foreground-secondary",
@@ -121,7 +121,7 @@ function RunRow(props: {
           <Text
             className={cn(
               "text-xs",
-              props.onOpenSubject === null ? "text-foreground-secondary" : "text-primary",
+              props.onOpenSubject === null ? "text-foreground-secondary" : "text-primary-text",
             )}
             numberOfLines={1}
           >

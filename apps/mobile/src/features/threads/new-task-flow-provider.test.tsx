@@ -89,6 +89,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   useComposerDraft: mocks.drafts,
   getComposerDraftSnapshot: mocks.snapshot,
   createNewTaskDraft: mocks.createDraft,
+  isDraftTiedToMachine: () => false,
   retargetNewTaskDraft: mocks.retargetDraft,
   newWorktreeBase: () => null,
   updateComposerDraftSettings: mocks.writeSettings,
@@ -124,6 +125,7 @@ vi.mock("../../state/use-worktree-repository-choices", () => ({
   useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
 }));
 
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
 
 function project(environment: string, id: string): EnvironmentProject {
@@ -226,9 +228,10 @@ function setup() {
     write(key, { project: target });
     return key;
   });
-  mocks.retargetDraft.mockImplementation((key, target) =>
-    write(key, { project: target, workspaceSelection: undefined }),
-  );
+  mocks.retargetDraft.mockImplementation((key, target) => {
+    write(key, { project: target, workspaceSelection: undefined });
+    return true;
+  });
   mocks.writeSettings.mockImplementation(write);
   mocks.writeText.mockImplementation((key, text) => write(key, { text }));
   let current: ReturnType<typeof useNewTaskFlow>;
@@ -378,6 +381,24 @@ it.each(["new", "saved"])("blocks a %s draft after its project is removed", asyn
     text,
     creation: { projectId: originalProject.id },
   });
+});
+
+it("selects the checkout an open draft moved to when its own was removed", async () => {
+  using screen = setup();
+  await screen.render(true, screen.projects[0]);
+  const [, kept] = screen.projects;
+  act(() =>
+    mocks.retargetDraft(screen.current.draftKey, {
+      environmentId: kept!.environmentId,
+      projectId: kept!.id,
+    }),
+  );
+  mocks.projects.mockReturnValue(screen.projects.slice(1));
+  await screen.render(true);
+
+  expect(screen.current.selectedProject).toEqual(kept);
+  // Any other key makes the draft screen ask for a project again.
+  expect(screen.current.selectedProjectKey).toBe(scopedProjectKey(kept!.environmentId, kept!.id));
 });
 
 it("keeps the first line's indentation in a multiline first message", async () => {
