@@ -130,10 +130,12 @@ const makeHarness = Effect.fn(function* (options: {
     processIds: [],
   };
   const writes = yield* Queue.unbounded<string>();
+  const launches: ReadonlyArray<string>[] = [];
   const outputLines = yield* Queue.unbounded<string>();
   const ptyAdapter: PtyAdapter.PtyAdapter["Service"] = {
-    spawn: () =>
+    spawn: ({ args = [] }) =>
       Effect.sync(() => {
+        launches.push(args);
         const proc = new FakePtyProcess(nextPid++, writes);
         processes.push(proc);
         return proc;
@@ -347,6 +349,7 @@ const makeHarness = Effect.fn(function* (options: {
   return {
     start,
     listeners,
+    launches,
     writes,
     outputLines,
     emitOutput,
@@ -385,16 +388,21 @@ describe("ProjectSetupScriptRunner", () => {
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
-  it.effect("answers PowerShell's cursor query and types once its prompt is drawn", () =>
+  it.effect("starts PowerShell with the script on Linux and types nothing", () =>
     Effect.gen(function* () {
-      const { writes, emitOutput } = yield* setup({ shell: "/usr/bin/pwsh" });
-      yield* emitOutput("PowerShell 7.6.5\r\n\x1b[6");
-      yield* emitOutput("n");
-      expect(yield* Queue.take(writes)).toBe("\x1b[1;1R");
-      yield* emitOutput("\x1b[?1h");
+      const { launches, writes, result, completion, emitOutput } = yield* setup({
+        shell: "/usr/bin/pwsh",
+      });
+      const command = Buffer.from(launches[0]!.at(-1)!, "base64").toString("utf16le");
+      expect(command).toContain("$global:LASTEXITCODE");
+      expect(result.status === "started" && (yield* result.commandWritten!)).toBe(true);
+      // A program that the profile started asks for input.
+      yield* emitOutput("\x1b[6nChoose: ");
+      yield* TestClock.adjust("1 minute");
       expect(yield* Queue.size(writes)).toBe(0);
-      yield* emitOutput("PS /work> ");
-      expect(yield* Queue.take(writes)).toContain("$global:LASTEXITCODE");
+      const sentinel = command.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      yield* emitOutput(`\r\n${sentinel}0\r\nPS /work> `);
+      expect(yield* completion).toMatchObject({ exitCode: 0 });
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
@@ -565,7 +573,9 @@ const runObservedSetup = Effect.fnUntraced(function* (
   const { writes, outputLines, emitOutput, emitClosed, completion } = yield* setup({
     command,
     ...(shell === "pwsh" ? { shell: "pwsh" } : {}),
-  });
+  }).pipe(
+    shell === "pwsh" ? Effect.provideService(HostProcess.Platform, "win32") : (effect) => effect,
+  );
   yield* emitOutput("\x1b[?2004h");
   const submitted = yield* Queue.take(writes);
   const shellInput = submitted.replace("\x1b[200~", "").replace("\x1b[201~", "");
