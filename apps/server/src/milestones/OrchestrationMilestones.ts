@@ -41,6 +41,10 @@ const inputKind = (kind: OrchestrationV2RuntimeRequest["kind"]): MilestoneInputK
 export class OrchestrationMilestones extends Context.Service<
   OrchestrationMilestones,
   {
+    /**
+     * Returns once the pending guest requests are read. Run it after startup recovery, whose events
+     * are not news, and before commands are accepted, or a request answered first is never told.
+     */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
@@ -239,21 +243,21 @@ const make = Effect.gen(function* () {
   const start: OrchestrationMilestones["Service"]["start"] = Effect.fn(
     "OrchestrationMilestones.start",
   )(function* () {
-    yield* forkParked(
-      Effect.gen(function* () {
-        // Read once activated: an earlier sequence would replay startup recovery as fresh news.
-        const snapshot = yield* projections.getPendingGuestSnapshot().pipe(
-          Effect.tapError((cause) =>
-            Effect.logWarning("Reading pending guest requests failed", { cause }),
+    const snapshot = yield* projections
+      .getPendingGuestSnapshot()
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Reading pending guest requests failed", { cause }).pipe(
+            Effect.as(undefined),
           ),
-          Effect.orElseSucceed(() => undefined),
-        );
-        if (snapshot) guestPending = snapshot.pending;
-        const events = snapshot
-          ? engine.streamDomainEventsFrom(snapshot.snapshotSequence)
-          : engine.streamDomainEvents;
-        yield* Stream.runForEach(events, handle);
-      }).pipe(
+        ),
+      );
+    if (snapshot) guestPending = snapshot.pending;
+    const events = snapshot
+      ? engine.streamDomainEventsFrom(snapshot.snapshotSequence)
+      : engine.streamDomainEvents;
+    yield* forkParked(
+      Stream.runForEach(events, handle).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration milestone stream failed", { cause }),
         ),

@@ -22,6 +22,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "../milestones/OrchestrationMilestones.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -181,27 +182,18 @@ it.effect("reports a guest request sent after restart without announcing it agai
     yield* TestClock.adjust("1 second");
 
     // A fresh subscriber sees only the stored thread and events from now on.
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const restored = yield* Deferred.make<void>();
     const services = yield* Layer.build(
-      OrchestrationMilestones.layer.pipe(
-        Layer.provideMerge(MilestoneHub.layer),
-        Layer.provide(
-          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
-            ...projections,
-            getPendingGuestSnapshot: () =>
-              projections
-                .getPendingGuestSnapshot()
-                .pipe(Effect.tap(() => Deferred.succeed(restored, undefined))),
-          }),
-        ),
-      ),
+      OrchestrationMilestones.layer.pipe(Layer.provideMerge(MilestoneHub.layer)),
     );
     const hub = Context.get(services, MilestoneHub.MilestoneHub);
     const requests = yield* hub.subscribe({ types: ["thread.guest_request"] });
-    yield* Context.get(services, OrchestrationMilestones.OrchestrationMilestones).start();
-    yield* Deferred.await(restored);
+    const activation = yield* Deferred.make<void>();
+    yield* Context.get(services, OrchestrationMilestones.OrchestrationMilestones)
+      .start()
+      .pipe(Effect.provideService(ServerActivation, Deferred.await(activation)));
+    // Answered before the listener runs, as by an owner who reconnects during startup.
     yield* sendGuestMessage(orchestrator, "send-after-restart");
+    yield* Deferred.succeed(activation, undefined);
     const next = GuestMessageId.make("guest-message:next");
     yield* submit(next);
     // Seeing the next request means the preceding send has been processed.
