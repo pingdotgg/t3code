@@ -49,7 +49,8 @@ const PARENT_WAIT_MS = 5_000;
 
 /**
  * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
- * rows until the route leaves it, so every reader of its shell row finds it.
+ * rows until the route leaves it, so every reader of its shell row finds it. Returns whether the
+ * shell rows include what the family read has brought so far.
  */
 export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: boolean) {
   const key = threadRef === null ? null : scopedThreadKey(threadRef);
@@ -57,12 +58,20 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   const nextKey = missing || mountedKey === key ? key : null;
   if (nextKey !== mountedKey) setMountedKey(nextKey);
+  const [mergedKey, setMergedKey] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the open thread's family in the thread family registry until the route leaves it
   useEffect(() => {
     const ref = mountedKey === null ? null : parseScopedThreadKey(mountedKey);
     if (ref === null) return;
-    return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
+    const release = threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
+    // oxlint-disable-next-line react/set-state-in-effect -- Records that the family reached the registry, which the effect just did.
+    setMergedKey(mountedKey);
+    return () => {
+      release();
+      setMergedKey(null);
+    };
   }, [mountedKey]);
+  return key !== null && mergedKey === key;
 }
 
 /**
@@ -180,7 +189,7 @@ export function ThreadRouteView({
     listedParentKey === null ? null : parseThreadKey(listedParentKey),
   );
   const listedParentMissing = listedParentKey !== null && listedParentShell === null;
-  useOpenThreadFamily(
+  const familyMerged = useOpenThreadFamily(
     serverThreadRef,
     bootstrapComplete && (unlistedThreadRef !== null || listedParentMissing),
   );
@@ -199,7 +208,8 @@ export function ThreadRouteView({
       : NO_THREAD,
     (family) => family !== undefined && threadFamilyRead(family) === "pending",
   );
-  const awaitingParent = listedParentMissing && checkingVisibility;
+  // An answer read before the shell is live, or kept from an earlier visit, is not in the rows yet.
+  const awaitingParent = listedParentMissing && (!familyMerged || checkingVisibility);
   const removedAt = useAtomValue(
     unlistedThreadRef === null
       ? NO_THREAD
@@ -213,6 +223,7 @@ export function ThreadRouteView({
     useDelayedStatus(key ?? "", awaitingParent ? true : null, PARENT_WAIT_MS) !== null;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const previouslyOpen = key !== null && openKey === key;
+  const blockedByTagFilter = hiddenByTagFilter && !(previouslyOpen && awaitingParent);
   const hiddenTags = useAtomValue(
     needsVisibilityCheck
       ? serverEnvironment.hiddenThreadTagsAtom(unlistedThreadRef.environmentId)
@@ -241,7 +252,7 @@ export function ThreadRouteView({
   });
   const nextOpenKey =
     renderState === "ready" &&
-    !hiddenByTagFilter &&
+    !blockedByTagFilter &&
     !offShellBlocked &&
     (bootstrapComplete || openKey === key)
       ? key
@@ -324,10 +335,10 @@ export function ThreadRouteView({
     }
   } else if (
     renderState === "unreachable" ||
-    ((offShellBlocked || awaitingParent) && environmentUnreachable)
+    ((offShellBlocked || (blockedByTagFilter && awaitingParent)) && environmentUnreachable)
   ) {
     view = <UnreachableEnvironmentState />;
-  } else if (hiddenByTagFilter) {
+  } else if (blockedByTagFilter) {
     if (!awaitingParent) redirect = <Navigate to="/" replace />;
     else if (parentWaitExpired) view = <ThreadLoadFailedState error={new ThreadSyncError()} />;
   } else if (loadFailure !== null) {
