@@ -22,7 +22,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction, redoDepth } from "@tiptap/pm/history";
 import {
   AllSelection,
   EditorState,
@@ -1279,15 +1279,6 @@ const ComposerUndoGroupingExtension = Extension.create<
   addStorage() {
     return { previous: null };
   },
-  // With Caps Lock on, Shift+Z arrives as a lowercase z. ProseMirror retries an unhandled one
-  // without Shift, so a redo with nothing left to redo has to claim the key or it would undo.
-  addKeyboardShortcuts() {
-    const redo = () => {
-      this.editor.commands.redo();
-      return true;
-    };
-    return { "Shift-Mod-z": redo, "Shift-Mod-я": redo };
-  },
   dispatchTransaction({ transaction, next }) {
     this.storage.previous = groupUndoByChangeKind(transaction, this.storage.previous);
     next(transaction);
@@ -1863,6 +1854,16 @@ function ComposerPromptEditorTiptapInner(
               if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
                 event.preventDefault();
               }
+              return true;
+            }
+            // With Caps Lock on, Shift+Z arrives as a lowercase z. ProseMirror retries a redo with
+            // nothing left to redo without Shift, which would undo.
+            if (
+              event.shiftKey &&
+              (event.ctrlKey || event.metaKey) &&
+              (event.key === "z" || event.key === "я") &&
+              redoDepth(view.state) === 0
+            ) {
               return true;
             }
             if (!isRichTextFormattingShortcut(event)) return false;
