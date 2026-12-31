@@ -116,6 +116,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
 } from "../../state/threads.ts";
+import { useThreadSearch } from "../../state/threadList.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -915,6 +916,13 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
+  // Mounts older settled threads matching the mention, here and on linked machines, which shells
+  // may leave out.
+  const threadSearch = useThreadSearch(
+    trigger.kind === "path" ? [environmentId, ...linkedEnvironments.keys()] : [],
+    pathQuery,
+    { titlesOnly: true },
+  );
   const results: CommandItem[] =
     trigger.kind === "slash-command"
       ? slashItems({
@@ -992,7 +1000,10 @@ function MenuPopover(props: {
   const { items, trigger: settledTrigger } = settleComposerSearch({
     trigger,
     results,
-    isPending: pathSearch.isPending,
+    isPending:
+      pathSearch.isPending ||
+      threadSearch.isPending ||
+      (threadSearch.query !== "" && !threadSearch.isSettled),
   });
   const { onSettle } = props;
   // Search results from the server decide whether text typed past a space is still a name.
