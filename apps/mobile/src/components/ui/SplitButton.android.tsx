@@ -2,7 +2,6 @@ import {
   Box,
   DropdownMenu,
   Icon,
-  LoadingIndicator,
   RNHostView,
   Row,
   SplitButtonLayout,
@@ -21,6 +20,7 @@ import { useState } from "react";
 import { Pressable } from "react-native";
 
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
 import { Button } from "./Button";
 import { MenuPopupItems } from "./MenuPopup.android";
@@ -55,16 +55,24 @@ export function SplitButton(props: SplitButtonProps) {
     <Row verticalAlignment="center">
       {props.loading ? (
         <>
-          <LoadingIndicator
+          <RNHostView
+            key="loading"
+            matchContents
             modifiers={[size(mediumIconSize, mediumIconSize)]}
-            color={colors["--color-foreground-muted"]}
-          />
+          >
+            <AppActivityIndicator
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              size={mediumIconSize}
+              color={colors["--color-foreground-muted"]}
+            />
+          </RNHostView>
           <Box modifiers={[size(8 * scale, 1)]} />
         </>
       ) : props.icon ? (
         <>
           {/* The glyph host consumes touches, so it runs the action itself. */}
-          <RNHostView matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
+          <RNHostView key="icon" matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
             <Pressable
               accessible={false}
               disabled={!enabled}

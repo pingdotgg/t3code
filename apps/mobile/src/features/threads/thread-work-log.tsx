@@ -40,6 +40,7 @@ import {
 import {
   Animated as NativeAnimated,
   type ColorValue,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -136,7 +137,12 @@ import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { startShimmerSteps } from "./work-shimmer-steps";
+import { useAndroidLoadingAnimationActive } from "../../components/ui/androidLoadingAnimation";
+import {
+  readAndroidShimmerOpacity,
+  startShimmerSteps,
+  subscribeAndroidShimmerOpacity,
+} from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 const SHIMMER_WIDTH = 72;
@@ -286,7 +292,7 @@ function ShimmerWorkContent(props: {
   );
 }
 
-export function ShimmeringWorkContent(props: {
+interface ShimmeringWorkContentProps {
   readonly className?: string;
   readonly textClassName?: string;
   readonly compact?: boolean;
@@ -298,7 +304,53 @@ export function ShimmeringWorkContent(props: {
   readonly showIcon: boolean;
   readonly themeAppearance?: "light" | "dark";
   readonly toolIcon?: ToolActivityIcon;
-}) {
+}
+
+export function ShimmeringWorkContent(props: ShimmeringWorkContentProps) {
+  if (Platform.OS === "android") {
+    return <AndroidShimmeringWorkContent {...props} />;
+  }
+  return <IosShimmeringWorkContent {...props} />;
+}
+
+function AndroidShimmeringWorkContent(props: ShimmeringWorkContentProps) {
+  const shouldAnimate = useAndroidLoadingAnimationActive();
+  // Native from creation, so each opacity step updates alpha directly without
+  // MaskedView/SVG offscreen DstIn compositing or a duplicated content subtree.
+  const opacity = useAnimatedValue(1, { useNativeDriver: true });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the native opacity value to the shared Android shimmer pulse while visible and active, and resets on cleanup
+  useEffect(() => {
+    if (!shouldAnimate) {
+      opacity.setValue(1);
+      return;
+    }
+    opacity.setValue(readAndroidShimmerOpacity());
+    return subscribeAndroidShimmerOpacity((nextOpacity) => opacity.setValue(nextOpacity));
+  }, [opacity, shouldAnimate]);
+
+  return (
+    <View className={cn("min-w-0 flex-1 overflow-hidden", props.className)}>
+      <NativeAnimated.View style={{ opacity }}>
+        <ShimmerWorkContent
+          textClassName={props.textClassName}
+          compact={props.compact}
+          environmentId={props.environmentId}
+          highlighted={false}
+          icon={props.icon}
+          iconNode={props.iconNode}
+          iconSubtleColor={props.iconSubtleColor}
+          label={props.label}
+          showIcon={props.showIcon}
+          themeAppearance={props.themeAppearance}
+          toolIcon={props.toolIcon}
+        />
+      </NativeAnimated.View>
+    </View>
+  );
+}
+
+function IosShimmeringWorkContent(props: ShimmeringWorkContentProps) {
   const [availableWidth, setAvailableWidth] = useState(0);
   const [textWidth, setTextWidth] = useState(0);
   const appIsActive = useAppActive();
