@@ -85,6 +85,21 @@ export const SrpDiffPreflight = Schema.Struct({
   // readers treat absence as "clear". The engine always sends it.
   gate: Schema.optionalKey(Schema.Literals(["blocked", "clear"])),
   requiredAction: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  // Optional so older payloads still decode. Impact (EI-2): reached and
+  // untouched contracts with reasons, plus uncovered changed paths.
+  impact: Schema.optionalKey(
+    Schema.Struct({
+      reached: Schema.Array(
+        Schema.Struct({ contract: TrimmedNonEmptyString, reason: Schema.String }),
+      ),
+      untouched: Schema.Array(
+        Schema.Struct({ contract: TrimmedNonEmptyString, reason: Schema.String }),
+      ),
+      uncoveredPaths: Schema.Array(Schema.String),
+    }),
+  ),
+  /** Deterministic command that replays this preflight (EI-3). */
+  replayCommand: Schema.optionalKey(Schema.String),
 });
 export type SrpDiffPreflight = typeof SrpDiffPreflight.Type;
 

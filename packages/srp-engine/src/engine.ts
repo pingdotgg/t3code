@@ -24,8 +24,36 @@ export interface SrpContract {
   readonly consumers: readonly string[];
   readonly compatibility: string;
   readonly paths: readonly string[];
+  /** Declared capabilities (x-effects); undefined = undeclared, never "none". */
+  readonly effects?: readonly string[];
   readonly file: string;
 }
+
+export const SRP_EFFECTS = [
+  "filesystem",
+  "network",
+  "clock",
+  "random",
+  "environment",
+  "process",
+] as const;
+export type SrpEffect = (typeof SRP_EFFECTS)[number];
+
+/** Pattern evidence for an effect in added diff lines. Evidence, not proof. */
+const EFFECT_PATTERNS: ReadonlyArray<readonly [SrpEffect, RegExp]> = [
+  [
+    "filesystem",
+    /node:fs|from ["']fs["']|readFileSync|writeFileSync|createReadStream|createWriteStream/,
+  ],
+  ["network", /node:http|node:https|node:net|\bfetch\s*\(|WebSocket/],
+  ["clock", /Date\.now\s*\(|new Date\s*\(\s*\)|performance\.now\s*\(/],
+  ["random", /Math\.random\s*\(|randomUUID|getRandomValues|node:crypto/],
+  ["environment", /process\.env\b/],
+  ["process", /child_process|execSync|spawnSync|\bspawn\s*\(/],
+];
+
+export const detectEffects = (text: string): SrpEffect[] =>
+  EFFECT_PATTERNS.filter(([, re]) => re.test(text)).map(([effect]) => effect);
 
 export interface SrpReadResult {
   readonly status: "declared" | "no-declaration";
@@ -96,6 +124,11 @@ export interface PreflightWarning {
   readonly evidence: string;
 }
 
+export interface ImpactEntry {
+  readonly contract: string;
+  readonly reason: string;
+}
+
 export interface PreflightResult {
   readonly status: "declared" | "no-declaration";
   readonly touchedContracts: readonly string[];
@@ -105,6 +138,14 @@ export interface PreflightResult {
   readonly gate: "blocked" | "clear";
   /** What must happen before the change may proceed; null when clear. */
   readonly requiredAction: string | null;
+  /** EI-2: reached vs untouched contracts, each with its reason. */
+  readonly impact: {
+    readonly reached: readonly ImpactEntry[];
+    readonly untouched: readonly ImpactEntry[];
+    readonly uncoveredPaths: readonly string[];
+  };
+  /** EI-3: deterministic command that replays this preflight. */
+  readonly replayCommand: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -294,6 +335,9 @@ export const readSrp = (root: string): SrpReadResult => {
     compatibility:
       typeof record["compatibility"] === "string" ? record["compatibility"] : "unknown",
     paths: asStringArray(record["x-paths"] ?? record["paths"]),
+    ...(Array.isArray(record["x-effects"] ?? record["effects"])
+      ? { effects: asStringArray(record["x-effects"] ?? record["effects"]) }
+      : {}),
     file: typeof record["__file"] === "string" ? record["__file"] : "",
   }));
 
@@ -608,6 +652,34 @@ export interface GenerateOptions {
 
 const AUTHORITY_PATTERN = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
 
+/** Bounded pattern scan of a component's source files for effect evidence. */
+const detectComponentEffects = (root: string, componentPath: string): SrpEffect[] => {
+  const found = new Set<SrpEffect>();
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 4 || found.size === SRP_EFFECTS.length) return;
+    let entries: NodeFS.Dirent[];
+    try {
+      entries = NodeFS.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+      const full = NodePath.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, depth + 1);
+      else if (/\.(ts|tsx|js|jsx|mts|mjs)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
+        try {
+          for (const effect of detectEffects(NodeFS.readFileSync(full, "utf8"))) found.add(effect);
+        } catch {
+          // Unreadable file: no evidence either way; proposal stays partial.
+        }
+      }
+    }
+  };
+  walk(NodePath.join(root, componentPath), 0);
+  return SRP_EFFECTS.filter((effect) => found.has(effect));
+};
+
 export const generateProposal = (root: string, options: GenerateOptions = {}): Proposal => {
   const evidence = collectEvidence(root);
   const authority = options.authority ?? PROVISIONAL_AUTHORITY;
@@ -732,6 +804,9 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
       consumers,
       compatibility: "unknown",
       "x-paths": [`${component.path}/`],
+      // Proposed from import/use patterns in the component; a proposal for
+      // human approval, never owner-declared truth (EI-1.4).
+      "x-effects": detectComponentEffects(root, component.path),
       generated_by: SRP_GENERATED_BY,
       provenance: {
         source: component.source,
@@ -1025,8 +1100,14 @@ const pathUnderPrefix = (path: string, prefix: string): boolean => {
   return path === clean || path.startsWith(`${clean}/`);
 };
 
-export const preflight = (root: string, changedPaths: readonly string[]): PreflightResult => {
+export const preflight = (
+  root: string,
+  changedPaths: readonly string[],
+  addedLinesByPath: Readonly<Record<string, string>> = {},
+): PreflightResult => {
   const read = readSrp(root);
+  const replayFor = (paths: readonly string[]): string =>
+    `srp preflight ${paths.length > 0 ? paths.join(" ") : "(no changed paths)"}`;
   if (read.status === "no-declaration") {
     return {
       status: "no-declaration",
@@ -1035,6 +1116,8 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
       coveredBy: [],
       gate: "clear",
       requiredAction: null,
+      impact: { reached: [], untouched: [], uncoveredPaths: [] },
+      replayCommand: replayFor([...changedPaths].sort()),
     };
   }
   const touched = new Set<string>();
@@ -1052,6 +1135,21 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
       const hit = contract.paths.some((prefix) => pathUnderPrefix(normalized, prefix));
       if (!hit) continue;
       touched.add(contract.identity);
+      // EI-1: added lines exercising a capability the contract does not
+      // declare. Pattern evidence only; silence never certifies purity.
+      const added = addedLinesByPath[normalized];
+      if (added) {
+        for (const effect of detectEffects(added)) {
+          if (!(contract.effects ?? []).includes(effect)) {
+            warnings.push({
+              contract: contract.identity,
+              changedPath: normalized,
+              severity: "warning",
+              evidence: `${normalized} adds ${effect} usage under a path declared by ${contract.file}, but the contract ${contract.effects === undefined ? "declares no x-effects (undeclared, not none)" : `declares x-effects=[${contract.effects.join(", ")}]`}. Declare the effect in the contract or remove the usage; pattern detection is evidence, not proof of absence elsewhere.`,
+            });
+          }
+        }
+      }
       const covering = read.changes.filter(
         (change) =>
           asStringArray(change["affects"]).includes(contract.identity) && changeCovers(change),
@@ -1077,6 +1175,31 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
     }
   }
   const blocked = warnings.length > 0;
+  // EI-2 impact: reached and untouched, each with its reason; changed
+  // paths no contract covers are named, never silently skipped.
+  const coveredPaths = new Set<string>();
+  for (const normalized of normalizedPaths) {
+    if (read.contracts.some((c) => c.paths.some((prefix) => pathUnderPrefix(normalized, prefix))))
+      coveredPaths.add(normalized);
+  }
+  const impact = {
+    reached: read.contracts
+      .filter((c) => touched.has(c.identity))
+      .map((c) => ({
+        contract: c.identity,
+        reason: `changed path under declared prefix (${c.paths.join(", ")}) in ${c.file}`,
+      })),
+    untouched: read.contracts
+      .filter((c) => !touched.has(c.identity))
+      .map((c) => ({
+        contract: c.identity,
+        reason:
+          c.paths.length === 0
+            ? "no paths declared; reach is unknown, not zero"
+            : "no changed path under its declared prefixes",
+      })),
+    uncoveredPaths: normalizedPaths.filter((path) => !coveredPaths.has(path)),
+  };
   return {
     status: "declared",
     touchedContracts: [...touched].sort(),
@@ -1086,6 +1209,8 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
     requiredAction: blocked
       ? "Stop: a declared contract is touched without an approved covering System Change. Record a formal unknown or propose a System Change declaring compatibility and consumers, and get human approval before proceeding."
       : null,
+    impact,
+    replayCommand: replayFor(normalizedPaths),
   };
 };
 
@@ -1632,7 +1757,7 @@ export const buildAgentContext = (
             "Declared contracts:",
             ...read.contracts.map(
               (contract) =>
-                `- ${contextLine(contract.identity)} compatibility=${contextLine(contract.compatibility)} consumers=${contract.consumers.length} paths=${contract.paths.map(contextLine).join(", ") || "undeclared"}`,
+                `- ${contextLine(contract.identity)} compatibility=${contextLine(contract.compatibility)} consumers=${contract.consumers.length} paths=${contract.paths.map(contextLine).join(", ") || "undeclared"} effects=${contract.effects === undefined ? "undeclared" : contract.effects.map(contextLine).join(",") || "none-declared"}`,
             ),
           ]
         : [],
@@ -1712,9 +1837,25 @@ export const changedPathsFromDiff = (diff: string): string[] => {
   return [...paths].sort();
 };
 
+/** Added lines per file from a unified diff, for effect detection. */
+export const addedLinesFromDiff = (diff: string): Record<string, string> => {
+  const byPath: Record<string, string[]> = {};
+  let current: string | undefined;
+  for (const line of diff.split("\n")) {
+    const gitHeader = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (gitHeader?.[2]) {
+      current = normalizeChangedPath(gitHeader[2]);
+      continue;
+    }
+    if (line.startsWith("+++")) continue;
+    if (current && line.startsWith("+")) (byPath[current] ??= []).push(line.slice(1));
+  }
+  return Object.fromEntries(Object.entries(byPath).map(([k, v]) => [k, v.join("\n")]));
+};
+
 /** Preflight a unified diff directly; the native diff flow's entry point. */
 export const preflightDiff = (root: string, diff: string): PreflightResult =>
-  preflight(root, changedPathsFromDiff(diff));
+  preflight(root, changedPathsFromDiff(diff), addedLinesFromDiff(diff));
 
 /** Agent-context text for a working directory, empty when there is none. */
 export const buildAgentContextIfPresent = (cwd: string): string => {

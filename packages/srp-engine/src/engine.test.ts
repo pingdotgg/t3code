@@ -10,6 +10,7 @@ import {
   applyProposal,
   buildAgentContext,
   changedPathsFromDiff,
+  detectEffects,
   preflightDiff,
   findClearTextSecret,
   generateProposal,
@@ -512,5 +513,42 @@ describe("srp-engine", () => {
     expect(context.text).toContain("Context budget:");
     expect(context.budget.usedBytes).toBe(new TextEncoder().encode(context.text).length);
     expect(context.budget.maxBytes).toBe(3600);
+  });
+
+  it("effects: generation proposes x-effects, preflight flags undeclared usage, impact and replay declared", () => {
+    const root = fixtureRepo();
+    const proposal = generateProposal(root);
+    const generated = JSON.parse(proposal.files[".srp/contracts/contracts.json"] ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(Array.isArray(generated["x-effects"])).toBe(true);
+    applyProposal(root, proposal, { approved: true });
+    const diff = [
+      "diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts",
+      "+++ b/packages/contracts/src/index.ts",
+      "+export const load = () => fetch('https://example.invalid');",
+      "diff --git a/README.md b/README.md",
+      "+++ b/README.md",
+      "+docs",
+    ].join("\n");
+    const result = preflightDiff(root, diff);
+    expect(result.warnings.some((w) => w.evidence.includes("network"))).toBe(true);
+    expect(result.impact.reached.length).toBe(1);
+    expect(result.impact.reached[0]?.reason).toContain("declared prefix");
+    expect(result.impact.uncoveredPaths).toEqual(["README.md"]);
+    expect(result.replayCommand).toBe("srp preflight README.md packages/contracts/src/index.ts");
+    // Declaring the effect removes the effect warning (gate warning remains).
+    const contractPath = NodePath.join(root, ".srp", "contracts", "contracts.json");
+    const record = JSON.parse(NodeFS.readFileSync(contractPath, "utf8")) as Record<string, unknown>;
+    NodeFS.writeFileSync(contractPath, JSON.stringify({ ...record, "x-effects": ["network"] }));
+    const declared = preflightDiff(root, diff);
+    expect(declared.warnings.some((w) => w.evidence.includes("adds network"))).toBe(false);
+    expect(readSrp(root).contracts[0]?.effects).toEqual(["network"]);
+    expect(detectEffects("process.env.X; Date.now(); Math.random()")).toEqual([
+      "clock",
+      "random",
+      "environment",
+    ]);
   });
 });
