@@ -1,4 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import {
+  isPickedModelSuperseded,
+  scopedTargetId,
+  withPickedModel,
+} from "@t3tools/client-runtime/settings-models";
 import {
   modelSettingName,
   SOURCE_CONTROL_WRITING_STYLES,
@@ -9,7 +15,9 @@ import { SourceControlWritingStyleMode } from "@t3tools/contracts/settings";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 
+import { appAtomRegistry } from "../../../state/atom-registry";
 import { useEnvironmentServerConfig } from "../../../state/entities";
+import { pickedModelAtom, useRetirePickedModel } from "../pickedModel";
 import { uniformMobileSetting } from "../settings-scoped-server";
 import type { ScopedSettings } from "../useScopedSettingsTargets";
 import { SettingsRow } from "./SettingsRow";
@@ -159,7 +167,10 @@ function ModelRow(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const { setting, page } = props;
-  const { targets } = page.availability([setting]);
+  const { targets: saved } = page.availability([setting]);
+  const picked = useAtomValue(pickedModelAtom(setting));
+  useRetirePickedModel(setting, isPickedModelSuperseded(picked, saved, setting, scopedTargetId));
+  const targets = withPickedModel(saved, setting, scopedTargetId, picked);
   const target = targets[0];
   const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
   const mixed = scopedSettingsAreMixed(targets, [setting]);
@@ -189,8 +200,10 @@ function ModelRow(props: {
             ]
       }
       onSelect={(id) => {
-        if (id === "fallback") void page.write({ [setting]: null });
-        else navigation.navigate("SettingsModelPicker", { setting });
+        if (id === "fallback") {
+          appAtomRegistry.set(pickedModelAtom(setting), null);
+          void page.write({ [setting]: null });
+        } else navigation.navigate("SettingsModelPicker", { setting });
       }}
     />
   );

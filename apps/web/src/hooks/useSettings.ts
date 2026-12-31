@@ -22,6 +22,7 @@ import {
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import {
   applyModelWrites,
+  isModelWriteUnsent,
   type ModelPreferenceWrite,
   modelPickerWritesAtom,
   showModelWrite,
@@ -484,7 +485,7 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
 export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const registry = use(RegistryContext);
-  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  const save = useAtomCommand(serverEnvironment.updateSettings, "model favorites update");
   return async (provider: ProviderInstanceId, model: string) => {
     if (!environmentId) return;
     const settingsAtom = serverEnvironment.settingsValueAtom(environmentId);
@@ -520,13 +521,30 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
         },
       ],
     };
-    await showModelWrite(
+    const result = await showModelWrite(
       registry,
-      environmentId,
-      () => registry.get(settingsAtom),
+      {
+        environmentId,
+        connection: environmentCatalog.stateAtom(environmentId),
+        readSettings: () => registry.get(settingsAtom),
+        send: (next) => save({ environmentId, input: { patch: next } }),
+      },
       patch,
-      () => save(patch),
     );
+    // A star the environment had no connection for stays shown and is sent when it connects.
+    if (
+      AsyncResult.isFailure(result) &&
+      !isAtomCommandInterrupted(result) &&
+      !isModelWriteUnsent(result)
+    ) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Model preferences not saved")),
+        description:
+          error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : undefined,
+      });
+    }
   };
 }
 

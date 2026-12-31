@@ -1,7 +1,15 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -18,6 +26,7 @@ import {
   settleModelWrite,
   showModelWrite,
 } from "./providerModels.ts";
+import { EnvironmentRpcUnavailableError } from "./rpc/client.ts";
 
 const model = (slug: string, isCustom = false): ServerProviderModel => ({
   slug,
@@ -99,48 +108,133 @@ describe("provider models", () => {
     expect(outstandingModelWrites(answered, applyServerSettingsPatch(settings, patch))).toEqual([]);
   });
 
-  it("shows a picker's star while it saves, sends it once, and takes back a refused one", async () => {
-    const registry = AtomRegistry.make();
+  describe("a star in a model picker", () => {
     const provider = ProviderInstanceId.make("codex");
-    const patch = { setModelFavorites: [{ provider, model: "a", favorite: true }] };
-    let settings = { ...DEFAULT_SERVER_SETTINGS, favorites: [] };
-    const shown = () =>
-      applyModelWrites(settings, registry.get(modelPickerWritesAtom("env"))).favorites;
-    const send = (tag: "Success" | "Failure") => {
-      let sends = 0;
-      const reply = Promise.withResolvers<{ readonly _tag: string }>();
-      const done = showModelWrite(
-        registry,
-        "env",
-        () => settings,
-        patch,
-        () => {
-          sends += 1;
-          return reply.promise;
-        },
+    const star = (model: string, favorite = true) => ({
+      setModelFavorites: [{ provider, model, favorite }],
+    });
+    type Reply = AsyncResult.Success<void, unknown> | AsyncResult.Failure<void, unknown>;
+    const offline = (): Reply =>
+      AsyncResult.failure(
+        Cause.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: EnvironmentId.make("env"),
+            message: "not connected",
+          }),
+        ),
       );
-      return {
-        sends: () => sends,
-        finish: async () => {
-          reply.resolve({ _tag: tag });
-          await done;
+    const phase = (name: string) => AsyncResult.success({ phase: name });
+
+    function setup() {
+      const registry = AtomRegistry.make();
+      const connection = Atom.make(phase("connected")).pipe(Atom.keepAlive);
+      const state = { settings: { ...DEFAULT_SERVER_SETTINGS, favorites: [] } as ServerSettings };
+      const sent: ServerSettingsPatch[] = [];
+      let reply = (_patch: ServerSettingsPatch): Promise<Reply> =>
+        Promise.resolve(AsyncResult.success(undefined));
+      const target = {
+        environmentId: "env",
+        connection,
+        readSettings: () => state.settings,
+        send: (patch: ServerSettingsPatch) => {
+          sent.push(patch);
+          return reply(patch);
         },
       };
-    };
+      return {
+        registry,
+        state,
+        sent,
+        tap: (patch: ServerSettingsPatch) => showModelWrite(registry, target, patch),
+        answer: (next: typeof reply) => {
+          reply = next;
+        },
+        connect: (name: string) => registry.set(connection, phase(name)),
+        writes: () => registry.get(modelPickerWritesAtom("env")),
+        shown: () =>
+          applyModelWrites(state.settings, registry.get(modelPickerWritesAtom("env"))).favorites,
+      };
+    }
 
-    const refused = send("Failure");
-    expect(shown()).toEqual([{ provider, model: "a" }]);
-    await refused.finish();
-    expect(refused.sends()).toBe(1);
-    expect(shown()).toEqual([]);
-    expect(applyModelWrites(settings, registry.get(modelPickerWritesAtom("env")))).toBe(settings);
+    it("shows while it saves, is sent once, and is taken back when refused", async () => {
+      const { tap, answer, sent, shown, writes, state } = setup();
+      const reply = Promise.withResolvers<Reply>();
+      answer(() => reply.promise);
+      const refused = tap(star("a"));
+      expect(shown()).toEqual([{ provider, model: "a" }]);
+      reply.resolve(AsyncResult.failure(Cause.fail(new Error("settings:write required"))));
+      await refused;
+      expect(sent).toHaveLength(1);
+      expect(writes()).toEqual([]);
 
-    const saved = send("Success");
-    await saved.finish();
-    expect(shown()).toEqual([{ provider, model: "a" }]);
-    // Another client's later change shows once the settings stream moves on.
-    settings = { ...settings, favorites: [] };
-    expect(shown()).toEqual([]);
+      answer(() => Promise.resolve(AsyncResult.success(undefined)));
+      await tap(star("a"));
+      expect(shown()).toEqual([{ provider, model: "a" }]);
+      // Another client's later change shows once the settings stream moves on.
+      state.settings = { ...state.settings, favorites: [] };
+      expect(shown()).toEqual([]);
+    });
+
+    it("keeps no stand-in once the settings already show it", async () => {
+      const { tap, answer, writes, state } = setup();
+      answer((patch) => {
+        state.settings = applyServerSettingsPatch(state.settings, patch);
+        return Promise.resolve(AsyncResult.success(undefined));
+      });
+      await tap(star("a"));
+      expect(writes()).toEqual([]);
+      expect(applyModelWrites(state.settings, writes())).toBe(state.settings);
+    });
+
+    it("sends the last choice made without a connection once, when it connects", async () => {
+      const { tap, answer, connect, sent, shown, writes, state } = setup();
+      connect("disconnected");
+      answer(() => Promise.resolve(offline()));
+      await tap(star("a"));
+      await tap(star("b"));
+      await tap(star("a", false));
+      await tap(star("a"));
+      expect(sent).toHaveLength(4);
+      expect(shown()).toEqual([
+        { provider, model: "b" },
+        { provider, model: "a" },
+      ]);
+      expect(writes()).toHaveLength(2);
+
+      // Another device starred b meanwhile, so only a is still to be sent.
+      state.settings = { ...state.settings, favorites: [{ provider, model: "b" }] };
+      answer((patch) => {
+        state.settings = applyServerSettingsPatch(state.settings, patch);
+        return Promise.resolve(AsyncResult.success(undefined));
+      });
+      connect("connected");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(sent.slice(4)).toEqual([
+        { setModelFavorites: [{ provider, model: "a", favorite: true }] },
+      ]);
+      expect(writes()).toEqual([]);
+      expect(state.settings.favorites).toEqual([
+        { provider, model: "b" },
+        { provider, model: "a" },
+      ]);
+      // Later connections have nothing left to send.
+      connect("disconnected");
+      connect("connected");
+      await Promise.resolve();
+      expect(sent).toHaveLength(5);
+    });
+
+    it("never sends again a request that may have reached the server", async () => {
+      const { tap, answer, connect, sent, writes } = setup();
+      answer(() => Promise.resolve(AsyncResult.failure(Cause.fail(new Error("socket closed")))));
+      await tap(star("a"));
+      expect(writes()).toEqual([]);
+      connect("disconnected");
+      connect("connected");
+      await Promise.resolve();
+      expect(sent).toHaveLength(1);
+    });
   });
 
   it("keeps the other favorites a device saved when a custom model is removed first", () => {

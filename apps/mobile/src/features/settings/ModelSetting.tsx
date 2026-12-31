@@ -4,18 +4,19 @@ import {
   describeModelSetting,
   type ModelSettingKey,
   offersPickedModel,
-  type PickedModelSetting,
-  savedModelSettings,
-  showsPickedModelSetting,
+  isPickedModelSuperseded,
+  type ModelSettingTarget,
+  pickModel,
+  pickTargetId,
+  showsPickedModel,
   skipTargetsWithoutModel,
   textGenerationConfig,
   UNSET_MODEL_LABELS,
   unsetModelSetting,
-  withPickedModelSetting,
+  withPickedModel,
 } from "@t3tools/client-runtime/settings-models";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { useGT, useMessages } from "gt-react-native";
-import * as Atom from "effect/reactivity/Atom";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
@@ -24,6 +25,7 @@ import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
+import { pickedModelAtom, useRetirePickedModel } from "./pickedModel";
 import {
   planServerSettingsWrites,
   type ScopedMobileSettingsTarget,
@@ -31,17 +33,15 @@ import {
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 import { useSettingsWriter } from "./useSettingsWriter";
 
-// Outlives the picker, so the row and a reopened picker show a pick the server has not reported.
-const pickedModelAtom = Atom.family((setting: ModelSettingKey) =>
-  Atom.make<PickedModelSetting | null>(null).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`mobile:settings-picked-model:${setting}`),
-  ),
-);
 // One save at a time per setting, also across a closed and reopened picker.
 const pickedModelSaves = new Map<ModelSettingKey, Promise<unknown>>();
 
-function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) {
+const modelTargetId = ({ environmentId, projectId }: ModelSettingTarget) =>
+  pickTargetId(environmentId, projectId);
+
+function useModelSettingTargets(
+  targets: readonly ScopedMobileSettingsTarget[],
+): ReadonlyArray<ModelSettingTarget> {
   const configs = useAtomValue(environmentServerConfigsAtom);
   return targets.map(({ environment, projectId, settings }) => ({
     environmentId: environment.environmentId,
@@ -63,8 +63,13 @@ export function ModelSettingRow(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const picked = useAtomValue(pickedModelAtom(props.setting));
+  const modelTargets = useModelSettingTargets(props.targets);
+  useRetirePickedModel(
+    props.setting,
+    isPickedModelSuperseded(picked, modelTargets, props.setting, modelTargetId),
+  );
   const { value, note } = describeModelSetting(
-    withPickedModelSetting(useModelSettingTargets(props.targets), props.setting, picked),
+    withPickedModel(modelTargets, props.setting, modelTargetId, picked),
     props.setting,
     m,
   );
@@ -97,7 +102,9 @@ export function SettingsModelRouteScreen({
   const shownModels = modelTargets[0];
   // Shown ahead of the server, so a second option changed right away builds on the first.
   const [storedPick, setPicked] = useAtom(pickedModelAtom(setting));
-  const picked = showsPickedModelSetting(storedPick, modelTargets, setting) ? storedPick : null;
+  const picked = showsPickedModel(storedPick, modelTargets, setting, modelTargetId)
+    ? storedPick
+    : null;
   const selection = picked === null ? saved.selection : picked.selection;
   const writeSettings = useSettingsWriter();
   const save = (next: ModelSelection | null) => {
@@ -112,12 +119,7 @@ export function SettingsModelRouteScreen({
         : offersPickedModel({ shown: shownModels, selection: next, textGeneration }),
       m,
     );
-    const pick = {
-      selection: next,
-      keeps,
-      from: savedModelSettings(modelTargets, setting),
-      landed: false,
-    };
+    const pick = pickModel(modelTargets, setting, modelTargetId, next, keeps);
     setPicked(pick);
     if (note !== null) Dialog.alert(note);
     const plan = (current: typeof targets) =>

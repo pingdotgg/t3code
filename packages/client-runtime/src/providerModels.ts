@@ -14,6 +14,9 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, type Msg, msg, part, plural } from "gt-i18n";
@@ -22,6 +25,7 @@ import { readInstanceCustomModels, supportsCustomModels } from "./customModelEdi
 import { sortModelsForProviderInstance } from "./modelOrdering.ts";
 import { isReasoningControl } from "./modelTraits.ts";
 import type { ProviderInstanceDescription } from "./providerInstanceSettings.ts";
+import { EnvironmentRpcUnavailableError } from "./rpc/client.ts";
 
 const FILTER_THRESHOLD = 8;
 const FOLD_ROWS = 20;
@@ -240,6 +244,8 @@ export interface ModelPreferenceWrite {
   readonly patch: ServerSettingsPatch;
   /** The settings as they were when the environment took it, or null while it's on its way. */
   readonly saved: SavedModelLists | null;
+  /** A star no connection took. It was never sent, and goes out once when the environment connects. */
+  readonly unsent?: true;
 }
 
 /** Drops what the settings have shown since. Returns `writes` itself when nothing did. */
@@ -266,15 +272,26 @@ export const settleModelWrite = (
     write.patch !== patch ? [write] : saved === null ? [] : [{ patch, saved }],
   );
 
+const appliedModelWrites = new WeakMap<
+  ServerSettings,
+  { readonly writes: ReadonlyArray<ModelPreferenceWrite>; readonly applied: ServerSettings }
+>();
+
 /** The settings with the writes they do not show yet. Returns `settings` itself when none is left. */
 export function applyModelWrites(
   settings: ServerSettings,
   writes: ReadonlyArray<ModelPreferenceWrite>,
 ): ServerSettings {
-  return outstandingModelWrites(writes, settings).reduce(
-    (applied, { patch }) => applyServerSettingsPatch(applied, patch),
+  if (writes.length === 0) return settings;
+  // A picker renders far more often than its settings or writes change.
+  const cached = appliedModelWrites.get(settings);
+  if (cached?.writes === writes) return cached.applied;
+  const applied = outstandingModelWrites(writes, settings).reduce(
+    (current, { patch }) => applyServerSettingsPatch(current, patch),
     settings,
   );
+  appliedModelWrites.set(settings, { writes, applied });
+  return applied;
 }
 
 /** An environment's writes from its model pickers, shared so each of them shows a star at once. */
@@ -285,33 +302,183 @@ export const modelPickerWritesAtom = Atom.family((environmentId: string) =>
   ),
 );
 
-/** Shows `patch` while `send` runs, then until the settings catch up. A failed one is taken back. */
-export async function showModelWrite<A extends { readonly _tag: string } | undefined>(
+type FavoriteChange = NonNullable<ServerSettingsPatch["setModelFavorites"]>[number];
+const favoriteChangeKey = ({ provider, model }: FavoriteChange) =>
+  JSON.stringify([provider, model]);
+
+/** Whether the patch only stars and unstars, and the settings already hold each of its choices. */
+function showsFavoriteChanges(settings: SavedModelLists, patch: ServerSettingsPatch): boolean {
+  const { favorites } = settings;
+  const { setModelFavorites, migrateModelPreferences: _migration, ...others } = patch;
+  return (
+    setModelFavorites !== undefined &&
+    favorites !== null &&
+    Object.keys(others).length === 0 &&
+    setModelFavorites.every(
+      (change) =>
+        favorites.some(
+          (favorite) => favorite.provider === change.provider && favorite.model === change.model,
+        ) === change.favorite,
+    )
+  );
+}
+
+type ModelWriteResult =
+  | { readonly _tag: "Success" }
+  | { readonly _tag: "Failure"; readonly cause: Cause.Cause<unknown> }
+  | undefined;
+
+const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+
+/** The environment had no connection, so the write never left this device. */
+export function isModelWriteUnsent(result: ModelWriteResult): boolean {
+  if (result?._tag !== "Failure") return false;
+  const error = Cause.squash(result.cause);
+  return isUnavailable(error) && error.outcomeUnknown !== true;
+}
+
+export interface ModelWriteTarget<A extends ModelWriteResult> {
+  readonly environmentId: string;
+  /** Watched only while a star waits for the environment to connect. */
+  readonly connection: Atom.Atom<AsyncResult.AsyncResult<{ readonly phase: string }, unknown>>;
+  readonly readSettings: () => SavedModelLists | null | undefined;
+  readonly send: (patch: ServerSettingsPatch) => Promise<A>;
+}
+
+const settleShownWrite = <A extends ModelWriteResult>(
   registry: AtomRegistry.AtomRegistry,
-  environmentId: string,
-  readSettings: () => SavedModelLists | null | undefined,
+  target: ModelWriteTarget<A>,
   patch: ServerSettingsPatch,
-  send: () => Promise<A>,
+  result: ModelWriteResult,
+) => {
+  const writes = modelPickerWritesAtom(target.environmentId);
+  const settings = target.readSettings() ?? null;
+  registry.set(
+    writes,
+    settleModelWrite(
+      registry.get(writes),
+      patch,
+      // Settings that already show it need no stand-in.
+      result?._tag === "Success" && settings !== null && !showsFavoriteChanges(settings, patch)
+        ? settings
+        : null,
+    ),
+  );
+};
+
+const waitingForConnection = new WeakMap<AtomRegistry.AtomRegistry, Set<string>>();
+
+/**
+ * Sends the stars that never left the device once the environment connects: the latest choice per
+ * model, in one request, without the ones its settings already hold. A request that may have
+ * reached the server is never sent again.
+ */
+function sendUnsentOnConnect<A extends ModelWriteResult>(
+  registry: AtomRegistry.AtomRegistry,
+  target: ModelWriteTarget<A>,
+): void {
+  let waiting = waitingForConnection.get(registry);
+  if (waiting === undefined) waitingForConnection.set(registry, (waiting = new Set()));
+  if (waiting.has(target.environmentId)) return;
+  waiting.add(target.environmentId);
+  const writes = modelPickerWritesAtom(target.environmentId);
+  let sending = false;
+  const attempt = async (connection: Atom.Type<ModelWriteTarget<A>["connection"]>) => {
+    if (sending || !AsyncResult.isSuccess(connection) || connection.value.phase !== "connected") {
+      return;
+    }
+    const unsent = registry.get(writes).filter((write) => write.unsent);
+    const settings = target.readSettings();
+    const changes = new Map<string, FavoriteChange>();
+    for (const { patch } of unsent) {
+      for (const change of patch.setModelFavorites ?? []) {
+        changes.set(favoriteChangeKey(change), change);
+      }
+    }
+    const migration = unsent.find(({ patch }) => patch.migrateModelPreferences)?.patch
+      .migrateModelPreferences;
+    // What the environment's settings hold by now needs no request.
+    const open = [...changes.values()].filter(
+      (change) =>
+        settings == null || !showsFavoriteChanges(settings, { setModelFavorites: [change] }),
+    );
+    const patch: ServerSettingsPatch = {
+      ...(migration !== undefined && settings?.favorites == null
+        ? { migrateModelPreferences: migration }
+        : {}),
+      setModelFavorites: open,
+    };
+    const held = open.length === 0;
+    registry.set(writes, [
+      ...registry.get(writes).filter((write) => !write.unsent),
+      ...(held ? [] : [{ patch, saved: null }]),
+    ]);
+    if (!held) {
+      sending = true;
+      const result = await target.send(patch);
+      sending = false;
+      if (isModelWriteUnsent(result)) {
+        registry.set(
+          writes,
+          registry
+            .get(writes)
+            .map((write) => (write.patch === patch ? { ...write, unsent: true as const } : write)),
+        );
+      } else {
+        settleShownWrite(registry, target, patch, result);
+      }
+    }
+    if (registry.get(writes).some((write) => write.unsent)) return;
+    stop();
+    waiting.delete(target.environmentId);
+  };
+  const stop = registry.subscribe(target.connection, (connection) => void attempt(connection));
+  void attempt(registry.get(target.connection));
+}
+
+/**
+ * Shows `patch` while it is sent, then until the settings catch up. A refused or failed one is
+ * taken back. A star the environment had no connection for stays and is sent when it connects.
+ */
+export async function showModelWrite<A extends ModelWriteResult>(
+  registry: AtomRegistry.AtomRegistry,
+  target: ModelWriteTarget<A>,
+  patch: ServerSettingsPatch,
 ): Promise<A> {
-  const writes = modelPickerWritesAtom(environmentId);
-  const settings = readSettings();
+  const writes = modelPickerWritesAtom(target.environmentId);
+  const settings = target.readSettings();
   registry.set(writes, [
     ...(settings ? outstandingModelWrites(registry.get(writes), settings) : registry.get(writes)),
     { patch, saved: null },
   ]);
   let result: A | undefined;
   try {
-    result = await send();
+    result = await target.send(patch);
     return result;
   } finally {
-    registry.set(
-      writes,
-      settleModelWrite(
-        registry.get(writes),
-        patch,
-        result?._tag === "Success" ? (readSettings() ?? null) : null,
-      ),
-    );
+    const stars = patch.setModelFavorites;
+    if (stars !== undefined && isModelWriteUnsent(result)) {
+      // Only the latest unsent choice for a model is kept.
+      const replaced = new Set(stars.map(favoriteChangeKey));
+      registry.set(
+        writes,
+        registry
+          .get(writes)
+          .flatMap((write): ModelPreferenceWrite[] =>
+            write.patch === patch
+              ? [{ patch, saved: null, unsent: true }]
+              : write.unsent === true &&
+                  (write.patch.setModelFavorites ?? []).every((change) =>
+                    replaced.has(favoriteChangeKey(change)),
+                  )
+                ? []
+                : [write],
+          ),
+      );
+      sendUnsentOnConnect(registry, target);
+    } else {
+      settleShownWrite(registry, target, patch, result);
+    }
   }
 }
 

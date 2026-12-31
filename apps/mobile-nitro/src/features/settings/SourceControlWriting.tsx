@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import {
+  isPickedModelSuperseded,
+  type PickedModel,
+  pickModel,
+  scopedTargetId,
+  withPickedModel,
+} from "@t3tools/client-runtime/settings-models";
 import { SettingSwitch } from "./SettingSwitch.tsx";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
@@ -189,11 +196,15 @@ function ModelRow(props: {
   useLayoutEffect(() => {
     latest.current = page;
   });
-  const target = targets[0];
+  // Shown ahead of the server, on the row and in a reopened picker.
+  const [picked, setPicked] = useState<PickedModel | null>(null);
+  if (isPickedModelSuperseded(picked, targets, setting, scopedTargetId)) setPicked(null);
+  const shown = withPickedModel(targets, setting, scopedTargetId, picked);
+  const target = shown[0];
   const config = useAtomValue(
     serverEnvironment.configValueAtom(target?.environment.environmentId ?? null),
   );
-  const mixed = scopedSettingsAreMixed(targets, [setting]);
+  const mixed = scopedSettingsAreMixed(shown, [setting]);
   const selection = target?.settings[setting] ?? null;
   const name = target && selection ? modelSettingName(config?.providers, selection) : null;
   const pick = (next: ModelSelection) => {
@@ -202,7 +213,16 @@ function ModelRow(props: {
     const lacking = targetsWithoutModel(open, readProviders, setting, next);
     const note = modelKeptNote(open, lacking, mNow);
     const able = open.filter((candidate) => !lacking.includes(candidate));
-    if (able.length > 0) void current.write({ [setting]: next }, able);
+    if (able.length > 0) {
+      const made = pickModel(open, setting, scopedTargetId, next, (candidate) =>
+        lacking.includes(candidate),
+      );
+      setPicked(made);
+      void current.write({ [setting]: next }, able).then((landed) =>
+        // A later pick is still to be saved, and stays shown.
+        setPicked((now) => (now !== made ? now : landed ? { ...made, landed: true } : null)),
+      );
+    }
     if (note !== null) setTimeout(() => void showAlert(note, ""), SHEET_CLOSE_MS);
   };
   return (
@@ -235,6 +255,7 @@ function ModelRow(props: {
           ]}
           onSelect={(id) => {
             if (id === "fallback") {
+              setPicked(null);
               void page.write({ [setting]: null });
             } else if (target) {
               openModelPickerForDraft({

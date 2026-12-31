@@ -10,6 +10,7 @@ import {
   AVAILABLE_CONNECTION_STATE,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -265,6 +266,47 @@ describe("environment favorite toggles", () => {
     await act(() => clicked);
     expect(writes).toHaveLength(1);
     expect(pressed()).toBe("false");
+  });
+  it("keeps a star tapped without a connection and sends it once when it connects", async () => {
+    await using fixture = await setup();
+    const { registry, writes, mount, click, pressed } = fixture;
+    const connection = Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(
+      AsyncResult.success(AVAILABLE_CONNECTION_STATE),
+    );
+    state.connections.set(primaryId, connection);
+    state.persist.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: primaryId,
+            message: "not connected",
+          }),
+        ),
+      ),
+    );
+    await mount();
+    await act(() => click());
+    expect(pressed()).toBe("true");
+    expect(writes).toHaveLength(0);
+
+    await act(async () =>
+      registry.set(
+        connection,
+        AsyncResult.success({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          generation: 1,
+          phase: "connected",
+        }),
+      ),
+    );
+    expect(writes.map((write) => write.patch.setModelFavorites)).toEqual([
+      [{ provider, model, favorite: true }],
+    ]);
+    writes[0]!.finish();
+    await act(async () => {});
+    expect(pressed()).toBe("true");
+    expect(writes).toHaveLength(1);
   });
 });
 

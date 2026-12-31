@@ -3,12 +3,15 @@ import {
   describeModelSetting,
   type ModelSettingKey,
   offersPickedModel,
-  type PickedModelSetting,
-  savedModelSettings,
+  isPickedModelSuperseded,
+  type ModelSettingTarget,
+  type PickedModel,
+  pickModel,
+  pickTargetId,
   skipTargetsWithoutModel,
   UNSET_MODEL_LABELS,
   unsetModelSetting,
-  withPickedModelSetting,
+  withPickedModel,
 } from "@t3tools/client-runtime/settings-models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -37,6 +40,9 @@ const providersAtom = Atom.family((environmentIds: string) =>
   ).pipe(Atom.withLabel(`nitro:settings-providers:${environmentIds}`)),
 );
 
+const modelTargetId = ({ environmentId, projectId }: ModelSettingTarget) =>
+  pickTargetId(environmentId, projectId);
+
 /** The model saved on every target, opening the picker. */
 export function ModelSettingRow(props: {
   readonly icon: string;
@@ -52,16 +58,19 @@ export function ModelSettingRow(props: {
   const providers = useAtomValue(
     providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
   );
-  const savedTargets = targets.map(({ environment, projectId, settings }, index) => ({
-    environmentId: environment.environmentId,
-    label: environment.label,
-    projectId,
-    settings,
-    providers: providers[index] ?? null,
-  }));
+  const savedTargets: ReadonlyArray<ModelSettingTarget> = targets.map(
+    ({ environment, projectId, settings }, index) => ({
+      environmentId: environment.environmentId,
+      label: environment.label,
+      projectId,
+      settings,
+      providers: providers[index] ?? null,
+    }),
+  );
   // Shown ahead of the server, on the row and in a reopened picker.
-  const [picked, setPicked] = useState<PickedModelSetting | null>(null);
-  const modelTargets = withPickedModelSetting(savedTargets, setting, picked);
+  const [picked, setPicked] = useState<PickedModel | null>(null);
+  if (isPickedModelSuperseded(picked, savedTargets, setting, modelTargetId)) setPicked(null);
+  const modelTargets = withPickedModel(savedTargets, setting, modelTargetId, picked);
   const { selection, unset, value, note } = describeModelSetting(modelTargets, setting, m);
   // The picker stays open over later renders. Its picks are checked for and saved to the
   // environments selected by then.
@@ -69,14 +78,13 @@ export function ModelSettingRow(props: {
   useLayoutEffect(() => {
     latest.current = { savedTargets, modelTargets, onChange: props.onChange };
   });
-  const pick = (next: ModelSelection | null, keeps: PickedModelSetting["keeps"] = () => false) => {
+  const pick = (
+    next: ModelSelection | null,
+    keeps: (target: Pick<ModelSettingTarget, "environmentId" | "projectId">) => boolean = () =>
+      false,
+  ) => {
     const current = latest.current;
-    const made = {
-      selection: next,
-      keeps,
-      from: savedModelSettings(current.savedTargets, setting),
-      landed: false,
-    };
+    const made = pickModel(current.savedTargets, setting, modelTargetId, next, keeps);
     setPicked(made);
     void current
       .onChange({ [setting]: next ?? unsetModelSetting(setting) }, ({ environment, projectId }) =>

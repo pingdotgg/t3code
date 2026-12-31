@@ -237,59 +237,93 @@ export function skipTargetsWithoutModel<
   };
 }
 
-type PickTarget = Pick<ModelSettingTarget, "environmentId" | "projectId" | "settings">;
+/** Names what a picked model is saved to: an environment, or one of its projects. */
+export const pickTargetId = (environmentId: string, projectId: string | null): string =>
+  JSON.stringify([environmentId, projectId]);
 
-const pickTargetKey = ({
-  environmentId,
-  projectId,
-}: Pick<PickTarget, "environmentId" | "projectId">) => JSON.stringify([environmentId, projectId]);
+/** `pickTargetId` of a target that carries its environment whole. */
+export const scopedTargetId = (target: {
+  readonly environment: { readonly environmentId: string };
+  readonly projectId: string | null;
+}): string => pickTargetId(target.environment.environmentId, target.projectId);
 
 /** A model picked for a setting, shown on its row and picker ahead of the saved settings. */
-export interface PickedModelSetting {
+export interface PickedModel {
   readonly selection: ModelSelection | null;
-  readonly keeps: (target: Pick<PickTarget, "environmentId" | "projectId">) => boolean;
+  /** The targets that keep the model they have saved. */
+  readonly kept: ReadonlySet<string>;
   /** What each target had saved when the pick was made. */
   readonly from: ReadonlyMap<string, ModelSelection | null>;
   /** False while the save is on its way. */
   readonly landed: boolean;
 }
 
-/** The setting as each target has it saved, for a pick made now. */
-export const savedModelSettings = (
-  targets: ReadonlyArray<PickTarget>,
-  key: ModelSettingKey,
-): PickedModelSetting["from"] =>
-  new Map(targets.map((target) => [pickTargetKey(target), target.settings[key]]));
+type PickedModelTarget<Key extends string> = {
+  readonly settings: { readonly [K in Key]?: ModelSelection | null };
+};
+
+const savedModel = <Key extends string>(target: PickedModelTarget<Key>, key: Key) => {
+  const settings: { readonly [name: string]: ModelSelection | null | undefined } = target.settings;
+  return settings[key] ?? null;
+};
+
+/** A pick made now for `targets`, to show until `isPickedModelSuperseded` says to drop it. */
+export const pickModel = <Key extends string, Target extends PickedModelTarget<Key>>(
+  targets: ReadonlyArray<Target>,
+  key: Key,
+  id: (target: Target) => string,
+  selection: ModelSelection | null,
+  keeps: (target: Target) => boolean = () => false,
+): PickedModel => ({
+  selection,
+  kept: new Set(targets.filter(keeps).map(id)),
+  from: new Map(targets.map((target) => [id(target), savedModel(target, key)])),
+  landed: false,
+});
 
 /**
- * Whether the pick still stands in for the saved setting: it was made for these targets and, once
- * its save landed, none of them has reported another value, the pick or a change made elsewhere.
+ * Whether the pick stands in for the saved setting: it was made for these targets and, once its
+ * save landed, none of them has reported another value, the pick or a change made elsewhere.
  */
-export const showsPickedModelSetting = (
-  picked: PickedModelSetting | null,
-  targets: ReadonlyArray<PickTarget>,
-  key: ModelSettingKey,
-): picked is PickedModelSetting =>
+export const showsPickedModel = <Key extends string, Target extends PickedModelTarget<Key>>(
+  picked: PickedModel | null,
+  targets: ReadonlyArray<Target>,
+  key: Key,
+  id: (target: Target) => string,
+): picked is PickedModel =>
   picked !== null &&
   picked.from.size === targets.length &&
   targets.every((target) => {
-    const from = picked.from.get(pickTargetKey(target));
+    const from = picked.from.get(id(target));
     return (
       from !== undefined &&
-      (!picked.landed || picked.keeps(target) || Equal.equals(target.settings[key], from))
+      (!picked.landed || picked.kept.has(id(target)) || Equal.equals(savedModel(target, key), from))
     );
   });
 
-/** The targets with a pick that still stands in place of what they have saved. */
-export function withPickedModelSetting<Target extends PickTarget>(
+/**
+ * A landed pick the settings have moved past. Its holder drops it for good then: kept, it would
+ * show again when the setting returns to the value it had before the pick.
+ */
+export const isPickedModelSuperseded = <Key extends string, Target extends PickedModelTarget<Key>>(
+  picked: PickedModel | null,
   targets: ReadonlyArray<Target>,
-  key: ModelSettingKey,
-  picked: PickedModelSetting | null,
+  key: Key,
+  id: (target: Target) => string,
+): boolean => picked !== null && picked.landed && !showsPickedModel(picked, targets, key, id);
+
+/** The targets with a pick that still stands in place of what they have saved. */
+export function withPickedModel<Key extends string, Target extends PickedModelTarget<Key>>(
+  targets: ReadonlyArray<Target>,
+  key: Key,
+  id: (target: Target) => string,
+  picked: PickedModel | null,
 ): ReadonlyArray<Target> {
-  if (!showsPickedModelSetting(picked, targets, key)) return targets;
-  const value = picked.selection ?? unsetModelSetting(key);
+  if (!showsPickedModel(picked, targets, key, id)) return targets;
   return targets.map((target) =>
-    picked.keeps(target) ? target : { ...target, settings: { ...target.settings, [key]: value } },
+    picked.kept.has(id(target))
+      ? target
+      : { ...target, settings: { ...target.settings, [key]: picked.selection } },
   );
 }
 

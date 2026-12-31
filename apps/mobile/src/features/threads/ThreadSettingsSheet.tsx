@@ -482,10 +482,13 @@ function ThreadSettingsSessionProvider(
     void Haptics.selectionAsync();
     await showModelWrite(
       registry,
-      environmentId,
-      () => registry.get(environmentServerConfigsAtom).get(environmentId)?.settings,
+      {
+        environmentId,
+        connection: environmentCatalog.stateAtom(environmentId),
+        readSettings: () => registry.get(environmentServerConfigsAtom).get(environmentId)?.settings,
+        send: (next) => saveSettings({ environmentId, input: { patch: next } }),
+      },
       patch,
-      () => saveSettings({ environmentId, input: { patch } }),
     );
   };
   const [searchQuery, setSearchQuery] = useState("");

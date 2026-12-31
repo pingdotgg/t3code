@@ -8,10 +8,12 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   describeModelSetting,
   type ModelSettingTarget,
+  isPickedModelSuperseded,
   offersPickedModel,
-  savedModelSettings,
+  pickModel,
+  pickTargetId,
   skipTargetsWithoutModel,
-  withPickedModelSetting,
+  withPickedModel,
 } from "./settingsModels.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -65,33 +67,39 @@ describe("a model setting over several environments", () => {
     expect(skipped([custom, target("Laptop")], "my-model")).toContain("unavailable on Laptop");
   });
 
-  it("shows a picked model until the settings report it or a later change", () => {
+  it("shows a picked model until the settings move past it, and never again after", () => {
     const key = "defaultModelSelection";
+    const id = ({ environmentId, projectId }: ModelSettingTarget) =>
+      pickTargetId(environmentId, projectId);
     const sonnet: ModelSelection = { instanceId: claude, model: "sonnet" };
-    const before = [target("Laptop", { [key]: selection }), target("Studio", { [key]: selection })];
-    const keeps = ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
-      environmentId === EnvironmentId.make("Studio");
-    const sent = {
-      selection: sonnet,
-      keeps,
-      from: savedModelSettings(before, key),
-      landed: false,
-    };
     const models = (targets: ReadonlyArray<ModelSettingTarget>) =>
-      targets.map(({ settings }) => settings[key]?.model);
+      targets.map(({ settings }) => settings[key]?.model ?? null);
+    const both = (laptop: ModelSelection | null) => [
+      target("Laptop", { [key]: laptop }),
+      target("Studio", { [key]: selection }),
+    ];
+    const before = both(null);
+    const sent = pickModel(before, key, id, sonnet, ({ label }) => label === "Studio");
 
-    expect(models(withPickedModelSetting(before, key, sent))).toEqual(["sonnet", "opus"]);
-    expect(withPickedModelSetting(before, key, null)).toBe(before);
+    expect(models(withPickedModel(before, key, id, sent))).toEqual(["sonnet", "opus"]);
+    expect(withPickedModel(before, key, id, null)).toBe(before);
     // Made for other environments than the ones selected now.
-    expect(withPickedModelSetting([before[0]!], key, sent)).toHaveLength(1);
-    expect(models(withPickedModelSetting([before[0]!], key, sent))).toEqual(["opus"]);
-
-    const landed = { ...sent, landed: true };
-    expect(models(withPickedModelSetting(before, key, landed))).toEqual(["sonnet", "opus"]);
-    const elsewhere = [target("Laptop", { [key]: null }), before[1]!];
-    expect(withPickedModelSetting(elsewhere, key, landed)).toBe(elsewhere);
+    expect(models(withPickedModel([before[0]!], key, id, sent))).toEqual([null]);
     // An unsaved pick stays over whatever arrives meanwhile.
-    expect(models(withPickedModelSetting(elsewhere, key, sent))).toEqual(["sonnet", "opus"]);
+    expect(models(withPickedModel(both(selection), key, id, sent))).toEqual(["sonnet", "opus"]);
+    expect(isPickedModelSuperseded(sent, both(selection), key, id)).toBe(false);
+
+    // What a holder does on each new settings: null, the pick, then null again from elsewhere.
+    let held: typeof sent | null = { ...sent, landed: true };
+    const shown = (laptop: ModelSelection | null) => {
+      const targets = both(laptop);
+      if (isPickedModelSuperseded(held, targets, key, id)) held = null;
+      return models(withPickedModel(targets, key, id, held));
+    };
+    expect(shown(null)).toEqual(["sonnet", "opus"]);
+    expect(shown(sonnet)).toEqual(["sonnet", "opus"]);
+    expect(held).toBeNull();
+    expect(shown(null)).toEqual([null, "opus"]);
   });
 
   it("shows one value only when they all have it", () => {

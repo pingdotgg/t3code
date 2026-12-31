@@ -1,5 +1,11 @@
+import { useAtom } from "@effect/atom-react";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import {
+  pickModel,
+  scopedTargetId,
+  showsPickedModel,
+} from "@t3tools/client-runtime/settings-models";
 import {
   modelKeptNote,
   providerFitsModelSetting,
@@ -8,9 +14,7 @@ import {
 } from "@t3tools/client-runtime/source-control-writing";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import * as Equal from "effect/Equal";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
@@ -20,6 +24,7 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { pickedModelAtom } from "./pickedModel";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 
 /** Picks the model of one setting, for every environment or checkout the Settings filter selects. */
@@ -34,12 +39,8 @@ export function SettingsModelPickerRouteScreen({
   const { targets } = availability([setting]);
   const target = targets[0];
   const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
-  // Holds an option change until the environments report it, or anything else newer.
-  const [picked, setPicked] = useState<{
-    readonly selection: ModelSelection;
-    readonly over: ModelSelection | null;
-    readonly busy: boolean;
-  } | null>(null);
+  // Shown ahead of the environments, also on the row and in a reopened picker. The row drops it.
+  const [stored, setPicked] = useAtom(pickedModelAtom(setting));
   if (!target) {
     return (
       <SettingsScreen title={gt`Choose a model`}>
@@ -50,8 +51,8 @@ export function SettingsModelPickerRouteScreen({
     );
   }
   const saved = scopedSettingsAreMixed(targets, [setting]) ? null : target.settings[setting];
-  if (picked !== null && !picked.busy && !Equal.equals(picked.over, saved)) setPicked(null);
-  const selection = picked?.selection ?? saved;
+  const picked = showsPickedModel(stored, targets, setting, scopedTargetId) ? stored : null;
+  const selection = picked === null ? saved : picked.selection;
 
   const offersProvider = (provider: ServerProvider) => providerFitsModelSetting(setting, provider);
   const models = buildModelOptions(
@@ -71,10 +72,17 @@ export function SettingsModelPickerRouteScreen({
     if (note !== null) Dialog.alert(note);
     const able = targets.filter((candidate) => !lacking.includes(candidate));
     if (able.length === 0) return;
-    setPicked({ selection: next, over: saved, busy: true });
-    void write({ [setting]: next }, able).then((done) =>
-      setPicked((now) => (now?.selection !== next ? now : done ? { ...now, busy: false } : null)),
+    const made = pickModel(targets, setting, scopedTargetId, next, (candidate) =>
+      lacking.includes(candidate),
     );
+    setPicked(made);
+    void write({ [setting]: next }, able).then((done) => {
+      // A later pick is still to be saved, and stays shown.
+      const atom = pickedModelAtom(setting);
+      if (appAtomRegistry.get(atom) === made) {
+        appAtomRegistry.set(atom, done ? { ...made, landed: true } : null);
+      }
+    });
   };
   return (
     <ThreadSettingsPickerScreen

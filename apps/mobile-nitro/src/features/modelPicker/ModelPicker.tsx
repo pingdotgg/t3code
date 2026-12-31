@@ -59,6 +59,7 @@ import {
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -944,14 +945,18 @@ function ModelPickerContent() {
         );
         void showModelWrite(
           appAtomRegistry,
-          environmentId,
-          () => appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+          {
+            environmentId,
+            connection: environmentCatalog.stateAtom(environmentId),
+            readSettings: () =>
+              appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+            send: (next) =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+                environmentId,
+                input: { patch: next },
+              }),
+          },
           patch,
-          () =>
-            runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-              environmentId,
-              input: { patch },
-            }),
         );
       },
       setOption: (id, value) => {
