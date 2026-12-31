@@ -677,7 +677,11 @@ export function IssuesScreen() {
   const refresh = () => {
     if (pulledKey !== null || connectedTargets.length === 0) return;
     setPulledKey(listKey);
-    resetPages();
+    // A machine that is offline cannot read its pages again.
+    setPagesState((current) => ({
+      map: new Map([...current.map].filter(([id]) => !connectedIds.has(id))),
+      loading: new Map(),
+    }));
     mergedIssueLists.refresh(appAtomRegistry, connectedTargets, "manual");
   };
 
