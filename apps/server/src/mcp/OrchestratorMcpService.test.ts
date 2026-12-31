@@ -3651,7 +3651,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   const parent = yield* orchestrator.getThreadProjection(parentThreadId);
                   return { taskId: parent.subagents[0]!.id };
                 }).pipe(Effect.orDie),
-              runStatus: () => Effect.succeed(null),
+              readRun: () => Effect.succeed(null),
             }),
         });
         yield* Effect.gen(function* () {
@@ -6393,6 +6393,8 @@ describe("OrchestratorMcpService thread stop", () => {
                             getSnapshot: Effect.succeed(antigravity),
                             isAwaitingFirstCheck: Effect.succeed(false),
                           },
+                          // As Claude does: a hold is read only for a known folder.
+                          usageLimitKeyForCwd: () => Effect.undefined,
                         } as unknown as ProviderInstance)
                       : undefined,
                   ),
@@ -6414,17 +6416,25 @@ describe("OrchestratorMcpService thread stop", () => {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           const parentThreadId = ThreadId.make(`thread:delegate-start-quota-${refusal}`);
+          const projectId = ProjectId.make("project:delegate-start-quota");
+          yield* (yield* ProjectService.ProjectService).create({
+            commandId: CommandId.make("create-project"),
+            projectId,
+            title: "Project",
+            workspaceRoot: cwd,
+          });
           yield* orchestrator.dispatch({
             type: "thread.create",
             commandId: CommandId.make("create-parent"),
             threadId: parentThreadId,
-            projectId: ProjectId.make("project:delegate-start-quota"),
+            projectId,
             title: "Parent",
             modelSelection: { instanceId: parentInstanceId, model: "gpt-5.4" },
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
-            worktreePath: cwd,
+            // A thread in the project root has no worktree path of its own.
+            worktreePath: refusal === "dated" ? cwd : null,
             createdBy: "user",
             creationSource: "web",
           });

@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
+import * as DelegateLaunches from "../../../orchestration-v2/DelegateLaunches.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
@@ -623,6 +624,26 @@ const launchesThread = McpToolAccess.startsThreads(
             (provider) => provider.instanceId === modelSelection.instanceId,
           )?.supportedRuntimeModes,
         });
+      }
+      // A linked environment's delegation is admitted here, where the quota is held. A replay
+      // returns its accepted launch, and nothing is read unless a start was refused.
+      if (!replaying && linkOrigin !== undefined && input.delegatedFrom !== undefined) {
+        const held = yield* (yield* DelegateLaunches.DelegateLaunches).quotaResets;
+        const provider =
+          held === undefined
+            ? undefined
+            : (yield* (yield* ProviderRegistry.ProviderRegistry).getProviders).find(
+                ({ instanceId }) => instanceId === modelSelection.instanceId,
+              );
+        const hold =
+          held === undefined || provider === undefined
+            ? undefined
+            : // A checkout made for the child may use another login, so its start decides.
+              (yield* held(provider, strategy?.type === "worktree" ? undefined : cwd))(
+                modelSelection.model,
+              );
+        if (hold !== undefined && !hold.queues)
+          return yield* OrchestrationMcp.quotaRefusal(modelSelection, hold.resetAt);
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
       const launch = ThreadMessageIntake.launchThread({

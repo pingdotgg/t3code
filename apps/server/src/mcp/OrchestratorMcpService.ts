@@ -682,6 +682,16 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
   );
 };
 
+/** Refuses a new launch of a model whose usage limit the launch queue holds. */
+export const quotaRefusal = (
+  selection: Pick<ModelSelection, "instanceId" | "model">,
+  resetAt: string,
+) =>
+  failure(
+    "model_unavailable",
+    `Provider ${selection.instanceId} reached its usage limit for ${selection.model}. Try again at ${resetAt}. orchestrator_capabilities lists the models that are available.`,
+  );
+
 const quotaUnavailable = (resetAt: string | undefined) =>
   resetAt === undefined
     ? {}
@@ -2233,6 +2243,21 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
+  /** The limit the launch queue holds for a start in `cwd`, read only while one is held. */
+  const quotaHoldFor = Effect.fnUntraced(function* (
+    selection: Pick<ModelSelection, "instanceId" | "model">,
+    cwd: Effect.Effect<string | undefined>,
+  ) {
+    const held = yield* delegateLaunches?.quotaResets ?? Effect.undefined;
+    if (held === undefined) return undefined;
+    const provider = (yield* loadProviders).find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    );
+    return provider === undefined
+      ? undefined
+      : (yield* held(provider, yield* cwd))(selection.model);
+  });
+
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],
     cwd: string,
@@ -2765,21 +2790,11 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
-    // Only a refused start holds a limit, so this reads nothing unless one is exhausted now.
-    const heldQuota =
-      status === "starting" ? yield* delegateLaunches?.quotaResets ?? Effect.undefined : undefined;
-    const heldProvider =
-      heldQuota === undefined
-        ? undefined
-        : (yield* loadProviders).find(
-            (provider) => provider.instanceId === modelSelection.instanceId,
-          );
+    // A child in the project root has no worktree path; its folder is the project's.
     const waitingForQuotaUntil =
-      heldQuota === undefined || heldProvider === undefined
-        ? undefined
-        : (yield* heldQuota(heldProvider, childControls.thread.worktreePath ?? undefined))(
-            modelSelection.model,
-          )?.resetAt;
+      status === "starting"
+        ? (yield* quotaHoldFor(modelSelection, parentWorkspaceCwd(childControls)))?.resetAt
+        : undefined;
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2911,12 +2926,10 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     source: TaskRead | undefined,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    const remoteRun = task.result === null ? yield* remoteDelegation.readRun(scope, task) : null;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? workingTaskStatus(
-            (yield* remoteDelegation.runStatus(scope, task)) ??
-              (task.status === "pending" ? "queued" : "running"),
-          )
+        ? workingTaskStatus(remoteRun?.status ?? (task.status === "pending" ? "queued" : "running"))
         : task.status === "completed" ||
             task.status === "failed" ||
             task.status === "cancelled" ||
@@ -2957,6 +2970,9 @@ const make = Effect.gen(function* () {
       executedModel: task.executedModel ?? null,
       options: task.modelSelection?.options ?? [],
       summary: task.result,
+      ...(remoteRun?.waitingForQuotaUntil === undefined
+        ? {}
+        : { waitingForQuotaUntil: remoteRun.waitingForQuotaUntil }),
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal
@@ -3883,10 +3899,7 @@ const make = Effect.gen(function* () {
           }
         }
         if (hold !== undefined && !hold.queues) {
-          return yield* failure(
-            "model_unavailable",
-            `Provider ${target.modelSelection.instanceId} reached its usage limit for ${target.modelSelection.model}. Try again at ${hold.resetAt}. orchestrator_capabilities lists the models that are available.`,
-          );
+          return yield* quotaRefusal(target.modelSelection, hold.resetAt);
         }
       }
       const runtimeMode = yield* resolveRuntimeMode(
@@ -4800,6 +4813,20 @@ const make = Effect.gen(function* () {
               .toSorted((left, right) => right.ordinal - left.ordinal)
               .slice(0, effectiveRunLimit)
               .map((run) => threadRun(target, run));
+      // A linked environment following its task here reads why the run has not started.
+      const startingRun = recentRuns.find((run) => run.status === "starting");
+      const startHold =
+        startingRun === undefined
+          ? undefined
+          : yield* quotaHoldFor(
+              { instanceId: startingRun.providerInstanceId, model: startingRun.model },
+              parentWorkspaceCwd(target),
+            );
+      if (startingRun !== undefined && startHold !== undefined)
+        recentRuns[recentRuns.indexOf(startingRun)] = {
+          ...startingRun,
+          waitingForQuotaUntil: startHold.resetAt,
+        };
       const pageFor = (read: OrchestratorMcpThreadReadResult) =>
         threadReadPageFor(scope, input, read);
       const { items, start } = timelineItemsWithinBudget(

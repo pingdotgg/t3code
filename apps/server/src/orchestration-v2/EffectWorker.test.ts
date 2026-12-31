@@ -451,6 +451,61 @@ it.effect(
     }),
 );
 
+it.effect("a quota refusal with no reset and no usage report holds its target", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instanceId = ProviderInstanceId.make("acp-registry");
+    const now = yield* DateTime.now;
+    const provider: ServerProvider = {
+      instanceId,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: DateTime.formatIso(now),
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    // What ingestion reports when the agent refuses the first prompt: a failed terminal.
+    yield* launches.observe(
+      instanceId,
+      {
+        id: TurnItemId.make("undated-limit"),
+        providerThreadId,
+        startedAt: now,
+        updatedAt: now,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: "-32003",
+          message: "Quota exceeded",
+          retryable: null,
+        },
+      },
+      {
+        model: "some-model",
+        timedRetries: new Map(),
+        cwd: "/home/user/acme",
+        isUsageReportCurrent: () => Effect.succeed(true),
+      },
+    );
+    yield* TestClock.adjust("2 seconds");
+    const hold = (yield* (yield* launches.quotaResets)!(provider, undefined))("some-model");
+    assert.deepEqual(hold, {
+      resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
+      queues: true,
+    });
+    yield* TestClock.adjust("5 minutes");
+    assert.isUndefined(yield* launches.quotaResets);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

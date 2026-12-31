@@ -62,6 +62,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -125,6 +126,8 @@ interface BoxThread {
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
+  /** The usage limit the box's launch queue holds for its Codex instance. */
+  readonly quota: Ref.Ref<DelegateLaunches.DelegateQuotaHold | null>;
   readonly reply: Ref.Ref<string | null>;
   readonly error: Ref.Ref<string | null>;
   /** A later run's reply, after the task's own, as a follow-up message would leave. */
@@ -180,6 +183,7 @@ const makeBoxThread = Effect.gen(function* () {
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
     message: yield* Ref.make<string | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
+    quota: yield* Ref.make<DelegateLaunches.DelegateQuotaHold | null>(null),
     reply: yield* Ref.make<string | null>("Working…"),
     error: yield* Ref.make<string | null>(null),
     laterReply: yield* Ref.make<string | null>(null),
@@ -808,6 +812,16 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     McpHttpServer.layerProjectRegistration,
   ).pipe(
     Layer.provide(DocumentText.layer),
+    Layer.provide(
+      Layer.succeed(DelegateLaunches.DelegateLaunches, {
+        quotaResets: Effect.map(Ref.get(thread.quota), (hold) =>
+          hold === null
+            ? undefined
+            : (provider: ServerProvider) =>
+                Effect.succeed(() => (provider.instanceId === instanceId ? hold : undefined)),
+        ),
+      } as DelegateLaunches.DelegateLaunches["Service"]),
+    ),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),
     Layer.provide(
@@ -818,7 +832,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
+    Layer.provide(ProviderRegistryMock.layer([boxClaude, boxCodex])),
     Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
     Layer.provide(
       Layer.effect(
@@ -872,6 +886,13 @@ const boxClaude: ServerProvider = {
   ],
   slashCommands: [],
   skills: [],
+};
+
+const boxCodex: ServerProvider = {
+  ...boxClaude,
+  instanceId,
+  driver,
+  models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
 };
 
 const adapter = {
@@ -1538,6 +1559,41 @@ it.effect("a task naming another driver there runs on it with the options saved 
       });
       expect(result.isError).toBe(false);
       expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(saved);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("the box admits a task by the usage limit it holds, and says when a start waits", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation();
+      const delegate = (clientRequestId: string) =>
+        a.call("delegate_task", {
+          task: "Run the suite on the box.",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: modelSelection.model,
+          },
+          mode: "async",
+          clientRequestId,
+        });
+      // Held past the queue's wait: no thread is made there.
+      const resetAt = "2030-01-02T03:04:05.000Z";
+      yield* Ref.set(thread.quota, { resetAt, queues: false });
+      const refused = yield* delegate("held");
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain(`Try again at ${resetAt}`);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+
+      // A short hold queues the start there, and the parent here reads why it has not begun.
+      yield* Ref.set(thread.quota, { resetAt, queues: true });
+      yield* Ref.set(thread.status, "starting");
+      const queued = yield* delegate("queued");
+      expect(queued.structuredContent).toMatchObject({
+        status: "starting",
+        waitingForQuotaUntil: resetAt,
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

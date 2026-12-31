@@ -1,8 +1,5 @@
 import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -44,21 +41,9 @@ const BACKOFF_MS = 2_000;
 // usage-limit recovery worker, where the user can see and cancel the resume.
 const MAX_QUOTA_WAIT_MS = 5 * 60_000;
 
-// A refusal without a reset still means the next request is refused. Hold the target this long
-// unless a usage report dates or lifts the limit sooner.
+// A refusal without a reset still means the next request is refused. With no usage report to
+// date or lift it, hold the target this long.
 const UNDATED_REFUSAL_HOLD_MS = MAX_QUOTA_WAIT_MS;
-
-/** The refusal as the launch queue should hold it: with the provider's reset, or a short one. */
-export const datedRefusal = (
-  failure: OrchestrationV2ProviderFailure,
-  at: DateTime.Utc,
-): OrchestrationV2ProviderFailure =>
-  failure.resetAt == null
-    ? {
-        ...failure,
-        resetAt: DateTime.formatIso(DateTime.add(at, { milliseconds: UNDATED_REFUSAL_HOLD_MS })),
-      }
-    : failure;
 
 export interface DelegateQuotaHold {
   readonly resetAt: string;
@@ -1111,7 +1096,7 @@ const make = Effect.gen(function* () {
       if (!timing) return;
       const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
-      const reset = modelCooldown
+      let reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
       const now = yield* Clock.currentTimeMillis;
@@ -1145,6 +1130,15 @@ const make = Effect.gen(function* () {
           : latest.get(key);
       const account = accountFor(key);
       for (const report of current ?? []) updateLogin(account, report);
+      if (
+        !restoring &&
+        !modelCooldown &&
+        item.status === "failed" &&
+        item.failure.class === "usage_limit" &&
+        reset <= now &&
+        !current?.some((report) => report.usageLimits)
+      )
+        reset = at + UNDATED_REFUSAL_HOLD_MS;
       const auth: ServerProvider["auth"] | undefined = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
       const sessionCurrent = context?.isUsageLoginCurrent?.(retryLogin);
