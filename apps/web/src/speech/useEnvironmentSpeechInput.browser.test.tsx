@@ -756,6 +756,7 @@ it("keeps a raw recording when the transcription connection changes", async () =
     expect(mocks.voice.state.errorCode).toBe("attach-failed");
     expect(mocks.transcribeCalls).toEqual([]);
     setDestination("env-b");
+    await screen.rerender(<Probe disabled />);
     await screen.rerender(<Probe />);
     await act(() => mocks.voice.start());
     expect(mocks.microphoneRequests).toHaveLength(1);
