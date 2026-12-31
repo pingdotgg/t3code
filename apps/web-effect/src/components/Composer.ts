@@ -3069,7 +3069,8 @@ const promptEditorArgs = (
   value: model.draft,
   cursor: model.cursor,
   editSeq: model.promptEditSeq,
-  disabled: false,
+  // apps/web's freezesEditor: a send waiting on the transcript locks the draft it will send.
+  disabled: model.voiceSend !== null,
   richText: model.settings.richText,
   autoFocus: props.autoFocus === true,
   skills: (provider?.skills ?? []).flatMap((skill) =>

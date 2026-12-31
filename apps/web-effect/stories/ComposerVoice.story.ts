@@ -41,6 +41,7 @@ import {
   commentMic,
   composerApp,
   edited,
+  editorDisabled,
   editorValue,
   expectDraft,
   playComposer,
@@ -1146,6 +1147,8 @@ it.effect(
       // Steer stops the recording and waits for its transcript.
       yield* play.click(HtmlLocator.role("button", { name: "Steer message" }));
       assert.lengthOf(yield* sentMessages, 0);
+      // The draft it will send stays as it is until then.
+      assert.isTrue(yield* editorDisabled);
       // A Queue pressed while it waits doesn't change what the first press chose.
       const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
       yield* play.press(mac ? "Meta" : "Control", mac ? { meta: true } : { ctrl: true });
@@ -1153,6 +1156,7 @@ it.effect(
       assert.lengthOf(yield* sentMessages, 0);
       yield* release;
       yield* expectDraft(play, "");
+      assert.isFalse(yield* editorDisabled);
       const sent = yield* sentMessages;
       assert.deepStrictEqual(
         sent.map((message) => [message.text, message.deliveryIntent, message.dispatchMode.type]),
