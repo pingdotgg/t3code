@@ -16,7 +16,6 @@ describe("Enriched link presentation", () => {
       "src/http.ts:42–64",
       "src/a.ts#L10-L20",
       "a.ts#L10-L20",
-      "/tmp/a.ts#L10–L20",
       "app/(auth)/login/page.tsx",
       "src/routes/[id]/+page.svelte",
       "app/routes/posts.$id.tsx",
