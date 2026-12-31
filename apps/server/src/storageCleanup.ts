@@ -694,7 +694,7 @@ const make = Effect.gen(function* () {
   const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (
     worktreePaths: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
-    cachedRealPaths?: Map<string, string>,
+    canonical: (target: string) => Effect.Effect<string>,
   ) {
     const worktreeKeys = worktreePaths.map(pathKey);
     const contains = (projectPath: string) => {
@@ -708,12 +708,7 @@ const make = Effect.gen(function* () {
       if (contains(projectPath)) return true;
       // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
       if (isWslSharePath(project.workspaceRoot)) continue;
-      let realPath = cachedRealPaths?.get(projectPath);
-      if (realPath === undefined) {
-        realPath = yield* fs.realPath(projectPath).pipe(Effect.orElseSucceed(() => projectPath));
-        cachedRealPaths?.set(projectPath, realPath);
-      }
-      if (contains(realPath)) return true;
+      if (contains(yield* canonical(projectPath))) return true;
     }
     return false;
   });
@@ -1883,6 +1878,7 @@ const make = Effect.gen(function* () {
     const canonicalPaths = new Map<string, string>();
     const missingPaths = new Set<string>();
     const linkedPaths = new Set<string>();
+    let nameOf = TaskFolders.makeFolderNames(fs, path, isWindows);
     const canonical = Effect.fnUntraced(function* (target: string) {
       if (TaskFolders.isNetworkWorktreePath(path, target)) return pathKey(target);
       const resolved = path.resolve(target);
@@ -1898,10 +1894,10 @@ const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => resolved),
           );
         }
-      } else if (realPath !== resolved) {
-        linkedPaths.add(resolved);
       }
+      if (realPath !== null) realPath = yield* nameOf(realPath);
       const key = pathKey(realPath ?? resolved);
+      if (key !== pathKey(resolved)) linkedPaths.add(resolved);
       canonicalPaths.set(resolved, key);
       return key;
     });
@@ -1939,8 +1935,6 @@ const make = Effect.gen(function* () {
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
-    // Pre-lease screening caches project realPaths per sweep; under-lease checks always resolve afresh.
-    const projectRealPaths = new Map<string, string>();
     const resolveDefaultBranch = Effect.fnUntraced(function* (
       repositoryCwd: string,
       remote: string,
@@ -2201,20 +2195,19 @@ const make = Effect.gen(function* () {
         // Re-read this path's threads and sessions so new activity cancels removal. Screening before
         // the lease reuses the sweep's snapshot; the check under the lease reads everything again.
         const blockedSinceCheck = Effect.fnUntraced(function* (fresh: boolean) {
+          // A link can be redirected while teardown or Git is running.
+          if (fresh) {
+            canonicalPaths.clear();
+            nameOf = TaskFolders.makeFolderNames(fs, path, isWindows);
+            // First, so this folder goes by the name it had at the start.
+            for (const guarded of guardedPaths.toReversed()) yield* canonical(guarded);
+          }
           const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
-          if (
-            yield* containsProjectRoot(
-              guardedPaths,
-              [project, ...latestProjects],
-              fresh ? undefined : projectRealPaths,
-            )
-          )
+          if (yield* containsProjectRoot(guardedPaths, [project, ...latestProjects], canonical))
             return "contains a project checkout";
           const bindings = fresh
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
             : [];
-          // A link can be redirected while teardown or Git is running.
-          if (fresh) canonicalPaths.clear();
           const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
             canonical(binding.worktreePath),
           );
@@ -2591,13 +2584,7 @@ const make = Effect.gen(function* () {
         if (dirtyReason !== undefined) return keep(dirtyReason);
         const pathReason = yield* worktreePathReason(worktreePath);
         if (pathReason !== null) return keep(pathReason);
-        if (
-          yield* containsProjectRoot(
-            worktreePaths,
-            [project, ...snapshot.projects],
-            projectRealPaths,
-          )
-        )
+        if (yield* containsProjectRoot(worktreePaths, [project, ...snapshot.projects], canonical))
           return keep("contains a project checkout");
         // Moving a project breaks its worktrees' Git link, which would read as a changed branch.
         if (!eligible && !(yield* fs.exists(path.resolve(project.workspaceRoot))))

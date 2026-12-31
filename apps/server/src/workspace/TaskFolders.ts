@@ -432,6 +432,34 @@ const layoutRefusedDetail = (refusal: string) =>
 export const isNetworkWorktreePath = (path: Path.Path, value: string) =>
   isNetworkPath(value) && (path.sep === "\\" || !value.startsWith("//") || isWslSharePath(value));
 
+/**
+ * realPath keeps the letters it was given, so on a case-insensitive volume one folder has many
+ * names. The disk tells them apart, whatever the platform: the first name seen stands for all.
+ */
+export const makeFolderNames = (fs: FileSystem.FileSystem, path: Path.Path, isWindows: boolean) => {
+  const byIdentity = new Map<string, string>();
+  const byPath = new Map<string, string>();
+  // Untraced: cleanup asks for every thread's path.
+  const nameOf: (real: string) => Effect.Effect<string> = Effect.fnUntraced(function* (real) {
+    const parent = path.dirname(real);
+    // Windows paths are compared without case, and some of its drives give no usable inode.
+    if (isWindows || parent === real) return real;
+    const known = byPath.get(real);
+    if (known !== undefined) return known;
+    const spelled = path.join(yield* nameOf(parent), path.basename(real));
+    const inode = yield* fs.stat(real).pipe(
+      Effect.map((info) => Option.map(info.ino, (ino) => `${info.dev}:${ino}`)),
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    if (Option.isNone(inode)) return spelled;
+    const name = byIdentity.get(inode.value) ?? spelled;
+    byIdentity.set(inode.value, name);
+    byPath.set(real, name);
+    return name;
+  });
+  return nameOf;
+};
+
 // An alias can lead into the task folder before a second link leads back out of it.
 // The final destination alone misses the link that removal takes away.
 export const usesWorktreePath = Effect.fnUntraced(function* (
@@ -469,12 +497,14 @@ export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadId
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const paths = new Map<string, string>();
+  const nameOf = makeFolderNames(fileSystem, path, yield* HostProcess.isWindows);
   const canonical = Effect.fnUntraced(function* (target: string) {
     const cached = paths.get(target);
     if (cached !== undefined) return cached;
-    const real = yield* fileSystem
-      .realPath(target)
-      .pipe(Effect.orElseSucceed(() => path.resolve(target)));
+    const real = yield* fileSystem.realPath(target).pipe(
+      Effect.flatMap(nameOf),
+      Effect.orElseSucceed(() => path.resolve(target)),
+    );
     paths.set(target, real);
     return real;
   });
@@ -2060,10 +2090,11 @@ const make = Effect.gen(function* () {
   });
 
   // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
-  const withRealPath = (value: string) =>
+  const withRealPath = (value: string, nameOf: (real: string) => Effect.Effect<string>) =>
     isWslSharePath(value)
       ? Effect.succeed([value])
       : fileSystem.realPath(value).pipe(
+          Effect.flatMap(nameOf),
           Effect.map((real) => [value, real]),
           Effect.orElseSucceed(() => [value]),
         );
@@ -2120,17 +2151,18 @@ const make = Effect.gen(function* () {
       found !== null && (target === found.root || target === found.projectPath) ? found : null;
     if (initialFound !== null && found === null && !(yield* exists(target))) return;
     // A project added through a symbolic link into the worktree only matches once resolved.
+    const nameOf = makeFolderNames(fileSystem, path, onWindows);
     const removedPaths = (yield* Effect.forEach(
       taskFolder === null
         ? [target]
         : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
-      withRealPath,
+      (value) => withRealPath(value, nameOf),
     )).flat();
     const shells = yield* projects
       .listShells()
       .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
     for (const project of shells) {
-      const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
+      const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot), nameOf);
       const inside = removedPaths.some((removedPath) =>
         projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
       );
