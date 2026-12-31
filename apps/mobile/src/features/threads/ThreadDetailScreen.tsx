@@ -1579,12 +1579,13 @@ function ThreadDetailBody(
       : [];
   })();
 
+  // Undefined while the thread's details are missing: its requests are then unknown, not closed.
   const currentPendingApprovals = () =>
     props.selectedThreadDetailRef === null
-      ? []
-      : (appAtomRegistry.get(
+      ? undefined
+      : appAtomRegistry.get(
           environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
-        )?.approvals ?? []);
+        )?.approvals;
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
@@ -1613,14 +1614,17 @@ function ThreadDetailBody(
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
+            const pending = currentPendingApprovals();
             // The request can close while a pasted image holds the send back.
             if (
               answering !== undefined &&
-              !currentPendingApprovals().some((approval) => approval.requestId === answering)
+              !pending?.some((approval) => approval.requestId === answering)
             ) {
               Dialog.alert(
                 gt`Approval feedback`,
-                gt`This request is no longer open, so your message wasn't sent. Send it again if you still want to.`,
+                pending
+                  ? gt`This request is no longer open, so your message wasn't sent. Send it again if you still want to.`
+                  : gt`Send approval feedback without attachments or added context.`,
               );
               return false;
             }
@@ -1645,7 +1649,7 @@ function ThreadDetailBody(
               stillSendable?.() !== false &&
               // An approval that arrived during the decline would block the redirect; the draft
               // stays so the next send declines it too.
-              !currentPendingApprovals().some(
+              !currentPendingApprovals()?.some(
                 (approval) =>
                   !approvalsToDecline.some((declined) => declined.requestId === approval.requestId),
               )
