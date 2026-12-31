@@ -435,6 +435,43 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #41467 local agy has no `toolOutlivesPrompt`, so its timer is not background work
+  it.effect("closes a local agy reply while its schedule timer holds the prompt open", () =>
+    Effect.gen(function* () {
+      const replySent = yield* Deferred.make<void>();
+      const timerFired = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: AGY_INIT,
+          onPrompt: Effect.fn("heldPrompt.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.toolCall("timer", { title: "Run schedule", kind: "other", status: "in_progress" }),
+              u.chunk("Waiting for the timer."),
+              u.usage(100, 1000),
+            );
+            yield* Deferred.succeed(replySent, undefined);
+            yield* Deferred.await(timerFired);
+            yield* emit(ctrl, u.tool("timer", { status: "completed" }));
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* reg.thread.startTurn("test prompt");
+      yield* Deferred.await(replySent);
+      yield* reg.awaitMarker("reply ended");
+      const replies = reg.harness.turnItems(turn).filter((i) => i.type === "assistant_message");
+      assert.deepEqual(
+        replies.map((i) => [i.text, i.streaming]),
+        [["Waiting for the timer.", false]],
+      );
+      assert.lengthOf(reg.harness.terminals(), 0);
+      yield* Deferred.succeed(timerFired, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("continues an agy permission request after the prompt settles", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({

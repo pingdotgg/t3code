@@ -852,8 +852,8 @@ export interface AcpAdapterFlavor {
   readonly deferFinalizeForBackgroundWork?: AcpNegotiatedFlag;
   /**
    * Every model reply ends with `usage_update`, also the ones the agent starts with no prompt
-   * open. A turn that ends on the deferred finalize waits for it instead of the short debounce,
-   * and a reply that ends while background work holds the turn open is closed on it.
+   * open. It closes the assistant message, and a turn that ends on the deferred finalize waits
+   * for it instead of the short debounce.
    */
   readonly replyEndsWithUsageUpdate?: boolean;
   /**
@@ -4997,22 +4997,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
-        const closeTextStreamOutsideCode = Effect.fnUntraced(function* (
-          context: ActiveAcpTurn,
-          kind: "assistant" | "reasoning",
-        ) {
-          const segment = textStreamFor(context, kind).current;
-          if (
-            segment !== null &&
-            (segment.sourceMessageId !== null || !acpUnnamedTextEndsInsideCode(segment.text))
-          ) {
-            yield* closeTextStream(context, kind);
-          }
-        });
-
         const closeTextStreamsForNewTool = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
-          yield* closeTextStreamOutsideCode(context, "assistant");
-          yield* closeTextStreamOutsideCode(context, "reasoning");
+          for (const kind of ["assistant", "reasoning"] as const) {
+            const segment = textStreamFor(context, kind).current;
+            if (
+              segment !== null &&
+              (segment.sourceMessageId !== null || !acpUnnamedTextEndsInsideCode(segment.text))
+            ) {
+              yield* closeTextStream(context, kind);
+            }
+          }
           yield* closeTextStream(context, "user");
           context.closingAssistantSegments.length = 0;
         });
@@ -8452,12 +8446,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
-                yield* reconcileOutlivingSubagents(context);
-                // Background work can hold the turn open for hours, and `turn` streaming mode
+                // A tool or subagent can hold the turn open for hours, and `turn` streaming mode
                 // delivers a reply only once it closes.
-                if (hasDeferredBackgroundWork(context)) {
-                  yield* closeTextStreamOutsideCode(context, "assistant");
-                }
+                yield* closeTextStream(context, "assistant");
+                yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
                 yield* scheduleUnsettledReplyVerification(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
