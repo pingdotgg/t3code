@@ -13,6 +13,13 @@ it("keeps an OpenDocument list number's prefix and suffix, as 1) and (i), as app
   expect(style).toContain("li[data-odf-format=i]{--odf-counter:lower-roman}");
 });
 
+it("numbers an OpenDocument item with a suffix from its own start value, as apps/web (#69297)", () => {
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  expect(style).toContain(
+    "li[data-odf-suffix][value]{counter-set:list-item attr(value type(<integer>))}",
+  );
+});
+
 it("shows the checkboxes of an OpenDocument task list, as apps/web (#63058)", () => {
   expect(DOCUMENT_ATTRIBUTES).toContain("data-odf-bullet");
   const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
