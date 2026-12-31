@@ -1,6 +1,9 @@
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
+import {
+  liveActivityEnvironmentId,
+  resolveThreadAlertKinds,
+} from "@t3tools/client-runtime/state/thread-alert-kinds";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayAgentActivitySnapshotResponse,
@@ -18,7 +21,8 @@ import { m } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
-import { loadPreferences, readPreferences } from "../../state/preferences.ts";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
+import { loadPreferences, preferencesAtom, readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
@@ -82,11 +86,22 @@ const registerLiveActivity = createRuntimeCommand(connectionAtomRuntime, {
 
 const readAgentActivitySnapshotCommand = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:push:agent-activity-snapshot",
-  execute: (input: { readonly clerkToken: string }) =>
+  execute: (input: {
+    readonly clerkToken: string;
+    readonly liveActivityEnvironmentId?: EnvironmentId;
+  }) =>
     ManagedRelay.ManagedRelayClient.pipe(
       Effect.flatMap((client) => client.getAgentActivitySnapshot(input)),
     ),
 });
+
+const liveActivityEnvironmentAtom = Atom.make((get) =>
+  liveActivityEnvironmentId(
+    get(preferencesAtom).threadListFilters.environmentId,
+    get(environmentCatalog.catalogValueAtom),
+  ),
+);
+let stopEnvironmentListener: (() => void) | null = null;
 
 let session: PushRegistrationSession | null = null;
 let generation = 0;
@@ -164,6 +179,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   // Android FCM data delivery is independent of notification permission; iOS requires permission.
   const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
   // Read after the waits above so a switch flipped meanwhile is what gets sent.
+  const environmentId = isAndroid ? null : appAtomRegistry.get(liveActivityEnvironmentAtom);
   const alertKinds = resolveThreadAlertKinds(readPreferences().notificationsOnlyWhenNeeded);
   const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const payload: RelayDeviceRegistrationRequest = isAndroid
@@ -194,6 +210,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
         ...(pushToken ? { pushToken } : {}),
         preferences: {
           liveActivitiesEnabled,
+          ...(environmentId ? { liveActivityEnvironmentId: environmentId } : {}),
           notificationsEnabled: permission === "granted",
           ...alertKinds,
         },
@@ -286,11 +303,13 @@ function ensureLiveActivityTokenListener(): void {
 
 async function fetchAgentActivitySnapshot(
   current: PushRegistrationSession,
+  environmentId: EnvironmentId | null,
 ): Promise<RelayAgentActivitySnapshotResponse | null> {
   const clerkToken = await current.readClerkToken().catch(() => null);
   if (!clerkToken) return null;
   const result = await runAtomCommand(appAtomRegistry, readAgentActivitySnapshotCommand, {
     clerkToken,
+    ...(environmentId ? { liveActivityEnvironmentId: environmentId } : {}),
   });
   return result._tag === "Success" ? result.value : null;
 }
@@ -313,10 +332,12 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
   if (current === null) return;
   const isCurrent = () => session === current && generation === expected;
 
+  const environmentId =
+    Platform.OS === "ios" ? appAtomRegistry.get(liveActivityEnvironmentAtom) : null;
   const refreshWidget = async () => {
     if (!isCurrent()) return undefined;
     const read = ++widgetSnapshotReads;
-    const snapshot = await fetchAgentActivitySnapshot(current);
+    const snapshot = await fetchAgentActivitySnapshot(current, environmentId);
     if (!isCurrent() || read !== widgetSnapshotReads) return undefined;
     if (snapshot) {
       publishAgentActivityWidget({ kind: "snapshot", aggregate: snapshot.aggregate });
@@ -347,7 +368,8 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
   if (!hadActivities) {
     const snapshot = await refreshWidget();
     if (!isCurrent()) return;
-    if (isLiveActivitiesEnabled() && snapshot?.aggregate && snapshot.aggregate.activeCount > 0) {
+    const aggregate = environmentId ? snapshot?.liveActivityAggregate : snapshot?.aggregate;
+    if (isLiveActivitiesEnabled() && aggregate && aggregate.activeCount > 0) {
       let currentIds: string[] = [];
       try {
         currentIds = platform.getActiveAgentLiveActivityIds();
@@ -355,7 +377,6 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
       if (currentIds.length > 0) {
         activeIds = currentIds;
       } else {
-        const { aggregate } = snapshot;
         const props = {
           text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), m),
           title: aggregate.title,
@@ -402,6 +423,8 @@ export function armLiveActivityForLocalWork(input: {
   readonly projectTitle: string;
 }): void {
   if (Platform.OS !== "ios" || session === null || !isLiveActivitiesEnabled()) return;
+  const environmentId = appAtomRegistry.get(liveActivityEnvironmentAtom);
+  if (environmentId && environmentId !== input.environmentId) return;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
   if (config?.environment.capabilities.agentActivityPublishing === false) return;
 
@@ -418,7 +441,7 @@ export function armLiveActivityForLocalWork(input: {
         updatedAt: nowIso,
         activities: [
           {
-            environmentId: "",
+            environmentId: input.environmentId,
             threadId: "",
             projectTitle: input.projectTitle,
             threadTitle: input.threadTitle,
@@ -498,6 +521,19 @@ export async function readPushSessionClerkToken(): Promise<string | null> {
   return session.readClerkToken().catch(() => null);
 }
 
+async function refreshLiveActivityEnvironment(): Promise<void> {
+  const current = session;
+  const environmentId = appAtomRegistry.get(liveActivityEnvironmentAtom);
+  await t3Platform().endAllAgentLiveActivities();
+  if (
+    (await refreshPushRegistration()) &&
+    current === session &&
+    environmentId === appAtomRegistry.get(liveActivityEnvironmentAtom)
+  ) {
+    await reconcileAgentActivityAndLiveActivities();
+  }
+}
+
 /** Follows the T3 Connect session: registers on sign-in, stops on sign-out. */
 export function setPushRegistrationSession(next: PushRegistrationSession | null): void {
   const sameAccount = next !== null && session !== null && next.accountId === session.accountId;
@@ -520,6 +556,8 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     liveActivityRetryTimer = null;
   }
   if (next === null) {
+    stopEnvironmentListener?.();
+    stopEnvironmentListener = null;
     stopForegroundListener?.();
     stopForegroundListener = null;
     if (Platform.OS === "android") {
@@ -536,6 +574,12 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     return;
   }
   ensureLiveActivityTokenListener();
+  if (Platform.OS === "ios") {
+    stopEnvironmentListener ??= appAtomRegistry.subscribe(liveActivityEnvironmentAtom, () => {
+      widgetSnapshotReads++;
+      void refreshLiveActivityEnvironment().catch(() => undefined);
+    });
+  }
   publishAgentActivityWidget({ kind: "loading" });
   stopForegroundListener ??= onAppStateChange((state) => {
     if (state === "active") {

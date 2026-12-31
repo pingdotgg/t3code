@@ -47,6 +47,7 @@ import {
 } from "./agentLiveActivity";
 import { resolveCloudPublicConfig } from "../cloud/publicConfig";
 import { supportsAgentAwarenessPush } from "./capabilities";
+import { liveActivityEnvironmentAtom } from "./liveActivityEnvironment";
 import { makeRelayDeviceRegistrationRequest, resolveApsEnvironment } from "./registrationPayload";
 
 const REMOTE_ACTIVITY_REGISTRATION_RETRY_MS = 15_000;
@@ -100,6 +101,8 @@ const registeredActivityPushTokens = new Map<string, number>();
 // Refreshes can overlap (sign-in, foreground, retry); only the newest read may
 // repaint, so a slow older response never overwrites newer rows.
 let widgetSnapshotReads = 0;
+let stopEnvironmentListener: (() => void) | null = null;
+
 let androidDeviceReplayedAt: number | null = null;
 let lastNativePushToken: string | null = null;
 let registeredWithPushToken = false;
@@ -110,6 +113,11 @@ let appStateSubscription: { remove: () => void } | null = null;
 export type AgentAwarenessRegistrationStatus = "unknown" | "pending" | "registered" | "failed";
 let registrationStatus: AgentAwarenessRegistrationStatus = "unknown";
 const registrationStatusListeners = new Set<() => void>();
+
+function selectedEnvironment(preferences?: Preferences | null) {
+  const current = appAtomRegistry.get(liveActivityEnvironmentAtom);
+  return current === undefined ? (preferences?.threadListFilters?.environmentId ?? null) : current;
+}
 
 function setRegistrationStatus(
   next: AgentAwarenessRegistrationStatus,
@@ -222,6 +230,8 @@ export function setAgentAwarenessRelayTokenProvider(
   relayTokenProvider = provider;
   relayTokenProviderIdentity = provider ? (identity ?? null) : null;
   if (!provider) {
+    stopEnvironmentListener?.();
+    stopEnvironmentListener = null;
     clearAndroidAgentNotifications();
     pushTokenSubscription?.remove();
     pushTokenSubscription = null;
@@ -232,7 +242,7 @@ export function setAgentAwarenessRelayTokenProvider(
       activeLiveActivityRegistrationRetry = null;
     }
     // Signed-out activities would be orphaned because the relay can no longer update or end them.
-    endLocalLiveActivities("live activity cleanup after cloud sign-out failed");
+    void endLocalLiveActivities("live activity cleanup after cloud sign-out failed");
     publishWidget({ kind: "signed-out" });
     setRegistrationStatus("unknown");
     void clearAgentAwarenessRegistrationRecord().catch((error: unknown) => {
@@ -242,6 +252,19 @@ export function setAgentAwarenessRelayTokenProvider(
   }
   ensurePushTokenListener();
   ensureAppStateListener();
+  if (canRegisterRemoteLiveActivities() && !stopEnvironmentListener) {
+    let previous = appAtomRegistry.get(liveActivityEnvironmentAtom);
+    stopEnvironmentListener = appAtomRegistry.subscribe(liveActivityEnvironmentAtom, (next) => {
+      const loading = previous === undefined;
+      previous = next;
+      if (next === undefined || (loading && next === null)) return;
+      widgetSnapshotReads++;
+      runRegistrationInBackground(
+        refreshLiveActivityEnvironment(),
+        "live activity filter refresh failed",
+      );
+    });
+  }
   runRegistrationInBackground(
     refreshActiveLiveActivityRemoteRegistration(),
     "active live activity registration after cloud sign-in failed",
@@ -383,6 +406,7 @@ function registrationSignature(body: RelayDeviceRegistrationRequest): string {
     body.androidApiLevel,
     body.preferences.notificationsEnabled,
     body.preferences.liveActivitiesEnabled,
+    body.preferences.liveActivityEnvironmentId ?? "",
     body.preferences.notifyOnApproval,
     body.preferences.notifyOnInput,
     body.preferences.notifyOnCompletion,
@@ -530,17 +554,22 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
       if (preferences?.liveActivitiesEnabled === false) {
         return;
       }
-      void armAgentAwarenessLiveActivityForLocalWorkNow(input);
+      void armAgentAwarenessLiveActivityForLocalWorkNow(input, preferences);
     });
 }
 
-async function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
-  readonly threadTitle: string;
-  readonly projectTitle: string;
-}): Promise<void> {
+async function armAgentAwarenessLiveActivityForLocalWorkNow(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadTitle: string;
+    readonly projectTitle: string;
+  },
+  preferences: Preferences | null,
+): Promise<void> {
   try {
     const m = await getMessages();
-    if (getAgentLiveActivities().length > 0) {
+    const filter = selectedEnvironment(preferences);
+    if ((filter && filter !== input.environmentId) || getAgentLiveActivities().length > 0) {
       return;
     }
     const nowIso = new Date(Date.now()).toISOString();
@@ -553,7 +582,7 @@ async function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
         updatedAt: nowIso,
         activities: [
           {
-            environmentId: "",
+            environmentId: input.environmentId,
             threadId: "",
             projectTitle: input.projectTitle,
             threadTitle: input.threadTitle,
@@ -579,19 +608,24 @@ async function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
   }
 }
 
-const readAgentActivitySnapshot: () => Effect.Effect<
+const readAgentActivitySnapshot: (
+  environmentId: EnvironmentId | null,
+) => Effect.Effect<
   RelayAgentActivitySnapshotResponse | null,
   never,
   ManagedRelay.ManagedRelayClient
 > = Effect.fn("remoteRegistration.readAgentActivitySnapshot")(
-  function* () {
+  function* (environmentId) {
     if (!readRelayConfig()) return null;
     const token = yield* relayToken("read-live-activity-registration-relay-token");
     if (!token) {
       return null;
     }
     const client = yield* ManagedRelay.ManagedRelayClient;
-    return yield* client.getAgentActivitySnapshot({ clerkToken: token });
+    return yield* client.getAgentActivitySnapshot({
+      clerkToken: token,
+      ...(environmentId ? { liveActivityEnvironmentId: environmentId } : {}),
+    });
   },
   Effect.catch((error) =>
     Effect.sync(() => {
@@ -763,6 +797,9 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
       yield* registerDeviceWithRelay(
         makeRelayDeviceRegistrationRequest({
           deviceId,
+          liveActivityEnvironmentId: canRegisterRemoteLiveActivities()
+            ? selectedEnvironment(preferences)
+            : null,
           label:
             Constants.deviceName?.trim() ||
             // oxlint-disable-next-line t3code/no-untranslated-copy -- device label stored on the relay and shown to every client
@@ -846,14 +883,14 @@ function dismissEndedLocalLiveActivities(): void {
   }
 }
 
-function endLocalLiveActivities(context: string): void {
+async function endLocalLiveActivities(context: string): Promise<void> {
   if (!canRegisterRemoteLiveActivities()) {
     return;
   }
   dismissEndedLocalLiveActivities();
   try {
     for (const activity of getAgentLiveActivities()) {
-      activity.end("immediate").catch((error: unknown) => {
+      await activity.end("immediate").catch((error: unknown) => {
         logRegistrationError(context, error);
       });
     }
@@ -901,6 +938,8 @@ export function updateAgentAwarenessRegistrationPreferences(
 }
 
 export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
+  stopEnvironmentListener?.();
+  stopEnvironmentListener = null;
   pushTokenSubscription?.remove();
   pushTokenSubscription = null;
   appStateSubscription?.remove();
@@ -1064,6 +1103,18 @@ function scheduleActiveLiveActivityRegistrationRetry(): void {
   }, REMOTE_ACTIVITY_REGISTRATION_RETRY_MS);
 }
 
+const refreshLiveActivityEnvironment = Effect.fn(
+  "remoteRegistration.refreshLiveActivityEnvironment",
+)(function* () {
+  const generation = deviceRegistrationGeneration;
+  const environmentId = selectedEnvironment();
+  yield* Effect.promise(() => endLocalLiveActivities("live activity filter cleanup failed"));
+  yield* registerDevice(undefined, generation);
+  if (generation === deviceRegistrationGeneration && environmentId === selectedEnvironment()) {
+    yield* refreshActiveLiveActivityRemoteRegistration();
+  }
+});
+
 export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
   "remoteRegistration.refreshActiveLiveActivityRemoteRegistration",
 )(function* (): Effect.fn.Return<void, never, AgentAwarenessRegistrationServices> {
@@ -1080,13 +1131,14 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     relayTokenProvider !== null && deviceRegistrationGeneration === generation;
   let read = 0;
   const isNewestRead = () => isCurrentAccount() && read === widgetSnapshotReads;
+  const environmentId = selectedEnvironment();
   const refreshWidget = Effect.gen(function* () {
     // An obsolete refresh must not supersede the current account's read.
     if (!isCurrentAccount()) {
       return undefined;
     }
     read = ++widgetSnapshotReads;
-    const snapshot = yield* readAgentActivitySnapshot();
+    const snapshot = yield* readAgentActivitySnapshot(environmentId);
     if (!isNewestRead()) {
       return undefined;
     }
@@ -1154,7 +1206,11 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     if (!isNewestRead()) {
       return;
     }
-    if (preferences?.liveActivitiesEnabled !== false) {
+    const aggregate = environmentId ? snapshot?.liveActivityAggregate : snapshot?.aggregate;
+    if (
+      preferences?.liveActivitiesEnabled !== false &&
+      selectedEnvironment(preferences) === environmentId
+    ) {
       // The snapshot and preference reads yield; an arm-on-send may have
       // created the card in the meantime. Re-check so two cards are never started.
       const armedMeanwhile = yield* Effect.try({
@@ -1163,8 +1219,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
       }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<LiveActivity<AgentActivityProps>>));
       if (armedMeanwhile.length > 0) {
         activities = [...armedMeanwhile];
-      } else if (snapshot?.aggregate && snapshot.aggregate.activeCount > 0) {
-        const aggregate = snapshot.aggregate;
+      } else if (aggregate && aggregate.activeCount > 0) {
         const primed = yield* Effect.try({
           try: () =>
             startAgentLiveActivity(
