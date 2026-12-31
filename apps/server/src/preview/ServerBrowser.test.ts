@@ -1317,10 +1317,26 @@ it.effect("a person keeps control of an agent's tab when its page crashes", () =
         operation: "evaluate",
         input: { expression: "1" },
       });
-      const { sessions } = yield* (yield* Manager.PreviewManager).list({
-        threadId: scope.thread.threadId,
-      });
+      const manager = yield* Manager.PreviewManager;
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       expect(sessions.map((session) => session.tabId)).toContain(desktopTab);
+
+      // Closing the tab while an agent waits for its next page must not set it up again.
+      desktopConnections.at(-1)!.context.page.emit("crash");
+      const connections = desktopConnections.length;
+      const waiting = yield* broker
+        .invoke<void>({
+          scope,
+          tabId: desktopTab,
+          operation: "evaluate",
+          input: { expression: "1" },
+        })
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      yield* broker.invoke({ scope, tabId: desktopTab, operation: "status", input: {} });
+      yield* manager.close(key);
+      desktopDetaches.emit("detach", key);
+      expect(Exit.isFailure(yield* Fiber.join(waiting))).toBe(true);
+      expect(desktopConnections).toHaveLength(connections);
     }),
   ).pipe(Effect.provide(layer)),
 );

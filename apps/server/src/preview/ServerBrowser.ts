@@ -2138,10 +2138,14 @@ const make = Effect.gen(function* () {
   ) {
     const existing = tabs.get(tabKey(threadId, tabId));
     if (existing) return existing;
-    const { sessions } = yield* manager.list({ threadId: ThreadId.make(threadId) });
-    const snapshot = sessions.find(
-      (session) => session.tabId === tabId && session.runtime === "server",
-    );
+    const readSession = manager
+      .list({ threadId: ThreadId.make(threadId) })
+      .pipe(
+        Effect.map(({ sessions }) =>
+          sessions.find((session) => session.tabId === tabId && session.runtime === "server"),
+        ),
+      );
+    let snapshot = yield* readSession;
     if (!snapshot || !wanted(snapshot))
       return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
     const crashed = crashedPages.get(tabKey(threadId, tabId));
@@ -2163,8 +2167,14 @@ const make = Effect.gen(function* () {
         }),
       );
     }
+    if (crashed) {
+      // The tab can have been closed meanwhile, and setting it up again would leave a hidden page.
+      snapshot = yield* readSession;
+      if (!snapshot) return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
+    }
+    const session = snapshot;
     return yield* Effect.tryPromise({
-      try: () => ensure(snapshot),
+      try: () => ensure(session),
       catch: (cause) => (isTabNotFound(cause) ? cause : new ServerBrowserLaunchError({ cause })),
     });
   });
