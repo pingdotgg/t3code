@@ -105,6 +105,7 @@ function RestoreBranchHarness(props: {
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
   readonly shell?: EnvironmentThreadShell;
+  readonly generateThreadTitles?: boolean;
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
   readonly resetLocalDispatch?: () => void;
   readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
@@ -120,7 +121,9 @@ function RestoreBranchHarness(props: {
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",
-    serverConfig: props.shell ? ({} as never) : null,
+    serverConfig: props.shell
+      ? ({ settings: { generateThreadTitles: props.generateThreadTitles ?? true } } as never)
+      : null,
     runtimeMode: "full-access" as never,
     isWorking: false,
     runIsLive: false,
@@ -167,6 +170,51 @@ function RestoreBranchHarness(props: {
     </>
   );
 }
+
+it.each([
+  { generateThreadTitles: true, expectedCalls: 1 },
+  { generateThreadTitles: false, expectedCalls: 0 },
+])(
+  "regenerates a title from its shortcut only when enabled ($generateThreadTitles)",
+  async ({ generateThreadTitles, expectedCalls }) => {
+    setup();
+    const thread = threadInput("title-shortcut", "main");
+    const shell = {
+      id: thread.activeThreadId,
+      environmentId,
+      branch: "main",
+      worktreePath: null,
+      titleRegeneration: null,
+    } as EnvironmentThreadShell;
+    const regenerate = vi.fn(async () => ({
+      _tag: "Success" as const,
+      value: { status: "unchanged" as const },
+    }));
+    state.switchRef = regenerate;
+    let shortcuts: Shortcuts | undefined;
+    await using _screen = await render(
+      <RestoreBranchHarness
+        thread={thread}
+        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+        shell={shell}
+        generateThreadTitles={generateThreadTitles}
+        onShortcuts={(next) => {
+          shortcuts = next;
+        }}
+      />,
+      { router: "/environment:test/title-shortcut" },
+    );
+
+    shortcuts?.["thread.regenerateTitle"]?.({
+      event: new KeyboardEvent("keydown"),
+      terminalFocusOwner: null,
+    });
+
+    expect(regenerate).toHaveBeenCalledTimes(expectedCalls);
+  },
+);
 
 it.each(["a", "b", "navigation"] as const)(
   "isolates restore completion and queued focus for %s",
