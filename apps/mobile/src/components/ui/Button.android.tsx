@@ -1,9 +1,9 @@
 import { SymbolView } from "./AppSymbol";
+import { LoadingIndicator } from "./LoadingIndicator.android";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   Box,
   Button as ComposeButton,
-  LoadingIndicator,
   FilledTonalButton,
   Row,
   RNHostView,
@@ -87,10 +87,12 @@ export function Button(props: ButtonProps) {
             <Row verticalAlignment="center">
               {props.loading ? (
                 <>
-                  <LoadingIndicator
-                    modifiers={[size(mediumIconSize, mediumIconSize)]}
-                    color={colors["--color-foreground-muted"]}
-                  />
+                  <RNHostView matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
+                    <LoadingIndicator
+                      size={mediumIconSize}
+                      color={colors["--color-foreground-muted"]}
+                    />
+                  </RNHostView>
                   <Box modifiers={[size(8 * scale, 1)]} />
                 </>
               ) : props.icon ? (

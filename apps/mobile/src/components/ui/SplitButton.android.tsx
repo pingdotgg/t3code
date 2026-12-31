@@ -2,7 +2,6 @@ import {
   Box,
   DropdownMenu,
   Icon,
-  LoadingIndicator,
   RNHostView,
   Row,
   SplitButtonLayout,
@@ -24,6 +23,7 @@ import { useScaledTextRole } from "../../features/settings/appearance/useScaledT
 import { SymbolView } from "./AppSymbol";
 import { Button } from "./Button";
 import { MenuPopupItems } from "./MenuPopup.android";
+import { LoadingIndicator } from "./LoadingIndicator.android";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import type { SplitButtonProps } from "./SplitButton.types";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
@@ -55,10 +55,9 @@ export function SplitButton(props: SplitButtonProps) {
     <Row verticalAlignment="center">
       {props.loading ? (
         <>
-          <LoadingIndicator
-            modifiers={[size(mediumIconSize, mediumIconSize)]}
-            color={colors["--color-foreground-muted"]}
-          />
+          <RNHostView matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
+            <LoadingIndicator size={mediumIconSize} color={colors["--color-foreground-muted"]} />
+          </RNHostView>
           <Box modifiers={[size(8 * scale, 1)]} />
         </>
       ) : props.icon ? (

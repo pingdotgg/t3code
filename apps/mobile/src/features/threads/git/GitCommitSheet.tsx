@@ -6,9 +6,10 @@ import { Button } from "../../../components/ui/Button";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
+import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
 import { cn } from "../../../lib/cn";
@@ -270,7 +271,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         </View>
         {isFilesLoading ? (
           <View className="items-center py-4">
-            <ActivityIndicator />
+            <AppActivityIndicator />
           </View>
         ) : filesError !== null ? (
           <View className="gap-3 py-3">
