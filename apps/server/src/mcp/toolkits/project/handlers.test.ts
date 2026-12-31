@@ -1155,6 +1155,80 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
   ),
 );
 
+it.effect("a limited handoff import drops the destination agent mode pick", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const imported: Array<
+        Parameters<ThreadImportService.ThreadImportService["Service"]["importThread"]>[0]
+      > = [];
+      const provider: ServerProvider = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [
+          {
+            slug: "claude-opus",
+            name: "Claude Opus",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "mode",
+                  label: "Mode",
+                  type: "select",
+                  options: [{ id: "yolo", label: "Yolo" }],
+                  role: "mode",
+                },
+              ],
+            },
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      };
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        linked: true,
+        providers: [provider],
+        launched: [],
+        importThread: (input) =>
+          Effect.sync(() => {
+            imported.push(input);
+            return {
+              threadId: ThreadId.make("thread:imported"),
+              projectId: input.projectId,
+              created: true,
+              runId: null,
+            };
+          }),
+      });
+
+      const result = yield* call("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-mode",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection: {
+          ...modelSelection,
+          options: [{ id: "mode", value: "yolo" }],
+        },
+        messages: [],
+      });
+
+      expect(result.at(-1)?.result).toMatchObject({ created: true });
+      expect(imported[0]?.modelSelection.options).toEqual([]);
+    }),
+  ),
+);
+
 it.effect("a client launches with the fallback for an exhausted default", () =>
   Effect.scoped(
     Effect.gen(function* () {

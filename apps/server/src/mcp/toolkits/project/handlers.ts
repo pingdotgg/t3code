@@ -54,6 +54,7 @@ import {
   providerOptionDescriptors,
   refuseAgentModePick,
   resolveRuntimeMode,
+  withoutAgentModePicks,
 } from "../../delegatedTaskModes.ts";
 import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -820,10 +821,19 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
           (candidate) => candidate.instanceId === instanceId,
         );
+        const descriptors = providerOptionDescriptors(provider);
+        const filteredOptions =
+          runtimeMode === "full-access"
+            ? undefined
+            : withoutAgentModePicks(input.modelSelection.options, descriptors);
+        const modelSelection =
+          filteredOptions === undefined
+            ? input.modelSelection
+            : { ...input.modelSelection, options: filteredOptions };
         yield* refuseAgentModePick({
           callerRuntimeMode: runtimeMode,
-          picked: input.modelSelection.options,
-          descriptors: providerOptionDescriptors(provider),
+          picked: modelSelection.options,
+          descriptors,
           held: undefined,
         });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
@@ -851,6 +861,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         return yield* imports
           .importThread({
             ...moved,
+            modelSelection,
             projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
