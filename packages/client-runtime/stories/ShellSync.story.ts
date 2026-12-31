@@ -170,18 +170,20 @@ describe("Spec: Environment Shell Synchronization", () => {
         // Cursor-only delta and repository-identity enrichment skip disk writes.
         Shell.push(box, Shell.threadUpdated(10)),
         Shell.expectLive(box, { sequence: 10 }),
-        Story.advance("10 seconds"),
+        Story.advance("2 minutes"),
         Shell.expectSaves(box, [[1, v2Project.title]]),
 
         Shell.pushEnrichment(box),
-        Story.advance("10 seconds"),
+        Story.advance("2 minutes"),
         Shell.expectSaves(box, [[1, v2Project.title]]),
         Shell.expectLive(box, { sequence: 10 }),
 
         // Authoritative rewind persists; same-sequence content edit flushes on scope close.
         Shell.push(box, Shell.snapshot(4)),
         Shell.expectLive(box, { sequence: 4 }),
-        Story.advance("10 seconds"),
+        Story.advance("119 seconds"),
+        Shell.expectSaves(box, [[1, v2Project.title]]),
+        Story.advance("1 second"),
         Shell.expectSaves(box, [
           [1, v2Project.title],
           [4, v2Project.title],
