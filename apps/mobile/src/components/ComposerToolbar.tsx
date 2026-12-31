@@ -25,7 +25,7 @@ const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
 const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
 // The row's height and icons are fixed, so past this scale a short model name no longer fits.
-export const COMPOSER_LABEL_MAX_FONT_SCALE = 1.6;
+export const COMPOSER_LABEL_MAX_FONT_SCALE = 1.4;
 
 export function ComposerInlineControl(props: {
   readonly size?: "regular" | "large";
@@ -75,7 +75,7 @@ export function ComposerInlineControl(props: {
         labelColor,
         className,
       )}
-      maxFontSizeMultiplier={1.4}
+      maxFontSizeMultiplier={COMPOSER_LABEL_MAX_FONT_SCALE}
       numberOfLines={1}
     >
       {text}
