@@ -1,9 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import {
+  type IssueAssigneeCandidate,
+  type IssueLabelCandidate,
+  IssueTrackerKind,
+} from "@t3tools/contracts/issue";
 
 import {
   issueAssigneeSearchView,
   issueAssigneeSelection,
+  issueAssigneeUpdate,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
   issuePicksFor,
@@ -15,8 +20,13 @@ import {
 } from "./issueSelection.ts";
 import { emptySelection, toggleSelection } from "./pullRequestSelection.ts";
 
-const label = (name: string) => ({ name, color: null, description: null });
-const person = (login: string, id: string) => ({ login, id, name: null, avatarUrl: null });
+const label = (name: string): IssueLabelCandidate => ({ name, color: null, description: null });
+const person = (login: string, id: string): IssueAssigneeCandidate => ({
+  login,
+  id,
+  name: null,
+  avatarUrl: null,
+});
 
 describe("issue picker picks", () => {
   it("writes the whole label set once, and nothing when the picks cancel out", () => {
@@ -24,7 +34,7 @@ describe("issue picker picks", () => {
     let draft = emptySelection<ReturnType<typeof label>>();
     draft = toggleSelection(draft, "docs", label("docs"), false);
     draft = toggleSelection(draft, "bug", label("bug"), true);
-    expect(issueLabelsAfterPicks(detail, draft)).toEqual(["ui", "docs"]);
+    expect(issueLabelsAfterPicks(detail, draft)?.values).toEqual(["ui", "docs"]);
     draft = toggleSelection(draft, "docs", label("docs"), false);
     draft = toggleSelection(draft, "bug", label("bug"), true);
     expect(issueLabelsAfterPicks(detail, draft)).toBeNull();
@@ -38,7 +48,7 @@ describe("issue picker picks", () => {
     const initial = issueAssigneeSelection(detail, emptySelection());
     const removed = initial.toggle(person("julius", "u1"));
     const draft = issueAssigneeSelection(detail, removed).toggle(person("mark", "u3"));
-    expect(issueAssigneesAfterPicks(detail, draft)).toEqual(["theo", "u3"]);
+    expect(issueAssigneesAfterPicks(detail, draft)?.values).toEqual(["theo", "u3"]);
   });
 
   it("replaces or clears a Linear assignee missing from the team list", () => {
@@ -52,7 +62,7 @@ describe("issue picker picks", () => {
     expect(initial.selected(sam)).toBe(true);
     const cleared = initial.toggle(sam);
     expect(issueAssigneeSelection(detail, cleared).selected(sam)).toBe(false);
-    expect(issueAssigneesAfterPicks(detail, cleared)).toEqual([]);
+    expect(issueAssigneesAfterPicks(detail, cleared)?.values).toEqual([]);
     const refreshed = { ...detail, assignees: [bob] };
     expect(issueAssigneesAfterPicks(refreshed, cleared)).toBeNull();
     expect(issueAssigneeSelection(refreshed, cleared).selected(bob)).toBe(true);
@@ -61,10 +71,10 @@ describe("issue picker picks", () => {
     const picked = issueAssigneeSelection(detail, draft);
     expect(picked.selected(sam)).toBe(false);
     expect(picked.selected(alice)).toBe(true);
-    expect(issueAssigneesAfterPicks(detail, draft)).toEqual(["u2"]);
-    expect(issueAssigneesAfterPicks(detail, picked.toggle(bob))).toEqual(["u3"]);
+    expect(issueAssigneesAfterPicks(detail, draft)?.values).toEqual(["u2"]);
+    expect(issueAssigneesAfterPicks(detail, picked.toggle(bob))?.values).toEqual(["u3"]);
     expect(issueAssigneesAfterPicks(detail, picked.toggle(sam))).toBeNull();
-    expect(issueAssigneesAfterPicks(detail, picked.toggle(alice))).toEqual([]);
+    expect(issueAssigneesAfterPicks(detail, picked.toggle(alice))?.values).toEqual([]);
   });
 
   it("builds a second write on the first while the detail has not caught up", () => {
@@ -87,24 +97,31 @@ describe("issue picker picks", () => {
     };
 
     const first = close(pick(noIssuePicks<Label>(), stale, "docs"), stale);
-    expect(first.write).toEqual(["bug", "docs"]);
+    expect(first.write?.values).toEqual(["bug", "docs"]);
     // Reopened before the refreshed detail arrives: the second pick keeps the first.
     const second = close(pick(first.picks, stale, "ui"), stale);
-    expect(second.write).toEqual(["bug", "docs", "ui"]);
+    expect(second.write).toMatchObject({
+      values: ["bug", "docs", "ui"],
+      // Both picks, so the write holds even if it overtakes the first.
+      add: [label("docs"), label("ui")],
+    });
     expect(close(second.picks, stale).write).toBeNull();
     // Taking both back writes the set the stale detail still shows.
     const undone = close(pick(pick(second.picks, stale, "docs"), stale, "ui"), stale);
-    expect(undone.write).toEqual(["bug"]);
+    expect(undone.write).toMatchObject({
+      values: ["bug"],
+      add: [],
+      remove: [label("docs"), label("ui")],
+    });
 
     const fresh = { labels: [label("bug"), label("docs"), label("ui")] };
     expect(issuePicksFor(second.picks, fresh, false).draft.size).toBe(0);
     // A picker still open over the refresh keeps its picks, which the fresh detail now confirms.
-    expect(close(pick(second.picks, fresh, "p1"), fresh).write).toEqual([
-      "bug",
-      "docs",
-      "ui",
-      "p1",
-    ]);
+    expect(close(pick(second.picks, fresh, "p1"), fresh).write).toMatchObject({
+      values: ["bug", "docs", "ui", "p1"],
+      add: [label("p1")],
+      remove: [],
+    });
   });
 
   it("tells a label added on the tracker since the read apart from one the picker removed", () => {
@@ -122,6 +139,32 @@ describe("issue picker picks", () => {
     const unseen = write(["bug"], ["area:web"]);
     const removed = write(["bug", "needs-triage"], ["area:web", "needs-triage"]);
     expect(unseen).not.toEqual(removed);
+  });
+
+  it("sends an assignee pick as the id it was picked with and its undo as the login", () => {
+    type Person = ReturnType<typeof person>;
+    const detail = { tracker: IssueTrackerKind.make("gitlab"), assignees: [person("sam", "sam")] };
+    const alex = person("alex", "1234");
+    const close = (draft: ReturnType<typeof emptySelection<Person>>, written: IssuePicks<Person>) =>
+      issueWriteAfterPicks(issueAssigneesAfterPicks(detail, draft), ["sam"], written.written);
+    const selection = issueAssigneeSelection(detail, emptySelection<Person>());
+    const picked = selection.toggle(alex);
+    const first = close(picked, noIssuePicks());
+    if (!first) throw new Error("The pick must be written");
+    expect(issueAssigneeUpdate(detail, first)).toEqual({
+      assignees: ["sam", "1234"],
+      assigneeChanges: { add: [{ id: "1234", login: "alex" }], remove: [] },
+    });
+    // Taken back before the detail caught up: the issue names them by login, not by that id.
+    const second = close(emptySelection(), { ...noIssuePicks(), written: first });
+    if (!second) throw new Error("The undo must be written");
+    expect(issueAssigneeUpdate(detail, second)).toEqual({
+      assignees: ["sam"],
+      assigneeChanges: { add: [], remove: ["alex"] },
+    });
+    // One assignee is a choice, not a set to merge into.
+    const linear = { ...detail, tracker: IssueTrackerKind.make("linear") };
+    expect(issueAssigneeUpdate(linear, first)).toEqual({ assignees: ["sam", "1234"] });
   });
 
   it("finds loaded assignees by names typed without their accents", () => {

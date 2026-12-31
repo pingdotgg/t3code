@@ -509,6 +509,52 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("applies label and assignee changes to what the tracker holds at the write", () =>
+    Effect.gen(function* () {
+      const actor = (login: string) => ({ login, name: null, avatarUrl: null });
+      const label = (name: string) => ({ name, color: null });
+      // The client read the issue with "bug" and "sam" on it; the tracker has gained more since.
+      const held = {
+        ...issue("42"),
+        labels: [label("bug"), label("needs-triage")],
+        assignees: [actor("Sam"), actor("1234"), actor("alex")],
+      };
+      const writes: Array<Parameters<NonNullable<IssueTrackerApi["update"]>>[0]> = [];
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getIssue: () => Effect.succeed(held),
+            update: (input) => Effect.sync(() => void writes.push(input)),
+          }),
+        ],
+      });
+      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
+      yield* service.detail(ref);
+      yield* service.update({
+        ...ref,
+        labels: ["bug", "area:web"],
+        labelChanges: { add: ["area:web", "bug"], remove: ["wontfix"] },
+        assignees: ["88", "7"],
+        // A picked person is written by id even when the id is someone else's login, and is
+        // not added twice when the tracker already has them.
+        assigneeChanges: {
+          add: [
+            { id: "88", login: "robin" },
+            { id: "7", login: "Alex" },
+          ],
+          remove: ["sam"],
+        },
+      });
+      // A request without changes still replaces the set, as an older client means it to.
+      yield* service.update({ ...ref, labels: ["bug"] });
+      expect(writes.map(({ labels, assignees }) => ({ labels, assignees }))).toEqual([
+        { labels: ["bug", "needs-triage", "area:web"], assignees: ["1234", "alex", "88"] },
+        { labels: ["bug"], assignees: undefined },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("deduplicates and pages repositories despite partial failures", () =>
     Effect.gen(function* () {
       const listed: string[] = [];

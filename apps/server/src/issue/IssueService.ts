@@ -886,34 +886,67 @@ const make = Effect.gen(function* () {
     requireWritable(input, "update").pipe(
       Effect.flatMap((project) => {
         const { capabilities } = project.api;
+        const { labelChanges, assigneeChanges } = input;
         const wantsWords = input.title !== undefined || input.body !== undefined;
-        if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
+        const wantsLabels = input.labels !== undefined || labelChanges !== undefined;
+        const wantsAssignees = input.assignees !== undefined || assigneeChanges !== undefined;
+        if (!wantsWords && !wantsLabels && !wantsAssignees) {
           return Effect.fail(
             new IssueOperationError({ operation: "update", detail: "Nothing to change." }),
           );
         }
-        if (project.api.update === undefined) return Effect.fail(unsupported("update", "edits"));
+        const write = project.api.update;
+        if (write === undefined) return Effect.fail(unsupported("update", "edits"));
         if (wantsWords && !capabilities.edit)
           return Effect.fail(unsupported("update", "editing the title or body"));
-        if (input.labels !== undefined && !capabilities.labels)
+        if (wantsLabels && !capabilities.labels)
           return Effect.fail(unsupported("update", "labels"));
-        if (input.assignees !== undefined && !capabilities.assignees)
+        if (wantsAssignees && !capabilities.assignees)
           return Effect.fail(unsupported("update", "assignees"));
-        return project.api
-          .update({
-            cwd: project.project.workspaceRoot,
-            host: project.requestHost,
-            scope: project.scope,
-            key: input.key,
-            title: input.title,
-            body: input.body,
-            labels: input.labels,
-            assignees: input.assignees,
-          })
-          .pipe(
-            Effect.mapError(toIssueError("update")),
-            Effect.ensuring(invalidateDetail(project, input.key)),
-          );
+        const target = {
+          cwd: project.project.workspaceRoot,
+          host: project.requestHost,
+          scope: project.scope,
+          key: input.key,
+        };
+        // A tracker writes a whole set, so changes are applied to the set it holds now, read
+        // past the cache: whatever it gained since the caller's read stays.
+        const held: Effect.Effect<TrackerIssueDetail | null, IssueTrackerError> =
+          labelChanges === undefined && assigneeChanges === undefined
+            ? Effect.succeed(null)
+            : project.api.getIssue({ ...target, brief: true });
+        return held.pipe(
+          Effect.flatMap((issue) => {
+            const names = issue?.labels.map((label) => label.name) ?? [];
+            const logins = issue?.assignees.map((actor) => actor.login) ?? [];
+            const sameLogin = (a: string) => (b: string) => a.toLowerCase() === b.toLowerCase();
+            return write({
+              ...target,
+              title: input.title,
+              body: input.body,
+              labels:
+                labelChanges === undefined
+                  ? input.labels
+                  : [
+                      ...names.filter((name) => !labelChanges.remove.includes(name)),
+                      ...labelChanges.add.filter((name) => !names.includes(name)),
+                    ],
+              // A kept assignee goes by login and an added one by the id it was picked with, as
+              // a whole set names them.
+              assignees:
+                assigneeChanges === undefined
+                  ? input.assignees
+                  : [
+                      ...logins.filter((login) => !assigneeChanges.remove.some(sameLogin(login))),
+                      ...assigneeChanges.add
+                        .filter((person) => !logins.some(sameLogin(person.login)))
+                        .map((person) => person.id),
+                    ],
+            });
+          }),
+          Effect.mapError(toIssueError("update")),
+          Effect.ensuring(invalidateDetail(project, input.key)),
+        );
       }),
     );
 

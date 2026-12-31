@@ -7,12 +7,7 @@ import type {
 import { foldSearchText } from "@t3tools/shared/path";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
-import {
-  isSelected,
-  selectionChanges,
-  toggleSelection,
-  type SelectionDraft,
-} from "./pullRequestSelection.ts";
+import { isSelected, toggleSelection, type SelectionDraft } from "./pullRequestSelection.ts";
 
 type Labelled = Pick<IssueDetail, "labels">;
 type Assigned = Pick<IssueDetail, "tracker" | "assignees">;
@@ -98,19 +93,51 @@ export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" |
   );
 }
 
+/** What a picker's picks come to against one read of the issue. */
+export interface IssuePickedSet<T> {
+  /** The whole set, which is all a server that only replaces a set reads. */
+  readonly values: ReadonlyArray<string>;
+  /** The picks that differ from the read, keyed as the draft keys them. */
+  readonly picks: SelectionDraft<T>;
+}
+
+/** One write of a picker: the set it leaves, and what it changes on the tracker to get there. */
+export interface IssueWrite<T> extends IssuePickedSet<T> {
+  readonly add: ReadonlyArray<T>;
+  readonly remove: ReadonlyArray<T>;
+}
+
+function differingPicks<T>(
+  draft: SelectionDraft<T>,
+  hostSelected: (key: string, item: T) => boolean,
+): SelectionDraft<T> {
+  return new Map(
+    [...draft].filter(([key, pick]) => pick.selected !== hostSelected(key, pick.item)),
+  );
+}
+
+const pickedItems = <T>(picks: SelectionDraft<T>, selected: boolean) =>
+  [...picks.values()].filter((pick) => pick.selected === selected).map((pick) => pick.item);
+
 /**
- * An issue write replaces the whole set, so a picker's picks become one write when it closes.
- * Both return null when the picks leave the issue as the tracker already has it.
+ * A picker's picks become one write when it closes. Both return null when the picks leave the
+ * issue as the tracker already has it.
  */
 export function issueLabelsAfterPicks(
   detail: Labelled,
   draft: SelectionDraft<IssueLabelCandidate>,
-): ReadonlyArray<string> | null {
+): IssuePickedSet<IssueLabelCandidate> | null {
   const names = detail.labels.map((label) => label.name);
-  const { add, remove } = selectionChanges(draft, (name) => names.includes(name));
-  if (add.length + remove.length === 0) return null;
-  const removed = new Set(remove.map((label) => label.name));
-  return [...names.filter((name) => !removed.has(name)), ...add.map((label) => label.name)];
+  const picks = differingPicks(draft, (name) => names.includes(name));
+  if (picks.size === 0) return null;
+  const removed = new Set(pickedItems(picks, false).map((label) => label.name));
+  return {
+    values: [
+      ...names.filter((name) => !removed.has(name)),
+      ...pickedItems(picks, true).map((label) => label.name),
+    ],
+    picks,
+  };
 }
 
 const issueAssigneeHeld = (detail: Assigned, candidate: IssueAssigneeCandidate) =>
@@ -123,7 +150,7 @@ export function issueAssigneeSelection(
 ) {
   const single = detail !== null && singleAssignee(detail);
   // A refresh can make a pending removal obsolete. Show the same choice that closing would write.
-  const target = single ? issueAssigneesAfterPicks(detail, draft) : null;
+  const target = single ? (issueAssigneesAfterPicks(detail, draft)?.values ?? null) : null;
   const held = (candidate: IssueAssigneeCandidate) =>
     detail !== null && issueAssigneeHeld(detail, candidate);
   const selected = (candidate: IssueAssigneeCandidate) =>
@@ -151,26 +178,30 @@ export function issueAssigneeSelection(
 export function issueAssigneesAfterPicks(
   detail: Assigned,
   draft: SelectionDraft<IssueAssigneeCandidate>,
-): ReadonlyArray<string> | null {
-  const { add, remove } = selectionChanges(draft, (_, candidate) =>
-    issueAssigneeHeld(detail, candidate),
+): IssuePickedSet<IssueAssigneeCandidate> | null {
+  const picks = differingPicks(draft, (_, candidate) => issueAssigneeHeld(detail, candidate));
+  if (picks.size === 0) return null;
+  const add = pickedItems(picks, true).map((candidate) => candidate.id);
+  if (singleAssignee(detail)) return { values: add, picks };
+  const removed = new Set(
+    pickedItems(picks, false).map((candidate) => candidate.login.toLowerCase()),
   );
-  if (add.length + remove.length === 0) return null;
-  if (singleAssignee(detail)) return add.map((candidate) => candidate.id);
-  const removed = new Set(remove.map((candidate) => candidate.login.toLowerCase()));
-  return [
-    ...detail.assignees
-      .map((actor) => actor.login)
-      .filter((login) => !removed.has(login.toLowerCase())),
-    ...add.map((candidate) => candidate.id),
-  ];
+  return {
+    values: [
+      ...detail.assignees
+        .map((actor) => actor.login)
+        .filter((login) => !removed.has(login.toLowerCase())),
+      ...add,
+    ],
+    picks,
+  };
 }
 
-/** A picker's picks, the read of the issue they were made against, and the set they last wrote. */
+/** A picker's picks, the read of the issue they were made against, and what they last wrote. */
 export interface IssuePicks<T> {
   readonly basis: object | null;
   readonly draft: SelectionDraft<T>;
-  readonly written: ReadonlyArray<string> | null;
+  readonly written: IssuePickedSet<T> | null;
 }
 
 export function noIssuePicks<T>(): IssuePicks<T> {
@@ -178,8 +209,8 @@ export function noIssuePicks<T>(): IssuePicks<T> {
 }
 
 /**
- * The picks that count against `detail`. A write replaces the whole set and the detail only
- * catches up once it is re-read, so picks outlive their write until then: a picker reopened in
+ * The picks that count against `detail`. The detail only catches up with a write once it is
+ * re-read, so picks outlive their write until then: a picker reopened in
  * between builds on them instead of on the stale set. A newer read forgets them, except in an
  * open picker, whose picks are diffed against that read when it closes.
  */
@@ -204,14 +235,52 @@ export function issuePicksAfterFailedWrite<T>(
   return latest.draft === sent.draft ? noIssuePicks() : { ...latest, written: null };
 }
 
-/** The set a closing picker writes: null when the tracker has it or was already sent it. */
-export function issueWriteAfterPicks(
-  after: ReadonlyArray<string> | null,
+/**
+ * What a closing picker writes: null when the tracker has the set or was already sent it. The
+ * changes are every pick against the read plus the undo of a written pick since taken back, so
+ * they hold whether or not that earlier write has landed, and touch nothing else on the tracker.
+ */
+export function issueWriteAfterPicks<T>(
+  after: IssuePickedSet<T> | null,
   held: ReadonlyArray<string>,
-  written: ReadonlyArray<string> | null,
-): ReadonlyArray<string> | null {
-  const target = after ?? held;
-  const sent = written ?? held;
-  const same = target.length === sent.length && target.every((value) => sent.includes(value));
-  return same ? null : target;
+  written: IssuePickedSet<T> | null,
+): IssueWrite<T> | null {
+  const values = after?.values ?? held;
+  const sent = written?.values ?? held;
+  if (values.length === sent.length && values.every((value) => sent.includes(value))) return null;
+  const picks: SelectionDraft<T> = after?.picks ?? new Map();
+  const undone = new Map([...(written?.picks ?? [])].filter(([key]) => !picks.has(key)));
+  return {
+    values,
+    picks,
+    add: [...pickedItems(picks, true), ...pickedItems(undone, false)],
+    remove: [...pickedItems(picks, false), ...pickedItems(undone, true)],
+  };
 }
+
+/**
+ * The update a label or assignee write sends. The whole set goes along for a server that only
+ * replaces it; a single-assignee tracker has no set to merge into, so the choice replaces.
+ */
+export const issueLabelUpdate = (write: IssueWrite<IssueLabelCandidate>) => ({
+  labels: write.values,
+  labelChanges: {
+    add: write.add.map((label) => label.name),
+    remove: write.remove.map((label) => label.name),
+  },
+});
+
+export const issueAssigneeUpdate = (
+  detail: Assigned,
+  write: IssueWrite<IssueAssigneeCandidate>,
+) => ({
+  assignees: write.values,
+  ...(singleAssignee(detail)
+    ? {}
+    : {
+        assigneeChanges: {
+          add: write.add.map(({ id, login }) => ({ id, login })),
+          remove: write.remove.map((candidate) => candidate.login),
+        },
+      }),
+});

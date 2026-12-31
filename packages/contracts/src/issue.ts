@@ -417,17 +417,31 @@ export const IssueCommentInput = Schema.Struct({
 });
 export type IssueCommentInput = typeof IssueCommentInput.Type;
 
+const IssueLabelNames = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50));
+const IssueAssigneeNames = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25));
+
 /**
- * Rewrites the issue's own fields. Every field is optional and only the present ones are
- * written; `labels` and `assignees` are the whole set, which is how every tracker writes them.
- * The service refuses a request with nothing present.
+ * Only the present fields are written, and a request with none is refused. `labels` and
+ * `assignees` replace the whole set. `labelChanges` and `assigneeChanges` win over them and
+ * apply to the set the tracker holds at the write; a server that predates them reads the set.
  */
 export const IssueUpdateInput = Schema.Struct({
   ...IssueRef.fields,
   title: Schema.optional(IssueTitle),
   body: Schema.optional(IssueBody),
-  labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
-  assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  labels: Schema.optional(IssueLabelNames),
+  assignees: Schema.optional(IssueAssigneeNames),
+  labelChanges: Schema.optional(Schema.Struct({ add: IssueLabelNames, remove: IssueLabelNames })),
+  assigneeChanges: Schema.optional(
+    Schema.Struct({
+      /** A candidate's `id`, which the write names them by, and `login`, which an issue does. */
+      add: Schema.Array(
+        Schema.Struct({ id: TrimmedNonEmptyString, login: TrimmedNonEmptyString }),
+      ).check(Schema.isMaxLength(25)),
+      /** Logins, as the issue names its assignees. */
+      remove: IssueAssigneeNames,
+    }),
+  ),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 

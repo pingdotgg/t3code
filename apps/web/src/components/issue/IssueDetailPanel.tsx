@@ -6,7 +6,9 @@ import {
   issueAssigneeSelection,
   issueAssigneeSearchView,
   issueAssigneesAfterPicks,
+  issueAssigneeUpdate,
   issueLabelsAfterPicks,
+  issueLabelUpdate,
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
@@ -160,15 +162,16 @@ function IssueLabelPicker({
       setPicks(issuePicksFor(picks, detail, false));
       return;
     }
-    const labels = issueWriteAfterPicks(
+    const write = issueWriteAfterPicks(
       issueLabelsAfterPicks(detail, draft),
       detail.labels.map((label) => label.name),
       current.written,
     );
-    if (labels === null) return;
-    const sent = { ...current, written: labels };
+    if (write === null) return;
+    const sent = { ...current, written: write };
     setPicks(sent);
-    void update({ environmentId, input: { ...reference, labels } }).then((result) => {
+    const input = { ...reference, ...issueLabelUpdate(write) };
+    void update({ environmentId, input }).then((result) => {
       if (result._tag !== "Failure") {
         refreshIssueLists(environmentId);
         return;
@@ -291,15 +294,16 @@ function IssueAssigneePicker({
       setPicks(issuePicksFor(picks, detail, false));
       return;
     }
-    const assignees = issueWriteAfterPicks(
+    const write = issueWriteAfterPicks(
       issueAssigneesAfterPicks(detail, draft),
       detail.assignees.map((actor) => actor.login),
       current.written,
     );
-    if (assignees === null) return;
-    const sent = { ...current, written: assignees };
+    if (write === null) return;
+    const sent = { ...current, written: write };
     setPicks(sent);
-    void update({ environmentId, input: { ...reference, assignees } }).then((result) => {
+    const input = { ...reference, ...issueAssigneeUpdate(detail, write) };
+    void update({ environmentId, input }).then((result) => {
       if (result._tag !== "Failure") {
         refreshIssueLists(environmentId);
         return;

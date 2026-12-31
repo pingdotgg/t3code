@@ -1,7 +1,9 @@
 import {
   issueAssigneeSelection,
   issueAssigneesAfterPicks,
+  issueAssigneeUpdate,
   issueLabelsAfterPicks,
+  issueLabelUpdate,
   matchingIssueAssignees,
   matchingIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
@@ -40,8 +42,8 @@ export function IssueLabelsScreen() {
   const picker = useIssuePicker({
     params,
     picksAtom: issueLabelPicksFamily(issueParamsKey(params)),
-    field: "labels",
     after: issueLabelsAfterPicks,
+    update: (_, write) => issueLabelUpdate(write),
     held: (detail) => detail.labels.map((label) => label.name),
     failureTitle: m(msg("Couldn't change labels")),
   });
@@ -91,8 +93,8 @@ export function IssueAssigneesScreen() {
   const picker = useIssuePicker({
     params,
     picksAtom: issueAssigneePicksFamily(issueParamsKey(params)),
-    field: "assignees",
     after: issueAssigneesAfterPicks,
+    update: issueAssigneeUpdate,
     held: (detail) => detail.assignees.map((actor) => actor.login),
     failureTitle: m(msg("Couldn't change assignees")),
   });
