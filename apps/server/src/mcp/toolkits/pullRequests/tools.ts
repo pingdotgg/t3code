@@ -9,6 +9,7 @@ import {
   PullRequestCheck,
   PullRequestCommentKind,
   PullRequestChecksState,
+  PullRequestFilePath,
   PullRequestInvolvement,
   PullRequestListState,
   PullRequestMergeability,
@@ -940,8 +941,11 @@ const RespondToPullRequestTool = Tool.make("pull_request_respond", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
+// Decoding from plain String leaves length checks out of advertised JSON Schema, matching other MCP tools.
+const ReviewLineCommentPath = Schema.String.pipe(Schema.decodeTo(PullRequestFilePath));
+
 export const ReviewLineComment = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: ReviewLineCommentPath,
   line: PositiveInt,
   startLine: Schema.optional(PositiveInt),
   side: Schema.optional(

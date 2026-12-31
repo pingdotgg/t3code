@@ -52,6 +52,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   clearDraftAttachments,
   type DraftAttachment,
+  attachmentImportKeysAtom,
   draftAttachmentKeysAtom,
   draftImportsPending,
   draftPastePending,
@@ -436,7 +437,11 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 
 const unsentDraftKeysAtom = Atom.make((get) => {
   if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
-  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
+  const keys = new Set([
+    ...get(draftAttachmentKeysAtom),
+    ...get(attachmentImportKeysAtom),
+    ...get(reviewCommentThreadKeysAtom),
+  ]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (!isEmptyComposerDraft(draft)) keys.add(key);
   }

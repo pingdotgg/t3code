@@ -476,7 +476,7 @@ function bitbucketQueryString(filters: ReadonlyArray<string>): string {
   return filters.join(" AND ");
 }
 
-function bitbucketStateFilter(states: ReadonlyArray<string>): string {
+export function bitbucketStateFilter(states: ReadonlyArray<string>): string {
   return states.length === 1
     ? `state = "${states[0]}"`
     : `(${states.map((state) => `state = "${state}"`).join(" OR ")})`;
