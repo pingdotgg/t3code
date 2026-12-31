@@ -10,6 +10,8 @@ import {
   RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
 } from "@t3tools/contracts/relay";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -52,8 +54,11 @@ import {
   alertForFirstResult,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
+  attentionTransitionRows,
+  firstResultRows,
   rowPhasesChanged,
   shouldAlertForActivity,
+  terminalTransitionRows,
 } from "./agentActivityAlerts.ts";
 const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
 const FRESHLY_ARMED_GRACE_MS = 2 * 60 * 1_000;
@@ -74,6 +79,8 @@ type ChosenLiveActivityDelivery =
       readonly token: string;
       readonly aggregate: RelayAgentActivityAggregateState;
       readonly alert: ApnsLiveActivityAlert | null;
+      /** The waits and results that this update shows for the first time. */
+      readonly newResults: RelayAgentActivityAggregateState["activities"];
     }
   | {
       readonly kind: "live_activity_end";
@@ -211,6 +218,19 @@ function notificationForState(input: {
   return notificationForActivity({ ...state, status: statusForPhase(state.phase) });
 }
 
+// Every publish announces a result until a card showing it is delivered, so repeats share a job ID.
+function resultNotificationJobId(
+  target: LiveActivities.TargetRow,
+  { environmentId, threadId, phase, updatedAt }: ApnsNotificationPayload,
+): string {
+  const { user_id, device_id, push_token } = target;
+  return bytesToHex(
+    sha256(
+      JSON.stringify([user_id, device_id, push_token, environmentId, threadId, phase, updatedAt]),
+    ),
+  );
+}
+
 // Suppressed Live Activity updates must not fall back to alert pushes or unchanged replays would ring.
 function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
@@ -254,6 +274,17 @@ function chooseLiveActivityDelivery(input: {
   const nextAggregate = input.aggregate;
   const previousAggregate = parseAggregate(input.target.last_aggregate_json);
   const { state } = input;
+  const transition = { previousAggregate, nextAggregate, preferences, nowMs: input.nowMs };
+  const waits = input.replay ? [] : attentionTransitionRows(transition);
+  const finished = input.replay
+    ? []
+    : previousAggregate === null && state
+      ? firstResultRows({
+          ...transition,
+          isPublished: (row) =>
+            row.environmentId === state.environmentId && row.threadId === state.threadId,
+        })
+      : terminalTransitionRows({ ...transition, includeUnobserved: true });
   return shouldUpdateLiveActivity({
     previousAggregate,
     nextAggregate,
@@ -264,29 +295,8 @@ function chooseLiveActivityDelivery(input: {
         kind: "live_activity_update",
         token: input.target.activity_push_token,
         aggregate: nextAggregate,
-        alert: input.replay
-          ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate,
-              preferences,
-              nowMs: input.nowMs,
-              includeUnobserved: true,
-            }) ??
-            (previousAggregate === null && state
-              ? alertForFirstResult({
-                  nextAggregate,
-                  preferences,
-                  nowMs: input.nowMs,
-                  isPublished: (row) =>
-                    row.environmentId === state.environmentId && row.threadId === state.threadId,
-                })
-              : null)),
+        alert: alertForActivityRows(waits) ?? alertForActivityRows(finished),
+        newResults: [...waits, ...finished],
       }
     : "suppressed";
 }
@@ -876,14 +886,13 @@ const make = Effect.gen(function* () {
       sourceJobId: input.sourceJobId,
       token: input.token,
     });
-    if (claim === "completed") {
+    // Repeats share a job ID, so failing on another job's open claim would hold back this phone's
+    // later alerts until that claim expires.
+    if (claim !== "claimed") {
       return duplicateJobResult({
         deviceId: input.target.device_id,
         kind: "push_notification",
       });
-    }
-    if (claim === "in_flight") {
-      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
@@ -1119,21 +1128,33 @@ const make = Effect.gen(function* () {
               })
           : delivery.alert;
       // A card's own alert shows no banner on a locked phone and leaves nothing in Notification
-      // Center, so results also go out as a notification. Queue it first: if that fails, the publish
-      // fails before a silent card update can mark the result as delivered.
-      if (
-        notification &&
-        input.target.push_token &&
-        (delivery.kind === "live_activity_end" || delivery.alert)
-      ) {
-        yield* deliveryQueue.enqueuePushNotification({
-          userId: input.target.user_id,
-          deviceId: input.target.device_id,
-          token: input.target.push_token,
-          bundleId: input.target.bundle_id,
-          apsEnvironment: input.target.aps_environment,
-          notification,
-        });
+      // Center, so results also go out as notifications. Queue them first: if that fails, the publish
+      // fails before a silent card update can mark the results as delivered.
+      const preferences = parsePreferences(input.target.preferences_json);
+      const notifications =
+        delivery.kind === "live_activity_end"
+          ? notification
+            ? [notification]
+            : []
+          : delivery.newResults
+              .filter((row) => shouldAlertForActivity({ ...row, preferences, nowMs: input.nowMs }))
+              .map(notificationForActivity);
+      const pushToken = input.target.push_token;
+      if (pushToken) {
+        yield* Effect.forEach(
+          notifications,
+          (notification) =>
+            deliveryQueue.enqueuePushNotification({
+              userId: input.target.user_id,
+              deviceId: input.target.device_id,
+              token: pushToken,
+              bundleId: input.target.bundle_id,
+              apsEnvironment: input.target.aps_environment,
+              notification,
+              jobId: resultNotificationJobId(input.target, notification),
+            }),
+          { discard: true },
+        );
       }
       return yield* deliveryQueue.enqueueLiveActivity({
         userId: input.target.user_id,
@@ -1144,7 +1165,7 @@ const make = Effect.gen(function* () {
         apsEnvironment: input.target.aps_environment,
         aggregate: delivery.aggregate,
         alert,
-        notificationRings: input.target.push_token !== null,
+        notificationRings: pushToken !== null,
       });
     }),
   });

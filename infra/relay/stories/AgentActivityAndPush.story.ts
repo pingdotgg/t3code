@@ -422,12 +422,19 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         expect(card?.headers["apns-priority"]).toBe("10");
       }),
 
-      // The second publish outdates the first card update, so its card is the first to show the question.
+      // The last publish outdates the earlier card updates, so its card is the first to show the
+      // question. The question is published twice, as when its project is renamed right away.
       Story.External.clearRecorded("apns"),
       Story.advance("5 seconds"),
       Story.Host.publishActivity(box, "asking", {
         phase: "waiting_for_input",
         threadTitle: "Which color?",
+      }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "asking", {
+        phase: "waiting_for_input",
+        threadTitle: "Which color?",
+        projectTitle: "Renamed at once",
       }),
       Story.ok(),
       Story.Host.publishActivity(box, "side-chat", {
@@ -493,6 +500,25 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         "la-first-result: Which color?",
         "push-first-result: Which color?",
         "push-late: Which color?",
+      ]),
+
+      // Five running threads fill the card, so the sixth thread's result waits for a free row.
+      ...["one", "two", "three", "four", "five", "sixth"].flatMap((thread) => [
+        Story.Host.publishActivity(box, thread, { phase: "running", threadTitle: thread }),
+        Story.ok(),
+      ]),
+      Story.drainApns(),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "sixth", { phase: "completed", threadTitle: "sixth" }),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.Host.publishActivity(box, "one", { removed: true }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("a result that another thread's publish reveals still notifies", [
+        "la-first-result: sixth",
+        "push-late: sixth",
       ]),
     );
   });
