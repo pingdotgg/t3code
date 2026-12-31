@@ -16,6 +16,7 @@ import { scheduledTaskRuntimeModeChoices } from "@t3tools/client-runtime/schedul
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -105,6 +106,8 @@ export type DraftModelPickerTarget = {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly selection: ModelSelection | null;
+  /** Leaves out providers the model can't come from. */
+  readonly offersProvider?: (provider: ServerProvider) => boolean;
   readonly onSelectModel: (selection: ModelSelection) => void;
   /** Left out where only a model is chosen. */
   readonly runtimeMode?: RuntimeMode;
@@ -839,8 +842,13 @@ function ModelPickerContent() {
     draftTarget?.textGeneration === true && draftEnvironmentConfig !== null
       ? textGenerationConfig(draftEnvironmentConfig)
       : draftEnvironmentConfig;
+  const offersProvider = draftTarget?.offersProvider;
+  const offeredConfig =
+    draftConfig && offersProvider
+      ? { ...draftConfig, providers: draftConfig.providers.filter(offersProvider) }
+      : draftConfig;
   const draftOptions = draftTarget
-    ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
+    ? buildModelOptions(offeredConfig, draftTarget.selection, draftTarget.projectId)
     : [];
   const draftCurrent = draftTarget
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
@@ -935,12 +943,16 @@ function ModelPickerContent() {
       }
     };
     const restoreOptions = ({ selection: pick, driver, capabilities }: ModelOption) => {
-      const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
       const { stored } = threadPicks;
+      const remembered =
+        draftTarget === null
+          ? withRememberedModelOptions(readPreferences().modelOptionMemory, pick)
+          : pick;
       return normalizeSelectionOptions(
         stored ? withStoredModelOptions(remembered, stored) : remembered,
         driver,
         capabilities,
+        selection,
       );
     };
     actionsRef.current = {
@@ -950,7 +962,7 @@ function ModelPickerContent() {
         if (!option || target === null) return;
         if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
         if (key !== current?.key) {
-          applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
+          applySelection(restoreOptions(option));
         }
         uikit().dismissSheet();
       },
