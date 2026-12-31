@@ -763,7 +763,11 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
-        clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent });
+        // A side chat takes long enough to start for a next message to be typed meanwhile.
+        clearComposerDraftContent(composerDraftTarget, {
+          keepSavedUntil: messageSent,
+          withNewerDraft: true,
+        });
         writeToEditor("");
       }
       const started = await settlePromise(async () => {

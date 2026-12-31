@@ -231,6 +231,7 @@ vi.mock("./use-composer-drafts", async () => {
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
+    keepUnsentSideQuestion: () => () => {},
     clearComposerDraft: state.clearDraft,
     flushComposerDrafts: async () => {},
     setComposerDraftText: (_key: string, text: string) => {
@@ -458,7 +459,11 @@ describe("mobile task permissions", () => {
         draftAttachments: [],
         titleSeed: "why does this fail?",
       },
-      { runtimeMode: "approval-required", modelSelection: selection },
+      {
+        runtimeMode: "approval-required",
+        modelSelection: selection,
+        onSent: expect.any(Function),
+      },
     );
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalled();

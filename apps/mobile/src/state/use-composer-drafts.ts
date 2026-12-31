@@ -2220,15 +2220,20 @@ export function mergeComposerDraftContentState(
   };
 }
 
-/** Persists before the share inbox item can be acknowledged. */
+/**
+ * Persists before the share inbox item can be acknowledged. `beforePublish` runs in the tick the
+ * merged draft is published, so what it retires is never serialized next to that draft.
+ */
 export async function mergeComposerDraftContent(
   draftKey: string,
   content: ComposerDraftContent,
+  beforePublish?: () => void,
 ): Promise<{ readonly skippedAttachmentCount: number }> {
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {
     await loadPromise;
   }
+  beforePublish?.();
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
     persistTimer = null;

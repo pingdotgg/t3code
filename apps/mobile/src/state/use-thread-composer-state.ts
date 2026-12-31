@@ -839,11 +839,12 @@ export function useThreadComposerState(input: {
         } else {
           // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
           // A failed disk write still leaves the merged draft in memory, and the append saves again.
-          await mergeComposerDraftContent(threadKey, {
-            text: draft.text,
-            context: draft.context,
-            attachments: [],
-          }).catch(() => undefined);
+          // The restored draft takes the question over from the saved copy in the same write.
+          await mergeComposerDraftContent(
+            threadKey,
+            { text: draft.text, context: draft.context, attachments: [] },
+            messageSent,
+          ).catch(() => undefined);
           appendComposerDraftAttachments(threadKey, attachments, { restore: true });
           if (AsyncResult.isFailure(started)) {
             const error = squashAtomCommandFailure(started);

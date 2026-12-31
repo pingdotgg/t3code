@@ -943,16 +943,24 @@ it("/side keeps its question saved until the message is dispatched", async () =>
   );
   await expect.element(editor).not.toHaveTextContent("Why?");
   expect(savedPrompt()).toBe("/side Why?");
+  // A message typed meanwhile is saved with the question, as a failed start leaves them.
+  await userEvent.keyboard("next");
+  await vi.waitFor(() => expect(savedPrompt()).toBe("next\n\n/side Why?"));
   await rejectPendingCommand("Side chats are paused.");
-  await expect.element(editor).toHaveTextContent("/side Why?");
+  await expect.element(page.getByText("Side chats are paused.")).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Control>}a{/Control}{Backspace}");
+  await vi.waitFor(() => expect(savedPrompt()).toBeUndefined());
 
   // The reply is still outstanding: a reload from here must not offer the question again.
   held = "message.dispatch";
-  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("/side Why?{Enter}");
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
   expect(savedPrompt()).toBeUndefined();
+  await userEvent.keyboard("next");
+  await vi.waitFor(() => expect(savedPrompt()).toBe("next"));
 });
 
 it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {

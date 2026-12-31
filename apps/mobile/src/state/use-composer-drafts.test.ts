@@ -219,6 +219,7 @@ import {
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
   keepUnsentSideQuestion,
+  mergeComposerDraftContent,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   moveComposerDraftContent,
@@ -1897,6 +1898,23 @@ describe("mobile composer drafts", () => {
     messageSent();
     await flushComposerDrafts();
     expect(savedDrafts()[draftKey].text).toBe("typed while it starts");
+  });
+
+  it("writes a rejected side question once, after text typed since", async () => {
+    const draftKey = "environment-1:thread-1";
+    setComposerDraftText(draftKey, "/side Why?");
+    const messageSent = keepUnsentSideQuestion(draftKey, getComposerDraftSnapshot(draftKey));
+    clearComposerDraftContent(draftKey);
+    setComposerDraftText(draftKey, "next");
+    await flushComposerDrafts();
+    composerDraftFileMocks.resetWrites();
+
+    await mergeComposerDraftContent(draftKey, { text: "/side Why?", attachments: [] }, messageSent);
+    expect(
+      composerDraftFileMocks.getWrites().map((write) => JSON.parse(write).drafts[draftKey].text),
+    ).toEqual(["next\n\n/side Why?"]);
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getWrites()).toHaveLength(1);
   });
 
   it("drops a side question archived at sign-out once its message leaves", async () => {

@@ -919,7 +919,11 @@ interface ComposerDraftStoreState {
   ) => Promise<boolean>;
   clearComposerContent: (
     threadRef: ComposerThreadTarget,
-    options?: { readonly keepSavedUntil?: Promise<unknown> },
+    options?: {
+      readonly keepSavedUntil?: Promise<unknown>;
+      /** Saves the kept content after a draft typed meanwhile, instead of that draft alone. */
+      readonly withNewerDraft?: boolean;
+    },
   ) => void;
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
@@ -1082,6 +1086,54 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
 }
 
 /** Keep these content fields aligned with composerDraftHasUserContent. */
+// Drafts being sent that are saved together with a draft typed meanwhile.
+const sendingDraftsSavedWithNewer = new WeakSet<ComposerThreadDraftState>();
+
+/** `newer` followed by what `sending` holds, as a failed send puts it back. */
+function withSendingDraft(
+  newer: ComposerThreadDraftState,
+  sending: ComposerThreadDraftState,
+): ComposerThreadDraftState {
+  const after = <T>(typed: ReadonlyArray<T>, sent: ReadonlyArray<T>, id: (item: T) => string) => {
+    const ids = new Set(typed.map(id));
+    return [...typed, ...sent.filter((item) => !ids.has(id(item)))];
+  };
+  return {
+    ...newer,
+    prompt: newer.prompt.trim() ? `${newer.prompt}\n\n${sending.prompt}` : sending.prompt,
+    images: after(newer.images, sending.images, (image) => image.id),
+    files: after(newer.files, sending.files, (file) => file.id),
+    nonPersistedImageIds: after(newer.nonPersistedImageIds, sending.nonPersistedImageIds, String),
+    persistedAttachments: after(
+      newer.persistedAttachments,
+      sending.persistedAttachments,
+      (attachment) => attachment.id,
+    ),
+    terminalContexts: after(
+      newer.terminalContexts,
+      sending.terminalContexts,
+      (context) => context.id,
+    ),
+    previewAnnotations: after(
+      newer.previewAnnotations,
+      sending.previewAnnotations,
+      (annotation) => annotation.id,
+    ),
+    reviewComments: after(newer.reviewComments, sending.reviewComments, (comment) => comment.id),
+    threadContexts: after(
+      newer.threadContexts,
+      sending.threadContexts,
+      (record) => record.contextId,
+    ),
+    environmentContexts: after(
+      newer.environmentContexts,
+      sending.environmentContexts,
+      (record) => record.contextId,
+    ),
+    replyTo: newer.replyTo ?? sending.replyTo,
+  };
+}
+
 function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
@@ -2602,10 +2654,13 @@ export function partializeComposerDraftStoreState(
     const live = state.draftsByThreadKey[threadKey];
     const sending = state.sendingDraftsByThreadKey[threadKey];
     // A reload before the upload finishes would otherwise lose the message the server never got.
-    const draft =
-      sending && !composerDraftHasUserContent(live)
+    const draft = !sending
+      ? live
+      : !composerDraftHasUserContent(live)
         ? { ...(live ?? sending), ...composerDraftContent(sending) }
-        : live;
+        : live && sendingDraftsSavedWithNewer.has(sending)
+          ? withSendingDraft(live, sending)
+          : live;
     if (!draft) continue;
     if (state.draftThreadsByThreadKey[threadKey] !== undefined && !keptSessionKeys.has(threadKey)) {
       continue;
@@ -4839,6 +4894,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return;
           }
           composerDraftClearedKeys.add(threadKey);
+          if (options?.withNewerDraft) sendingDraftsSavedWithNewer.add(current);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             ...composerDraftContent(createEmptyThreadDraft()),
