@@ -1890,6 +1890,21 @@ export const layer: Layer.Layer<
       const deliveredHere = (turn: OrchestrationV2ThreadProjection["providerTurns"][number]) =>
         turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn);
       const hasDeliveredTurn = projection.providerTurns.some(deliveredHere);
+      const keepsDeliveredTurn = (
+        records: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
+      ) => {
+        const rolledBackRunIds = new Set(
+          records.runs.filter((source) => source.status === "rolled_back").map(({ id }) => id),
+        );
+        const rolledBackAttemptIds = new Set(
+          records.attempts.filter(({ runId }) => rolledBackRunIds.has(runId)).map(({ id }) => id),
+        );
+        return records.providerTurns.some(
+          (turn) =>
+            deliveredHere(turn) &&
+            (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
+        );
+      };
       const importedProviderThreadId =
         initialNativeThreadId == null
           ? undefined
@@ -3281,6 +3296,8 @@ export const layer: Layer.Layer<
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 importedNativeSession,
+                hasDeliveredHistory:
+                  keepsDeliveredTurn(projection) || keepsDeliveredTurn(yield* fullTurnRecords),
                 ...(run.restartContinuationOfRunId === undefined
                   ? {}
                   : { restartContinuationRunId: run.id }),

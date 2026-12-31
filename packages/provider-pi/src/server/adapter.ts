@@ -3966,28 +3966,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return yield* forkSessionIntoCwd(sessionFile, { type: "nothing" }, providerThreadCreatedAt);
       });
 
-      // Pi opens an empty session at a missing path without an error. Failing the resume instead lets
-      // the orchestrator carry the conversation into a fresh session.
-      const requireSessionFile = Effect.fnUntraced(function* (
-        providerThread: OrchestrationV2ProviderThread,
-      ) {
-        const sessionFile = providerThread.nativeThreadRef?.nativeId;
-        if (
-          sessionFile == null ||
-          // Pi writes the file only once there is a reply, so a thread without history may have none.
-          (providerThread.nativeConversationHeadRef == null &&
-            input.requireExistingSession !== true) ||
-          (threadState !== null && isLiveSessionOf(threadState, sessionFile))
-        )
-          return;
-        const exists = yield* fileSystem
-          .exists(path.resolve(cwd, sessionFile))
-          .pipe(Effect.orElseSucceed(() => true));
-        if (!exists) return yield* protocolError("Pi's session file is missing");
-      });
-
       const registerThread = Effect.fnUntraced(
-        function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
+        function* (
+          threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput,
+          publish = true,
+          expectsHistory = false,
+        ) {
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -4074,6 +4058,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             stateData = undefined;
           }
           stateData ??= yield* request({ type: "get_state" });
+          // Pi opens an empty session at a missing path without an error. Failing instead lets the
+          // orchestrator carry the conversation into a fresh session.
+          if (expectsHistory && recordField(stateData, "messageCount") === 0) {
+            return yield* protocolError("Pi's session no longer holds the conversation");
+          }
           if (discoveredModels === null) yield* discoverModels();
           contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
           // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
@@ -4374,16 +4363,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ),
           ),
         resumeThread: (threadInput) =>
-          requireSessionFile(threadInput.providerThread).pipe(
-            Effect.andThen(
-              registerThread({
-                threadId:
-                  threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
-                modelSelection: threadInput.modelSelection ?? input.modelSelection,
-                runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
-                existingProviderThread: threadInput.providerThread,
-              }),
-            ),
+          registerThread(
+            {
+              threadId:
+                threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
+              modelSelection: threadInput.modelSelection ?? input.modelSelection,
+              runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
+              existingProviderThread: threadInput.providerThread,
+            },
+            true,
+            threadInput.hasDeliveredHistory === true || input.requireExistingSession === true,
+          ).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterResumeThreadError({
