@@ -13670,6 +13670,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       return yield* runtime.prompt(payload, {
                         dispatched,
                         released: releasedForSteer,
+                        steer: true,
                       });
                     }
                     const attempt = yield* Deferred.make<void, never>();
@@ -13679,7 +13680,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       Effect.forkIn(sessionScope),
                     );
                     return yield* runtime
-                      .prompt(payload, { dispatched: attempt, released: releasedForSteer })
+                      .prompt(payload, {
+                        dispatched: attempt,
+                        released: releasedForSteer,
+                        steer: true,
+                      })
                       .pipe(
                         Effect.ensuring(
                           Deferred.isDone(attempt).pipe(

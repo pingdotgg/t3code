@@ -276,12 +276,14 @@ export class AcpSessionRuntime extends Context.Service<
     /**
      * options.dispatched settles when cancel can target this prompt. options.released lets the
      * next prompt go out while this one's response is still held; it still resolves this call.
+     * options.steer is true when the prompt steers the active turn rather than starting a new one.
      */
     readonly prompt: (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       options?: {
         readonly dispatched?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
+        readonly steer?: boolean;
       },
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;

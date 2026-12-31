@@ -246,20 +246,12 @@ export function makeAntigravityAcpAdapterFlavor(
       const profileMcpLogFile = runtime.profileMcpLogFile ?? newLogFile;
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
-      let inFlightPrompts = 0;
-      const prompt: typeof runtime.prompt = (...args) =>
-        Effect.acquireUseRelease(
-          Effect.sync(() => {
-            // Concurrent steer prompts share the active turn's open reads.
-            if (inFlightPrompts === 0) reads.reset();
-            inFlightPrompts += 1;
-          }),
-          () => runtime.prompt(...args),
-          () =>
-            Effect.sync(() => {
-              inFlightPrompts -= 1;
-            }),
-        ).pipe(
+      const prompt: typeof runtime.prompt = (payload, promptOptions) =>
+        Effect.suspend(() => {
+          // Mid-turn steer prompts share the active turn's open reads.
+          if (promptOptions?.steer !== true) reads.reset();
+          return runtime.prompt(payload, promptOptions);
+        }).pipe(
           Effect.catchTags({
             AcpProcessExitedError: (error) =>
               diagnoseAntigravityExit(error, profileMcpLogFile).pipe(

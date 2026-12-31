@@ -5079,6 +5079,214 @@ describe("AntigravityAdapter read repair", () => {
   );
 
   it.effect(
+    "preserves in-flight file-read repair state when the prior prompt settles before a mid-turn steer runs",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-ag-postsettle-steer-read-",
+        });
+        const readPath = path.join(workspace, "late.ts");
+        yield* fileSystem.writeFileString(readPath, "export const late = 1;\n");
+
+        const prompt1Done = yield* Deferred.make<void>();
+        const steerSent = yield* Deferred.make<void>();
+        const finishSteer = yield* Deferred.make<void>();
+        let promptCount = 0;
+
+        const agy = yield* openAgyHarness({
+          cwd: workspace,
+          runtime: {
+            onPrompt: Effect.fn("postSettleSteerRead.onPrompt")(function* (_p, _o, ctrl) {
+              const attempt = ++promptCount;
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              if (attempt === 1) {
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call_bg_cmd",
+                  kind: "execute",
+                  title: "sleep 30",
+                  status: "in_progress",
+                  rawInput: { CommandLine: "sleep 30" },
+                });
+                yield* Deferred.succeed(prompt1Done, undefined);
+                return END_TURN;
+              }
+              yield* Deferred.succeed(steerSent, undefined);
+              yield* Deferred.await(finishSteer);
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn1 = yield* agy.thread.startTurn("Run background work");
+        yield* Deferred.await(prompt1Done);
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "call_bg_cmd",
+        );
+        // Yield so prompt 1 has completely returned before the steer starts.
+        yield* Effect.yieldNow;
+
+        // Open a client_view_file while Turn 1 is still active with no prompt in flight.
+        yield* agy.send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_after_settle",
+          kind: "read",
+          title: "Running client_view_file",
+          status: "in_progress",
+          locations: [{ path: readPath }],
+        });
+
+        yield* turn1.steer("Check late.ts too");
+        yield* Deferred.await(steerSent);
+
+        yield* agy
+          .controller()
+          .readTextFile({ sessionId: SESSION_ID, path: readPath })
+          .pipe(Effect.orDie);
+        yield* agy.send(
+          u.tcu("call_after_settle", "failed", { rawOutput: "Tool execution failed" }),
+        );
+        yield* agy.send(u.tcu("call_bg_cmd", "completed"));
+        yield* Deferred.succeed(finishSteer, undefined);
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const statuses = agy.harness
+          .events()
+          .flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "call_after_settle"
+              ? [event.turnItem.status]
+              : [],
+          );
+        assert.deepEqual(statuses, ["running", "completed", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "resets stale file-read repair state on a new turn even while a detached prior turn prompt stays open",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* makeAgyProfile("t3-agy-detach-read-reset-");
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-ag-detach-read-ws-",
+        });
+        const servedPath = path.join(workspace, "a.ts");
+        const laterCreatedPath = path.join(workspace, "b.ts");
+        yield* fileSystem.writeFileString(servedPath, "export const a = 1;\n");
+
+        const releaseTurn1Prompt = yield* Deferred.make<void>();
+        const turn1PromptFinished = yield* Deferred.make<void>();
+        let turn1StillOpenDuringTurn2 = false;
+        let promptCount = 0;
+
+        const agy = yield* openAgyHarness({
+          cwd: workspace,
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          runtime: {
+            onPrompt: Effect.fn("detachedTurnReadReset.onPrompt")(function* (_p, _o, ctrl) {
+              const attempt = ++promptCount;
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              if (attempt === 1) {
+                // Leave stray early outcomes: a served read for a.ts and a refused read for b.ts.
+                yield* ctrl
+                  .readTextFile({ sessionId: SESSION_ID, path: servedPath })
+                  .pipe(Effect.orDie);
+                yield* ctrl
+                  .readTextFile({ sessionId: SESSION_ID, path: laterCreatedPath })
+                  .pipe(Effect.ignore);
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call_detached_cmd",
+                  kind: "execute",
+                  title: "node long_job.mjs",
+                  status: "in_progress",
+                  rawInput: { CommandLine: "node long_job.mjs", WaitMsBeforeAsync: 10000 },
+                });
+                yield* emit(u.msg("Running long_job.mjs in the background."));
+                yield* Deferred.await(releaseTurn1Prompt);
+                yield* Deferred.succeed(turn1PromptFinished, undefined);
+                return END_TURN;
+              }
+
+              turn1StillOpenDuringTurn2 = !(yield* Deferred.isDone(turn1PromptFinished));
+              // Unserved failed read for a.ts must NOT inherit Turn 1's stale 'served' outcome.
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_turn2_unserved",
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: servedPath }],
+              });
+              yield* emit(
+                u.tcu("call_turn2_unserved", "failed", { rawOutput: "Tool execution failed" }),
+              );
+              // Served read for b.ts must NOT be poisoned by Turn 1's stale 'refused' outcome.
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_turn2_served",
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: laterCreatedPath }],
+              });
+              yield* ctrl
+                .readTextFile({ sessionId: SESSION_ID, path: laterCreatedPath })
+                .pipe(Effect.orDie);
+              yield* emit(
+                u.tcu("call_turn2_served", "failed", { rawOutput: "Tool execution failed" }),
+              );
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.isFalse(yield* Deferred.isDone(turn1PromptFinished));
+
+        yield* fileSystem.writeFileString(laterCreatedPath, "export const b = 2;\n");
+        const turn2 = yield* agy.thread.startTurn("turn 2");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.isTrue(turn1StillOpenDuringTurn2);
+
+        const statusesFor = (toolCallId: string) =>
+          agy.harness
+            .events()
+            .flatMap((event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === toolCallId
+                ? [event.turnItem.status]
+                : [],
+            );
+
+        assert.deepEqual(statusesFor("call_turn2_unserved"), ["running", "failed"]);
+        assert.deepEqual(statusesFor("call_turn2_served"), ["running", "completed", "completed"]);
+
+        yield* Deferred.succeed(releaseTurn1Prompt, undefined);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "preserves in-flight file-read repair state when a steer queued behind startup runs",
     () =>
       Effect.gen(function* () {
@@ -5101,7 +5309,7 @@ describe("AntigravityAdapter read repair", () => {
         const inner = {
           prompt: (
             payload: { prompt: ReadonlyArray<{ text?: string }> },
-            options?: { dispatched?: Deferred.Deferred<void> },
+            options?: { dispatched?: Deferred.Deferred<void>; steer?: boolean },
           ) =>
             Effect.gen(function* () {
               const text = payload.prompt[0]?.text ?? "";
@@ -5148,7 +5356,7 @@ describe("AntigravityAdapter read repair", () => {
         yield* Deferred.await(firstArrived);
         // Queue a steer before startupDone flips so it enters the startup startOrder path.
         const steer = yield* Effect.forkChild(
-          runtime.prompt({ prompt: [{ type: "text", text: "B" }] }),
+          runtime.prompt({ prompt: [{ type: "text", text: "B" }] }, { steer: true }),
           { startImmediately: true },
         );
         yield* Effect.yieldNow;
