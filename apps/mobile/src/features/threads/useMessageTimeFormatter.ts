@@ -3,47 +3,27 @@ import { useEffect, useMemo, useState } from "react";
 import { AppState, Platform } from "react-native";
 import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useNumericDatePattern } from "../../i18n/numericDatePattern";
 
 function systemUses24HourClock() {
   if (Platform.OS !== "android") return undefined;
   return requireNativeModule<{ is24HourFormat(): boolean }>("T3NativeControls").is24HourFormat();
 }
 
-function systemNumericDatePattern() {
-  if (Platform.OS !== "ios") return undefined;
-  return (
-    requireNativeModule<{ numericDatePattern(): string | null }>(
-      "T3NativeControls",
-    ).numericDatePattern() ?? undefined
-  );
-}
-
-// Read once per return to the foreground, so opening a thread reuses it. This listener is added
-// before any thread's, and also runs while no thread is open.
-let datePattern: { readonly value: string | undefined } | undefined;
-AppState.addEventListener("change", (state) => {
-  if (state === "active") datePattern = undefined;
-});
-function readDatePattern() {
-  datePattern ??= { value: systemNumericDatePattern() };
-  return datePattern.value;
-}
-
 export function useMessageTimeFormatter() {
   const locale = useFormattingLocale();
+  const datePattern = useNumericDatePattern();
   const [is24Hour, setIs24Hour] = useState(systemUses24HourClock);
-  const [numericDatePattern, setNumericDatePattern] = useState(readDatePattern);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the native clock and date preferences when the app returns to the foreground.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the native clock preference when Android returns to the foreground.
   useEffect(() => {
+    if (Platform.OS !== "android") return;
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") return;
-      setIs24Hour(systemUses24HourClock());
-      setNumericDatePattern(readDatePattern());
+      if (state === "active") setIs24Hour(systemUses24HourClock());
     });
     return () => subscription.remove();
   }, []);
   return useMemo(
-    () => createMessageTimeFormatter(is24Hour, locale, numericDatePattern),
-    [is24Hour, locale, numericDatePattern],
+    () => createMessageTimeFormatter(is24Hour, locale, datePattern),
+    [is24Hour, locale, datePattern],
   );
 }

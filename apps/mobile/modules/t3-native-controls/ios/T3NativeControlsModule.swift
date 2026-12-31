@@ -67,7 +67,7 @@ public final class T3NativeControlsModule: Module {
     }
 
     // The Date Format setting shows only in the short style, as a difference from the plain locale.
-    Function("numericDatePattern") { () -> String? in
+    AsyncFunction("numericDatePattern") { () -> String? in
       let format = { (locale: Locale) -> String? in
         let formatter = DateFormatter()
         formatter.locale = locale

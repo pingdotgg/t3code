@@ -1,5 +1,6 @@
 import { T3Voice } from "app-t3voice";
 import * as Atom from "effect/reactivity/Atom";
+import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage, setNumericDatePattern } from "../i18n/messages.ts";
@@ -50,17 +51,23 @@ export function loadPreferences(): Promise<void> {
   return (loading ??= readPreferencesFile().then(applyPreferences));
 }
 
+/** Reads the pattern in the background, so launch does not wait for it. Android has no such setting. */
+function watchNumericDatePattern(): void {
+  if (Platform.OS !== "ios") return;
+  const refresh = async () => setNumericDatePattern(await t3Platform().numericDatePattern());
+  void refresh();
+  onAppStateChange((state) => {
+    if (state === "active") void refresh();
+  });
+}
+
 function applyPreferences(raw: string | undefined): void {
   const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
   void applyLanguage(preferences.language, systemLocales());
-  const readDatePattern = () => setNumericDatePattern(t3Platform().numericDatePattern());
-  readDatePattern();
-  onAppStateChange((state) => {
-    if (state === "active") readDatePattern();
-  });
+  watchNumericDatePattern();
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
 

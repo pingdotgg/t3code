@@ -98,7 +98,13 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import {
+  type MessageResolver,
+  m as mNow,
+  useLocale,
+  useMessages,
+  useMessageTimeFormatter,
+} from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
@@ -2175,6 +2181,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [canQuoteBase, threadRef],
   );
 
+  const formatMessageTime = useMessageTimeFormatter();
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
@@ -2220,8 +2227,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           environmentId,
           input: { threadId },
         }),
+      formatMessageTime,
     }),
     [
+      formatMessageTime,
       canQuote,
       canQuoteBase,
       cwd,

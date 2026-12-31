@@ -8,6 +8,7 @@ import { View } from "react-native";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
+import { watchNumericDatePattern } from "./numericDatePattern";
 
 export function useLanguagePreference(): string {
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -29,6 +30,9 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
   );
   const [displayedFormat, setDisplayedFormat] = useState<string>();
   const started = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Holds the foreground listener that re-reads the iOS Date Format setting.
+  useEffect(() => watchNumericDatePattern(), []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- GT's native store can start with a different language from the saved T3 preference.
   useEffect(() => {

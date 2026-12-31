@@ -284,20 +284,22 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   }
 
   // The Date Format setting shows only in the short style, as a difference from the plain locale.
-  func numericDatePattern() throws -> String? {
-    let format = { (locale: Locale) -> String? in
-      let formatter = DateFormatter()
-      formatter.locale = locale
-      formatter.dateStyle = .short
-      formatter.timeStyle = .none
-      return formatter.dateFormat
+  func numericDatePattern() throws -> any Promise<String?> {
+    return .async {
+      let format = { (locale: Locale) -> String? in
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateStyle = .short
+        formatter.timeStyle = .none
+        return formatter.dateFormat
+      }
+      let current = Locale.current
+      let chosen = format(.autoupdatingCurrent)
+      if chosen != format(Locale(identifier: current.identifier)) { return chosen }
+      // `current` takes a language this app is localized in. AppleLocale is the one Settings shows.
+      let device = UserDefaults.standard.string(forKey: "AppleLocale").map(Locale.init(identifier:))
+      return DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: device ?? current)
     }
-    let current = Locale.current
-    let chosen = format(.autoupdatingCurrent)
-    if chosen != format(Locale(identifier: current.identifier)) { return chosen }
-    // `current` takes a language this app is localized in. AppleLocale is the one Settings shows.
-    let device = UserDefaults.standard.string(forKey: "AppleLocale").map(Locale.init(identifier:))
-    return DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: device ?? current)
   }
 
   func appVersion() throws -> String {

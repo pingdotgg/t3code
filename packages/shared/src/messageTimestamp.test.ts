@@ -75,6 +75,7 @@ describe("createMessageTimeFormatter", () => {
     ["d.M.y", "5.3. 3:07 PM", "5.3.2025 3:07 PM"],
     ["y-MM-dd", "03-05 3:07 PM", "2025-03-05 3:07 PM"],
     ["dd/MM/yy", "05/03 3:07 PM", "05/03/25 3:07 PM"],
+    ["y. MM. dd.", "03. 05. 3:07 PM", "2025. 03. 05. 3:07 PM"],
     ["d MMM y", "3/5 3:07 PM", "3/5/2025 3:07 PM"],
   ])(
     "writes the date in the system pattern %s and the time in the locale",

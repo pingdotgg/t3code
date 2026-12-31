@@ -154,8 +154,11 @@ export declare class T3Platform extends HybridObject {
   /** The total size in bytes of the cache file or directory at `path`; 0 when absent. */
   cacheFilesSize(path: string): Promise<number>;
 
-  /** iOS: the device's numeric date as a Unicode pattern such as `d.M.y`. Android has no such setting. */
-  numericDatePattern(): string | undefined;
+  /**
+   * iOS: the device's numeric date as a Unicode pattern such as `d.M.y`. Android has no such
+   * setting. Off the main thread.
+   */
+  numericDatePattern(): Promise<string | undefined>;
 
   /** The installed binary's version and build, e.g. `1.0 (4)`. */
   appVersion(): string;

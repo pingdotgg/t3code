@@ -7,50 +7,57 @@ function buildFormatters(
   is24Hour?: boolean,
   datePattern?: string,
 ) {
+  const pattern = parseNumericPattern(datePattern);
   return {
     timeZone,
+    pattern,
     time: new Intl.DateTimeFormat(locale, {
       hour: "numeric",
       minute: "2-digit",
       timeZone,
       ...(is24Hour === undefined ? {} : { hourCycle: is24Hour ? "h23" : "h12" }),
     }),
-    ...(numericPatternFormatters(timeZone, datePattern) ?? {
-      date: new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", timeZone }),
-      dateWithYear: new Intl.DateTimeFormat(locale, {
-        month: "numeric",
-        day: "numeric",
-        year: "numeric",
-        timeZone,
-      }),
+    date: new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", timeZone }),
+    // `month/day/year`, which a pattern takes its fields from.
+    dateWithYear: new Intl.DateTimeFormat(pattern ? "en-US" : locale, {
+      month: "numeric",
+      day: "numeric",
+      year: "numeric",
+      timeZone,
     }),
     year: new Intl.DateTimeFormat(locale, { year: "numeric", timeZone }),
   };
 }
 
-/** Dates in a numeric Unicode pattern such as `d.M.y`; undefined for one with names or an era. */
-function numericPatternFormatters(timeZone: string, datePattern: string | undefined) {
-  const pattern = datePattern?.replaceAll("'", "");
-  if (!pattern || !/^[^a-z]*(?:(?:d{1,2}|M{1,2}|y+)[^a-z]*){3}$/i.test(pattern)) return undefined;
-  const parts = new Intl.DateTimeFormat("en-US", {
-    month: "numeric",
-    day: "numeric",
-    year: "numeric",
-    timeZone,
-  });
-  const using = (fields: string) => ({
-    format: (timestamp: number) => {
-      const [month = "", day = "", year = ""] = parts.format(timestamp).split("/");
-      return fields.replace(/d+|M+|y+/g, (field) =>
-        field === "yy"
-          ? year.slice(-2)
-          : (field[0] === "d" ? day : field[0] === "M" ? month : year).padStart(field.length, "0"),
-      );
-    },
-  });
+interface NumericPattern {
+  readonly full: ReadonlyArray<string>;
+  readonly withoutYear: ReadonlyArray<string>;
+}
+
+/** Splits a numeric Unicode date pattern such as `d.M.y`; undefined for one with names or an era. */
+function parseNumericPattern(pattern: string | undefined): NumericPattern | undefined {
+  const full = pattern?.replaceAll("'", "").match(/d+|M+|y+|[^dMy]+/g) ?? [];
+  const fields = full.filter((token) => /^[dMy]/.test(token));
+  const order = fields.map((field) => field[0]).join("");
+  if (!["dMy", "Mdy", "yMd", "ydM"].includes(order)) return undefined;
+  if (fields.some((field) => field.length > (field[0] === "y" ? 4 : 2))) return undefined;
+  if (full.some((token) => !fields.includes(token) && /[a-z]/i.test(token))) return undefined;
+  const year = full.findIndex((token) => token[0] === "y");
+  if (order[0] === "y") return { full, withoutYear: full.slice(year + 2) };
   // Without the year, `d.M.y` keeps the dot that ends the month.
-  const withoutYear = pattern.replace(/^y+[^dM]*/, "").replace(/(\.?)[^dM]*y.*$/, "$1");
-  return { date: using(withoutYear), dateWithYear: using(pattern) };
+  const monthEnd = full[year - 1]?.startsWith(".") ? ["."] : [];
+  return { full, withoutYear: [...full.slice(0, year - 1), ...monthEnd] };
+}
+
+function formatNumericPattern(tokens: ReadonlyArray<string>, monthDayYear: string): string {
+  const [month = "", day = "", year = ""] = monthDayYear.split("/");
+  return tokens
+    .map((token) => {
+      if (token === "yy") return year.slice(-2);
+      const value = { d: day, M: month, y: year }[token[0] ?? ""];
+      return value === undefined ? token : value.padStart(token.length, "0");
+    })
+    .join("");
 }
 
 // Reading the zone builds a formatter (tens of µs), so feed rows share one read per second.
@@ -76,7 +83,13 @@ export function formatMessageTimestamp(
   if (Number.isNaN(timestamp)) return "";
   const time = f.time.format(timestamp);
   const dateWithYear = f.dateWithYear.format(timestamp);
-  if (dateWithYear === f.dateWithYear.format(nowMs)) return time;
+  const today = f.dateWithYear.format(nowMs);
+  if (dateWithYear === today) return time;
+  if (f.pattern) {
+    const sameYear = dateWithYear.split("/")[2] === today.split("/")[2];
+    const tokens = sameYear ? f.pattern.withoutYear : f.pattern.full;
+    return `${formatNumericPattern(tokens, dateWithYear)} ${time}`;
+  }
   const sameYear = f.year.format(timestamp) === f.year.format(nowMs);
   return `${sameYear ? f.date.format(timestamp) : dateWithYear} ${time}`;
 }
