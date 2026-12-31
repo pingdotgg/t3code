@@ -1,6 +1,6 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { editUserTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { matchSkillMentions, replaceSkillMentions } from "@t3tools/shared/composerInlineTokens";
 import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 
 /**
@@ -10,7 +10,7 @@ import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
  */
 
 export function hasClaudeSkillMention(text: string): boolean {
-  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+  return matchSkillMentions(text).length > 0;
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -35,17 +35,17 @@ export function claudeSkillSteerText(
   let mentionsSkill = false;
   let mentionsUserOnlySkill = false;
   const steerText = editUserTextOfExpandedCitations(text, (userText) =>
-    userText.replace(SKILL_MENTION_PATTERN, (match, lead: string, name: string) => {
+    replaceSkillMentions(userText, (name) => {
       const skill = skills.get(name);
-      if (!skill) return match;
+      if (!skill) return undefined;
       mentionsSkill = true;
       mentionsUserOnlySkill ||= skill.userInvocationOnly === true;
-      return `${lead}/${name}`;
+      return `/${name}`;
     }),
   );
-  return mentionsUserOnlySkill || (mentionsSkill && SLASH_COMMAND_PATTERN.test(text.trimStart()))
-    ? undefined
-    : steerText;
+  const opening = text.trimStart();
+  const opensWithCommand = SLASH_COMMAND_PATTERN.test(opening) && !opening.startsWith("/*");
+  return mentionsUserOnlySkill || (mentionsSkill && opensWithCommand) ? undefined : steerText;
 }
 
 export function planClaudeSkillDispatch(
@@ -54,13 +54,12 @@ export function planClaudeSkillDispatch(
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
-    const name = match[2] ?? "";
-    const skill = skills.get(name);
-    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
-    return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
-  });
+  const mentions = matchSkillMentions(prompt.slice(mentionsFrom)).flatMap(
+    ({ name, start, end }) => {
+      const skill = skills.get(name);
+      return skill ? [{ name, skill, start: start + mentionsFrom, end: end + mentionsFrom }] : [];
+    },
+  );
   const last = mentions.at(-1);
   if (!last) {
     return undefined;

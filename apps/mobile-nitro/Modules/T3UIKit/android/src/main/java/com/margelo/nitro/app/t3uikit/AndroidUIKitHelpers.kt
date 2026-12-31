@@ -496,11 +496,16 @@ internal object CacheFilePreviewer {
   fun show(activity: FragmentActivity, paths: Array<String>, names: Array<String>, startIndex: Int) {
     if (paths.isEmpty()) return
     val base = File(activity.cacheDir, "t3code")
-    val files = paths.map { rel -> File(base, rel.trimStart('/')) }
+    // T3Platform's keepCacheFiles copies saved attachments to filesDir.
+    val files = paths.map { rel ->
+      val path = rel.trimStart('/')
+      File(activity.filesDir, path).takeIf { path.startsWith("composer-attachments/") && it.isFile }
+        ?: File(base, path)
+    }
     var currentIndex = startIndex.coerceIn(0, files.lastIndex)
     val initialFile = files[currentIndex]
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)
-    val playable = setOf("mp4", "mov", "webm", "mkv", "wav")
+    val playable = setOf("mp4", "mov", "webm", "mkv", "wav", "wave")
     val isMedia = initialExt in playable || initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
     if (!isMedia) {
@@ -578,7 +583,7 @@ internal object CacheFilePreviewer {
           setOnPreparedListener {
             it.isLooping = false
             start()
-            if (ext == "wav") controller.show(0)
+            if (ext == "wav" || ext == "wave") controller.show(0)
           }
         }
         stage.addView(

@@ -618,7 +618,7 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
     (set, get) => {
       const removeTerminalUiState = (threadRef: ScopedThreadRef) => {
         const threadKey = terminalThreadKey(threadRef);
-        terminalUiStateStorage.forget(threadKey);
+        terminalUiStateStorage.claim(threadKey);
         set((state) => {
           if (
             state.terminalUiStateByThreadKey[threadKey] === undefined &&
