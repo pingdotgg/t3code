@@ -53,15 +53,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const save = async () => {
-    if (
-      pending.current ||
-      !store.ready ||
-      !body.trim() ||
-      detail.isPending ||
-      detail.error ||
-      stale ||
-      !permissions.canInlineComment
-    )
+    if (pending.current || !store.ready || !body.trim() || stale || !permissions.canInlineComment)
       return;
     pending.current = true;
     setBusy(true);
@@ -98,14 +90,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
           tone="contrast"
           label={busy ? gt`Saving…` : gt`Save draft`}
           loading={busy}
-          disabled={
-            !store.ready ||
-            !body.trim() ||
-            detail.isPending ||
-            detail.error !== null ||
-            Boolean(stale) ||
-            !permissions.canInlineComment
-          }
+          disabled={!store.ready || !body.trim() || Boolean(stale) || !permissions.canInlineComment}
           onPress={() => void save()}
         />
       }

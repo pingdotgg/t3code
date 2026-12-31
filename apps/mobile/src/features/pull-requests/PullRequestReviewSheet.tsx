@@ -179,7 +179,7 @@ export function PullRequestReviewSheet({
           fullWidth
           tone="contrast"
           loading={submission.busy}
-          disabled={!canSubmit || result.isPending || result.error !== null}
+          disabled={!canSubmit}
           onPress={() => void perform()}
         />
       }

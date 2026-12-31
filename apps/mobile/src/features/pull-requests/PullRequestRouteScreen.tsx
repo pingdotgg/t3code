@@ -1322,7 +1322,6 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     permissions.canInlineComment &&
     !commit &&
     !staleDiff &&
-    !detail.isPending &&
     !result.isPending &&
     !result.withheldRefetching &&
     !result.error;

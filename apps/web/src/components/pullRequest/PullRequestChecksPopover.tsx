@@ -44,13 +44,11 @@ function LazyChecksBody({
     pullRequestEnvironment.detail({ environmentId, input: reference }),
     useMessages(),
   );
-  if (detailQuery.error !== null) {
-    return <p className="text-muted-foreground text-xs">{detailQuery.error}</p>;
-  }
   if (detailQuery.data === null) {
     return (
       <p className="text-muted-foreground text-xs">
-        {detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`}
+        {detailQuery.error ??
+          (detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`)}
       </p>
     );
   }
