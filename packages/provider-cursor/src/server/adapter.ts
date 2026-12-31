@@ -3674,8 +3674,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 reportLaunch: true,
               });
               const now = yield* DateTime.now;
+              // Every shell change is published, so a thread not published yet has none.
+              const published = yield* Ref.get(publishedProviderThread);
               return {
                 ...threadInput.providerThread,
+                pendingBackgroundTasks:
+                  published?.id === threadInput.providerThread.id
+                    ? published.pendingBackgroundTasks
+                    : [],
                 nativeMetadata: {
                   ...threadInput.providerThread.nativeMetadata,
                   cursorStoreCwd: opened.storeCwd,

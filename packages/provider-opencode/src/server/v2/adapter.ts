@@ -5595,7 +5595,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       providerThread = withReportedModel(providerThread, native.model);
       const existing = threads.get(native.id);
       if (existing !== undefined) {
-        existing.providerThread = providerThread;
+        // The caller's roster can list work whose end is still queued behind the last run's events.
+        existing.providerThread = {
+          ...providerThread,
+          pendingBackgroundTasks: existing.providerThread.pendingBackgroundTasks,
+        };
         existing.model = native.model;
         existing.directory = directory;
         existing.directoryInvalidation = undefined;
