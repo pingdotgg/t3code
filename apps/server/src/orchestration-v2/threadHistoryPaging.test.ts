@@ -20,6 +20,7 @@ import {
   boundedTimelineEncodedBytes,
   computeLatestLocalTurnOrdinal,
   decodeThreadHistoryCursor,
+  type DetachedPrompt,
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   projectedRowBoundedSnapshotEncodedBytes,
@@ -178,6 +179,31 @@ describe("threadHistoryPaging", () => {
     const crowded = open(policy.maxEncodedBytes);
     expect(opening(crowded)).not.toBe(prompt.sourceItemId);
     expect(crowded.historyGapCursor).toBeUndefined();
+  });
+
+  it("keeps the whole window when the prompt started an earlier run", () => {
+    const wakeRun = RunId.make("run-wake");
+    const projection = makeProjection(
+      Array.from({ length: 6 }, (_, index) => {
+        const row = makeRow(index + 1, { outputBytes: 4_000 });
+        return { ...row, item: { ...row.item, runId: wakeRun } };
+      }),
+    );
+    const open = (detachedPrompt?: DetachedPrompt) =>
+      buildBoundedThreadProjection({
+        projection,
+        snapshotSequence: 9,
+        policy: { ...THREAD_HISTORY_PAGE_POLICY, maxEncodedBytes: 64_000 },
+        detachedPrompt,
+      });
+    const prompt = {
+      ...makeTurnStart(0, "user").item,
+      runId: RUN,
+      text: "p".repeat(20_000),
+    } as OrchestrationV2TurnItem;
+
+    expect(open()).toMatchObject({ projection: { visibleTurnItems: { length: 6 } } });
+    expect(open({ item: prompt, hasEarlier: false })).toEqual(open());
   });
 
   it("defers completed work above 150 items and keeps conversation and persistent rows", () => {

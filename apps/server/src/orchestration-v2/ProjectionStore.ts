@@ -1438,7 +1438,7 @@ export interface ProjectionStoreV2Shape {
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
-      /** Look up the prompt of a turn too long for the window; see `detachedPrompt`. */
+      /** Look up the prompt of the turn the window ends in; see `detachedPrompt`. */
       readonly detachPrompt?: boolean | undefined;
     },
   ) => Effect.Effect<
@@ -1447,8 +1447,8 @@ export interface ProjectionStoreV2Shape {
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
       /**
-       * The newest user turn's prompt when the window holds only rows after it. Set only
-       * with `detachPrompt`, on a thread of its own rows.
+       * The newest user turn's prompt, for when the window lacks it or the byte budget cuts
+       * it. Set only with `detachPrompt`, on a thread of its own rows.
        */
       readonly detachedPrompt?: DetachedPrompt | undefined;
     },

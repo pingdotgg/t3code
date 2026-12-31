@@ -185,7 +185,7 @@ export type BoundedProjectionResult = {
   readonly historyGapCursor?: string;
 };
 
-/** The newest user turn's prompt, read apart from a window that starts after it. */
+/** The newest user turn's prompt, for a window that starts after it or is cut to. */
 export type DetachedPrompt = {
   readonly item: OrchestrationV2TurnItem;
   /** Rows come before the prompt. */
@@ -1490,28 +1490,23 @@ export function buildBoundedThreadProjection(input: {
       rowEncodedBytes,
     });
   const whole = selectRecent(windowBudget);
-  const promptRow =
-    input.detachedPrompt === undefined ||
+  const openWithPrompt = (prompt: DetachedPrompt) => {
+    const promptRow = detachedPromptRow(prompt, threadId);
+    // The prompt shares the window's byte budget; it is not an allowance on top of it.
+    const promptBytes = rowEncodedBytes(promptRow);
+    const rest = selectRecent(Math.max(windowBudget - promptBytes, 0));
+    const restBytes = rest.items.reduce((total, row) => total + rowEncodedBytes(row), 0);
+    // The selector always admits the newest row, which alone can leave the prompt no room.
+    return restBytes + promptBytes <= windowBudget
+      ? withDetachedPrompt(rest, prompt, promptRow, threadId, input.snapshotSequence)
+      : undefined;
+  };
+  // Without its prompt, the window keeps the whole budget and the prompt stays behind the top cursor.
+  const window: BoundedWindow =
+    (input.detachedPrompt === undefined ||
     whole.items.some((row) => isThreadHistoryUserTurn(row.item))
       ? undefined
-      : detachedPromptRow(input.detachedPrompt, threadId);
-  // The prompt shares the window's byte budget; it is not an allowance on top of it.
-  const promptBytes = promptRow === undefined ? 0 : rowEncodedBytes(promptRow);
-  const withPrompt =
-    promptRow === undefined ? whole : selectRecent(Math.max(windowBudget - promptBytes, 0));
-  // The selector always admits the newest row; when that row alone leaves no room, the prompt
-  // stays behind the top cursor and the window keeps the whole budget.
-  const promptFits =
-    promptRow !== undefined &&
-    withPrompt.items.reduce((total, row) => total + rowEncodedBytes(row), 0) + promptBytes <=
-      windowBudget;
-  const window = withDetachedPrompt(
-    promptFits ? withPrompt : whole,
-    promptFits ? input.detachedPrompt : undefined,
-    promptRow,
-    threadId,
-    input.snapshotSequence,
-  );
+      : openWithPrompt(input.detachedPrompt)) ?? whole;
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
@@ -1597,29 +1592,29 @@ function detachedPromptRow(prompt: DetachedPrompt, threadId: ThreadId) {
   };
 }
 
+type BoundedWindow = Pick<SelectTimelinePageResult, "items" | "nextCursor" | "hasMoreHistory"> & {
+  readonly gapCursor?: string;
+};
+
+/** Undefined when the prompt did not start the turn the window is inside. */
 function withDetachedPrompt(
   window: SelectTimelinePageResult,
-  prompt: DetachedPrompt | undefined,
-  promptRow: ReturnType<typeof detachedPromptRow> | undefined,
+  prompt: DetachedPrompt,
+  promptRow: ReturnType<typeof detachedPromptRow>,
   threadId: ThreadId,
   snapshotSequence: number,
-): Pick<SelectTimelinePageResult, "items" | "nextCursor" | "hasMoreHistory"> & {
-  readonly gapCursor?: string;
-} {
+): BoundedWindow | undefined {
   const oldest = window.items[0];
   // The store checks turn starts against its wider window; this window can start later, on
   // another run's opening notification, so the prompt must share the window's first run.
   const windowRunId = window.items.find((row) => row.item.runId !== null)?.item.runId;
   if (
-    prompt === undefined ||
-    promptRow === undefined ||
     oldest === undefined ||
     oldest.visibility !== "local" ||
     prompt.item.ordinal >= oldest.item.ordinal ||
-    windowRunId !== prompt.item.runId ||
-    window.items.some((row) => isThreadHistoryUserTurn(row.item))
+    windowRunId !== prompt.item.runId
   ) {
-    return window;
+    return undefined;
   }
   const cursorAt = (sourceItemId: string, ordinal: number) =>
     encodeThreadHistoryCursor({
