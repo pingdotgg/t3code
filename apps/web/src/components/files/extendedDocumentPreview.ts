@@ -134,7 +134,7 @@ function odfStyleHidden(
 // and a placeholder's in its presentation style, whose bullet list has text properties of its own.
 function odfStyleMarks(
   styles: Map<string, XmlNode>,
-  family: "text" | "paragraph" | "graphic" | "presentation",
+  family: "text" | "paragraph" | "graphic" | "presentation" | "table-cell",
   name = "",
 ) {
   const found: Partial<Record<string, string>> = {};
@@ -409,7 +409,9 @@ async function odfHtml(
         ? odfStyleMarks(listStyles, "graphic", node.attrs["draw:style-name"])
         : node.name.startsWith("draw:") && node.attrs["presentation:style-name"]
           ? odfStyleMarks(listStyles, "presentation", node.attrs["presentation:style-name"])
-          : undefined;
+          : node.attrs["t3:header-style"]
+            ? odfStyleMarks(listStyles, "table-cell", node.attrs["t3:header-style"])
+            : undefined;
   // A drawing drops the formatting of the text it is anchored in; its paragraphs inherit the shape's.
   const drawing = node.name.startsWith("draw:") && node.name !== "draw:text-box";
   const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
@@ -810,6 +812,17 @@ export async function openDocument(
       const stylesRoot = parseXml(officeXmlDecoder(styles).decode(styles));
       named = find(stylesRoot, "office:styles");
       fontFaces = find(stylesRoot, "style:font-face");
+      // PowerPoint keeps the bold of a table's header row in the table's template, not on its cells.
+      const templates = kind === "odp" ? find(stylesRoot, "table:table-template") : [];
+      for (const table of templates.length ? find(root, "table:table") : []) {
+        if (table.attrs["table:use-first-row-styles"] !== "true") continue;
+        const name = table.attrs["table:template-name"];
+        const template = templates.find((node) => node.attrs["table:name"] === name);
+        const style = template && find(template, "table:first-row")[0]?.attrs["table:style-name"];
+        const [row] = find(table, "table:table-row");
+        if (style && row)
+          for (const cell of find(row, "table:table-cell")) cell.attrs["t3:header-style"] = style;
+      }
       if (kind === "odp")
         for (const layer of find(stylesRoot, "draw:layer"))
           if (
@@ -837,7 +850,8 @@ export async function openDocument(
         (family === "text" ||
           family === "paragraph" ||
           family === "graphic" ||
-          family === "presentation") &&
+          family === "presentation" ||
+          family === "table-cell") &&
         style.attrs["style:name"]
       )
         listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
