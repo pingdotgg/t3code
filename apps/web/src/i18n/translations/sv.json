@@ -8366,6 +8366,8 @@
   "9eb4c2de6252d332": "Ikon",
   "95634e58e3d06733": ["Ta bort rutten ", ["route"], "?"],
   "3403172ce10beda5": ["Ta bort rutten ", ["route"], "?\n", ["address"]],
+  "7836873dbe68b817": [["item"], " flyttad till position ", ["position"], " av ", ["count"], "."],
+  "cd81678e78d48736": "Flytta den här rutten med uppåt- och nedåtpilen.",
   "2f45714dd2e114a0": ["Rutter till ", ["environment"], ", föredragen först"],
   "e0714695efb14842": "hittad automatiskt",
   "e61af87abfb993fc": ["Ändra ordning på ", ["route"], ", position ", ["position"]],

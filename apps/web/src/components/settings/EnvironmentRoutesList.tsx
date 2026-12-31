@@ -1,7 +1,6 @@
 import {
   DndContext,
   type DragEndEvent,
-  KeyboardSensor,
   PointerSensor,
   closestCenter,
   useSensor,
@@ -11,7 +10,6 @@ import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifi
 import {
   SortableContext,
   arrayMove,
-  sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
@@ -37,7 +35,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { type KeyboardEvent, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
@@ -85,10 +84,8 @@ export function EnvironmentRoutesList({
     ) &&
     prepared._tag === "Some" &&
     ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const [announcement, setAnnouncement] = useState("");
 
   const pairRouteAndReport = async (routeId: string) => {
     setPairingRouteId(routeId);
@@ -121,23 +118,64 @@ ${{ address }}`,
     });
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    if (event.over === null || event.active.id === event.over.id) return;
-    const next = arrayMove(
-      order,
-      order.indexOf(String(event.active.id)),
-      order.indexOf(String(event.over.id)),
-    );
+  const moveRoute = (from: number, to: number) => {
+    const next = arrayMove(order, from, to);
     setPending(next);
     void reorder({ environmentId: environment.environmentId, routeIds: next }).then((result) => {
       if (result._tag === "Failure") setPending(null);
     });
   };
 
+  const handleDragEnd = (event: DragEndEvent) => {
+    if (event.over === null || event.active.id === event.over.id) return;
+    moveRoute(order.indexOf(String(event.active.id)), order.indexOf(String(event.over.id)));
+  };
+
+  // The settings dialog keeps arrow keys from reaching a keyboard drag, so arrows move the route
+  // directly, as in the sidebar row editor.
+  const moveWithKey = (route: ConnectionRoute, event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const from = routes.indexOf(route);
+    const to = from + (event.key === "ArrowUp" ? -1 : 1);
+    if (to < 0 || to >= routes.length) return;
+    const grip = event.currentTarget;
+    flushSync(() => {
+      moveRoute(from, to);
+      setAnnouncement(
+        gt`${{ item: connectionRouteLabelText(route, messages) }} moved to position ${{ position: to + 1 }} of ${{ count: routes.length }}.`,
+      );
+    });
+    // Moving the row in the list drops focus.
+    grip.focus();
+  };
+
+  const routeName = (id: string | number) => {
+    const route = byId.get(String(id));
+    return route ? connectionRouteLabelText(route, messages) : "";
+  };
+
   return (
     <div className="mt-2 border-t border-border/50 py-2">
+      <div aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
       <DndContext
         sensors={sensors}
+        accessibility={{
+          screenReaderInstructions: {
+            draggable: gt`Use the up and down arrow keys to move this route.`,
+          },
+          announcements: {
+            onDragStart: ({ active }) => gt`Picked up ${{ item: routeName(active.id) }}.`,
+            onDragOver: () => undefined,
+            onDragEnd: ({ active, over }) =>
+              over === null || over.id === active.id
+                ? gt`Put ${{ item: routeName(active.id) }} back.`
+                : gt`Dropped ${{ item: routeName(active.id) }}.`,
+            onDragCancel: ({ active }) => gt`Put ${{ item: routeName(active.id) }} back.`,
+          },
+        }}
         collisionDetection={closestCenter}
         modifiers={[restrictToVerticalAxis, restrictToParentElement]}
         onDragEnd={handleDragEnd}
@@ -152,6 +190,7 @@ ${{ address }}`,
                 inUse={connectionRouteId(route.target) === activeRouteId}
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
                 removable={canRemoveRoute(routes, route)}
+                onMoveKeyDown={(event) => moveWithKey(route, event)}
                 onRemove={() => void confirmRemove(route)}
                 pairingRouteId={pairingRouteId}
                 onPairDirectly={
@@ -180,6 +219,7 @@ function SortableRouteRow({
   inUse,
   refused,
   removable,
+  onMoveKeyDown,
   onRemove,
   pairingRouteId,
   onPairDirectly,
@@ -189,6 +229,7 @@ function SortableRouteRow({
   readonly inUse: boolean;
   readonly refused: boolean;
   readonly removable: boolean;
+  readonly onMoveKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   readonly onRemove: () => void;
   readonly pairingRouteId: string | null;
   readonly onPairDirectly: (() => void) | null;
@@ -281,6 +322,7 @@ function SortableRouteRow({
         ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
+        onKeyDown={onMoveKeyDown}
         aria-label={gt`Reorder ${{ route: label }}, position ${{ position }}`}
         className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
       >

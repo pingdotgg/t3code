@@ -8860,6 +8860,8 @@
   "9eb4c2de6252d332": "Symbol",
   "95634e58e3d06733": ["Route ", ["route"], " entfernen?"],
   "3403172ce10beda5": ["Route ", ["route"], " entfernen?\n", ["address"]],
+  "7836873dbe68b817": [["item"], " auf Position ", ["position"], " von ", ["count"], " verschoben."],
+  "cd81678e78d48736": "Verschiebe diese Route mit den Pfeiltasten nach oben oder unten.",
   "2f45714dd2e114a0": ["Routen zu ", ["environment"], ", bevorzugte zuerst"],
   "e0714695efb14842": "automatisch gefunden",
   "e61af87abfb993fc": [["route"], " verschieben, Position ", ["position"]],
