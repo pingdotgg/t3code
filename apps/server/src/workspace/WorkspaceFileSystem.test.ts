@@ -105,6 +105,9 @@ it.effect("bounds stalled metadata probes across requests, including after timeo
       { concurrency: "unbounded" },
     ).pipe(Effect.forkChild);
     yield* Deferred.await(started);
+    // Stalled chips must not keep a healthy file from opening.
+    const opened = yield* service.readFile({ cwd, relativePath: "file.txt" });
+    expect(opened.contents).toBe("hello");
     yield* TestClock.adjust("10 seconds");
     expect(probes).toBe(2);
     expect(yield* Fiber.join(requests)).toEqual([

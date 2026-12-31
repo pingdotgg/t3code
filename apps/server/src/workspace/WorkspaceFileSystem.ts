@@ -29,7 +29,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import {
+  makeIsServerInternalPath,
+  makeServerInternalPathBatch,
+} from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -43,6 +46,8 @@ const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // libuv pool thread until the OS answers; no timeout or interruption frees it. Two lanes leave half of
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
+// Chips look paths up unasked, so a stalled mount must not take the lanes that opening a file needs.
+const METADATA_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
 const decodeBase64 = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
 
@@ -276,6 +281,7 @@ export const make = Effect.gen(function* () {
   const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
+  const serverInternalPathBatch = yield* makeServerInternalPathBatch;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   const toHostPath = (requestedPath: string) =>
@@ -284,27 +290,32 @@ export const make = Effect.gen(function* () {
     );
 
   const readLanes = yield* Semaphore.make(FILE_READ_LANES);
+  const metadataLanes = yield* Semaphore.make(METADATA_LANES);
 
   // The read runs detached, so one the caller stopped waiting for keeps its lane until the OS call returns.
-  const inReadLane = <A, E>(read: Effect.Effect<A, E>) =>
+  const inLane = <A, E>(lanes: Semaphore.Semaphore, read: Effect.Effect<A, E>) =>
     Effect.uninterruptibleMask((restore) =>
-      restore(readLanes.take(1)).pipe(
-        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, readLanes.release(1)))),
+      restore(lanes.take(1)).pipe(
+        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, lanes.release(1)))),
         Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
       ),
     ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
 
-  const metadataForPath = Effect.fnUntraced(function* (hostPath: string) {
+  const metadataForPath = Effect.fnUntraced(function* (
+    hostPath: string,
+    isInternal: typeof isServerInternalPath,
+  ) {
     const expandedPath = expandHomePath(hostPath, yield* HostProcess.HomeDirectory);
     // Chips ask as soon as an agent's message renders, and touching a network
     // path makes Windows sign in to its host with the user's NTLM credentials.
     if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
     // A stalled mount can hold a worker in either lookup, including after this request times out.
-    const info = yield* inReadLane(
+    const info = yield* inLane(
+      metadataLanes,
       Effect.gen(function* () {
         const stat = yield* fileSystem.stat(expandedPath);
         // Server state files answer like missing paths, as readFile refuses them.
-        return (yield* isServerInternalPath(expandedPath)) ? null : stat;
+        return (yield* isInternal(expandedPath)) ? null : stat;
       }),
     ).pipe(Effect.orElseSucceed(() => null));
     if (info === null) return null;
@@ -312,7 +323,8 @@ export const make = Effect.gen(function* () {
     if (info.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
     if (path.extname(expandedPath) === "" && info.size > 0) {
-      mimeType = yield* inReadLane(
+      mimeType = yield* inLane(
+        readLanes,
         Effect.tryPromise({
           try: async () => {
             const handle = await NodeFSP.open(
@@ -343,10 +355,18 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.getMetadata",
   )(function* (input) {
     const paths = [...new Set(input.paths)];
+    const isInternal = yield* serverInternalPathBatch;
     // Drive paths on Linux each spawn a process.
-    const hostPaths = yield* Effect.forEach(paths, toHostPath, { concurrency: 8 });
-    // The read lanes bound the disk work. Queueing every path at once gives the batch one deadline.
-    const entries = yield* Effect.forEach(hostPaths, metadataForPath, { concurrency: "unbounded" });
+    const translations = yield* Semaphore.make(8);
+    // The lanes bound the disk work. Queueing every path at once gives the batch one deadline.
+    const entries = yield* Effect.forEach(
+      paths,
+      (requestedPath) =>
+        translations
+          .withPermits(1)(toHostPath(requestedPath))
+          .pipe(Effect.flatMap((hostPath) => metadataForPath(hostPath, isInternal))),
+      { concurrency: "unbounded" },
+    );
     const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });
@@ -647,7 +667,7 @@ export const make = Effect.gen(function* () {
                 }),
             }),
     );
-    return yield* inReadLane(read).pipe(
+    return yield* inLane(readLanes, read).pipe(
       Effect.catchTags({
         TimeoutError: (cause) =>
           Effect.fail(
