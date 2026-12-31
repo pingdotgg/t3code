@@ -20,7 +20,8 @@ final class T3LayoutMetricsView: ExpoView {
     if #available(iOS 27.1, *) {
       hasHinge = nil
       addInteraction(UIHingeInteraction { [weak self] _, update in
-        guard let self, self.window != nil else { return }
+        // iOS 27.3 gives ordinary iPhones a hinge of unknown status when a view returns to a window.
+        guard let self, self.window != nil, update.hinge?.status != .unknown else { return }
         // Capability survives temporary detachment and does not follow the hinge angle.
         let hasHinge = self.hasHinge == true || update.hinge != nil
         guard self.hasHinge != hasHinge else { return }
@@ -41,7 +42,7 @@ final class T3LayoutMetricsView: ExpoView {
     publishMetrics()
   }
 
-  /// UIKit only sends hinge updates on devices that have a hinge. Without this,
+  /// UIKit reports a known hinge status only on devices that have a hinge. Without this,
   /// an ordinary iPhone never publishes and the navigator never attaches.
   private func assumeNoHingeIfSilent() {
     guard window != nil, hasHinge == nil else { return }
