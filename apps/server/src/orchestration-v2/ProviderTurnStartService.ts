@@ -2867,14 +2867,14 @@ export const layer: Layer.Layer<
             new Set(acceptedAttempts.map((source) => source.runId)),
           );
           const latest = prompts.at(-1);
-          const latestMessage =
+          const latestWakeUp =
             latest === undefined
-              ? undefined
-              : (yield* projectionStore.getMessagesById(input.threadId, [
+              ? 0
+              : (yield* projectionStore.getProviderWakeUpIds(input.threadId, [
                   latest.userMessageId,
-                ])).get(latest.userMessageId);
+                ])).size;
           // The bounded turn start records can omit a prompt that took the files before the wake-up.
-          if (latestMessage !== undefined && defersInlineContext(latestMessage)) {
+          if (latestWakeUp > 0) {
             const records = yield* fullTurnRecords;
             const prompted = new Set(
               records.providerTurns
@@ -2893,14 +2893,11 @@ export const layer: Layer.Layer<
                   .map((source) => source.runId),
               ),
             );
-            const messages = yield* projectionStore.getMessagesById(
+            const wakeUps = yield* projectionStore.getProviderWakeUpIds(
               input.threadId,
               candidates.map((source) => source.userMessageId),
             );
-            prompts = candidates.filter((source) => {
-              const sent = messages.get(source.userMessageId);
-              return sent === undefined || !defersInlineContext(sent);
-            });
+            prompts = candidates.filter((source) => !wakeUps.has(source.userMessageId));
           }
           const lastPromptOrdinal = Math.max(0, ...prompts.map((source) => source.ordinal));
           const attachments = files
@@ -3661,40 +3658,53 @@ export const layer: Layer.Layer<
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
       const deliveryRuns = effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
+      const switched = effectiveHandoffs.flatMap((handoff) => {
+        if (
+          handoff.threadId !== projection.thread.id ||
+          handoff.toProviderThreadId !== providerThread.id
+        )
+          return [];
+        // Merge-back ranges number another thread's runs, so only this thread's provider
+        // threads count. The destination's own answers still end what is owed.
+        const covered = deliveryRuns.filter(
+          (source) =>
+            source.ordinal >= handoff.coveredRunOrdinals.from &&
+            source.ordinal <= handoff.coveredRunOrdinals.to &&
+            source.ordinal < run.ordinal &&
+            source.providerThreadId !== null &&
+            (source.providerThreadId === providerThread.id ||
+              handoff.fromProviderThreadIds.includes(source.providerThreadId)),
+        );
+        const missed = covered.filter(
+          (source) =>
+            source.providerThreadId !== providerThread.id &&
+            (source.status === "failed" || source.status === "interrupted"),
+        );
+        const [firstMissed] = missed;
+        if (firstMissed === undefined) return [];
+        const answers = covered.filter(
+          (source) =>
+            source.status === "completed" &&
+            source.ordinal > firstMissed.ordinal &&
+            !deferringMessageIds.has(source.userMessageId),
+        );
+        return [{ missed, answers }];
+      });
+      // A wake-up before the switch answered nothing either, and turn start did not load it.
+      const switchedWakeUps = yield* projectionStore.getProviderWakeUpIds(
+        input.threadId,
+        switched.flatMap(({ answers }) => answers.map((source) => source.userMessageId)),
+      );
       const unansweredRunIds = new Set(
-        effectiveHandoffs.flatMap((handoff) => {
-          if (
-            handoff.threadId !== projection.thread.id ||
-            handoff.toProviderThreadId !== providerThread.id
-          )
-            return [];
-          // Merge-back ranges number another thread's runs, so only this thread's provider
-          // threads count. The destination's own answers still end what is owed.
-          const covered = deliveryRuns.filter(
-            (source) =>
-              source.ordinal >= handoff.coveredRunOrdinals.from &&
-              source.ordinal <= handoff.coveredRunOrdinals.to &&
-              source.ordinal < run.ordinal &&
-              source.providerThreadId !== null &&
-              (source.providerThreadId === providerThread.id ||
-                handoff.fromProviderThreadIds.includes(source.providerThreadId)),
-          );
+        switched.flatMap(({ missed, answers }) => {
           const lastAnswered = Math.max(
             0,
-            ...covered
-              .filter(
-                (source) =>
-                  source.status === "completed" && !deferringMessageIds.has(source.userMessageId),
-              )
+            ...answers
+              .filter((source) => !switchedWakeUps.has(source.userMessageId))
               .map((source) => source.ordinal),
           );
-          return covered
-            .filter(
-              (source) =>
-                source.providerThreadId !== providerThread.id &&
-                (source.status === "failed" || source.status === "interrupted") &&
-                source.ordinal > lastAnswered,
-            )
+          return missed
+            .filter((source) => source.ordinal > lastAnswered)
             .map((source) => source.id);
         }),
       );
