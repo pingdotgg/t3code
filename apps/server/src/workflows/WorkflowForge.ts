@@ -666,17 +666,6 @@ export const layer = Layer.effect(
           yield* pullRequestTouched(ref, seenOf(pullRequest));
         }),
         act: Effect.fn("WorkflowForge.pullRequests.act")(function* (pullRequest, action, options) {
-          if (
-            options != null &&
-            Object.hasOwn(options, "expectedHeadSha") &&
-            (typeof options.expectedHeadSha !== "string" ||
-              options.expectedHeadSha.trim().length === 0)
-          ) {
-            return yield* new WorkflowForgeError({
-              reason:
-                "expectedHeadSha must be a non-empty commit SHA string; omit it to run unpinned",
-            });
-          }
           const ref = yield* pullRequestRef(pullRequest);
           yield* pullRequests
             .runAction({

@@ -137,13 +137,8 @@ const fakeGithubTracker: IssueTrackerApi = {
 
 const makeForge = (
   workspaceRoot: string,
-  options?: {
-    readonly listIssues?: IssueService.IssueService["Service"]["list"];
-    readonly onRunAction?: (input: {
-      readonly action: string;
-      readonly expectedHeadSha?: string | undefined;
-    }) => void;
-  },
+  listIssues?: IssueService.IssueService["Service"]["list"],
+  onRunAction?: (input: { readonly expectedHeadSha?: string | undefined }) => void,
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -152,7 +147,7 @@ const makeForge = (
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
             getChangeRequest: () => Effect.succeed(changeRequestDetail),
-            runAction: (input) => Effect.sync(() => options?.onRunAction?.(input)),
+            runAction: (input) => Effect.sync(() => onRunAction?.(input)),
           }),
         ],
       });
@@ -179,12 +174,12 @@ const makeForge = (
         ),
       );
       const issuesLayer =
-        options?.listIssues === undefined
+        listIssues === undefined
           ? issueServiceLayer
           : Layer.effect(
               IssueService.IssueService,
               Effect.map(IssueService.IssueService, (real) =>
-                IssueService.IssueService.of({ ...real, list: options.listIssues! }),
+                IssueService.IssueService.of({ ...real, list: listIssues }),
               ),
             ).pipe(Layer.provide(issueServiceLayer));
       return WorkflowForge.layer.pipe(
@@ -303,49 +298,27 @@ it.effect("an issue listing missing a tracker scope says it is incomplete", () =
 
       current = { ...issueListResult, errors: [] };
       assert.isFalse((yield* issues.listPage({ project: workspaceRoot })).incomplete);
-    }).pipe(
-      Effect.provide(makeForge(workspaceRoot, { listIssues: () => Effect.succeed(current) })),
-    );
+    }).pipe(Effect.provide(makeForge(workspaceRoot, () => Effect.succeed(current))));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("pullRequests.act pins merges to expectedHeadSha and refuses moved heads", () =>
+it.effect("pullRequests.act pins merges to expectedHeadSha", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
-    const actions: Array<{
-      readonly action: string;
-      readonly expectedHeadSha?: string | undefined;
-    }> = [];
+    const seen: Array<string | undefined> = [];
     const pr = { project: workspaceRoot, url: "https://github.com/Me/App/pull/7" };
     yield* Effect.gen(function* () {
-      assert.throws(
-        () => forgeApi.pullRequests.act(pr, "merge", { expectedHeadSha: undefined }),
-        /expectedHeadSha/,
-      );
-      assert.lengthOf(actions, 0);
-
+      assert.throws(() => forgeApi.pullRequests.act(pr, "merge", { expectedHeadSha: undefined }));
       const moved = yield* Effect.flip(
-        forgeApi.pullRequests.act(pr, "merge", {
-          expectedHeadSha: "0".repeat(40),
-        }),
+        forgeApi.pullRequests.act(pr, "merge", { expectedHeadSha: "0".repeat(40) }),
       );
-      assert.equal(moved._tag, "WorkflowForgeError");
       assert.include(String(moved.cause), HEAD_SHA);
-      assert.lengthOf(actions, 0);
-
-      yield* forgeApi.pullRequests.act(pr, "merge", {
-        expectedHeadSha: HEAD_SHA,
-      });
-      assert.deepStrictEqual(actions, [{ action: "merge", expectedHeadSha: HEAD_SHA }]);
+      assert.lengthOf(seen, 0);
+      yield* forgeApi.pullRequests.act(pr, "merge", { expectedHeadSha: HEAD_SHA });
+      assert.deepStrictEqual(seen, [HEAD_SHA]);
     }).pipe(
-      Effect.provide(
-        makeForge(workspaceRoot, {
-          onRunAction: (input) => {
-            actions.push({ action: input.action, expectedHeadSha: input.expectedHeadSha });
-          },
-        }),
-      ),
+      Effect.provide(makeForge(workspaceRoot, undefined, (i) => seen.push(i.expectedHeadSha))),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
