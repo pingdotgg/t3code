@@ -1,4 +1,5 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { savedModelName } from "@t3tools/client-runtime/settings-models";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -88,20 +89,23 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     selection?.model,
   );
   const activeEntry = entries.find((entry) => entry.instanceId === selection?.instanceId);
-  const mixedModel = defaultModelSelectionsAreMixed(
-    clientSettings,
-    targets.map((candidate) => ({
-      projectId: candidate.projectId,
-      settings: candidate.settings,
-      providers: providersByEnvironment.get(candidate.environmentId) ?? EMPTY_SERVER_PROVIDERS,
-    })),
-  );
+  const modelTargets = targets.map((candidate) => ({
+    projectId: candidate.projectId,
+    settings: candidate.settings,
+    providers: providersByEnvironment.get(candidate.environmentId) ?? EMPTY_SERVER_PROVIDERS,
+  }));
+  const mixedModel = defaultModelSelectionsAreMixed(clientSettings, modelTargets);
   const automaticModel =
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
   const mixedFallback = useScopedSettingsMixed(["fallbackModelSelection"]);
   const fallbackSelection = settings.fallbackModelSelection ?? selection;
   const fallbackEntry = entries.find((entry) => entry.instanceId === fallbackSelection?.instanceId);
+  // Without its provider here, the picker only knows the slug.
+  const fallbackName =
+    fallbackSelection && !fallbackEntry
+      ? savedModelName(modelTargets, fallbackSelection)
+      : undefined;
   const fallbackModelOptions = getCustomModelOptionsByInstance(
     settings,
     providers,
@@ -315,7 +319,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
                 : settings.fallbackModelSelection === null
                   ? { triggerLabel: gt({ context: "no fallback model" })`None` }
-                  : {})}
+                  : fallbackName === undefined
+                    ? {}
+                    : { triggerLabel: fallbackName })}
               getModelDisabledReason={modelDisabledReason}
               onInstanceModelChange={(instanceId, model) => {
                 const reason = modelDisabledReason(instanceId, model);

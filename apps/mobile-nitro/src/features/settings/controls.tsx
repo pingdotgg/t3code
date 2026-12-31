@@ -689,7 +689,7 @@ export function ValueRow(props: {
   readonly icon?: string;
   readonly label: string;
   readonly value: string;
-  /** Note under the label, such as why the value has no effect; wraps across lines. */
+  /** Under the label, such as why the value has no effect. */
   readonly line?: string;
   /** Left out for a row that acts in place. */
   readonly chevron?: "menu" | "right";

@@ -53,6 +53,18 @@ const findModel = (provider: ServerProvider | undefined, slug: string) =>
   provider?.models.find((model) => model.slug === slug) ??
   provider?.models.find((model) => model.aliases?.includes(slug) === true);
 
+/** A saved model's name from the first target that lists it: another may lack its provider. */
+export const savedModelName = (
+  targets: ReadonlyArray<Pick<ModelSettingTarget, "providers">>,
+  { instanceId, model }: Pick<ModelSelection, "instanceId" | "model">,
+): string | undefined => {
+  for (const { providers } of targets) {
+    const found = findModel(findProvider(providers, instanceId), model);
+    if (found) return found.name;
+  }
+  return undefined;
+};
+
 /** Why the provider of a saved model cannot run it, or null when it can. */
 export function modelProviderNote(
   provider:
@@ -93,26 +105,20 @@ export function describeModelSetting(
   if (saved === null || Equal.equals(saved, unsetModelSetting(key))) {
     return { selection: null, unset: true, value: resolve(UNSET_MODEL_LABELS[key]), note: null };
   }
-  const notes = targets.flatMap((target) => {
-    const note = savedModelNote(target, key, saved.instanceId, resolve);
-    return note === null ? [] : [{ label: target.label, note }];
+  const notes = targets.map((target) => savedModelNote(target, key, saved.instanceId, resolve));
+  const labelsByNote = new Map<string, Set<string>>();
+  targets.forEach(({ label }, index) => {
+    const note = notes[index];
+    if (note) labelsByNote.set(note, (labelsByNote.get(note) ?? new Set()).add(label));
   });
-  const byNote = new Map<string, Set<string>>();
-  for (const { label, note } of notes) byNote.set(note, (byNote.get(note) ?? new Set()).add(label));
-  const noted = notes[0];
+  const shared = notes.every((note) => note === notes[0]);
   return {
     selection: saved,
     unset: false,
-    value:
-      targets
-        .map(({ providers }) => findModel(findProvider(providers, saved.instanceId), saved.model))
-        .find((model) => model !== undefined)?.name ?? saved.model,
-    note:
-      noted === undefined
-        ? null
-        : notes.length === targets.length && byNote.size === 1
-          ? noted.note
-          : [...byNote].map(([note, labels]) => `${[...labels].join(", ")}: ${note}`).join(" · "),
+    value: savedModelName(targets, saved) ?? saved.model,
+    note: shared
+      ? (notes[0] ?? null)
+      : [...labelsByNote].map(([note, labels]) => `${[...labels].join(", ")}: ${note}`).join(" · "),
   };
 }
 
