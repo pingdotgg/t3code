@@ -95,7 +95,8 @@ export interface ProviderEventRoutingState {
   // After root settlement, new children belong to the live run unless their coordinator still holds this run open.
   readonly rootTurnEnded: boolean;
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
-  readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
+  /** Each with the child it was reported for, when known. */
+  readonly ownedProviderThreadIds: ReadonlyMap<ProviderThreadId, ThreadId | null>;
   /** Provider threads of children handed to another run, which this run's older calls still name. */
   readonly releasedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
@@ -475,10 +476,12 @@ export function makeProviderEventRoutingState(input: {
     latestCalls: new Map(),
     rootTurnEnded: false,
     workflowMemberParents: new Map(),
-    ownedProviderThreadIds: new Set([
-      input.identity.providerThreadId,
-      ...(input.relatedProviderThreadIds ?? []),
-    ]),
+    ownedProviderThreadIds: new Map(
+      [input.identity.providerThreadId, ...(input.relatedProviderThreadIds ?? [])].map((id) => [
+        id,
+        null,
+      ]),
+    ),
     releasedProviderThreadIds: new Set(),
     ownedProviderTurns:
       input.providerTurnId === null
@@ -545,15 +548,22 @@ function releaseChildThread(
 ): ProviderEventRoutingState {
   const ownedThreadIds = new Set(state.ownedThreadIds);
   ownedThreadIds.delete(childThreadId);
-  const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
+  const ownedProviderThreadIds = new Map(state.ownedProviderThreadIds);
   const releasedProviderThreadIds = new Set(state.releasedProviderThreadIds);
-  if (providerThreadId !== null) {
-    ownedProviderThreadIds.delete(providerThreadId);
-    releasedProviderThreadIds.add(providerThreadId);
-  }
   const ownedProviderTurns = new Map(state.ownedProviderTurns);
-  for (const [turnId, threadId] of ownedProviderTurns) {
-    if (threadId === providerThreadId) ownedProviderTurns.delete(turnId);
+  // Claude reports a child's provider thread without naming it on the child or its call.
+  const childProviderThreadIds = new Set(
+    [...ownedProviderThreadIds].flatMap(([id, threadId]) =>
+      threadId === childThreadId ? [id] : [],
+    ),
+  );
+  if (providerThreadId !== null) childProviderThreadIds.add(providerThreadId);
+  for (const id of childProviderThreadIds) {
+    ownedProviderThreadIds.delete(id);
+    releasedProviderThreadIds.add(id);
+  }
+  for (const [turnId, id] of ownedProviderTurns) {
+    if (childProviderThreadIds.has(id)) ownedProviderTurns.delete(turnId);
   }
   return {
     ...state,
@@ -623,9 +633,12 @@ export function routeProviderEvent(
   // thread reported. Only an active root turn adopts those rows, never a lingering run.
   const adoptsEarlierPlan = (threadId: ThreadId): boolean =>
     threadId === input.threadId && !state.rootTurnEnded;
-  const addProviderThread = (providerThreadId: ProviderThreadId): ProviderEventRoutingState => ({
+  const addProviderThread = (
+    providerThreadId: ProviderThreadId,
+    threadId = state.ownedProviderThreadIds.get(providerThreadId) ?? null,
+  ): ProviderEventRoutingState => ({
     ...state,
-    ownedProviderThreadIds: new Set([...state.ownedProviderThreadIds, providerThreadId]),
+    ownedProviderThreadIds: new Map(state.ownedProviderThreadIds).set(providerThreadId, threadId),
   });
   const addProviderTurn = (
     providerTurnId: ProviderTurnId,
@@ -685,7 +698,15 @@ export function routeProviderEvent(
       const belongs =
         state.ownedProviderThreadIds.has(event.providerThread.id) ||
         (event.providerThread.appThreadId !== null && ownsThread(event.providerThread.appThreadId));
-      return belongs ? [true, addProviderThread(event.providerThread.id)] : [false, state];
+      return belongs
+        ? [
+            true,
+            addProviderThread(
+              event.providerThread.id,
+              event.providerThread.appThreadId ?? undefined,
+            ),
+          ]
+        : [false, state];
     }
     case "provider_turn.updated": {
       const isRoot = event.providerTurn.runAttemptId === input.attemptId;

@@ -234,6 +234,28 @@ const subagentUpdated = (row: OrchestrationV2Subagent): Event => ({
   subagent: row,
 });
 
+const providerThreadUpdated = (id: ProviderThreadId, appThreadId: ThreadId): Event => ({
+  type: "provider_thread.updated",
+  driver,
+  providerThread: {
+    id,
+    driver,
+    providerInstanceId,
+    providerSessionId: null,
+    appThreadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "active",
+    firstRunOrdinal: null,
+    lastRunOrdinal: null,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: at,
+    updatedAt: at,
+  },
+});
+
 const itemBase = (input: {
   readonly id: TurnItemId;
   readonly threadId: ThreadId;
@@ -508,9 +530,14 @@ describe("RunExecutionService provider event routing", () => {
     };
     const child = ThreadId.make("thread:nested-handoff:child");
     const nested = ThreadId.make("thread:nested-handoff:nested");
+    // Claude reports a child's context usage on a provider thread that nothing else names.
+    const usageOf = (thread: ThreadId) =>
+      providerThreadUpdated(ProviderThreadId.make(`provider-thread:${thread}`), thread);
     const events = [
       childCreated(child, root, root),
       childCreated(nested, child, root),
+      usageOf(child),
+      usageOf(nested),
       subagentUpdated(subagent({ threadId: root, runId: second.runId, childThreadId: child })),
       childCreated(nested, child, root),
     ];
@@ -523,8 +550,12 @@ describe("RunExecutionService provider event routing", () => {
     const reply = assistantMessage(nested, null);
     assert.isTrue(accepts(reply, first, after(first, events.slice(0, 2))));
     // The second run starts after the nested subagent was created.
-    assert.isTrue(accepts(reply, second, after(second, events.slice(2))));
+    assert.isTrue(accepts(reply, second, after(second, events.slice(4))));
     assert.isFalse(accepts(reply, first, after(first, events)));
+    for (const usage of [usageOf(child), usageOf(nested)]) {
+      assert.isTrue(accepts(usage, second, after(second, events.slice(4))));
+      assert.isFalse(accepts(usage, first, after(first, events)));
+    }
   });
 
   // Codex and OpenCode 1 announce a nested child without naming the run.
@@ -672,27 +703,7 @@ describe("RunExecutionService provider event routing", () => {
         runAttemptId: null,
         status: "running",
       }),
-      {
-        type: "provider_thread.updated",
-        driver,
-        providerThread: {
-          id: providerThreadId,
-          driver,
-          providerInstanceId,
-          providerSessionId: null,
-          appThreadId: child,
-          ownerNodeId: null,
-          nativeThreadRef: null,
-          nativeConversationHeadRef: null,
-          status: "active",
-          firstRunOrdinal: null,
-          lastRunOrdinal: null,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: at,
-          updatedAt: at,
-        },
-      },
+      providerThreadUpdated(providerThreadId, child),
     ];
     for (const update of childUpdates) {
       assert.deepEqual(
