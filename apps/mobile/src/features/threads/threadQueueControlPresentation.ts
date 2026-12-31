@@ -25,7 +25,7 @@ export function resolveThreadQueueRowControls(input: {
   /** Something else holds the composer, such as an open question or another message's edit. */
   readonly editBlocked?: boolean;
   readonly isEditing?: boolean;
-  /** An edit save is in flight, so switching edits would discard the saving draft. */
+  /** An edit save is in flight and still owns the composer. */
   readonly isSavingEdit?: boolean;
   /** A guest's message keeps the guest's words; the owner can cancel it, not rewrite it. */
   readonly isGuestMessage?: boolean;

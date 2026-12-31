@@ -580,7 +580,7 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  // Switching edits would discard the draft and its files while the upload is in flight.
+  // Cancelling would discard the draft and its files while the upload is in flight.
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
   const uploaded = await uploadAttachmentsForSend(ref.environmentId, added).catch(
