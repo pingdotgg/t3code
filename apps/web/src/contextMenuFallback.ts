@@ -431,9 +431,12 @@ export function showContextMenuFallback<T extends string>(
     };
 
     const onContextMenu = (event: MouseEvent) => {
-      if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
+      if (isNodeWithinMenuStack(event.target, menuStack)) {
+        // Windows sends this when the Applications key that opened the menu is released.
+        event.preventDefault();
         return;
       }
+      if (!canDismissFromPointer) return;
       event.preventDefault();
       cleanup(null);
     };
