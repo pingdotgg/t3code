@@ -7,6 +7,18 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { EnvironmentId, ThreadId, MessageId } from "@t3tools/contracts/baseSchemas";
 
+it("cites the passage selected, whoever put isolates in it", () => {
+  const own = "Use \u2067مرحبا\u2069 here. Use مرحبا here.";
+  const cite = (markdown: string, text: string) =>
+    collectMobileAssistantTextSelectors(markdown, "0:0", text).map(({ selector }) => [
+      selector.text,
+      selector.start,
+    ]);
+  expect(cite(own, "Use \u2067مرحبا\u2069 here")).toEqual([["Use \u2067مرحبا\u2069 here", 0]]);
+  expect(cite(own, "Use مرحبا here")).toEqual([["Use مرحبا here", 18]]);
+  expect(cite("Say «مرحبا» now.", "«\u2067مرحبا\u2069» now")).toEqual([["«مرحبا» now", 4]]);
+});
+
 it("offers distinct source choices within a block and maps recursive folds without merging occurrences", () => {
   const paragraph = `${"x".repeat(40)}**quote**${"x".repeat(40)}`;
   const markdown = `${paragraph}\n\n<details><summary>Outer</summary>\n\n<details><summary>Inner</summary>\n\n${paragraph}\n\n</details>\n\n</details>`;

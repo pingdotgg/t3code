@@ -9,6 +9,7 @@ import {
   QUOTE_MARK,
   textDirection,
   textDirectionIsolate,
+  type OpposingQuote,
   type TextDirection,
 } from "./textDirection.ts";
 
@@ -19,10 +20,19 @@ export interface QuoteIsolateEdit {
 }
 
 const ISOLATE = /[\u200e\u200f]?[\u2066\u2067]|\u2069/g;
+const OWN_ISOLATE = /[\u2066-\u2069]|&#(?:0*829[4-7]|x0*206[6-9]);/i;
 
-/** Rendered text without the marks `quoteIsolateEdits` adds, as the message has it. */
-export function withoutQuoteIsolates(text: string): string {
-  return text.replace(ISOLATE, "");
+/**
+ * Whether a message brings isolates of its own. It must get none from `quoteIsolateEdits`: nothing
+ * could tell the two apart in the rendered text, and Cite needs the message's exact characters.
+ */
+export function hasOwnIsolates(message: string): boolean {
+  return OWN_ISOLATE.test(message);
+}
+
+/** Text rendered from `message` without the marks `quoteIsolateEdits` adds. */
+export function withoutQuoteIsolates(text: string, message: string): string {
+  return hasOwnIsolates(message) ? text : text.replace(ISOLATE, "");
 }
 
 interface MappedLine {
@@ -127,9 +137,45 @@ function firstLetter(node: Nodes): string | undefined {
   return undefined;
 }
 
-/** Isolates quotes for a renderer that gives each paragraph the direction of its first letter. */
+const LINE_START_LETTER = /^[^\p{L}\n]*(\p{L})/gmu;
+const NEXT_IN_BLOCK = /[\p{L}\p{N}]|\n[ \t>]*(?:\n|[-*+][ \t]|\d+[.)][ \t])/gu;
+const LETTERS_AT_ENDS = /^\p{L}(?:.*\p{L})?$/su;
+
+/** Whether a quote of one script reads in order without isolates, whatever its line's direction. */
+function readsInPlace(text: string, { start, end, direction }: OpposingQuote): boolean {
+  const inside = text.slice(start, end);
+  if (!LETTERS_AT_ENDS.test(inside)) return false;
+  for (const [letter] of inside.matchAll(/\p{L}/gu)) {
+    if (textDirection(letter) !== direction) return false;
+  }
+  // Another quote or a number right after it would join its run and swap sides with it.
+  NEXT_IN_BLOCK.lastIndex = end;
+  const next = NEXT_IN_BLOCK.exec(text)?.[0];
+  if (!next || next.startsWith("\n")) return true;
+  const nextDirection = textDirection(next);
+  return nextDirection !== undefined && nextDirection !== direction;
+}
+
+/** Tells without parsing, erring towards true, whether a paragraph can hold a quote to isolate. */
+function mayNeedIsolates(markdown: string): boolean {
+  const lineDirections = new Set<TextDirection | undefined>();
+  for (const match of markdown.matchAll(LINE_START_LETTER)) {
+    lineDirections.add(textDirection(match[1]!));
+  }
+  return (["ltr", "rtl"] as const).some(
+    (direction) =>
+      lineDirections.has(direction) &&
+      opposingQuotes(markdown, direction).some((quote) => !readsInPlace(markdown, quote)),
+  );
+}
+
+/**
+ * Isolates quotes for a renderer that gives each paragraph the direction of its first letter. The
+ * caller checks `hasOwnIsolates` on the whole message, which `markdown` may be one block of.
+ */
 export function markdownWithQuoteIsolates(markdown: string): string {
   if (!QUOTE_MARK.test(markdown) || !hasRightToLeftLetter(markdown)) return markdown;
+  if (!mayNeedIsolates(markdown)) return markdown;
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
   let out = bom;

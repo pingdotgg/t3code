@@ -38,7 +38,15 @@ it("isolates an Arabic quote in an English line, and cites it as written", () =>
   const shown = "1. Open the shop.\n2. Say: «\u2067أضف الـ **oat milk** إلى الطلب\u2069»";
   expect(preparedMarkdown(list, true)).toBe(shown);
   expect(preparedMarkdown(list, false)).toBe(shown);
-  expect(markdownSelection("Say: «\u2067مرحبا\u2069» now", 7, 12)).toEqual({
+  // Isolates the message brought are part of it, and it gets no others.
+  const own = `Use \u2067مرحبا\u2069 here.\n\n${list}`;
+  expect(preparedMarkdown(own, true)).toBe(own);
+  expect(markdownSelection(own, "Use \u2067مرحبا\u2069 here.", 4, 11)).toEqual({
+    text: "Use \u2067مرحبا\u2069 here.",
+    start: 4,
+    end: 11,
+  });
+  expect(markdownSelection("Say: «مرحبا» now", "Say: «\u2067مرحبا\u2069» now", 7, 12)).toEqual({
     text: "Say: «مرحبا» now",
     start: 6,
     end: 11,

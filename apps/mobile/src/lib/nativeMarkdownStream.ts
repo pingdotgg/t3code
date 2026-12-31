@@ -1,5 +1,6 @@
 import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
+import { hasOwnIsolates } from "@t3tools/shared/markdownQuoteIsolates";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
   type FileLinkChecks,
@@ -17,6 +18,8 @@ export interface NativeMarkdownOptions {
   readonly fileLink: RegExp | undefined;
   readonly math: boolean;
   readonly fileEmbedLabel?: ((href: string, standalone: boolean) => string | null) | undefined;
+  /** Decided for the whole message, as its blocks are prepared one by one. */
+  readonly isolateQuotes?: boolean;
 }
 
 export interface NativeMarkdown {
@@ -32,13 +35,16 @@ const NO_FILE_HREFS: ReadonlySet<string> = new Set();
  */
 export function wholeNativeMarkdown(
   source: string,
-  { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
+  { fileLink, math, fileEmbedLabel, isolateQuotes }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
   const markdown = math ? markdownWithWholeDisplayMath(source, true) : source;
   if (!fileLink || !fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
-    return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
+    return {
+      markdown: markdownWithTextDirection(rendered, math, isolateQuotes),
+      fileHrefs: NO_FILE_HREFS,
+    };
   }
   const content = markdownWithInlineFileLinks(
     markdownForNativeParsing(markdown),
@@ -47,7 +53,11 @@ export function wholeNativeMarkdown(
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
-    markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
+    markdown: markdownWithTextDirection(
+      markdownWithTableBreaks(files.markdown),
+      math,
+      isolateQuotes,
+    ),
     fileHrefs: files.fileHrefs,
   };
 }
@@ -149,15 +159,18 @@ const preparers: Array<{
  * each update prepares only the block still being written.
  */
 export function nativeMarkdown(markdown: string, options: NativeMarkdownOptions): NativeMarkdown {
+  const isolateQuotes = !hasOwnIsolates(markdown);
   let preparer = preparers.find(
     (known) =>
       known.options.fileLink === options.fileLink &&
       known.options.math === options.math &&
+      known.options.isolateQuotes === isolateQuotes &&
       known.options.fileEmbedLabel === options.fileEmbedLabel,
   );
   if (preparer === undefined) {
     if (preparers.length >= MAX_OPTION_SETS) preparers.shift();
-    preparer = { options, prepare: streamedNativeMarkdown(options) };
+    const messageOptions = { ...options, isolateQuotes };
+    preparer = { options: messageOptions, prepare: streamedNativeMarkdown(messageOptions) };
     preparers.push(preparer);
   }
   return preparer.prepare(markdown);

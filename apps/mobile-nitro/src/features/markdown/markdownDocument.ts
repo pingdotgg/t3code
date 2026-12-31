@@ -5,6 +5,7 @@ import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import {
+  hasOwnIsolates,
   markdownWithQuoteIsolates,
   withoutQuoteIsolates,
 } from "@t3tools/shared/markdownQuoteIsolates";
@@ -395,6 +396,15 @@ export type MarkdownPart =
       readonly template: CodexArtifactTemplate;
     };
 
+/** A selection in the text a native view shows for `source`, with the characters `source` has. */
+export function markdownSelection(source: string, text: string, start: number, end: number) {
+  return {
+    text: withoutQuoteIsolates(text, source),
+    start: withoutQuoteIsolates(text.slice(0, start), source).length,
+    end: withoutQuoteIsolates(text.slice(0, end), source).length,
+  };
+}
+
 export function markdownCitationRange(
   parts: ReadonlyArray<MarkdownPart>,
   selected: number,
@@ -403,25 +413,20 @@ export function markdownCitationRange(
   end: number,
 ) {
   let text = "";
-  let offset = 0;
+  const range = { start, end };
   for (const [index, part] of parts.entries()) {
     if (part.kind !== "markdown") continue;
     const block = rendered(index);
     if (!block) continue;
     if (text) text += "\n";
-    if (index === selected) offset = text.length;
-    text += block;
+    const shown = markdownSelection(part.text, block, start, end);
+    if (index === selected) {
+      range.start = text.length + shown.start;
+      range.end = text.length + shown.end;
+    }
+    text += shown.text;
   }
-  return { text, start: offset + start, end: offset + end };
-}
-
-/** A selection in the text a native view shows, as the message has it. */
-export function markdownSelection(text: string, start: number, end: number) {
-  return {
-    text: withoutQuoteIsolates(text),
-    start: withoutQuoteIsolates(text.slice(0, start)).length,
-    end: withoutQuoteIsolates(text.slice(0, end)).length,
-  };
+  return { text, ...range };
 }
 
 // A backtick fence's info string can't hold backticks, else the line is an inline code span.
@@ -1571,7 +1576,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 const HTML_IMAGE = /<img\b/i;
 
 /** `markdownWithoutFileLinks` as the native view is given it. */
-export const preparedForgeMarkdown = cached((text) => markdownWithQuoteIsolates(text));
+export const preparedForgeMarkdown = cached((text) =>
+  hasOwnIsolates(text) ? text : markdownWithQuoteIsolates(text),
+);
 
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
@@ -1581,7 +1588,12 @@ export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean)
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
-function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
+function streamedPreparedMarkdown(
+  nativeAutolinks: boolean,
+  windowsDrivePaths: boolean | undefined,
+  isolateQuotes: boolean,
+) {
+  const isolated = isolateQuotes ? markdownWithQuoteIsolates : (markdown: string) => markdown;
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (block: string) => {
     const scripted = htmlScriptNumbers(block);
@@ -1590,9 +1602,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       fileLink,
     );
     return {
-      markdown: markdownWithQuoteIsolates(
-        prepareProseFileLinks(linked.markdown, windowsDrivePaths),
-      ),
+      markdown: isolated(prepareProseFileLinks(linked.markdown, windowsDrivePaths)),
       closed: scripted.closed && linked.closed,
     };
   };
@@ -1620,7 +1630,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return markdownWithQuoteIsolates(
+      return isolated(
         prepareProseFileLinks(
           markdownWithMultilineFileLinks(
             markdownWithoutFileLinks(text, nativeAutolinks),
@@ -1647,10 +1657,12 @@ export function preparedMarkdown(
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ): string {
-  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
+  // Decided for the whole message, as its blocks are prepared one by one.
+  const isolateQuotes = !hasOwnIsolates(text);
+  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}:${isolateQuotes}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {
-    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
+    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths, isolateQuotes);
     preparedByOptions.set(key, prepare);
   }
   return prepare(text);

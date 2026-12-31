@@ -1,4 +1,5 @@
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import { hasOwnIsolates } from "@t3tools/shared/markdownQuoteIsolates";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -320,6 +321,8 @@ const MarkdownText = memo(function MarkdownText(props: {
     onBlockSlotsLayout,
   } = props;
   const imagePress = onImagePress ?? onLinkPress;
+  // Not the text itself, which would rebind the native listeners on every delta.
+  const ownIsolates = hasOwnIsolates(props.text);
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
@@ -333,14 +336,14 @@ const MarkdownText = memo(function MarkdownText(props: {
               start,
               end,
             );
-            const cited = markdownSelection(range.text, range.start, range.end);
-            citationGroup.cite?.(cited.text, cited.start, cited.end);
+            citationGroup.cite?.(range.text, range.start, range.end);
           }
-        : onCite &&
-          ((text: string, start: number, end: number) => {
-            const cited = markdownSelection(text, start, end);
-            onCite(cited.text, cited.start, cited.end);
-          });
+        : onCite && !ownIsolates
+          ? (text: string, start: number, end: number) => {
+              const cited = markdownSelection("", text, start, end);
+              onCite(cited.text, cited.start, cited.end);
+            }
+          : onCite;
       if (cite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), cite);
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);
@@ -372,6 +375,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       partIndex,
       m,
       onCite,
+      ownIsolates,
       onLinkPress,
       onLinkMenuAction,
       imagePress,

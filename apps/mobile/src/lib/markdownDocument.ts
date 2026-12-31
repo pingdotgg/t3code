@@ -21,7 +21,7 @@ import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path"
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { quoteIsolateEdits } from "@t3tools/shared/markdownQuoteIsolates";
+import { hasOwnIsolates, quoteIsolateEdits } from "@t3tools/shared/markdownQuoteIsolates";
 import {
   DIRECTION_MARK,
   hasRightToLeftLetter,
@@ -1517,7 +1517,11 @@ function blockIsolates(
  * `rehypeTextDirection`, each top-level block follows the majority of its words, and a
  * paragraph whose first letter disagrees gets a direction mark that the renderer reads first.
  */
-export function markdownWithTextDirection(markdown: string, math = false): string {
+export function markdownWithTextDirection(
+  markdown: string,
+  math = false,
+  isolateQuotes = !hasOwnIsolates(markdown),
+): string {
   // The parser decodes numeric character references, which can spell right-to-left letters.
   if (
     !hasRightToLeftLetter(markdown) &&
@@ -1538,7 +1542,9 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
     }
     if (!direction) continue;
     const isolates =
-      quotes.length > 0 ? blockIsolates(block, source, direction, quotes.length) : null;
+      isolateQuotes && quotes.length > 0
+        ? blockIsolates(block, source, direction, quotes.length)
+        : null;
     const blockDirection =
       quotes.length > 0 && !isolates ? (textDirection(text) ?? direction) : direction;
     const mark = (node: MarkdownNode) => {

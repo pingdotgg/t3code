@@ -102,16 +102,17 @@ export function collectMobileAssistantTextSelectors(
   selection: string,
   m: M = mSource,
 ) {
-  const selected = withoutQuoteIsolates(selection);
-  if (!selected.trim()) return [];
+  if (!selection.trim()) return [];
   const normalize = (value: string) => value.replace(/\s+/g, " ");
-  const quote = normalize(selected);
   const segments = citationSegments(markdown, undefined, undefined, m).filter(
     (segment) => segment.text.trim().length > 0,
   );
   const segmentIndex = segments.findIndex((segment) => segment.path === path);
   const segment = segments[segmentIndex];
   if (!segment) return [];
+  const selected = withoutQuoteIsolates(selection, segment.text);
+  if (!selected.trim()) return [];
+  const quote = normalize(selected);
   const fullText = normalize(segments.map((entry) => entry.text).join("\n"));
   const throughSegment = segments
     .slice(0, segmentIndex + 1)
