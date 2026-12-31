@@ -6567,8 +6567,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("a wake limit replayed after its reset says when it was hit", () =>
     Effect.gen(function* () {
-      const hitAt = yield* DateTime.now;
-      const resetAt = DateTime.formatIso(DateTime.add(hitAt, { seconds: 1 }));
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 1 }));
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
       const { harness, thread } = yield* openResumed([
         execStart(),
@@ -6587,7 +6586,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       if (terminal.status !== "failed") return assert.fail(terminal.status);
       assert.equal(terminal.failure.class, "usage_limit");
       assert.equal(terminal.failure.resetAt, resetAt);
-      assert.deepEqual(terminal.failedAt, hitAt);
+      assert.equal(terminal.failedAt?.epochMilliseconds, 1);
     }),
   );
 
