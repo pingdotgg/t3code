@@ -1358,6 +1358,51 @@ export const layer: Layer.Layer<
         keptAcceptedAfterFirstHandoff.every((source) => commandMessageIds.has(source.userMessageId))
           ? firstHandoff
           : undefined;
+      // A server stopped before the prompt went out queues the run again, and the session it had
+      // opened resumes without the unsent history. A later rewind can discard turns that history
+      // quotes, but a range from another thread (a fork source, a merge-back) numbers other runs.
+      const isUnsent = (handoff: OrchestrationV2ContextHandoff) =>
+        handoff.delivery === undefined &&
+        !(
+          handoff.fromProviderThreadIds.some((id) =>
+            projection.providerThreads.some((candidate) => candidate.id === id),
+          ) &&
+          projection.runs.some(
+            (source) =>
+              source.status === "rolled_back" &&
+              source.completedAt !== null &&
+              DateTime.isGreaterThan(source.completedAt, handoff.createdAt) &&
+              source.ordinal >= handoff.coveredRunOrdinals.from &&
+              source.ordinal <= handoff.coveredRunOrdinals.to,
+          )
+        );
+      const isOwnSummary = (handoff: OrchestrationV2ContextHandoff) =>
+        handoff.strategy === "full_thread_summary" &&
+        handoff.toProviderThreadId === providerThread?.id &&
+        handoff.fromProviderThreadIds.length > 0 &&
+        handoff.fromProviderThreadIds.every((id) => id === providerThread?.id);
+      const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
+      // The session has the turns of an unsent summary when it ran them itself (the server stopped
+      // before saving the replacement) or took a later summary. Sending it would repeat them.
+      const isHeldByNativeSession = (handoff: OrchestrationV2ContextHandoff) =>
+        nativeThreadId != null &&
+        handoff.delivery === undefined &&
+        isOwnSummary(handoff) &&
+        (projection.attempts.some(
+          (source) =>
+            source.providerThreadId === providerThread?.id &&
+            source.nativeThreadId === nativeThreadId &&
+            source.startedAt !== null &&
+            DateTime.isLessThan(source.startedAt, handoff.createdAt) &&
+            deliveredAttemptIds.has(source.id),
+        ) ||
+          projection.contextHandoffs.some(
+            (later) =>
+              isOwnSummary(later) &&
+              later.delivery?.nativeThreadId === nativeThreadId &&
+              later.delivery.status !== "pending" &&
+              later.coveredRunOrdinals.to >= handoff.coveredRunOrdinals.to,
+          ));
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
@@ -1385,7 +1430,8 @@ export const layer: Layer.Layer<
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
                     // Slash command turns defer history to the next turn.
-                    commandMessageIds.has(source.userMessageId))),
+                    commandMessageIds.has(source.userMessageId)) ||
+                  (source.status === "queued" && isUnsent(handoff))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
@@ -1393,6 +1439,7 @@ export const layer: Layer.Layer<
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
+          !isHeldByNativeSession(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
           isPendingForRun(handoff),
       );
@@ -1428,18 +1475,16 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      if (
-        activeSideChatHandoffs.length > 0 &&
-        run.freshContext === true &&
-        !isScheduledFreshRun(run, projection.turnItems)
+      const retireHandoffs = Effect.fnUntraced(function* (
+        retired: ReadonlyArray<OrchestrationV2ContextHandoff>,
       ) {
         const updatedAt = yield* DateTime.now;
-        const retired = yield* eventSink.writeIfRunCurrent({
+        return yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
-          events: yield* Effect.forEach(activeSideChatHandoffs, (handoff) =>
+          events: yield* Effect.forEach(retired, (handoff) =>
             Effect.map(idAllocator.allocate.event({ threadId: projection.thread.id }), (id) => ({
               id,
               type: "context-handoff.updated" as const,
@@ -1451,7 +1496,13 @@ export const layer: Layer.Layer<
             })),
           ),
         });
-        if (!retired.committed) return;
+      });
+      if (
+        activeSideChatHandoffs.length > 0 &&
+        run.freshContext === true &&
+        !isScheduledFreshRun(run, projection.turnItems)
+      ) {
+        if (!(yield* retireHandoffs(activeSideChatHandoffs)).committed) return;
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
@@ -2178,6 +2229,12 @@ export const layer: Layer.Layer<
         if (!settled.committed) return EARLIER_TURN_ENDED;
         return CUT_TURN_SETTLED;
       }
+      // Left ready, a skipped summary makes every later start read the whole thread, and a
+      // compaction that moves the session would send it again.
+      const heldHandoffs = projection.contextHandoffs.filter(
+        (handoff) => handoff.status === "ready" && isHeldByNativeSession(handoff),
+      );
+      if (heldHandoffs.length > 0 && !(yield* retireHandoffs(heldHandoffs)).committed) return;
       const followUp = resumeSource ?? run;
       const opensThread = runOpensThread(followUp, projection.attempts);
       const agentRelayed = isAgentRelayedPrompt(providerMessage, opensThread);
