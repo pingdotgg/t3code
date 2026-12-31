@@ -269,8 +269,9 @@ interface Sent {
   readonly fromPhone: boolean;
   /** False for answers to agents and for slash commands, which buttons also send. */
   readonly typed: boolean;
+  /** The provider that ran it. A year saved earlier has who made the model here too. */
   readonly family: WrappedFamily;
-  /** Who made the model, which spend goes by. A year saved earlier has it as `family` too. */
+  /** Who made the model, which spend goes by. */
   readonly modelFamily: WrappedFamily;
   readonly model: WrappedModel | undefined;
 }
@@ -702,13 +703,13 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       family,
     }));
     const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
-    for (const { t, at, f, m, mf, phone, untyped } of history.prompts) {
+    for (const { t, at, f, p, m, phone, untyped } of history.prompts) {
       if (!isNew("prompt", thread(t), at)) continue;
       prompts.push({
         threadId: thread(t),
         sentAt: at,
-        family: f,
-        modelFamily: model(m)?.family ?? mf ?? f,
+        family: p ?? f,
+        modelFamily: f,
         model: model(m),
         fromPhone: phone === 1,
         typed: untyped !== 1,

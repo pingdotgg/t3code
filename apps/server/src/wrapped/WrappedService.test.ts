@@ -118,17 +118,14 @@ it.layer(layer)("WrappedService", (it) => {
       const history = yield* (yield* WrappedService.WrappedService).read();
       assert.deepStrictEqual(
         Object.fromEntries(
-          history.prompts.map(({ t, f, m, mf }) => [
-            history.threads[t],
-            // Spend goes by who made the model: a listed one's own family, or `mf`.
-            [f, m === undefined ? mf : history.models[m]?.family],
-          ]),
+          // `f` stays who made the model, which clients from before `p` compare with spend.
+          history.prompts.map(({ t, f, p }) => [history.threads[t], { f, p }]),
         ),
         {
-          "migrated-default": ["opencode", "muse"],
-          "migrated-custom": ["codex", undefined],
-          ran: ["opencode", "claude"],
-          "ran-unlisted": ["opencode", "claude"],
+          "migrated-default": { f: "muse", p: "opencode" },
+          "migrated-custom": { f: "codex", p: undefined },
+          ran: { f: "claude", p: "opencode" },
+          "ran-unlisted": { f: "claude", p: "opencode" },
         },
       );
     }),

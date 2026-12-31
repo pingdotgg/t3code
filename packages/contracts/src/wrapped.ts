@@ -2,10 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-/**
- * For a model, who made it, or for other labs' models the provider that ran it. For a prompt, the
- * provider that ran it.
- */
+/** Who made a model, or for other labs' models the provider that ran it. */
 export const WrappedFamily = Schema.Literals([
   "claude",
   "codex",
@@ -42,8 +39,8 @@ export const WrappedHistory = Schema.Struct({
       at: WrappedMillis,
       f: WrappedFamily,
       m: Schema.optionalKey(WrappedIndex),
-      /** Who made the model, for a prompt without `m` whose provider is another family. */
-      mf: Schema.optionalKey(WrappedFamily),
+      /** The provider that ran it, when that is not `f`. Clients from before it count by `f`. */
+      p: Schema.optionalKey(WrappedFamily),
       phone: Schema.optionalKey(Schema.Literal(1)),
       /** Set for answers to agents and slash commands, which only count in comparisons. */
       untyped: Schema.optionalKey(Schema.Literal(1)),
@@ -111,10 +108,7 @@ export const WrappedHistory = Schema.Struct({
    * from threads has it only when every thread could be read.
    */
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
-  /**
-   * Set since a prompt's family is the provider that ran it, not who made its model. A saved year
-   * without it is read again.
-   */
+  /** Set since prompts have `p`. A saved year without it is read again. */
   providerFamilies: Schema.optionalKey(Schema.Literal(1)),
   /** Set since prompts that open with a file path count. A saved year without it is read again. */
   countsPaths: Schema.optionalKey(Schema.Literal(1)),
