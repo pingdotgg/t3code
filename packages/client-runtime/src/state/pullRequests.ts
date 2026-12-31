@@ -149,6 +149,20 @@ function writableQueryFamily<A, E>(
   return normalizePullRequestQuery((target) => writable(family(target)));
 }
 
+/**
+ * A retained reader keeps the query built for its idle TTL, so the query's own check on mount does
+ * not run when a view returns. This layer has no TTL, and retries only a failure.
+ */
+const retryFailedOnMount = <A, E>(held: Atom.Writable<AsyncResult.AsyncResult<A, E>>) =>
+  // `Atom.transform` forwards writes to a writable source; the layer's signature drops that.
+  held.pipe(revalidateOnMount(Number.POSITIVE_INFINITY)) as typeof held;
+
+function retriedQueryFamily<A, E>(family: Parameters<typeof writableQueryFamily<A, E>>[0]) {
+  const held = writableQueryFamily(family);
+  const readers = Atom.family(retryFailedOnMount<A, E>);
+  return (target: Parameters<typeof held>[0]) => readers(held(target));
+}
+
 /** Restart pre-mutation reads before patching so they cannot restore stale values. */
 function updateCached<A, E>(
   registry: AtomRegistry.AtomRegistry,
@@ -156,7 +170,7 @@ function updateCached<A, E>(
   update: (value: A) => A,
   refresh = false,
 ) {
-  const atom = (uneditedReaders.get(shown) ?? shown) as typeof shown;
+  const atom = (heldReaders.get(shown)?.inner ?? shown) as typeof shown;
   if (refresh || registry.get(atom).waiting) registry.refresh(atom);
   registry.update(atom, AsyncResult.map(update));
 }
@@ -218,7 +232,15 @@ export const pullRequestPendingEditsAtom = Atom.family((_environmentId: Environm
 );
 const editableReaders = new WeakMap<object, EditableReader>();
 const editedReaders = new WeakMap<object, object>();
-const uneditedReaders = new WeakMap<object, object>();
+/** What a shown reader is built on. Only `inner` and `edited` outlive the views reading them. */
+const heldReaders = new WeakMap<
+  object,
+  {
+    readonly inner: Atom.Atom<unknown>;
+    readonly edited: Atom.Atom<unknown>;
+    readonly hostAnswer: Atom.Atom<unknown>;
+  }
+>();
 
 const pendingEditsByPullRequest = Atom.family((key: string) => {
   const [environmentId, reference] = JSON.parse(key) as [EnvironmentId, PullRequestRef];
@@ -245,7 +267,12 @@ export function pullRequestPendingEditsFor(
 }
 
 export function pullRequestHostAnswer<A>(reader: Atom.Atom<A>): Atom.Atom<A> {
-  return (uneditedReaders.get(reader) ?? reader) as Atom.Atom<A>;
+  return (heldReaders.get(reader)?.hostAnswer ?? reader) as Atom.Atom<A>;
+}
+
+/** The reader as its last view left it, for code that must not count as a view itself. */
+function retainedReader<Reader extends Atom.Atom<unknown>>(reader: Reader): Reader {
+  return (heldReaders.get(reader)?.edited ?? reader) as Reader;
 }
 
 function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unknown>) {
@@ -334,7 +361,7 @@ function editedQuery<A, E>(
 ): Atom.Writable<AsyncResult.AsyncResult<A, E>> {
   const existing = editedReaders.get(inner);
   if (existing !== undefined) return existing as Atom.Writable<AsyncResult.AsyncResult<A, E>>;
-  const shown = Atom.writable(
+  const edited = Atom.writable(
     (get) => {
       const result = get(inner);
       const edits = get(pullRequestPendingEditsAtom(reader.environmentId)).filter((edit) =>
@@ -348,9 +375,10 @@ function editedQuery<A, E>(
     (context, value: AsyncResult.AsyncResult<A, E>) => context.set(inner, value),
     (refresh) => refresh(inner),
   ).pipe(Atom.setIdleTTL(idleTtlMs));
+  const shown = retryFailedOnMount(edited);
   editableReaders.set(inner, reader as EditableReader);
   editedReaders.set(inner, shown);
-  uneditedReaders.set(shown, inner);
+  heldReaders.set(shown, { inner, edited, hostAnswer: retryFailedOnMount(inner) });
   return shown;
 }
 
@@ -876,7 +904,7 @@ function actionPatchedQuery<Input, A, E>(
           if (next === shown.value)
             return lacking || (unrefreshed && pending !== undefined) ? reread() : undefined;
           yield* options.onAnswer?.(target, next, registry) ?? Effect.void;
-          const mounted = [atom, reader].some(
+          const mounted = [pullRequestHostAnswer(reader), reader].some(
             (shownBy) => (registry.getNodes().get(shownBy)?.listeners.size ?? 0) > 0,
           );
           if (!freshRead && (pending !== undefined || lacking || (unrefreshed && mounted)))
@@ -1683,7 +1711,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     [
       detail({ ...target, input: { ...target.input, allowStale: undefined } }),
       detail({ ...target, input: { ...target.input, allowStale: false } }),
-    ].filter((atom) => registry.getNodes().has(atom));
+    ].filter((atom) => registry.getNodes().has(retainedReader(atom)));
   const detailReadVersions = Atom.family((source: ReturnType<typeof detail>) =>
     Atom.family((answer: ReturnType<typeof detailAnswers>) =>
       Atom.make((get) => {
@@ -1696,7 +1724,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     ),
   );
   const detailReadVersion = normalizePullRequestQuery((target) =>
-    detailReadVersions(detail(target))(detailAnswers(target)),
+    detailReadVersions(retainedReader(detail(target)))(detailAnswers(target)),
   );
   const previewPersistence = persistQuery(PullRequestPreview);
   const previewQuery = (label: string) =>
@@ -1771,7 +1799,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     },
   ): PullRequestPendingEdit => {
     const candidates = Option.getOrUndefined(
-      loadedValue<PullRequestLabelCandidateList>(registry, labelCandidates(target)),
+      loadedValue<PullRequestLabelCandidateList>(registry, retainedReader(labelCandidates(target))),
     )?.candidates;
     return {
       reference: pullRequestReference(target.input),
@@ -1784,7 +1812,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       },
     };
   };
-  const reviewGuide = writableQueryFamily(
+  const reviewGuide = retriedQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:review-guide",
       persistence: persistQuery(PullRequestReviewGuideResult),
@@ -1795,7 +1823,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       ...(onAnswer.reviewGuide === undefined ? {} : { onAnswer: onAnswer.reviewGuide }),
     }),
   );
-  const reviewerCandidates = writableQueryFamily(
+  const reviewerCandidates = retriedQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:reviewer-candidates",
       tag: WS_METHODS.pullRequestsReviewerCandidates,

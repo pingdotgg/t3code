@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewEvent } from "@t3tools/contracts/preview";
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -43,6 +43,12 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
+import {
+  createPullRequestEnvironmentAtoms,
+  pullRequestHostAnswer,
+  PullRequestDiffLoader,
+  PullRequestRefreshes,
+} from "./pullRequests.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
@@ -180,6 +186,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   });
 
   return {
+    environmentRegistry,
     runtime,
     family,
     atom: family({ environmentId: QUERY_ENVIRONMENT.environmentId, input: undefined }),
@@ -2515,6 +2522,78 @@ describe("environment query lifecycle", () => {
       registry.mount(harness.atom);
       yield* Effect.yieldNow;
       expect(yield* read).toBe("v3");
+    }),
+  );
+
+  it.effect.each([
+    { reader: "detail" as const, tag: WS_METHODS.pullRequestsDetail },
+    { reader: "host list" as const, tag: WS_METHODS.pullRequestsList },
+  ])("retries a failed pull request $reader when its retained reader remounts", ({ reader, tag }) =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+        rpcSession: {
+          client: {
+            [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+            [tag]: () =>
+              Effect.suspend(() => {
+                attempts += 1;
+                return attempts === 2
+                  ? Effect.fail(new TestQueryError({ message: "transient" }))
+                  : Effect.succeed({ attempt: attempts, entries: [] });
+              }),
+          },
+        } as unknown as RpcSession.RpcSession,
+      });
+      const pullRequests = createPullRequestEnvironmentAtoms(
+        Atom.runtime(
+          Layer.mergeAll(
+            PullRequestRefreshes.layer,
+            Layer.succeed(PullRequestDiffLoader.PullRequestDiffLoader, {
+              load: () => Effect.never,
+            }),
+          ).pipe(
+            Layer.provideMerge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, harness.environmentRegistry),
+            ),
+          ),
+        ),
+      );
+      const { environmentId } = QUERY_ENVIRONMENT;
+      const projectId = ProjectId.make("project");
+      const atom = (
+        reader === "detail"
+          ? pullRequests.detail({
+              environmentId,
+              input: { projectId, repository: "owner/repo", number: 1 },
+            })
+          : pullRequestHostAnswer(
+              pullRequests.list({ environmentId, input: { projectId, state: "open" } }),
+            )
+      ) as Atom.Atom<AsyncResult.AsyncResult<unknown, TestQueryError>>;
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const read = readEnvironmentQuery(registry, atom);
+      const remount = (unmount: () => void) =>
+        Effect.gen(function* () {
+          unmount();
+          yield* Effect.yieldNow;
+          const next = registry.mount(atom);
+          yield* Effect.yieldNow;
+          return next;
+        });
+
+      let unmount = registry.mount(atom);
+      expect(yield* read).toMatchObject({ attempt: 1 });
+      // A success still inside its stale time is not read again.
+      unmount = yield* remount(unmount);
+      expect(yield* read).toMatchObject({ attempt: 1 });
+
+      registry.refresh(atom);
+      expect(Exit.isFailure(yield* Effect.exit(read))).toBe(true);
+      yield* remount(unmount);
+      expect(yield* read).toMatchObject({ attempt: 3 });
+      expect(attempts).toBe(3);
     }),
   );
 });
