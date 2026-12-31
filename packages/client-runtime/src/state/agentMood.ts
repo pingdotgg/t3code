@@ -29,7 +29,7 @@ export interface AgentMoodSummary {
 }
 
 /** How long after the last run the mascot stays awake. */
-export const AGENT_REST_AFTER_MS = 30 * 60 * 1_000;
+const AGENT_REST_AFTER_MS = 30 * 60 * 1_000;
 
 const NO_KEYS: ReadonlyArray<string> = [];
 

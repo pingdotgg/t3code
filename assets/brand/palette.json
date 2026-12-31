@@ -3,61 +3,37 @@
     "pine": {
       "name": "Pine",
       "hex": "#0B3B36",
-      "rgb": [
-        11,
-        59,
-        54
-      ],
+      "rgb": [11, 59, 54],
       "use": "Main background and dark text"
     },
     "white": {
       "name": "White",
       "hex": "#FFFFFF",
-      "rgb": [
-        255,
-        255,
-        255
-      ],
+      "rgb": [255, 255, 255],
       "use": "Letters and mascot body"
     },
     "yolk": {
       "name": "Yolk",
       "hex": "#FFD23F",
-      "rgb": [
-        255,
-        210,
-        63
-      ],
+      "rgb": [255, 210, 63],
       "use": "Cap, beak, hyphen, dots"
     },
     "mist": {
       "name": "Mist",
       "hex": "#E4EFEA",
-      "rgb": [
-        228,
-        239,
-        234
-      ],
+      "rgb": [228, 239, 234],
       "use": "Light backgrounds"
     },
     "coral": {
       "name": "Coral",
       "hex": "#F0525A",
-      "rgb": [
-        240,
-        82,
-        90
-      ],
+      "rgb": [240, 82, 90],
       "use": "Mascot moods only"
     },
     "sky": {
       "name": "Sky",
       "hex": "#8FD0FF",
-      "rgb": [
-        143,
-        208,
-        255
-      ],
+      "rgb": [143, 208, 255],
       "use": "Mascot moods only"
     }
   },

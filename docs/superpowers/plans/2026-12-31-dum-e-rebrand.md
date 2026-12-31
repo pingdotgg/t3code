@@ -70,17 +70,17 @@ For screenshots, use the `test-dume-app` skill with isolated state and the free 
 
 Compose one SVG string per output from the kit icon's two mark paths, write it to a temporary folder, and convert it with `sips -s format png -z <size> <size>`. This was tried on the kit icon at 1024px and keeps transparency. Fail with a clear message when not on macOS. Keep the channel list and size loop of the script it replaces.
 
-| Channel | Tile | D | Cap |
-| --- | --- | --- | --- |
-| production | `#0B3B36` | `#FFFFFF` | `#FFD23F` |
-| nightly | `#FFD23F` | `#0B3B36` | `#0B3B36` |
+| Channel     | Tile      | D         | Cap       |
+| ----------- | --------- | --------- | --------- |
+| production  | `#0B3B36` | `#FFFFFF` | `#FFD23F` |
+| nightly     | `#FFD23F` | `#0B3B36` | `#0B3B36` |
 | development | `#E4EFEA` | `#0B3B36` | `#0B3B36` |
 
-| Output | Shape |
-| --- | --- |
-| macOS PNG | 824×824 body centred in 1024×1024, transparent margin, corner radius 22% of the body |
-| Universal, Windows, favicons, 192, 512 | Full-bleed tile, corner radius 22% |
-| Apple touch | Full-bleed square, no rounding, fully opaque |
+| Output                                 | Shape                                                                                |
+| -------------------------------------- | ------------------------------------------------------------------------------------ |
+| macOS PNG                              | 824×824 body centred in 1024×1024, transparent margin, corner radius 22% of the body |
+| Universal, Windows, favicons, 192, 512 | Full-bleed tile, corner radius 22%                                                   |
+| Apple touch                            | Full-bleed square, no rounding, fully opaque                                         |
 
 - [ ] **Step 3: Replace the `icons:placeholder` script** in `package.json` with `"icons:brand": "node scripts/generate-brand-icons.ts"`, delete the old script and run `vp run icons:brand`.
 
@@ -123,24 +123,24 @@ git commit -m "feat: replace placeholder icons with Dum-E artwork"
 
 - [ ] **Step 1: Set the base tokens.** Use these values in `index.css` and the matching roles in `DUME_*_THEME_COLORS`.
 
-| Token | Light | Dark |
-| --- | --- | --- |
-| background, chrome, toolbar, terminal background | `#FFFFFF` | `#071F1C` |
-| card, secondary, muted, message surface, code background | `#EFF5F2` | `#0D2925` |
-| popover, toolbar control | `#FFFFFF` | `#12332E` |
-| accent (hover surface) | `#E4EFEA` | `#12332E` |
-| foreground and every main text role | `#0B3B36` | `#E4EFEA` |
-| muted foreground, placeholder, secondary label, muted icon | `#435E58` | `#9DB8B0` |
-| border | `#CFDFD8` | `#1B3B36` |
-| input border | `#B9CEC5` | `#28504A` |
-| primary, focus ring, update, message action | `#0B3B36` | `#FFD23F` |
-| primary foreground | `#FFFFFF` | `#0B3B36` |
-| error foreground | `#A81E27` | `#FF8087` |
-| success foreground | `#0F6642` | `#5FD39A` |
-| warning, warning foreground | `#F97316`, `#8F4400` | `#FF8A3D`, `#FFA25C` |
-| sidebar | `#E4EFEA` | `#051916` |
-| sidebar row hover, sidebar control | `#D8E7E0` | `#0A2A26` |
-| sidebar row active and selected | `#CADDD5` | `#0B3B36` |
+| Token                                                      | Light                | Dark                 |
+| ---------------------------------------------------------- | -------------------- | -------------------- |
+| background, chrome, toolbar, terminal background           | `#FFFFFF`            | `#071F1C`            |
+| card, secondary, muted, message surface, code background   | `#EFF5F2`            | `#0D2925`            |
+| popover, toolbar control                                   | `#FFFFFF`            | `#12332E`            |
+| accent (hover surface)                                     | `#E4EFEA`            | `#12332E`            |
+| foreground and every main text role                        | `#0B3B36`            | `#E4EFEA`            |
+| muted foreground, placeholder, secondary label, muted icon | `#435E58`            | `#9DB8B0`            |
+| border                                                     | `#CFDFD8`            | `#1B3B36`            |
+| input border                                               | `#B9CEC5`            | `#28504A`            |
+| primary, focus ring, update, message action                | `#0B3B36`            | `#FFD23F`            |
+| primary foreground                                         | `#FFFFFF`            | `#0B3B36`            |
+| error foreground                                           | `#A81E27`            | `#FF8087`            |
+| success foreground                                         | `#0F6642`            | `#5FD39A`            |
+| warning, warning foreground                                | `#F97316`, `#8F4400` | `#FF8A3D`, `#FFA25C` |
+| sidebar                                                    | `#E4EFEA`            | `#051916`            |
+| sidebar row hover, sidebar control                         | `#D8E7E0`            | `#0A2A26`            |
+| sidebar row active and selected                            | `#CADDD5`            | `#0B3B36`            |
 
 Leave `--info*`, `--read-aloud-*`, `--diff-*`, search match, and the `--error` and `--success` fills unchanged. Set the terminal cursor and selection from the primary colour instead of blue. In `[data-app-sidebar]`, repeat the same values; do not leave any `zinc`, `neutral` or `#000` value there.
 
@@ -206,15 +206,15 @@ Commit as `feat: use Outfit for interface text`.
 
 - Produces: these tokens, each with a matching Tailwind colour utility
 
-| Token | Base light | Base dark | Other themes, light / dark |
-| --- | --- | --- | --- |
-| `--attention` (label fill) | `#FFD23F` | `#FFD23F` | transparent |
-| `--attention-foreground` (answer, action on the fill) | `#0B3B36` | `#0B3B36` | indigo-600 / indigo-300 |
-| `--attention-approval-foreground` (approval on the fill) | `#0B3B36` | `#0B3B36` | `var(--warning-foreground)` |
-| `--attention-text` (answer, action with no fill) | `#0B3B36` | `#FFD23F` | indigo-600 / indigo-300 |
-| `--attention-approval-text` (approval with no fill) | `#0B3B36` | `#FFD23F` | amber-600 / amber-300 |
-| `--attention-dot` (answer, action) | `#FFD23F` | `#FFD23F` | indigo-500 / indigo-300 |
-| `--attention-approval-dot` | `#FFD23F` | `#FFD23F` | amber-500 / amber-300 |
+| Token                                                    | Base light | Base dark | Other themes, light / dark  |
+| -------------------------------------------------------- | ---------- | --------- | --------------------------- |
+| `--attention` (label fill)                               | `#FFD23F`  | `#FFD23F` | transparent                 |
+| `--attention-foreground` (answer, action on the fill)    | `#0B3B36`  | `#0B3B36` | indigo-600 / indigo-300     |
+| `--attention-approval-foreground` (approval on the fill) | `#0B3B36`  | `#0B3B36` | `var(--warning-foreground)` |
+| `--attention-text` (answer, action with no fill)         | `#0B3B36`  | `#FFD23F` | indigo-600 / indigo-300     |
+| `--attention-approval-text` (approval with no fill)      | `#0B3B36`  | `#FFD23F` | amber-600 / amber-300       |
+| `--attention-dot` (answer, action)                       | `#FFD23F`  | `#FFD23F` | indigo-500 / indigo-300     |
+| `--attention-approval-dot`                               | `#FFD23F`  | `#FFD23F` | amber-500 / amber-300       |
 
 - [ ] **Step 1: Add the tokens** to `:root` and its dark variant, and the last column under `html[data-theme-id]:not([data-theme-id=""])`.
 
@@ -287,7 +287,13 @@ Expected: PASS, no errors. Commit as `refactor: remove the sidebar header artwor
 
 ```ts
 export type MascotPose =
-  | "ready" | "working" | "needs-you" | "failed" | "done" | "asleep" | "confused";
+  | "ready"
+  | "working"
+  | "needs-you"
+  | "failed"
+  | "done"
+  | "asleep"
+  | "confused";
 export function Mascot(props: {
   readonly pose: MascotPose;
   /** Changing it replays the current pose's one-time movement. */
@@ -304,15 +310,15 @@ export function DumeMark(props: React.SVGProps<SVGSVGElement>): React.ReactEleme
 
 - [ ] **Step 2: Build `Mascot`.** One inline SVG, view box `-34 -22 228 228` with the tile and `-8 -22 200 208` without. The pose is a `data-pose` attribute and CSS moves the parts. Resting values come from the kit's mood files:
 
-| Pose | Cap | Eye (x, y, w, h, radius) | Other |
-| --- | --- | --- | --- |
-| ready | 31° | 30, 95, 50, 50, 25 | |
-| working | 90°, scale .84 | 39, 95, 50, 50, 25 | |
-| needs-you | 90°, scale .84, halves ±12° | 39, 95, 50, 50, 25 | two hops of 9 units |
-| failed | hidden; cap on the floor at `translate(118 154) rotate(110) scale(.9)` | 28, 93, 54, 54, 27 | |
-| done | 8°, lifted and tilted as in `done.svg` | 33, 87, 50, 50, 25 | one hop |
-| asleep | 44° | 24, 107, 62, 26, 13 | |
-| confused | as in `confused.svg`, with its question marks | as in the file | |
+| Pose      | Cap                                                                    | Eye (x, y, w, h, radius) | Other               |
+| --------- | ---------------------------------------------------------------------- | ------------------------ | ------------------- |
+| ready     | 31°                                                                    | 30, 95, 50, 50, 25       |                     |
+| working   | 90°, scale .84                                                         | 39, 95, 50, 50, 25       |                     |
+| needs-you | 90°, scale .84, halves ±12°                                            | 39, 95, 50, 50, 25       | two hops of 9 units |
+| failed    | hidden; cap on the floor at `translate(118 154) rotate(110) scale(.9)` | 28, 93, 54, 54, 27       |                     |
+| done      | 8°, lifted and tilted as in `done.svg`                                 | 33, 87, 50, 50, 25       | one hop             |
+| asleep    | 44°                                                                    | 24, 107, 62, 26, 13      |                     |
+| confused  | as in `confused.svg`, with its question marks                          | as in the file           |                     |
 
 The eye takes the colour behind it: Pine on a tile, otherwise `var(--sidebar)` by default through a `--mascot-eye` variable that callers can set. Each transition is 500ms or less and each hop animation has a fixed count. Do not play anything on first mount. Under `prefers-reduced-motion: reduce` or the app's own reduced-motion setting, turn off all transitions and animations.
 
@@ -362,24 +368,24 @@ export function sameAgentMood(a: AgentMoodSummary, b: AgentMoodSummary): boolean
 
 - [ ] **Step 1: Write the tests** as one table in `agentMood.test.ts`. Build threads with a small local `thread(overrides)` helper. `now` is `2026-12-31T12:00:00.000Z`.
 
-| Case | Expected mood, count, reason |
-| --- | --- |
-| One waiting for approval, one failed, two working | needs-you, 1 |
-| One waiting for an answer, one for an action | needs-you, 2 |
-| One unseen failure, two working | failed, 1 |
-| A failure already opened, nothing else, ended 5 minutes ago | ready, 0 |
-| One preparing, one working, one waiting on a child thread | working, 3 |
-| One working, one unseen finish | working, 1 |
-| Two unseen finishes | done, 2 |
-| Everything seen, last run ended 29 minutes ago | ready, 0 |
-| Everything seen, last run ended 31 minutes ago | asleep, 0, idle |
-| Only a usage-limited thread | asleep, 1, usage-limit |
-| A usage-limited thread and one working | working, 1 |
-| A working thread on a machine that is not live, plus a live idle machine | asleep, 0, idle |
-| No live machine, one cached working thread | asleep, 0, disconnected |
-| Working threads that are archived, snoozed or settled | asleep, 0, idle |
-| A working parent and two working subagents (unlisted lineage) | working, 1 |
-| No threads, one live machine | asleep, 0, idle |
+| Case                                                                     | Expected mood, count, reason |
+| ------------------------------------------------------------------------ | ---------------------------- |
+| One waiting for approval, one failed, two working                        | needs-you, 1                 |
+| One waiting for an answer, one for an action                             | needs-you, 2                 |
+| One unseen failure, two working                                          | failed, 1                    |
+| A failure already opened, nothing else, ended 5 minutes ago              | ready, 0                     |
+| One preparing, one working, one waiting on a child thread                | working, 3                   |
+| One working, one unseen finish                                           | working, 1                   |
+| Two unseen finishes                                                      | done, 2                      |
+| Everything seen, last run ended 29 minutes ago                           | ready, 0                     |
+| Everything seen, last run ended 31 minutes ago                           | asleep, 0, idle              |
+| Only a usage-limited thread                                              | asleep, 1, usage-limit       |
+| A usage-limited thread and one working                                   | working, 1                   |
+| A working thread on a machine that is not live, plus a live idle machine | asleep, 0, idle              |
+| No live machine, one cached working thread                               | asleep, 0, disconnected      |
+| Working threads that are archived, snoozed or settled                    | asleep, 0, idle              |
+| A working parent and two working subagents (unlisted lineage)            | working, 1                   |
+| No threads, one live machine                                             | asleep, 0, idle              |
 
 Add one more test for `sameAgentMood`: equal counts with different `needsYouKeys` are not the same.
 
@@ -451,14 +457,14 @@ Expected: PASS, no errors. Commit as `feat: show what all agents are doing with 
 
 - [ ] **Step 2: Place the mascot**, 96px, `tile="auto"`:
 
-| Screen | Pose | Notes |
-| --- | --- | --- |
-| Welcome | ready | One blink on arrival. "Smart agents. Dumb simple." beside it, above the existing headline |
-| No projects | ready | Above "What should we work on?" |
-| No computer connected | asleep | |
-| Archive, scheduled tasks, workflows with nothing in them | asleep | Give `PageEmptyState` and `WorkflowsEmpty` an optional `media` prop that replaces the icon tile |
-| Unexpected error | failed | In `RootRouteErrorView`, above the title |
-| Page not found | confused | |
+| Screen                                                   | Pose     | Notes                                                                                           |
+| -------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| Welcome                                                  | ready    | One blink on arrival. "Smart agents. Dumb simple." beside it, above the existing headline       |
+| No projects                                              | ready    | Above "What should we work on?"                                                                 |
+| No computer connected                                    | asleep   |                                                                                                 |
+| Archive, scheduled tasks, workflows with nothing in them | asleep   | Give `PageEmptyState` and `WorkflowsEmpty` an optional `media` prop that replaces the icon tile |
+| Unexpected error                                         | failed   | In `RootRouteErrorView`, above the title                                                        |
+| Page not found                                           | confused |                                                                                                 |
 
 `WorkflowsEmpty` is also used for load failures and "nothing selected". Those keep the plain icon, as do pull request, issue and search lists.
 

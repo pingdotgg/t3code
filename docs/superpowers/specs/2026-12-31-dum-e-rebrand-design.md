@@ -28,11 +28,11 @@ The kit's logo is a character. The D wears a cap that slides down to become a be
 
 ## Approaches
 
-| Approach | For | Against |
-| --- | --- | --- |
-| **New base look, all at once (decided)** | Startup, sign-in, error and desktop screens all match | The old look goes; one large change |
-| Dum-E as a selectable default theme | Old look stays available | Screens outside the theme system stay blue; two defaults to maintain |
-| New base look in two stages | Look arrives sooner, smaller reviews | Still logo until stage two |
+| Approach                                 | For                                                   | Against                                                              |
+| ---------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
+| **New base look, all at once (decided)** | Startup, sign-in, error and desktop screens all match | The old look goes; one large change                                  |
+| Dum-E as a selectable default theme      | Old look stays available                              | Screens outside the theme system stay blue; two defaults to maintain |
+| New base look in two stages              | Look arrives sooner, smaller reviews                  | Still logo until stage two                                           |
 
 The work can be several commits, but ships as one change.
 
@@ -42,20 +42,20 @@ The brand colours are Pine `#0B3B36`, White `#FFFFFF`, Yolk `#FFD23F` and Mist `
 
 Light mode is a white reading area with a Mist sidebar. Dark mode is "Deep Pine" **(both decided from mockups)**. Exact values not in the kit are **(proposed)**:
 
-| Role | Light | Dark |
-| --- | --- | --- |
-| Page background | `#FFFFFF` | `#071F1C` |
-| Sidebar | `#E4EFEA` | `#051916` |
+| Role                            | Light     | Dark      |
+| ------------------------------- | --------- | --------- |
+| Page background                 | `#FFFFFF` | `#071F1C` |
+| Sidebar                         | `#E4EFEA` | `#051916` |
 | Cards, messages, composer, code | `#EFF5F2` | `#0D2925` |
-| Selected row | `#CADDD5` | `#0B3B36` |
-| Borders | `#CFDFD8` | `#1B3B36` |
-| Main text | `#0B3B36` | `#E4EFEA` |
-| Secondary text | `#435E58` | `#9DB8B0` |
-| Buttons, links, focus | `#0B3B36` | `#FFD23F` |
-| Text on buttons | `#FFFFFF` | `#0B3B36` |
-| Error text | `#A81E27` | `#FF8087` |
-| Success text | `#0F6642` | `#5FD39A` |
-| Warning text | `#8F4400` | `#FFA25C` |
+| Selected row                    | `#CADDD5` | `#0B3B36` |
+| Borders                         | `#CFDFD8` | `#1B3B36` |
+| Main text                       | `#0B3B36` | `#E4EFEA` |
+| Secondary text                  | `#435E58` | `#9DB8B0` |
+| Buttons, links, focus           | `#0B3B36` | `#FFD23F` |
+| Text on buttons                 | `#FFFFFF` | `#0B3B36` |
+| Error text                      | `#A81E27` | `#FF8087` |
+| Success text                    | `#0F6642` | `#5FD39A` |
+| Warning text                    | `#8F4400` | `#FFA25C` |
 
 Rules:
 
@@ -91,20 +91,20 @@ Outfit replaces the current interface font everywhere, including chat text **(pr
 
 **Logo use** follows the kit: the full logo only at 48px wide or more, otherwise the D mark; all-Pine on yellow; the cap always on the D's right shoulder, and the beak pointing right.
 
-| Place | Mark |
-| --- | --- |
-| Sidebar header | Live mascot and the name "Dum-E" |
-| Startup, sign-in and pairing | Full logo |
-| Small in-app marks (timeline, lifecycle rows) | One-colour D with its cap |
-| README | Full logo, with light and dark versions |
+| Place                                         | Mark                                    |
+| --------------------------------------------- | --------------------------------------- |
+| Sidebar header                                | Live mascot and the name "Dum-E"        |
+| Startup, sign-in and pairing                  | Full logo                               |
+| Small in-app marks (timeline, lifecycle rows) | One-colour D with its cap               |
+| README                                        | Full logo, with light and dark versions |
 
 **App icons.** Builds are told apart by tile colour **(proposed)**:
 
-| Build | Tile | Mark |
-| --- | --- | --- |
-| Production | Pine | White D, Yolk cap |
-| Nightly | Yolk | All Pine |
-| Development | Mist | All Pine |
+| Build       | Tile | Mark              |
+| ----------- | ---- | ----------------- |
+| Production  | Pine | White D, Yolk cap |
+| Nightly     | Yolk | All Pine          |
+| Development | Mist | All Pine          |
 
 - Every file listed in `scripts/lib/brand-assets.ts` is replaced, plus the public copies and `assets/prod/logo.svg`. Paths stay the same, even where a name like `black-` is out of date, to avoid touching every build script.
 - One repeatable script draws all three sets from the kit's SVGs and replaces `scripts/generate-placeholder-icons.ts`. Its output is committed. It must not add a runtime dependency.
@@ -129,14 +129,14 @@ The header shows only the mascot and the name, with no subheading or other text 
 
 One mascot sums up threads from every connected machine **(decided: one mascot, all agents)**. It ignores archived, snoozed and settled threads. The first matching row wins **(order proposed)**:
 
-| Pose | When | Words |
-| --- | --- | --- |
-| Needs you: beak open | A thread waits for an approval, an answer or an action | "1 needs you" |
-| Dropped it: cap on the floor | A thread failed and has not been opened since | "1 failed" |
-| Working: beak on | A thread is preparing, working or waiting on its own work | "3 working" |
-| Done: cap tossed | A thread finished and has not been opened since | "2 finished" |
-| Ready: cap on | None of the above, and something happened in the last 30 minutes | "Ready" |
-| Asleep: eye closed | None of the above for 30 minutes, or no machine is connected | "Nothing running" or "Not connected" |
+| Pose                         | When                                                             | Words                                |
+| ---------------------------- | ---------------------------------------------------------------- | ------------------------------------ |
+| Needs you: beak open         | A thread waits for an approval, an answer or an action           | "1 needs you"                        |
+| Dropped it: cap on the floor | A thread failed and has not been opened since                    | "1 failed"                           |
+| Working: beak on             | A thread is preparing, working or waiting on its own work        | "3 working"                          |
+| Done: cap tossed             | A thread finished and has not been opened since                  | "2 finished"                         |
+| Ready: cap on                | None of the above, and something happened in the last 30 minutes | "Ready"                              |
+| Asleep: eye closed           | None of the above for 30 minutes, or no machine is connected     | "Nothing running" or "Not connected" |
 
 - A thread stopped by a usage limit does not count as failed. With nothing else going on, the mascot sleeps and the words say "1 waiting for its usage limit".
 - A machine that is offline contributes nothing until it reconnects.
@@ -157,15 +157,15 @@ One mascot sums up threads from every connected machine **(decided: one mascot, 
 
 The mascot also appears where there is no work to interrupt **(decided)**. The pose for each is **(proposed)**. These are still images, except where noted:
 
-| Screen | Mascot |
-| --- | --- |
-| Startup | Full logo, no movement |
-| Welcome | Ready, blinking once on arrival, with the tagline, above the existing headline. No full logo, so the character appears once |
-| Sign-in and pairing | Full logo |
-| Home with no projects or threads | Ready |
-| Empty archive, scheduled tasks and workflows | Asleep |
-| Startup failure and unexpected error | Dropped it |
-| Page or thread not found | Confused |
+| Screen                                       | Mascot                                                                                                                      |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Startup                                      | Full logo, no movement                                                                                                      |
+| Welcome                                      | Ready, blinking once on arrival, with the tagline, above the existing headline. No full logo, so the character appears once |
+| Sign-in and pairing                          | Full logo                                                                                                                   |
+| Home with no projects or threads             | Ready                                                                                                                       |
+| Empty archive, scheduled tasks and workflows | Asleep                                                                                                                      |
+| Startup failure and unexpected error         | Dropped it                                                                                                                  |
+| Page or thread not found                     | Confused                                                                                                                    |
 
 Small empty lists inside panels, such as pull request filters or search results, keep their plain icons.
 
