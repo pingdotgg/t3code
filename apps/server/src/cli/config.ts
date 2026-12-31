@@ -1,5 +1,6 @@
 import * as NodeUtil from "node:util";
 
+import { databaseDiskFullMessage } from "@t3tools/shared/databaseMigrationLog";
 import * as NetService from "@t3tools/shared/Net";
 import { isWildcardHost, normalizeHostname } from "@t3tools/shared/hostClassification";
 import {
@@ -30,6 +31,7 @@ import { readBootstrapEnvelope } from "../bootstrap.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { isDiskFullError } from "../persistence/diskFull.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { isServerOwnershipHeld } from "../serverOwnership.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
@@ -329,7 +331,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
             : "";
           return new CliError.UserError({
             cause: error,
-            userMessage: `Could not create the folder${reason}. Check the path and its permissions, or choose another folder.`,
+            userMessage:
+              folder && isDiskFullError(error, folder)
+                ? databaseDiskFullMessage(folder)
+                : `Could not create the folder${reason}. Check the path and its permissions, or choose another folder.`,
           });
         },
       }),

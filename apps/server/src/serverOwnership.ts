@@ -23,6 +23,7 @@ import {
   bootServiceBaseDirOf,
 } from "./cloud/bootService.ts";
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
+import { isDiskFullError } from "./persistence/diskFull.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_RESTART_PENDING_FILE,
@@ -93,12 +94,10 @@ export class BootServiceUpdatingError extends Schema.TaggedError<BootServiceUpda
 
 export class ServerOwnershipError extends Schema.TaggedError<ServerOwnershipError>()(
   "ServerOwnershipError",
-  { stateDir: Schema.String, cause: Schema.Defect() },
+  { stateDir: Schema.String, diskFull: Schema.Boolean, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    if (this.cause instanceof Error && "errcode" in this.cause && this.cause.errcode === 13) {
-      return databaseDiskFullMessage(this.stateDir);
-    }
+    if (this.diskFull) return databaseDiskFullMessage(this.stateDir);
     return `Could not acquire server ownership of ${this.stateDir}.`;
   }
 }
@@ -271,7 +270,7 @@ const openOwnershipLock = (stateDir: string) =>
     catch: (cause) =>
       isSqliteBusy(cause)
         ? new ServerAlreadyRunningError({ stateDir })
-        : new ServerOwnershipError({ stateDir, cause }),
+        : new ServerOwnershipError({ stateDir, diskFull: isDiskFullError(cause, stateDir), cause }),
   });
 
 /** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
@@ -334,7 +333,9 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   const random = yield* SecureRandom.SecureRandom;
   const ownerId = yield* random
     .uuidV4()
-    .pipe(Effect.mapError((cause) => new ServerOwnershipError({ stateDir, cause })));
+    .pipe(
+      Effect.mapError((cause) => new ServerOwnershipError({ stateDir, diskFull: false, cause })),
+    );
   const lockPath = ownershipLockPath(stateDir);
   // A slow service-manager probe under the lock can make the launcher's own trial exit 78.
   const service = yield* bootServiceForStateDir(stateDir);

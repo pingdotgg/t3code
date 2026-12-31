@@ -13,6 +13,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as CliError from "effect/cli/CliError";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
+import { SQLITE_FULL } from "./diskFull.ts";
 import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
@@ -622,8 +623,6 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
   },
   Effect.catch(() => Effect.undefined),
 );
-
-export const SQLITE_FULL = 13;
 
 // A committed migration sits in the WAL until a checkpoint grows the database file by the same pages.
 // Without room for that the WAL can never be emptied, so the disk stays full and every start fails.

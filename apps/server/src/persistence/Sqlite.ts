@@ -22,9 +22,9 @@ import {
   checkDatabaseFile,
   isDatabaseBusy,
   runMigrations,
-  SQLITE_FULL,
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
+import { isDiskFullError } from "./diskFull.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -51,17 +51,16 @@ export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDataba
 
 // SQLITE_CORRUPT and SQLITE_NOTADB; node:sqlite reports extended codes whose low byte is the primary code.
 const DAMAGED_SQLITE_CODES = new Set([11, 26]);
-const FULL_SQLITE_CODES = new Set([SQLITE_FULL]);
 
 type OpenError = SqlError.SqlError | Migrator.MigrationError;
 
 // A failed migration keeps SQLite's error deeper in its cause chain.
-const hasSqliteCode = (error: OpenError, codes: ReadonlySet<number>): boolean => {
+const isDamagedDatabase = (error: OpenError): boolean => {
   const seen = new Set<unknown>();
   let cause: unknown = error.cause;
   while (Predicate.isObject(cause) && !seen.has(cause)) {
     seen.add(cause);
-    if (typeof cause.errcode === "number" && codes.has(cause.errcode & 0xff)) {
+    if (typeof cause.errcode === "number" && DAMAGED_SQLITE_CODES.has(cause.errcode & 0xff)) {
       return true;
     }
     cause = cause.cause;
@@ -178,10 +177,10 @@ const makeLayerFromPath = <E, R>(
 
     const openError = <A>(error: A) => {
       if (!SqlError.isSqlError(error) && !(error instanceof Migrator.MigrationError)) return error;
-      if (hasSqliteCode(error, DAMAGED_SQLITE_CODES)) {
+      if (isDamagedDatabase(error)) {
         return databaseOpenError(databaseDamagedMessage(dbPath), error);
       }
-      return hasSqliteCode(error, FULL_SQLITE_CODES)
+      return isDiskFullError(error, path.dirname(dbPath))
         ? databaseOpenError(databaseDiskFullMessage(dbPath), error)
         : error;
     };
