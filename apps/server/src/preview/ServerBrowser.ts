@@ -1674,8 +1674,11 @@ const make = Effect.gen(function* () {
     tabs.set(key, tab);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
-    if (desktop || adopted)
+    if (desktop || adopted) {
+      // A page that never finishes loading fires no load event, so report what already committed.
+      void reportLoaded(tab);
       void page.waitForLoadState("load").then(() => reportLoaded(tab), Function.constVoid);
+    }
     // Existing desktop and popup PDFs can start loading before interception attaches.
     if (
       snapshot.navStatus._tag === "Loading" &&
