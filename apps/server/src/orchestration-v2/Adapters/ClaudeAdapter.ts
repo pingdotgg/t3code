@@ -17346,8 +17346,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { ...mcpOverrides, environmentKey },
             turnInput.runtimePolicy.workspace,
           );
+          const { sdkSettings: _sdkSettings, ...workMcpOverrides } = mcpOverrides;
+          // Skill switches and denied MCP servers apply when the next Claude process starts;
+          // the live one keeps the settings it opened with until the work around it ends.
           const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
-            ...mcpOverrides,
+            ...workMcpOverrides,
             environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
               turnInput.runtimePolicy,
             ),
@@ -17378,8 +17381,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
-          // A changed folder list or a renewed token alone must not end background work, including a
-          // finished task whose notification has not arrived yet; a later process picks them up.
+          // A changed folder list, renewed token, skill switch or denied MCP server alone must not
+          // end background work or cancel a pending wakeup or cron; a later process picks them up.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
@@ -17388,7 +17391,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
               openAppToolCalls.size > 0 ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
+              (yield* holdsScheduledWork(nativeThreadId)))
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
