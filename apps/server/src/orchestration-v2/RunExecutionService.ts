@@ -29,6 +29,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  RUN_STOPPED_BY_PROVIDER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
@@ -815,6 +816,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
+  /** Whether this provider turn asked for something and no acceptance or answer is stored. */
+  readonly hasUnacceptedRequest?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
   readonly loadWorktreeHandoffTool?: (
     providerTurnId: ProviderTurnId,
@@ -956,6 +959,7 @@ export const layer: Layer.Layer<
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
         readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
         readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
+        readonly hasUnacceptedRequest?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
         readonly openRunOwnedSubagents?: OpenRunOwnedSubagentProjection;
         readonly openRunOwnedSubagentsTerminal?: ProviderTerminalEvent;
         // Root turn snapshot written with the run when T3 ends the run itself.
@@ -1054,6 +1058,20 @@ export const layer: Layer.Layer<
                 ? undefined
                 : yield* input.loadRunInterruptReason()) ?? input.terminal.reason)
             : undefined;
+        // Codex reports a hook that stops the turn as completed. A cancel nobody here asked for
+        // would otherwise end the run in silence; "broken" means the session itself closed.
+        const providerStopReason =
+          input.terminal.status === "completed"
+            ? input.terminal.reason
+            : input.terminal.status === "cancelled" &&
+                input.terminal.threadDisposition === "reusable" &&
+                !(yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false)) &&
+                !(yield* (
+                  input.hasUnacceptedRequest?.(input.terminal.providerTurnId) ??
+                  Effect.succeed(true)
+                ))
+              ? (input.terminal.reason ?? RUN_STOPPED_BY_PROVIDER_REASON)
+              : undefined;
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
         const hasOpenSubagentProjection =
           open.subagents.size > 0 ||
@@ -1211,8 +1229,7 @@ export const layer: Layer.Layer<
                   },
                 ]
               : []),
-            // Codex reports a hook that stops the turn as completed; keep its reason visible.
-            ...(input.terminal.status === "completed" && input.terminal.reason !== undefined
+            ...(providerStopReason !== undefined
               ? [
                   {
                     id: yield* allocateEventId(),
@@ -1225,7 +1242,11 @@ export const layer: Layer.Layer<
                     payload: {
                       id: idAllocator.derive.runSignalTurnItem({
                         runId: input.run.id,
-                        signal: PROVIDER_STOP_REASON_SIGNAL,
+                        // A Stop stored later replaces this row when the checkpoint settles it.
+                        signal:
+                          input.terminal.status === "cancelled"
+                            ? "interrupt-result"
+                            : PROVIDER_STOP_REASON_SIGNAL,
                       }),
                       threadId: input.run.threadId,
                       runId: input.run.id,
@@ -1242,7 +1263,7 @@ export const layer: Layer.Layer<
                       updatedAt: completedAt,
                       type: "system_notice" as const,
                       level: "warning" as const,
-                      message: input.terminal.reason,
+                      message: providerStopReason,
                     },
                   },
                 ]
@@ -1697,6 +1718,9 @@ export const layer: Layer.Layer<
                 ...(input.loadRunInterruptReason === undefined
                   ? {}
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
+                ...(input.hasUnacceptedRequest === undefined
+                  ? {}
+                  : { hasUnacceptedRequest: input.hasUnacceptedRequest }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(handoffTool === undefined ? {} : { handoffTool }),
@@ -2312,6 +2336,8 @@ export const layer: Layer.Layer<
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
+                  cwd: input.runtimePolicy.cwd,
+                  isUsageReportCurrent: input.session.usageLoginForEvent?.(event),
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:
                     (event.type === "turn_item.updated" && event.retryModel) ||
@@ -2422,6 +2448,34 @@ export const layer: Layer.Layer<
             yield* trackChildLifecycle(event, true);
           }
           yield* scheduleIdleFlush;
+        });
+        // Untraced: DelegateLaunches.finish already has a span.
+        const finishLaunch = Effect.fnUntraced(function* (succeeded: boolean) {
+          const { isUsageLoginCurrent } = input.session;
+          // A command the adapter answers itself has no native turn, so its
+          // success says nothing about the account's quota.
+          const rootTurn = yield* Ref.get(latestRootProviderTurn);
+          const usage = rootTurn?.turnTokenUsage;
+          const startedAt = rootTurn?.startedAt ?? input.attempt.startedAt;
+          yield* launches.finish(
+            input.attempt.id,
+            succeeded,
+            startedAt &&
+              isUsageLoginCurrent &&
+              rootTurn?.nativeTurnRef != null &&
+              rootTurn.model &&
+              !rootTurn.promptDropped &&
+              usage?.usageStatus === "complete" &&
+              !usage.localCommand &&
+              ((usage.inputTokens ?? 0) > 0 || (usage.outputTokens ?? 0) > 0)
+              ? {
+                  instanceId: input.run.providerInstanceId,
+                  model: rootTurn.model,
+                  startedAt,
+                  isUsageLoginCurrent,
+                }
+              : undefined,
+          );
         });
         const ingestEvent = Effect.fnUntraced(function* ({
           event,
@@ -2589,7 +2643,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* finishLaunch(event.status === "completed");
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
@@ -2689,7 +2743,7 @@ export const layer: Layer.Layer<
               (cause) =>
                 Effect.gen(function* () {
                   const terminal = yield* Ref.get(terminalEvent);
-                  yield* launches.finish(input.attempt.id, terminal?.status === "completed");
+                  yield* finishLaunch(terminal?.status === "completed");
                   const failureObservedAt = yield* DateTime.now;
                   const completedAt = (yield* Ref.get(terminalObservedAt)) ?? failureObservedAt;
                   const routing = yield* Ref.get(eventRouting);

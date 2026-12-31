@@ -133,5 +133,5 @@ export interface SelectableMarkdownTextProps {
   readonly marginTop?: number;
   readonly marginBottom?: number;
   readonly writingDirection?: "ltr" | "rtl";
-  readonly textAlign?: "left" | "right";
+  readonly textAlign?: "left" | "center" | "right";
 }

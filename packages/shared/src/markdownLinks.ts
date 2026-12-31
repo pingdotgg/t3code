@@ -705,7 +705,11 @@ function parseFilePathLink(path: string, hash: string, isFileUrl = false): FileP
 
 const BACKTICK_RUN_PATTERN = /`+/g;
 
-function collectLineCodeSpans(line: string, spans: string[]) {
+/** `open` and `close` are where the span's two backtick runs start. */
+function visitLineCodeSpans(
+  line: string,
+  visit: (open: number, close: number, ticks: number) => void,
+) {
   const runs = line.includes("`") ? [...line.matchAll(BACKTICK_RUN_PATTERN)] : [];
   if (runs.length < 2) return;
   const runsByLength = new Map<number, number[]>();
@@ -730,8 +734,7 @@ function collectLineCodeSpans(line: string, spans: string[]) {
     cursorByLength.set(length, cursor);
     const close = candidates[cursor];
     if (length === 0 || close === undefined) continue;
-    const span = line.slice(run.index + run[0].length, runs[close]!.index).trim();
-    if (span) spans.push(span);
+    visit(run.index, runs[close]!.index, run[0].length);
     i = close;
     textStart = runs[close]!.index + runs[close]![0].length;
   }
@@ -873,9 +876,29 @@ export function extractInlineCodeSpans(text: string): string[] {
   const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
   visitMarkdownLines(markdown, (line, start, code) => {
     if (code) return;
-    collectLineCodeSpans(inlineMarkdown?.slice(start, start + line.length) ?? line, spans);
+    const source = inlineMarkdown?.slice(start, start + line.length) ?? line;
+    visitLineCodeSpans(source, (open, close, ticks) => {
+      const span = source.slice(open + ticks, close).trim();
+      if (span) spans.push(span);
+    });
   });
   return spans;
+}
+
+/** Fenced and indented code lines, and inline code that closes on its own line, in text order. */
+export function markdownCodeRanges(text: string) {
+  const ranges: Array<{ start: number; end: number }> = [];
+  if (!/`|~~~| {4}|\t/.test(text)) return ranges;
+  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, start, code) => {
+    if (code) {
+      ranges.push({ start, end: start + line.length });
+      return;
+    }
+    visitLineCodeSpans(line, (open, close, ticks) => {
+      ranges.push({ start: start + open, end: start + close + ticks });
+    });
+  });
+  return ranges;
 }
 
 /**
@@ -894,7 +917,7 @@ export function visitMarkdownLines(
     containerLine?: number,
   ) => void,
   blankHtmlComments = false,
-) {
+): boolean {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
   let fence: { marker: string; indented: boolean } | null = null;
@@ -1112,6 +1135,7 @@ export function visitMarkdownLines(
       break;
     }
   }
+  return fence !== null || comment;
 }
 
 function markdownRunEndFinder(markdown: string, delimiter: RegExp) {
@@ -1154,7 +1178,7 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+export function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
   const delimiter = /[\x01-\x20\x7f()\\]/g;
   delimiter.lastIndex = start;
@@ -1232,6 +1256,7 @@ function visitLinkTails(
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
+  skipQuotedComments = false,
 ) {
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
@@ -1243,8 +1268,9 @@ function visitLinkTails(
     closers.ends.push(run.index + run[0].length);
     closersByLength.set(run[0].length, closers);
   }
+  const quotedComment = skipQuotedComments ? `|=\\s*(?:"[^"\`<\n]*|'[^'\`<\n]*)<!--` : "";
   const bracket = new RegExp(
-    skipComments ? `${INLINE_TOKEN_PATTERN.source}|<!--` : INLINE_TOKEN_PATTERN,
+    skipComments ? `${INLINE_TOKEN_PATTERN.source}|<!--${quotedComment}` : INLINE_TOKEN_PATTERN,
     "g",
   );
   const openers: Array<{ start: number; generation?: number }> = [];
@@ -1256,7 +1282,7 @@ function visitLinkTails(
       boundaryIndex++;
     }
     const nextBoundary = boundaries[boundaryIndex] ?? markdown.length;
-    if (match[0].startsWith("\\")) continue;
+    if (match[0].startsWith("\\") || match[0].startsWith("=")) continue;
     if (match[0] === "<!--") {
       // `<!-->` closes itself, so the closer is searched from just after `<!`.
       const end = commentEnd(match.index + 2);
@@ -1293,17 +1319,21 @@ function visitLinkTails(
   }
 }
 
-/** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
-export function maskMultilineCodeSpans(text: string): string {
+/**
+ * Preserve offsets, quote markers and list indentation for line-based Markdown scans. With
+ * `skipComments`, no backtick in an HTML comment opens or closes a span.
+ */
+export function maskMultilineCodeSpans(text: string, skipComments = false): string {
   if (!text.includes("`") || !text.includes("\n")) return text;
   let masked = "";
   let cursor = 0;
-  visitLinkTails(text, undefined, (start, end) => {
+  const visitCode = (start: number, end: number) => {
     const span = text.slice(start, end);
     if (!span.includes("\n")) return;
     masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
     cursor = end;
-  });
+  };
+  visitLinkTails(text, undefined, visitCode, linkScanSource(text, skipComments), skipComments);
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
