@@ -530,37 +530,13 @@ export interface ActiveOrder<T> {
   readonly key: (thread: T) => string;
   /** The place a user gave this thread, or null when none still holds at `since`. */
   readonly arrangedKey: (thread: T, since: number) => string | null;
-  /** When a group's first thread last moved up by itself before its group formed at `formedAt`. */
+  /** When a group's first thread last returned, as seen when its group formed at `formedAt`. */
   readonly originAt?: (thread: T, formedAt: number) => number;
 }
-
-/**
- * When a group's first thread last moved before the group formed. The shell keeps only the latest
- * time, so one after `formedAt` hides the earlier one: this returns what `seen` recorded before,
- * or undefined. `seen` holds one entry per group seen, so it stays small.
- */
-export function heldOriginAt(
-  seen: Map<string, number>,
-  thread: { readonly id: string; readonly environmentId?: string | undefined },
-  formedAt: number,
-  movedAt: number,
-): number | undefined {
-  // A group of one has not formed yet.
-  if (formedAt === Number.POSITIVE_INFINITY) return movedAt;
-  const key = `${thread.environmentId}:${thread.id}:${formedAt}`;
-  if (movedAt > formedAt) return seen.get(key);
-  seen.set(key, movedAt);
-  return movedAt;
-}
-
-const originSends = new Map<string, number>();
 
 const ACTIVE_ORDER: ActiveOrder<ActiveOrderRow> = {
   key: activeThreadSortKey,
   arrangedKey: (thread) => thread.activeOrderKey ?? null,
-  // A client that never saw the earlier message leaves the group at its creation or reopen place.
-  originAt: (thread, formedAt) =>
-    heldOriginAt(originSends, thread, formedAt, threadSentTimestampMs(thread)) ?? 0,
 };
 
 /**
