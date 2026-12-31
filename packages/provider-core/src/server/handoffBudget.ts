@@ -200,6 +200,8 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
 const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean =>
   message.compactionCommand ?? isCompactionCommandMessage(message);
 
+const limitReference = (ref: string) => ref.slice(0, 300).replace(/[\uD800-\uDBFF]$/u, "");
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -220,16 +222,14 @@ export function historicalMessage(
       break;
     case "dynamic_tool":
       // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
-      text = `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+      text = `Tool call: ${item.toolName ?? "unknown"}${item.sourceUrl === undefined ? "" : ` ${limitReference(item.sourceUrl)}`} (arguments and result not included)`;
       break;
     case "web_search": {
       const refs = new Set([
         ...(item.patterns ?? []),
         ...(item.results ?? []).flatMap((result) => result.url ?? []),
       ]);
-      const listed = [...refs]
-        .slice(0, 5)
-        .map((ref) => ref.slice(0, 300).replace(/[\uD800-\uDBFF]$/u, ""));
+      const listed = [...refs].slice(0, 5).map(limitReference);
       text = `Web search: ${listed.join(", ") || item.title} (results not included)`;
       break;
     }

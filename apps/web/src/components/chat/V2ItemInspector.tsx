@@ -338,9 +338,11 @@ function WebSearchResultLink(props: {
 function ToolCallBody(
   props: ToolOutputState & {
     readonly tool: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+    readonly threadRef: ScopedThreadRef;
   },
 ) {
   const call = toolCallLines({ args: props.tool.input });
+  const sourceHref = resolveExternalWebLinkHref(props.tool.sourceUrl);
   return (
     <div className={cn("space-y-1.5", monoClassName)}>
       <ToolOutputImages {...props} />
@@ -354,6 +356,10 @@ function ToolCallBody(
                 <span className="text-muted-foreground">{key} </span>
                 {language ? (
                   <StructuredValue value={text} language={language} inline={inlineJson} />
+                ) : key === "url" && sourceHref ? (
+                  <WebSearchResultLink href={sourceHref} threadRef={props.threadRef}>
+                    {text}
+                  </WebSearchResultLink>
                 ) : (
                   text
                 )}
@@ -559,7 +565,15 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "dynamic_tool" ? (
-        <ToolCallBody tool={item} {...outputState} onImageExpand={props.onImageExpand} />
+        <ToolCallBody
+          tool={item}
+          threadRef={{
+            environmentId: props.environmentId,
+            threadId: props.projectedItem.sourceThreadId,
+          }}
+          {...outputState}
+          onImageExpand={props.onImageExpand}
+        />
       ) : null}
 
       {item.type === "approval_request" ? <StructuredValue value={item.prompt} /> : null}

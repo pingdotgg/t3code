@@ -446,13 +446,20 @@ export function openCodeToolTurnItem(
       };
     }
     case "web_search": {
-      // Search results cannot carry images, so a fetched image becomes a tool result.
-      const result = openCodeToolOutput(output, tool.files);
-      if (typeof result === "object") {
-        return { ...base, type: "dynamic_tool", toolName: tool.name, input, output: result };
-      }
       const pattern = recordString(input, "query", "url", "pattern");
       const url = recordString(input, "url")?.trim();
+      // Search results cannot carry images, so a fetched image becomes a tool result.
+      const result = url ? openCodeToolOutput(output, tool.files) : undefined;
+      if (typeof result === "object") {
+        return {
+          ...base,
+          type: "dynamic_tool",
+          toolName: tool.name,
+          sourceUrl: url,
+          input,
+          output: result,
+        };
+      }
       return {
         ...base,
         type: "web_search",

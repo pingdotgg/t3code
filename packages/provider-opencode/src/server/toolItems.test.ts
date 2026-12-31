@@ -292,4 +292,43 @@ describe("openCodeToolTurnItem", () => {
       ],
     });
   });
+
+  it("keeps the image and source URL of a web fetch, and leaves text fetches as search results", () => {
+    const url = "https://example.org/logo.png";
+    const fetched = (files: ReadonlyArray<{ uri: string; mime: string }>) =>
+      openCodeToolTurnItem(
+        {
+          id: TurnItemId.make("fetch-item"),
+          threadId: ThreadId.make("thread"),
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: "webfetch",
+          startedAt: null,
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe("2026-12-31T00:00:00Z"),
+        },
+        {
+          name: "webfetch",
+          input: { url },
+          output: "Image fetched successfully",
+          files,
+          completedMetadata: undefined,
+        },
+      );
+    const image = fetched([{ uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" }]);
+    expect(image).toMatchObject({ type: "dynamic_tool", sourceUrl: url });
+    expect(image.type === "dynamic_tool" && toolOutputImages(image.output)).toHaveLength(1);
+    expect(
+      fetched([{ uri: "data:image/svg+xml;base64,AAAA", mime: "image/svg+xml" }]),
+    ).toMatchObject({
+      type: "web_search",
+      results: [{ url, snippet: "Image fetched successfully" }],
+    });
+  });
 });

@@ -14,6 +14,7 @@ import {
   OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -179,7 +180,7 @@ describe("handoff budget", () => {
   });
 
   it("keeps dynamic tool calls such as Read and MCP calls in the handoff history", () => {
-    const read = historicalMessage({
+    const item: OrchestrationV2TurnItem = {
       id: TurnItemId.make("item:read"),
       threadId,
       runId: RunId.make("run:source"),
@@ -198,7 +199,12 @@ describe("handoff budget", () => {
       toolName: "Read",
       input: { file_path: "src/a.ts" },
       output: "export const a = 1;",
-    });
+    };
+    const read = historicalMessage(item);
+    assert.include(
+      historicalMessage({ ...item, input: null, sourceUrl: "https://example.org/logo.png" })?.text,
+      "https://example.org/logo.png",
+    );
     assert.isNotNull(read);
     assert.equal(read?.itemId, "item:read");
     assert.include(read!.text, "Read");
