@@ -82,10 +82,11 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
 import {
+  hasRestoreLock,
   linkedAdminDir,
   PAUSED_OPERATION_STATES,
   removeLinkedWorktree,
-  UNFINISHED_RESTORE,
+  restoreLockReason,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
@@ -12405,7 +12406,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.fn("GitVcsDriver.restoreDeletedWorktree")(function* (input) {
       const operation = "GitVcsDriver.restoreDeletedWorktree";
       const { cwd, path: worktreePath } = input;
-      const reason = `${UNFINISHED_RESTORE}${worktreePath}`;
+      const reason = yield* restoreLockReason(worktreePath);
+      const locked = hasRestoreLock(worktreePath).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      const unlock = ["worktree", "unlock", "--", worktreePath];
+      const requireLock = locked.pipe(
+        Effect.filterOrFail(
+          (own) => own,
+          () =>
+            new GitCommandError({
+              ...gitCommandContext({ operation, cwd, args: unlock }),
+              detail: "Someone else changed the lock of the restored worktree.",
+            }),
+        ),
+      );
       const registered = fileSystem.exists(path.join(worktreePath, ".git"));
       if (!(yield* registered.pipe(Effect.orElseSucceed(() => true)))) {
         const head = yield* findDeletedWorktreeHead(input);
@@ -12431,6 +12447,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const options = { stdin: sparsePatterns, writesSharedConfig: true };
           yield* runGit(operation, worktreePath, args, options);
         }
+      } else if (!(yield* locked)) {
+        // The saved commit goes only after the files are complete.
+        if ((yield* findSavedWorktreeHead(input)) === null) return false;
+        yield* requireLock;
       }
       const unbounded = { appendTruncationMarker: true, timeoutMs: null };
       // Creates only files that are not there. Whatever it could not write shows in the status.
@@ -12446,9 +12466,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
       const saved = yield* findSavedWorktreeHead(input);
+      yield* requireLock;
       if (saved !== null)
         yield* forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
-      yield* runGit(operation, cwd, ["worktree", "unlock", "--", worktreePath]);
+      yield* requireLock;
+      yield* runGit(operation, cwd, unlock);
       // With the files in place this only runs the post-checkout hook.
       yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], {
         ...unbounded,
@@ -12830,7 +12852,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* releaseWorktreeRegistration(
       input.cwd,
       readGitCommonDir(input.cwd),
-      `${UNFINISHED_RESTORE}${target}`,
+      yield* restoreLockReason(target),
       false,
     ).pipe(Effect.ignore({ log: true }));
     const reason = `t3-forget ${target}`;

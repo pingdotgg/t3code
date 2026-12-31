@@ -17,10 +17,10 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
+  hasRestoreLock,
   linkedAdminDir,
   REMOVAL_MARK,
   undoStoppedRemoval,
-  UNFINISHED_RESTORE,
 } from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -265,11 +265,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         adminDir,
         removal: names.includes(REMOVAL_MARK),
         submodules: names.includes(PENDING_SUBMODULES_MARK),
-        restore:
-          names.includes("locked") &&
-          (yield* fileSystem.readFileString(path.join(adminDir, "locked"))).startsWith(
-            UNFINISHED_RESTORE,
-          ),
+        locked: names.includes("locked"),
+        restore: names.includes("locked") && (yield* hasRestoreLock(worktreePath)),
       };
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -488,6 +485,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     const pending = branch !== null && interrupted?.submodules === true;
     const restoring =
       interrupted?.restore === true ||
+      // The lock can be someone else's and the restore still unfinished.
+      (branch === null && interrupted?.locked === true) ||
       // A crash can leave `.git` created but not yet written, so it names no registration.
       (branch === null &&
         interrupted === null &&

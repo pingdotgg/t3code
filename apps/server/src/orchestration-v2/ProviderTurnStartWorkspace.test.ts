@@ -611,6 +611,16 @@ it.effect(
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
       assert.equal(yield* git(workspaceRoot, ["for-each-ref", "refs/t3/"]), "");
       assert.notInclude(yield* git(workspaceRoot, ["worktree", "list", "--porcelain"]), "locked");
+
+      // A lock someone sets during the restore is theirs.
+      yield* deleteFolder;
+      const lock = 'cat; echo "t3-restore mine" > "$(git rev-parse --git-dir)/locked"';
+      yield* git(workspaceRoot, ["config", "filter.late.smudge", lock]);
+      assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
+      yield* Effect.flip(restore.restore(moved));
+      const listed = yield* git(workspaceRoot, ["worktree", "list", "--porcelain"]);
+      assert.include(listed, "locked t3-restore mine");
+      yield* git(workspaceRoot, ["worktree", "unlock", worktreePath]);
       yield* git(workspaceRoot, ["config", "filter.late.smudge", "cat"]);
 
       // Files put there since are the user's.

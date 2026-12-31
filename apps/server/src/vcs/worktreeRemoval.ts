@@ -11,6 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
+import { workspaceKey } from "../workspace/workspaceLease.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
@@ -22,9 +23,6 @@ const CREATION_LOCK_REASON =
 // Kept in the worktree's Git admin folder while its files move out, naming where they go. It
 // outlasts a killed server and leaves with the worktree.
 export const REMOVAL_MARK = "t3-removing";
-// Starts the lock reason of a restored worktree until its files are complete. Git writes the lock
-// before anything else of the worktree, so no crash leaves one without it.
-export const UNFINISHED_RESTORE = "t3-restore ";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
@@ -92,6 +90,25 @@ export const linkedAdminDir = Effect.fn("WorktreeRemoval.linkedAdminDir")(functi
     Effect.catch(() => annexedAdminDir(worktreePath)),
   );
 });
+
+/**
+ * The lock reason of a restored worktree until its files are complete. Git writes the lock before
+ * anything else of the worktree, so no crash leaves one without it.
+ */
+export const restoreLockReason = (worktreePath: string) =>
+  workspaceKey(worktreePath).pipe(Effect.map((key) => `t3-restore ${key}`));
+
+/** Whether the worktree still has that lock. A lock with any other reason is someone else's. */
+export const hasRestoreLock = Effect.fn("WorktreeRemoval.hasRestoreLock")(
+  function* (worktreePath: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const adminDir = yield* Effect.fromOption(yield* linkedAdminDir(worktreePath));
+    const locked = yield* fileSystem.readFileString(path.join(adminDir, "locked"));
+    return locked.replace(/\r?\n$/, "") === (yield* restoreLockReason(worktreePath));
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /** Whether everything in `from` is now in `to`. What `to` already has is newer, so it stays. */
 const putBack = Effect.fnUntraced(function* (
