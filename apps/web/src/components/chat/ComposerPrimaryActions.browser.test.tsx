@@ -1,7 +1,8 @@
 import "~/index.css";
 
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock("~/hooks/useSettings", () => ({
@@ -118,4 +119,35 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
   expect(stoppingButton(screen).element()).toBeDisabled();
   await screen.rerender(view({ runId: "second" }));
   expect(stopButton(screen).element()).toBeEnabled();
+});
+
+it("a double click on Send keeps the turn running and a separate click on Stop ends it", async () => {
+  const onInterrupt = vi.fn();
+  function FollowUp() {
+    const [draft, setDraft] = useState(true);
+    return (
+      <div className="flex justify-end">
+        <CollapsedComposerStopAction
+          canOperateThread
+          canInterrupt
+          runId="run"
+          hasSendableContent={draft}
+          isEditingQueuedMessage={false}
+          onInterrupt={onInterrupt}
+        >
+          <button type="button" className="size-8" onClick={() => setDraft(false)}>
+            Send message
+          </button>
+        </CollapsedComposerStopAction>
+      </div>
+    );
+  }
+  await using screen = await render(<FollowUp />);
+  await userEvent.dblClick(screen.getByRole("button", { name: "Send message" }));
+  const stop = screen.getByRole("button", { name: "Stop generation" });
+  await expect.element(stop).toBeVisible();
+  expect(onInterrupt).not.toHaveBeenCalled();
+  // Still inside the guard's time limit, but aimed at Stop from elsewhere on the button.
+  await userEvent.click(stop, { position: { x: 3, y: 16 } });
+  expect(onInterrupt).toHaveBeenCalledTimes(1);
 });
