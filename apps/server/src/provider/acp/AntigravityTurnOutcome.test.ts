@@ -16,6 +16,7 @@ import {
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 const TOOL = 8;
+const CHECKPOINT = 23;
 const ERROR_MESSAGE = 17;
 
 // Error-step payloads trimmed from Antigravity 1.4.5 against a local Gemini endpoint.
@@ -710,6 +711,14 @@ describe("watchAntigravityPromptOutcome", () => {
             true,
           ),
           "completed",
+        );
+
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, protoField(19, protoField(2, Buffer.from("Explain /compact")))],
+            [CHECKPOINT, 3, 0, Buffer.alloc(0)],
+          ]),
+          "the model still replies after an automatic compaction",
         );
 
         // agy writes the reply to field 1. Only whitespace there is blank; a missing field is not.
