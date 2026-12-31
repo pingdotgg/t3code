@@ -1096,7 +1096,10 @@ function CheckoutGitActionsControl({
   const ignoreWhitespaceSetting = useClientSettings((settings) => settings.diffIgnoreWhitespace);
   const ignoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
-  const { canReadFiles } = useFilesystemReadAccess(activeEnvironmentId, messages);
+  const { canReadFiles, isPending: isFileAccessPending } = useFilesystemReadAccess(
+    activeEnvironmentId,
+    messages,
+  );
   // Same input and workspace revision as the Diff panel's branch query, so both read one
   // cached result, under the same status detail.
   const changesStatusRevision = branchChangesStatusRevision(gitStatusForActions) ?? null;
@@ -1123,7 +1126,12 @@ function CheckoutGitActionsControl({
         )
       : null,
   );
-  const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, changesPreview);
+  const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, {
+    data: changesPreview.data,
+    error: changesPreview.error,
+    // The preview cannot start before file access is known.
+    isPending: isFileAccessPending || changesPreview.isPending,
+  });
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
   const changesBaseLabel = resolvedChangesTotals

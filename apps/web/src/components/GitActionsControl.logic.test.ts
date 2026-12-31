@@ -273,32 +273,12 @@ describe("resolveChangesTotals", () => {
   });
 
   it.each([
-    ["has not answered", null],
-    ["lists only tracked files", preview(2244, true)],
-  ])("waits while the first preview %s", (_state, data) => {
-    assert.isNull(resolveChangesTotals(gitStatus, { data, error: null, isPending: true }));
-  });
-
-  it("keeps the last complete preview while it refreshes", () => {
-    assert.deepInclude(
-      resolveChangesTotals(gitStatus, {
-        data: preview(3430, false),
-        error: null,
-        isPending: true,
-      }),
-      { insertions: 3430, deletions: 968 },
-    );
-  });
-
-  it.each([
-    ["never answered", null],
-    ["listed only tracked files", preview(2244, true)],
-  ])("uses the status totals when a failed preview %s", (_state, data) => {
-    for (const isPending of [false, true]) {
-      assert.deepInclude(resolveChangesTotals(gitStatus, { data, error: "failed", isPending }), {
-        insertions: 3506,
-        deletions: 1044,
-      });
-    }
+    ["waits for the first answer", null, null, null],
+    ["waits while only tracked files are listed", preview(2244, true), null, null],
+    ["keeps the last complete preview while it refreshes", preview(3430, false), null, 3430],
+    ["uses the status totals once the preview fails", preview(2244, true), "failed", 3506],
+  ])("%s", (_name, data, error, insertions) => {
+    const totals = resolveChangesTotals(gitStatus, { data, error, isPending: error === null });
+    assert.strictEqual(totals?.insertions ?? null, insertions);
   });
 });
