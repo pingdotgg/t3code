@@ -2,7 +2,7 @@ import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
-import { PaneContext } from "../../components/ui/Pane";
+import { PaneContext, PaneHiddenContext } from "../../components/ui/Pane";
 import { WorkspaceSlotOptionsContext } from "../../native/v5-workspace-context";
 import { InspectorCloseContext, useInspectorBarSlot } from "./inspector-bar-store";
 import {
@@ -59,7 +59,9 @@ export function InspectorPanes(props: {
                   zIndex: visible ? 0 : 1,
                 }}
               >
-                <PaneContent pane={pane} resetKeys={props.content?.resetKeys} />
+                <PaneHiddenContext value={!visible}>
+                  <PaneContent pane={pane} resetKeys={props.content?.resetKeys} />
+                </PaneHiddenContext>
               </View>
             );
           })}

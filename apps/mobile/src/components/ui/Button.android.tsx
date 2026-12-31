@@ -17,11 +17,13 @@ import { useControlTheme } from "./useControlTheme";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 import type { ButtonProps } from "./Button";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
+import { useLoadingAnimationPaused } from "./useLoadingAnimationPaused";
 
 export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
   const typography = useScaledTextRole("footnote");
   const { scale, mediumIconSize } = useAndroidControlSizing();
+  const loadingPaused = useLoadingAnimationPaused();
   const tone = props.tone ?? "secondary";
   const Component =
     tone === "text" ? TextButton : tone === "secondary" ? FilledTonalButton : ComposeButton;
@@ -90,6 +92,7 @@ export function Button(props: ButtonProps) {
                   <LoadingIndicator
                     modifiers={[size(mediumIconSize, mediumIconSize)]}
                     color={colors["--color-foreground-muted"]}
+                    paused={loadingPaused}
                   />
                   <Box modifiers={[size(8 * scale, 1)]} />
                 </>

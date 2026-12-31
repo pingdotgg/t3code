@@ -1,3 +1,63 @@
+diff --git a/android/src/main/java/expo/modules/ui/LoadingView.kt b/android/src/main/java/expo/modules/ui/LoadingView.kt
+index 5a9466d196f404fe16ffca837082f65522bb6b27..a61e1c83e3533b87608dcb6c99ea31e2c7a032bb 100644
+--- a/android/src/main/java/expo/modules/ui/LoadingView.kt
++++ b/android/src/main/java/expo/modules/ui/LoadingView.kt
+@@ -19,6 +19,7 @@ import expo.modules.ui.state.ObservableState
+ data class LoadingIndicatorProps(
+   val progress: ObservableState? = null,
+   val color: Color? = null,
++  val paused: Boolean = false,
+   val modifiers: ModifierList = emptyList()
+ ) : ComposeProps
+ 
+@@ -35,10 +36,9 @@ fun FunctionalComposableScope.LoadingIndicatorContent(props: LoadingIndicatorPro
+       color = indicatorColor
+     )
+   } else {
+-    LoadingIndicator(
+-      modifier = modifier,
+-      color = indicatorColor
+-    )
++    SteppedAnimation(paused = props.paused, modifier = modifier) {
++      LoadingIndicator(color = indicatorColor)
++    }
+   }
+ }
+ 
+diff --git a/android/src/main/java/expo/modules/ui/ProgressView.kt b/android/src/main/java/expo/modules/ui/ProgressView.kt
+index 27693a8ba9138f4fd5740954072b13f0b0a84684..4f8195b273d2e9ee4b19cf1eba5bef5e2f149073 100644
+--- a/android/src/main/java/expo/modules/ui/ProgressView.kt
++++ b/android/src/main/java/expo/modules/ui/ProgressView.kt
+@@ -40,6 +40,7 @@ data class LinearProgressIndicatorProps(
+   val strokeCap: String? = null,
+   val gapSize: Float? = null,
+   val drawStopIndicator: DrawStopIndicatorConfig? = null,
++  val paused: Boolean = false,
+   val modifiers: ModifierList = emptyList()
+ ) : ComposeProps
+ 
+@@ -81,13 +82,14 @@ fun FunctionalComposableScope.LinearProgressIndicatorContent(props: LinearProgre
+       )
+     }
+   } else {
+-    LinearProgressIndicator(
+-      color = color,
+-      trackColor = trackColor,
+-      strokeCap = strokeCap,
+-      gapSize = gapSize,
+-      modifier = modifier
+-    )
++    SteppedAnimation(paused = props.paused, modifier = modifier) {
++      LinearProgressIndicator(
++        color = color,
++        trackColor = trackColor,
++        strokeCap = strokeCap,
++        gapSize = gapSize
++      )
++    }
+   }
+ }
+ 
 diff --git a/android/src/main/java/expo/modules/ui/RNHostView.kt b/android/src/main/java/expo/modules/ui/RNHostView.kt
 index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80eb914ba80 100644
 --- a/android/src/main/java/expo/modules/ui/RNHostView.kt
@@ -23,3 +83,220 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun startNestedScroll(axes: Int): Boolean = childHelper.startNestedScroll(axes)
    override fun startNestedScroll(axes: Int, type: Int): Boolean = childHelper.startNestedScroll(axes, type)
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
+diff --git a/android/src/main/java/expo/modules/ui/SteppedAnimation.kt b/android/src/main/java/expo/modules/ui/SteppedAnimation.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..4471efc7b006aef1adeeb1cfc62b3b7f5570a8f3
+--- /dev/null
++++ b/android/src/main/java/expo/modules/ui/SteppedAnimation.kt
+@@ -0,0 +1,151 @@
++package expo.modules.ui
++
++import android.animation.ValueAnimator
++import android.content.Context
++import android.graphics.Rect
++import android.os.Build
++import android.os.SystemClock
++import android.view.View
++import android.view.ViewTreeObserver
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.runtime.currentCompositionLocalContext
++import androidx.compose.runtime.MonotonicFrameClock
++import androidx.compose.runtime.Recomposer
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.snapshots.Snapshot
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.AbstractComposeView
++import androidx.compose.ui.platform.AndroidUiDispatcher
++import androidx.compose.ui.viewinterop.AndroidView
++import kotlinx.coroutines.CancellableContinuation
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.CoroutineStart
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlin.coroutines.resume
++
++// Android counts a view as updating infrequently, and stops asking for a high refresh rate,
++// once its frames are at least 100 ms apart.
++private const val STEP_MS = 125L
++
++/**
++ * Runs [content]'s animations in steps instead of on every display frame, and not at all while
++ * [paused] or out of sight. Compose offers no rate control for a looping animation, so the
++ * content gets a composition of its own whose frame clock ticks at that pace.
++ */
++@Composable
++internal fun SteppedAnimation(paused: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
++  // A separate composition does not inherit the theme and the other locals by itself.
++  val locals = currentCompositionLocalContext
++  val localContent: @Composable () -> Unit = { CompositionLocalProvider(locals, content) }
++  AndroidView(
++    factory = { SteppedComposeView(it) },
++    modifier = modifier,
++    onRelease = { it.release() },
++    update = { view ->
++      view.content = localContent
++      view.paused = paused
++      view.requestStillFrame()
++    }
++  )
++}
++
++private class SteppedComposeView(context: Context) : AbstractComposeView(context) {
++  var content by mutableStateOf<@Composable () -> Unit>({})
++  var paused = false
++
++  private var frameNanos = 0L
++  private var lastFrameAt = 0L
++  private var stillFrameRequested = false
++  private var waiter: CancellableContinuation<Unit>? = null
++  private val visibleRect = Rect()
++
++  private val clock = object : MonotonicFrameClock {
++    override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
++      delay(STEP_MS)
++      while (true) {
++        if (canAnimate()) {
++          // Time stands still while stopped, so the animation resumes where it stopped.
++          val now = SystemClock.uptimeMillis()
++          frameNanos += (now - lastFrameAt).coerceIn(STEP_MS, 2 * STEP_MS) * 1_000_000
++          lastFrameAt = now
++          break
++        }
++        if (stillFrameRequested) break
++        suspendCancellableCoroutine { continuation ->
++          waiter = continuation
++          continuation.invokeOnCancellation { waiter = null }
++        }
++      }
++      stillFrameRequested = false
++      return onFrame(frameNanos)
++    }
++  }
++
++  private val recomposer = Recomposer(AndroidUiDispatcher.Main + clock)
++  private val recomposerJob =
++    CoroutineScope(AndroidUiDispatcher.Main + clock).launch(start = CoroutineStart.UNDISPATCHED) {
++      recomposer.runRecomposeAndApplyChanges()
++    }
++
++  // The window draws when something comes into view, so this notices it without a timer.
++  private val onPreDraw = ViewTreeObserver.OnPreDrawListener {
++    wake()
++    true
++  }
++
++  init {
++    setParentCompositionContext(recomposer)
++  }
++
++  @Composable
++  override fun Content() {
++    content()
++  }
++
++  // A stopped clock would also hold back new props, so let one frame through without moving time.
++  fun requestStillFrame() {
++    Snapshot.sendApplyNotifications()
++    stillFrameRequested = true
++    wake()
++  }
++
++  fun release() {
++    disposeComposition()
++    recomposer.cancel()
++    recomposerJob.cancel()
++  }
++
++  override fun onAttachedToWindow() {
++    super.onAttachedToWindow()
++    viewTreeObserver.addOnPreDrawListener(onPreDraw)
++  }
++
++  override fun onDetachedFromWindow() {
++    viewTreeObserver.removeOnPreDrawListener(onPreDraw)
++    super.onDetachedFromWindow()
++  }
++
++  private fun wake() {
++    val continuation = waiter ?: return
++    if (!stillFrameRequested && !canAnimate()) return
++    waiter = null
++    continuation.resume(Unit)
++  }
++
++  private fun canAnimate(): Boolean {
++    if (paused || !isAttachedToWindow || windowVisibility != VISIBLE) return false
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()) return false
++    var view: View = this
++    while (true) {
++      // Hidden panes stay mounted at zero opacity, which isShown does not see.
++      if (view.visibility != VISIBLE || view.alpha == 0f) return false
++      view = view.parent as? View ?: break
++    }
++    return getGlobalVisibleRect(visibleRect)
++  }
++}
+diff --git a/build/jetpack-compose/LoadingIndicator/index.d.ts b/build/jetpack-compose/LoadingIndicator/index.d.ts
+index 157b49095b813cfd915492accd8fa7b2503e45d5..8dcc4a6f2ecba88aa9129181bc4cefc3ed572e18 100644
+--- a/build/jetpack-compose/LoadingIndicator/index.d.ts
++++ b/build/jetpack-compose/LoadingIndicator/index.d.ts
+@@ -14,6 +14,10 @@ export type LoadingIndicatorCommonConfig = {
+      * Loading indicator color.
+      */
+     color?: ColorValue;
++    /**
++     * Stops the indeterminate animation on its current frame. T3: it otherwise advances in 125 ms steps while it can be seen.
++     */
++    paused?: boolean;
+     /**
+      * Modifiers for the component.
+      */
+diff --git a/build/jetpack-compose/Progress/index.d.ts b/build/jetpack-compose/Progress/index.d.ts
+index 5c522f3a3c4d20672495c1b12666f1e317e2c327..58b470463c7b37673991d3942f25e74bb36c55d1 100644
+--- a/build/jetpack-compose/Progress/index.d.ts
++++ b/build/jetpack-compose/Progress/index.d.ts
+@@ -57,6 +57,10 @@ export interface LinearProgressIndicatorProps extends ProgressCommonConfig {
+      * Configuration for the stop indicator dot at the end of the determinate progress track.
+      */
+     drawStopIndicator?: DrawStopIndicatorConfig;
++    /**
++     * Stops the indeterminate animation on its current frame. T3: it otherwise advances in 125 ms steps while it can be seen.
++     */
++    paused?: boolean;
+ }
+ /**
+  * A linear progress indicator that displays progress in a horizontal bar.
+diff --git a/src/jetpack-compose/LoadingIndicator/index.tsx b/src/jetpack-compose/LoadingIndicator/index.tsx
+index 4b69c06ad28ce25a77474476cc7db7c78f803dbc..0b5dee4a6f3987d3117980137e4f33595fd42eda 100644
+--- a/src/jetpack-compose/LoadingIndicator/index.tsx
++++ b/src/jetpack-compose/LoadingIndicator/index.tsx
+@@ -18,6 +18,10 @@ export type LoadingIndicatorCommonConfig = {
+    * Loading indicator color.
+    */
+   color?: ColorValue;
++  /**
++   * Stops the indeterminate animation on its current frame. T3: it otherwise advances in 125 ms steps while it can be seen.
++   */
++  paused?: boolean;
+   /**
+    * Modifiers for the component.
+    */
+diff --git a/src/jetpack-compose/Progress/index.tsx b/src/jetpack-compose/Progress/index.tsx
+index ee658034dd213031b43e8fd662db0384bc0fbd6a..f6bb0a8f6214ecedaf2de67d0f54601f7349ac6d 100644
+--- a/src/jetpack-compose/Progress/index.tsx
++++ b/src/jetpack-compose/Progress/index.tsx
+@@ -86,6 +86,10 @@ export interface LinearProgressIndicatorProps extends ProgressCommonConfig {
+    * Configuration for the stop indicator dot at the end of the determinate progress track.
+    */
+   drawStopIndicator?: DrawStopIndicatorConfig;
++  /**
++   * Stops the indeterminate animation on its current frame. T3: it otherwise advances in 125 ms steps while it can be seen.
++   */
++  paused?: boolean;
+ }
+ 
+ /**

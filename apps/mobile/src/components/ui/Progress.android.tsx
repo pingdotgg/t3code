@@ -4,12 +4,14 @@ import { View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import { useControlTheme } from "./useControlTheme";
+import { useLoadingAnimationPaused } from "./useLoadingAnimationPaused";
 import { resolveProgress, type ProgressProps } from "./Progress.types";
 
 export function Progress(props: ProgressProps) {
   const progress = resolveProgress(props);
   const reducedMotion = useReducedMotion();
   const { colors } = useControlTheme();
+  const paused = useLoadingAnimationPaused();
   return (
     <View
       className={props.className}
@@ -28,6 +30,7 @@ export function Progress(props: ProgressProps) {
           <NativeThemeHost matchContents={{ vertical: true }} style={{ width: "100%" }}>
             <LinearProgressIndicator
               progress={progress?.fraction}
+              paused={paused}
               color={colors["--color-primary"]}
               trackColor={colors["--color-subtle"]}
               modifiers={[fillMaxWidth()]}

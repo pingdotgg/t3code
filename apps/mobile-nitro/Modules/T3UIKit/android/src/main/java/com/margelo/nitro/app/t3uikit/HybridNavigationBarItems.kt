@@ -1,7 +1,6 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -16,7 +15,6 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toolbar
 import androidx.activity.OnBackPressedCallback
@@ -376,9 +374,7 @@ private constructor(
       setOnClickListener { onStatusTitlePressed?.callAndForget() }
     }
     if (progress) {
-      val spinner = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
-        indeterminateTintList = ColorStateList.valueOf(palette.headerMuted)
-      }
+      val spinner = steppedSpinner(context, palette.headerMuted, android.R.attr.progressBarStyleSmall)
       row.addView(spinner, LinearLayout.LayoutParams(dp(context, 18f), dp(context, 18f)))
     }
     val text = TextView(context).apply {

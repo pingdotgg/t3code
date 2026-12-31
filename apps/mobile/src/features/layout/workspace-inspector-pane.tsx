@@ -10,6 +10,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 
+import { PaneHiddenContext } from "../../components/ui/Pane";
 import type { WorkspacePaneLayout } from "../../lib/layout";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
@@ -114,7 +115,9 @@ export function WorkspaceInspectorPane(props: {
           style={inspectorStyle}
         >
           <Animated.View className="flex-1" style={inspectorContentStyle}>
-            <InspectorPanes content={props.content} onClose={props.onClose} />
+            <PaneHiddenContext value={!inspectorVisible}>
+              <InspectorPanes content={props.content} onClose={props.onClose} />
+            </PaneHiddenContext>
           </Animated.View>
         </Animated.View>
       ) : null}

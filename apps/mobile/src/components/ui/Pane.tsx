@@ -8,3 +8,6 @@ export const PaneContext = createContext<PaneRole | null>(null);
 export function usePaneRole() {
   return use(PaneContext);
 }
+
+/** True in a pane that stays mounted while it is covered or collapsed. */
+export const PaneHiddenContext = createContext(false);

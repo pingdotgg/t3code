@@ -1,6 +1,10 @@
+import { Platform } from "react-native";
+
 export const SHIMMER_SWEEP_MS = 1_350;
 export const SHIMMER_PAUSE_MS = 1_450;
-export const SHIMMER_STEPS = 12;
+// Android asks for a high refresh rate while a view redraws less than 100 ms apart, and 12 steps
+// (112 ms) are within a late timer of that, so Android steps every 150 ms.
+export const SHIMMER_STEPS = Platform.OS === "android" ? 9 : 12;
 const SHIMMER_STEP_MS = SHIMMER_SWEEP_MS / SHIMMER_STEPS;
 
 // No progress updates run during the pause. Progress 0 and 1 both sit off the

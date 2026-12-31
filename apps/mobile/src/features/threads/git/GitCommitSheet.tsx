@@ -2,11 +2,12 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
+import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { Button } from "../../../components/ui/Button";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -270,7 +271,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         </View>
         {isFilesLoading ? (
           <View className="items-center py-4">
-            <ActivityIndicator />
+            <AppActivityIndicator />
           </View>
         ) : filesError !== null ? (
           <View className="gap-3 py-3">

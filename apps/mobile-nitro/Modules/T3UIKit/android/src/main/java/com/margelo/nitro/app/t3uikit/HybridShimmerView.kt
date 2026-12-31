@@ -44,32 +44,33 @@ private constructor(
 
 /**
  * Draws its last child only inside a 72 dp gradient band that steps across the view like
- * apps/mobile's work shimmer: 12 steps per sweep, then a pause, posted on the main looper rather
+ * apps/mobile's work shimmer: 9 steps per sweep, then a pause, posted on the main looper rather
  * than animated per frame. The band sits offscreen while stopped.
  */
 private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
   private val bandWidth = 72f * resources.displayMetrics.density
-  private val handler = Handler(Looper.getMainLooper())
   private val maskPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
   private var step = 0
-  private var running = false
-  // isAttachedToWindow is still true inside onDetachedFromWindow, so track it ourselves.
-  private var attached = false
+
+  private val timer =
+    VisibleStepTimer(
+      this,
+      STEP_MS,
+      {
+        step = 0
+        invalidate()
+      },
+    ) {
+      step = step % STEPS + 1
+      invalidate()
+      if (step == STEPS) PAUSE_MS + STEP_MS else STEP_MS
+    }
+      .apply { enabled = false }
 
   var active = false
     set(value) {
-      if (field == value) return
       field = value
-      updateRunning()
-    }
-
-  private val advance =
-    object : Runnable {
-      override fun run() {
-        step = step % STEPS + 1
-        invalidate()
-        handler.postDelayed(this, if (step == STEPS) PAUSE_MS + STEP_MS else STEP_MS)
-      }
+      timer.enabled = value
     }
 
   init {
@@ -91,8 +92,8 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
   }
 
   private val animatorScaleObserver =
-    object : ContentObserver(handler) {
-      override fun onChange(selfChange: Boolean) = updateRunning()
+    object : ContentObserver(Handler(Looper.getMainLooper())) {
+      override fun onChange(selfChange: Boolean) = timer.update()
     }
 
   // The highlight duplicates the base copy, so TalkBack reads the label once.
@@ -107,41 +108,22 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    attached = true
     context.contentResolver.registerContentObserver(
       Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
       false,
       animatorScaleObserver,
     )
-    updateRunning()
   }
 
   override fun onDetachedFromWindow() {
-    attached = false
     context.contentResolver.unregisterContentObserver(animatorScaleObserver)
-    updateRunning()
     super.onDetachedFromWindow()
   }
 
   // Goes invisible when the app is backgrounded or the screen is covered.
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
-    updateRunning()
-  }
-
-  private fun reducedMotion(): Boolean =
-    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) ==
-      0f
-
-  private fun updateRunning() {
-    val next =
-      active && attached && windowVisibility == View.VISIBLE && !reducedMotion()
-    if (next == running) return
-    running = next
-    handler.removeCallbacks(advance)
-    step = 0
-    invalidate()
-    if (next) handler.postDelayed(advance, STEP_MS)
+    timer.update()
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
@@ -158,7 +140,7 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
   }
 
   private companion object {
-    const val STEPS = 12
+    const val STEPS = 9
     const val STEP_MS = 1350L / STEPS
     const val PAUSE_MS = 1450L
   }
