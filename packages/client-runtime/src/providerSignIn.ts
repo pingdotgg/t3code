@@ -1,4 +1,4 @@
-import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ProviderAuthLogoutInput, ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { type M, mSource, type Msg, msg } from "gt-i18n";
 
@@ -113,6 +113,15 @@ export function providerAccountStatus(
       : msg`Sign in to use it on ${{ environment }}.`,
   );
 }
+
+/** Names the account on screen, so one that signed in meanwhile is not signed out in its place. */
+export const providerSignOutInput = ({
+  instanceId,
+  auth,
+}: Pick<ServerProvider, "instanceId" | "auth">): ProviderAuthLogoutInput => ({
+  instanceId,
+  ...(auth.profileId === undefined ? {} : { profileId: auth.profileId }),
+});
 
 /** What signing out reaches beyond T3 Code, for a login the provider shares with its own CLI. */
 export const providerSignOutNote = (

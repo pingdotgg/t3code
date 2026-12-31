@@ -77,7 +77,7 @@ function localAccount(integrations: ReadonlyArray<Integration.Info>) {
     only?.type === "credential" &&
     only.method === "oauth" &&
     !only.status
-    ? only.id
+    ? { id: only.id, name: only.label }
     : undefined;
 }
 
@@ -357,7 +357,6 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
     yield* options.onChanged;
   });
 
-  let displayedAccount: ReturnType<typeof localAccount>;
   const readSignIn = server
     .withConnection((connection) => {
       return listIntegrations(connection).pipe(
@@ -365,13 +364,14 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
           const names = data
             .filter((item) => item.connections.some((entry) => !entry.status))
             .map((item) => item.name.trim() || item.id);
-          displayedAccount = connection.external ? undefined : localAccount(data);
+          const account = connection.external ? undefined : localAccount(data);
           return names.length > 0
             ? {
                 status: "authenticated" as const,
                 type: "opencode",
                 label: names.join(", "),
-                canLogout: !!displayedAccount,
+                canLogout: !!account,
+                ...(account ? { profileId: account.id } : {}),
               }
             : {
                 status: "unknown" as const,
@@ -384,26 +384,10 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
     })
     .pipe(Effect.timeout("5 seconds"));
 
-  // A generic sign-out cannot select among accounts or remove keys from a shared server.
-  const logout = server
-    .withConnection(
-      Effect.fnUntraced(function* (connection) {
-        const id = displayedAccount;
-        if (
-          !id ||
-          connection.external ||
-          localAccount(yield* listIntegrations(connection)) !== id
-        ) {
-          return yield* new ProviderSetupError({
-            instanceId,
-            operation: "logout",
-            detail: "Manage these accounts directly in OpenCode.",
-          });
-        }
-        yield* connection.client.credential.remove({ credentialID: id });
-      }),
-    )
-    .pipe(
+  const refuseLogout = (detail: string) =>
+    new ProviderSetupError({ instanceId, operation: "logout", detail });
+  const bounded = <A, E>(effect: Effect.Effect<A, E>) =>
+    effect.pipe(
       Effect.timeout(RPC_TIMEOUT),
       Effect.mapError((cause) =>
         isSetupError(cause)
@@ -415,8 +399,35 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
               cause,
             }),
       ),
-      Effect.ensuring(options.onChanged),
     );
+  // A generic sign-out cannot select among accounts or remove keys from a shared server.
+  const logout = Effect.fn("OpenCode2Auth.logout")(function* (
+    stopSessions: Effect.Effect<void, ProviderSetupError>,
+    profileId: string | undefined,
+  ) {
+    const credentialID = yield* bounded(
+      server.withConnection(
+        Effect.fnUntraced(function* (connection) {
+          const account = localAccount(yield* listIntegrations(connection));
+          if (connection.external || !account || profileId === undefined)
+            return yield* refuseLogout("Manage these accounts directly in OpenCode.");
+          if (account.id !== profileId)
+            return yield* refuseLogout(
+              `OpenCode is now signed in with another account (${account.name}). Sign out again to remove that one.`,
+            );
+          return account.id;
+        }),
+      ),
+    );
+    yield* stopSessions;
+    // By id, so an account that signed in meanwhile stays.
+    yield* bounded(
+      server.withConnection((connection) =>
+        connection.client.credential.remove({ credentialID }),
+      ),
+    );
+    return "Signed out of OpenCode.";
+  }, Effect.ensuring(options.onChanged));
 
   const controller = yield* ProviderAuthFlow.make({
     instanceId,
@@ -425,7 +436,7 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
     refreshMethodsOnCreate: false,
     timeoutMs: 15 * 60_000,
     authenticate,
-    logout: logout.pipe(Effect.as("Signed out of OpenCode.")),
+    logout,
   });
   return { controller, readSignIn };
 });

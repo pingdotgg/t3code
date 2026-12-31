@@ -18,6 +18,7 @@ import {
   providerAccountStatus,
   providerNames,
   providerSignOutBlocked,
+  providerSignOutInput,
   providerSignOutNote,
   providerUsesCredentials,
   signsInOutsideApp,
@@ -450,7 +451,10 @@ export function ProviderAccount(props: {
     const done = await run(() =>
       signOutOfAgent
         ? runAtomCommand(appAtomRegistry, serverEnvironment.logoutAcpRegistry, target)
-        : runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target),
+        : runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, {
+            environmentId,
+            input: providerSignOutInput(provider),
+          }),
     );
     if (done && signOutOfAgent) setSignedOutOfAgent(true);
   };
