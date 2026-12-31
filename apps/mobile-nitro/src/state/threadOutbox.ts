@@ -392,12 +392,13 @@ function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] =
     pruneDelivered,
   );
   pruneDelivered();
-  const { commandId, linkedIssue } = chat;
+  const { commandId, linkedIssue, pairingId } = chat;
   return settleChats(
     (current) => current.messageId === messageId,
     undefined,
     linkedIssue && {
       environmentId,
+      pairingId,
       threadId,
       commandId: CommandId.make(`${commandId}:link-issue`),
       linkedIssue,
@@ -608,7 +609,7 @@ export function startThreadOutbox(): Promise<boolean> {
         }
         appAtomRegistry.set(
           pendingIssueLinksAtom,
-          links.filter((link) => pairings.has(link.environmentId)),
+          links.filter((link) => pairings.get(link.environmentId) === (link.pairingId ?? null)),
         );
         const outbox = readOutbox();
         const ids = new Set(outbox.map((chat) => chat.messageId));

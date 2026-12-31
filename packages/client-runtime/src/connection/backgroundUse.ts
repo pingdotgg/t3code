@@ -8,7 +8,7 @@ const listeners = new Set<() => void>();
  * the one that speaks a reply. Their lost connections come back as if the app were open.
  */
 export function setBackgroundUse(
-  work: "read-aloud" | "uploads" | "messages" | symbol,
+  work: "read-aloud" | "uploads" | "messages" | "issue-links" | symbol,
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): void {
   if (environmentIds.length > 0) environmentsByWork.set(work, new Set(environmentIds));

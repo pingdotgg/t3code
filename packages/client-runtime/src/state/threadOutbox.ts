@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { setBackgroundUse } from "../connection/backgroundUse.ts";
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { DraftLinkedIssue, draftLinkedIssueLinkInput } from "../issueAgentTasks.ts";
 import type { LinkThreadIssueInput } from "../operations/commands.ts";
@@ -93,6 +94,7 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
 
 export const PendingIssueLink = Schema.Struct({
   environmentId: EnvironmentId,
+  pairingId: Schema.optional(Schema.String),
   threadId: ThreadId,
   commandId: CommandId,
   linkedIssue: DraftLinkedIssue,
@@ -194,8 +196,19 @@ export function installIssueLinkDelivery(options: {
     }
   }
   const unsubscribe = registry.subscribe(readyLinks, sync, { immediate: true });
+  const stopNamingLinks = registry.subscribe(
+    linksAtom,
+    (links) =>
+      setBackgroundUse(
+        "issue-links",
+        links.map(({ environmentId }) => environmentId),
+      ),
+    { immediate: true },
+  );
   return () => {
     unsubscribe();
+    stopNamingLinks();
+    setBackgroundUse("issue-links", []);
     sync([]);
   };
 }
