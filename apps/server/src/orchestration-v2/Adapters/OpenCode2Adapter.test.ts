@@ -2445,7 +2445,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
         ),
         ...activeSeq({ [SESSION]: { type: "running" } }),
-        ...interruptSeq(),
+        ...req(
+          "session.interrupt",
+          { sessionID: SESSION },
+          { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+        ),
       ]);
       yield* thread.startTurn("hi").pipe(Effect.ignore);
       assert.equal(
@@ -2465,13 +2469,53 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
         ),
         ...activeSeq({ [SESSION]: { type: "running" } }),
-        ...interruptSeq(),
+        ...req(
+          "session.interrupt",
+          { sessionID: SESSION },
+          { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+        ),
       ]);
       yield* thread.startTurn("hi").pipe(Effect.ignore);
       yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1);
       const { terminal } = yield* thread.turn("hi");
       assert.equal(terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
       assert.isTrue(terminal.promptDropped);
+    }),
+  );
+
+  it.effect("sends the next prompt once OpenCode has stopped the run it still had", () =>
+    Effect.gen(function* () {
+      const ended = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...req(
+            "session.prompt",
+            { sessionID: SESSION, text: "<any>" },
+            { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+          ),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          out("session.interrupt", { sessionID: SESSION }),
+          execInt(),
+          modelSel(SESSION, "ended"),
+          reply("session.interrupt", { interrupted: true }),
+          ...req("session.switchModel"),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/interrupt") ? Deferred.await(ended) : Effect.void,
+        },
+      );
+      yield* thread.startTurn("hi").pipe(Effect.ignore);
+      const next = yield* thread.turn("hi").pipe(Effect.forkScoped);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/ended",
+      );
+      yield* Deferred.succeed(ended, undefined);
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
     }),
   );
 
