@@ -20,6 +20,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  findBarStep,
   findStepFromShortcut,
   resolveShortcutCommand,
 } from "../../lib/keybindings.ts";
@@ -707,19 +708,16 @@ export const RenderedMarkdownFind = Html.component({
               .on(
                 "keydown",
                 (press) => {
-                  const { key, shift, composing } = press;
+                  const { key, composing } = press;
                   if (composing) return undefined;
                   if (key === "Escape") return RenderedMarkdownFindMessage.PressedClose();
-                  const step = findStepFromShortcut(press);
+                  const step = findBarStep(press);
                   if (step !== null) {
                     return step === 1
                       ? RenderedMarkdownFindMessage.PressedNext()
                       : RenderedMarkdownFindMessage.PressedPrevious();
                   }
-                  if (key !== "Enter") return findKey(press);
-                  return shift
-                    ? RenderedMarkdownFindMessage.PressedPrevious()
-                    : RenderedMarkdownFindMessage.PressedNext();
+                  return findKey(press);
                 },
                 { preventDefault: true },
               ),

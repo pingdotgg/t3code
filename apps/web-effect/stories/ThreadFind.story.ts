@@ -90,6 +90,12 @@ it.effect(
       yield* play.expect(announced("1/2")).toExist();
       yield* play.keydown(HtmlLocator.role("button", { name: "Next match" }), "g", { meta: true });
       yield* play.expect(announced("2/2")).toExist();
+      // Enter with Alt, Ctrl or Cmd belongs to other shortcuts, as apps/web.
+      for (const modifier of ["alt", "ctrl", "meta"] as const) {
+        yield* play.keydown(findBox, "Enter", { [modifier]: true });
+        yield* play.expectIgnored();
+      }
+      yield* play.expect(announced("2/2")).toExist();
 
       // Escape hands focus to the composer; the close button leaves it where it is.
       yield* play.keydown(findBox, "Escape");

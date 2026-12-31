@@ -8,7 +8,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronDown, ChevronUp, X } from "lucide";
 
-import { findStepFromShortcut } from "../lib/keybindings.ts";
+import { findBarStep, findStepFromShortcut } from "../lib/keybindings.ts";
 import { Button, LucideIcon, type LucideIconNode } from "../ui/index.ts";
 
 /** Focuses and selects the query when the bar opens, and again for each find shortcut. */
@@ -90,8 +90,12 @@ export const FindBar = <Msg>(
         .on("input", ({ value }) => input.onQuery(value))
         .on(
           "keydown",
-          (press) =>
-            !press.composing && press.key === "Enter" ? input.onStep(!press.shift) : barKey(press),
+          (press) => {
+            if (press.composing) return undefined;
+            const step = findBarStep(press);
+            if (step !== null) return input.onStep(step === 1);
+            return barKey(press);
+          },
           { preventDefault: true },
         ),
       h.span

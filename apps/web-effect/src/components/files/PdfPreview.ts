@@ -17,6 +17,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  findBarStep,
   findStepFromShortcut,
   resolveShortcutCommand,
 } from "../../lib/keybindings.ts";
@@ -452,13 +453,11 @@ export const PdfPreview = Html.component({
                       (press) =>
                         press.composing
                           ? undefined
-                          : press.key === "Enter"
-                            ? PdfPreviewMessage.PressedNextMatch({ backward: press.shift })
-                            : findStepFromShortcut(press) !== null
-                              ? PdfPreviewMessage.PressedNextMatch({
-                                  backward: findStepFromShortcut(press) === -1,
-                                })
-                              : findKey(press),
+                          : findBarStep(press) !== null
+                            ? PdfPreviewMessage.PressedNextMatch({
+                                backward: findBarStep(press) === -1,
+                              })
+                            : findKey(press),
                       { preventDefault: true },
                     ),
                   InputGroup.Addon(h, { align: "end" }).children(

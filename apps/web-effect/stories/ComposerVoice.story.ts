@@ -231,6 +231,24 @@ it.effect(
 );
 
 it.effect(
+  "the dictation shortcut starts nothing behind a dialog but still stops a running dictation, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.press("d", { meta: true, shift: true, modal: true });
+      yield* play.expectIgnored();
+      yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* speak;
+      yield* play.press("d", { meta: true, shift: true, modal: true });
+      yield* expectDraft(play, "hello world");
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toBeAbsent();
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
   "a draft with text stays readable while its level floats in a pill above, as apps/web",
   () =>
     Effect.gen(function* () {
