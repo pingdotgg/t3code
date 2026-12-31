@@ -592,33 +592,27 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("refuses a move on incomplete or extra Git blob output", () =>
+  it.effect("refuses a move when a blob cannot be checked for an LFS pointer", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, outDir } = yield* repos;
-        const processes = yield* VcsProcess.VcsProcess;
-        for (const fault of ["truncated", "trailing"]) {
-          const faultyGit = Layer.succeed(VcsProcess.VcsProcess, {
-            run: (input) => {
-              const { onStdoutChunk, ...command } = input;
-              if (!onStdoutChunk || !input.args.includes("--batch")) return processes.run(input);
-              return processes.run(command).pipe(
-                Effect.tap(({ stdout }) =>
-                  Effect.sync(() => {
-                    const data = fault === "truncated" ? stdout.slice(0, -1) : stdout + "\n";
-                    onStdoutChunk(Buffer.from(data));
-                  }),
-                ),
-              );
-            },
-          });
-          const error = yield* HandoffGit.HandoffGit.pipe(
-            Effect.flatMap((handoff) => handoff.pack({ cwd: laptop, handoffId: fault, outDir })),
-            Effect.provide(Layer.fresh(HandoffGit.layer.pipe(Layer.provide(faultyGit)))),
-            Effect.flip,
-          );
-          assert.match(error.message, /could not be checked for Git LFS files/);
-        }
+        yield* fileSystem.writeFileString(path.join(laptop, "lost.txt"), "lost\n");
+        yield* sh(laptop, ["add", "lost.txt"]);
+        yield* sh(laptop, ["commit", "-m", "lost"]);
+        const blob = yield* sh(laptop, ["rev-parse", "HEAD:lost.txt"]);
+        yield* fileSystem.remove(
+          path.join(laptop, ".git", "objects", blob.slice(0, 2), blob.slice(2)),
+        );
+        // Packing stores the working file again, so it must differ from the lost blob.
+        yield* fileSystem.writeFileString(path.join(laptop, "lost.txt"), "edited\n");
+
+        const refused = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lost-blob", outDir }),
+        );
+        assert.match(refused.message, /could not be checked for Git LFS files/);
       }),
     ),
   );

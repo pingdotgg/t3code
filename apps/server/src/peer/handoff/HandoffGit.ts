@@ -807,13 +807,13 @@ const make = Effect.gen(function* () {
     }
     if (uncached.size === 0) return pointers;
 
-    // cat-file replies in input order. Check each header against ls-tree, then consume
-    // exactly that many bytes and the trailing LF, even for binary or empty blobs.
+    // cat-file exits 0 even when it reports a blob missing, so check every reply, in input
+    // order, against the id and size ls-tree gave.
     const entries = uncached.entries();
     let expected = entries.next();
     let partial = "";
     let invalid = false;
-    yield* git(repoRoot, ["cat-file", "--batch"], {
+    yield* git(repoRoot, ["cat-file", "--batch", "--buffer"], {
       stdin: [...uncached.keys()].join("\n") + "\n",
       onStdoutChunk: (chunk) => {
         if (invalid) return;
