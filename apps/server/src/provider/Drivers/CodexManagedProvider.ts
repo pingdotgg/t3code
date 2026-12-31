@@ -162,7 +162,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     ),
   );
   const sharedHomeReady = yield* Deferred.make<void>();
-  let reviewers: CodexAppServerProviderSnapshot["allowedApprovalsReviewers"];
+  let runtimeAccess: CodexAppServerProviderSnapshot["runtimeAccess"];
   const check = Effect.gen(function* () {
     const base = yield* pending;
     if (!enabled) return base;
@@ -250,12 +250,15 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               operation: "models",
               detail: "The ChatGPT connection changed while checking Codex. Retry.",
             });
-          const models = yield* chatGptModels(
-            credentials.accessToken,
-            draft.models,
-            probe?.reasoningEffort,
-          ).pipe(Effect.provideService(HttpClient.HttpClient, http));
-          reviewers = probe?.allowedApprovalsReviewers;
+          const models =
+            draft.supportedRuntimeModes?.length === 0
+              ? []
+              : yield* chatGptModels(
+                  credentials.accessToken,
+                  draft.models,
+                  probe?.reasoningEffort,
+                ).pipe(Effect.provideService(HttpClient.HttpClient, http));
+          runtimeAccess = probe?.runtimeAccess;
           return { ...draft, models };
         }),
       ),
@@ -386,7 +389,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     create: ({ createCodexAdapter }) =>
       createCodexAdapter(input, {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        allowedApprovalsReviewers: () => reviewers,
+        runtimeAccess: () => runtimeAccess,
         models,
         resolveRuntime: runtime.resolve,
         skillNamesByCwd,

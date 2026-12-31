@@ -1260,6 +1260,13 @@ it.layer(
       } as const satisfies ServerProvider;
       const merge = ProviderRegistry.mergeProviderSnapshot;
 
+      const blocked = merge(readyProvider, {
+        ...failedProvider,
+        auth: readyProvider.auth,
+        supportedRuntimeModes: [],
+      });
+      assert.deepStrictEqual(blocked.models, []);
+
       const failedOnce = merge(readyProvider, failedProvider);
       assert.deepStrictEqual(failedOnce.models, [...readyProvider.models]);
       assert.strictEqual(failedOnce.modelsRetained, true);

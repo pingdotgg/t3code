@@ -299,7 +299,7 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-    let reviewers: CodexAppServerProviderSnapshot["allowedApprovalsReviewers"];
+    let runtimeAccess: CodexAppServerProviderSnapshot["runtimeAccess"];
     const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -324,7 +324,7 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
-            allowedApprovalsReviewers: () => reviewers,
+            runtimeAccess: () => runtimeAccess,
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),
             ),
@@ -345,7 +345,7 @@ export const CodexDriver: ProviderDriver<
               probeCodexAppServerProvider(input).pipe(
                 Effect.tap((probed: CodexAppServerProviderSnapshot) =>
                   Effect.sync(() => {
-                    reviewers = probed.allowedApprovalsReviewers;
+                    runtimeAccess = probed.runtimeAccess;
                   }),
                 ),
               ),

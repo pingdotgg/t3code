@@ -448,6 +448,33 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   assert.strictEqual(codexCustomEndpoint({}), undefined);
 });
 
+it.effect("reports a policy that leaves no compatible Codex access mode", () =>
+  Effect.gen(function* () {
+    const supportedRuntimeModes = codexSupportedRuntimeModes({
+      requirements: {
+        allowedSandboxModes: ["read-only"],
+        allowedApprovalsReviewers: ["auto_review"],
+      },
+    });
+    const provider = yield* checkCodexProviderStatus(
+      defaultCodexSettings,
+      () =>
+        Effect.succeed({
+          account: { account: null, requiresOpenaiAuth: false },
+          version: "0.180.0",
+          models: [{ slug: "test", name: "Test", isCustom: false, capabilities: null }],
+          skills: [],
+          runtimeAccess: { supportedRuntimeModes },
+        }),
+      {},
+    );
+    assert.deepEqual(provider.supportedRuntimeModes, []);
+    assert.deepEqual(provider.models, []);
+    assert.equal(provider.status, "error");
+    assert.include(provider.message, "sandbox and reviewer");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it("offers only the modes whose sandbox and reviewer Codex allows", () => {
   const decode = Schema.decodeUnknownSync(CodexSchema.V2ConfigRequirementsReadResponse);
   assert.deepEqual(

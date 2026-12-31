@@ -174,9 +174,16 @@ export interface CodexAppServerProviderSnapshot {
   readonly daybreakEnabled?: boolean | undefined;
   readonly cyberAccessProgramsUnavailable?: boolean | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly runtimeAccess?: CodexRuntimeAccess;
+}
+
+export interface CodexRuntimeAccess {
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
   readonly allowedApprovalsReviewers?: CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"];
 }
+
+export const CODEX_NO_RUNTIME_MODES =
+  "Codex's managed sandbox and reviewer settings don't allow any T3 Code access mode.";
 
 const CODEX_RUNTIME_MODE_SANDBOX_MODES = {
   "approval-required": "read-only",
@@ -203,12 +210,11 @@ export function codexSupportedRuntimeModes(
   const sandboxes = response?.requirements?.allowedSandboxModes;
   const reviewers = response?.requirements?.allowedApprovalsReviewers;
   if (!sandboxes && !reviewers) return undefined;
-  const modes = RuntimeMode.literals.filter(
+  return RuntimeMode.literals.filter(
     (mode) =>
       (!sandboxes || sandboxes.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode])) &&
       (!reviewers || reviewers.includes(codexApprovalsReviewer(mode, reviewers))),
   );
-  return modes.length === 0 ? undefined : modes;
 }
 
 const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
@@ -946,8 +952,10 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
         accountResponse.account?.type === "apiKey" &&
         (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
       skills: skillsResponse ?? [],
-      supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
-      allowedApprovalsReviewers: requirements?.requirements?.allowedApprovalsReviewers,
+      runtimeAccess: {
+        supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
+        allowedApprovalsReviewers: requirements?.requirements?.allowedApprovalsReviewers,
+      },
     } satisfies CodexAppServerProviderSnapshot;
   },
 );
@@ -1436,35 +1444,42 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
+  // Some callers treat an empty list like an older server that didn't report any limits.
+  const supportedRuntimeModes = snapshot.runtimeAccess?.supportedRuntimeModes;
+  const noMode = supportedRuntimeModes?.length === 0;
+  const message = noMode
+    ? CODEX_NO_RUNTIME_MODES
+    : (accountStatus.message ??
+      (snapshot.models === undefined
+        ? "Codex did not return its model catalog in time."
+        : undefined));
   return buildServerProvider({
-    presentation: snapshot.supportedRuntimeModes
-      ? { ...CODEX_PRESENTATION, supportedRuntimeModes: snapshot.supportedRuntimeModes }
+    presentation: supportedRuntimeModes
+      ? { ...CODEX_PRESENTATION, supportedRuntimeModes }
       : CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
-    models: Function.pipe(
-      appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
-      applyPreferredCodexDefaultModel,
-      (models) => applyConfiguredCodexReasoningEffort(models, snapshot.reasoningEffort),
-      (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
-      (models) => applyConfiguredCodexCyberAccess(models, snapshot),
-    ),
+    models: noMode
+      ? []
+      : Function.pipe(
+          appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
+          applyPreferredCodexDefaultModel,
+          (models) => applyConfiguredCodexReasoningEffort(models, snapshot.reasoningEffort),
+          (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
+          (models) => applyConfiguredCodexCyberAccess(models, snapshot),
+        ),
     skills: snapshot.skills,
     slashCommands: CODEX_SLASH_COMMANDS,
     probe: {
       installed: true,
       version: snapshot.version ?? null,
-      status: snapshot.models === undefined ? "warning" : accountStatus.status,
+      status: noMode ? "error" : snapshot.models === undefined ? "warning" : accountStatus.status,
       auth: {
         ...accountStatus.auth,
         ...(snapshot.endpoint ? { endpoint: snapshot.endpoint } : {}),
         ...(snapshot.endpointUnknown ? { endpointUnknown: true } : {}),
       },
-      ...(accountStatus.message
-        ? { message: accountStatus.message }
-        : snapshot.models === undefined
-          ? { message: "Codex did not return its model catalog in time." }
-          : {}),
+      ...(message ? { message } : {}),
       ...(managedAuth ? {} : { usageLimits }),
     },
   });

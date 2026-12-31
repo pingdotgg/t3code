@@ -37,6 +37,8 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexApprovalsReviewer,
+  type CodexRuntimeAccess,
+  CODEX_NO_RUNTIME_MODES,
   codexDefaultReasoningEffortOverride,
   makeCodexPluginSkillsReady,
   resolveCodexAppServerArgs,
@@ -2553,7 +2555,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     | "resolveRuntime"
     | "compatibility"
     | "models"
-    | "allowedApprovalsReviewers"
+    | "runtimeAccess"
     | "skillNamesByCwd"
   > = {},
 ) {
@@ -2623,7 +2625,7 @@ export interface CodexAdapterOptions {
   readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
-  readonly allowedApprovalsReviewers?: () => CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"];
+  readonly runtimeAccess?: () => CodexRuntimeAccess | undefined;
   /** Enabled skills per workspace, shared with the driver's scan for the composer. */
   readonly skillNamesByCwd?: Map<string, ReadonlySet<string>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
@@ -2662,6 +2664,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ),
       );
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  const allowedApprovalsReviewers = Effect.gen(function* () {
+    const access = adapterOptions.runtimeAccess?.();
+    if (access?.supportedRuntimeModes?.length === 0) {
+      return yield* new ProviderSetupError({
+        instanceId: adapterOptions.instanceId,
+        operation: "runtime",
+        detail: CODEX_NO_RUNTIME_MODES,
+      });
+    }
+    return access?.allowedApprovalsReviewers;
+  });
   const continuationRequests = adapterOptions.continuationRequests;
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
   // Lets promotion find a loaded thread's skills without I/O.
@@ -9704,7 +9717,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
-              allowedApprovalsReviewers: adapterOptions.allowedApprovalsReviewers?.(),
+              allowedApprovalsReviewers: yield* allowedApprovalsReviewers,
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
@@ -10482,7 +10495,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ? {}
                   : yield* codexLoadPermissions(
                       threadInput.runtimePolicy,
-                      adapterOptions.allowedApprovalsReviewers?.(),
+                      yield* allowedApprovalsReviewers,
                     )),
               });
               // Codex resumes an active goal's turns right after the response; own them before it.
