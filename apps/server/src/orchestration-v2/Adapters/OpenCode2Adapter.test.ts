@@ -3416,7 +3416,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ]
               : []),
           ],
-          delivery === "pending" ? { version: "2.2.5" } : undefined,
+          {
+            processExit: Effect.never,
+            ...(delivery === "pending" ? { version: "2.2.5" } : {}),
+          },
         );
         const turn = yield* thread.startTurn("hi");
         yield* turn.steer("steered");
@@ -3432,6 +3435,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ],
         );
         if (delivery === "pending") assert.include(asstTexts(harness), "Steer processed");
+      }),
+  );
+
+  it.effect.each(["pending steer", "read steer", "started steer", "active goal"] as const)(
+    "[#70303] interrupts a held turn when the OpenCode server exits with a %s",
+    (heldBy) =>
+      Effect.gen(function* () {
+        const goal = heldBy === "active goal";
+        const readSteer = heldBy === "read steer";
+        const startedSteer = heldBy === "started steer";
+        const steer = {
+          id: STEER_ID,
+          sessionID: SESSION,
+          time: { created: 2 },
+          type: "user",
+          payload: { text: "steered" },
+          delivery: "steer",
+        };
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...(goal ? [goalEv(nativeGoal("active"))] : steerSeq(STEER_ID, "steered")),
+            execOk(),
+            ...(goal
+              ? req("rpc.call", "<any>", { output: nativeGoal("active") })
+              : reqData("session.inbox.list", { sessionID: SESSION }, [steer])),
+            ...(startedSteer ? [execStart(), delivered(STEER_ID)] : []),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...(goal
+              ? [...req("rpc.call", "<any>", { output: nativeGoal("active") }), ...emptyShells]
+              : []),
+            ...activeSeq(),
+            ...msgList(
+              [
+                ...(readSteer ? [userMsg(STEER_ID, "steered", 4)] : []),
+                idleMsg("msg_sessionexecutionsucceeded0000", "succeeded", 3),
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              { limit: "50" },
+            ),
+            ...(heldBy === "pending steer"
+              ? [
+                  ...dirModels(WORK),
+                  ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+                  ...req("session.inbox.cancel", { sessionID: SESSION, inboxID: STEER_ID }),
+                  ...promptSeq(),
+                  execStart(),
+                  execOk(),
+                ]
+              : []),
+          ],
+          goal ? { version: "2.2.5" } : undefined,
+        );
+        const turn = yield* thread.startTurn("hi");
+        if (!goal) yield* turn.steer("steered");
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        assert.equal(thread.currentProviderThread().status, "idle");
+        if (heldBy === "pending steer") {
+          assert.deepEqual(
+            harness.eventsOf("steer.updated").map((e) => e.status),
+            ["pending"],
+          );
+          assert.equal((yield* thread.turn("after")).terminal.status, "completed");
+        } else if (readSteer || startedSteer) {
+          assert.deepEqual(
+            harness.eventsOf("steer.updated").map((e) => e.status),
+            ["pending", "completed"],
+          );
+        }
       }),
   );
 
