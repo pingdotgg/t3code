@@ -16,6 +16,15 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("echo $HOME then $unknown", SKILLS)).toBeUndefined();
   });
 
+  it("keeps a variable in code as written", () => {
+    const code = "```sh\necho $review now\n```";
+    expect(planClaudeSkillDispatch(code, SKILLS)).toBeUndefined();
+    expect(planClaudeSkillDispatch(`${code}\n$implement a fix`, SKILLS)).toEqual({
+      leadingText: `${code}\n/implement a fix`,
+      commandText: "/implement a fix",
+    });
+  });
+
   it("keeps the whole request ahead of a mid-prompt slash command", () => {
     expect(planClaudeSkillDispatch("ok, now $implement all the tickets", SKILLS)).toEqual({
       leadingText: "ok, now /implement all the tickets",

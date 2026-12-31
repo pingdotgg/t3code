@@ -1,4 +1,7 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
@@ -215,6 +218,8 @@ import {
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
+  moveComposerDraftContent,
+  unsentComposerDraftKeysAtom,
   modelOptionMemoryAtom,
   releaseUnusedComposerAttachmentFiles,
   removeComposerDraftsForEnvironment,
@@ -562,6 +567,37 @@ describe("mobile composer drafts", () => {
     expect(after.context?.records.map((record) => record.contextId)).toEqual([
       before.context?.records[0]?.contextId,
     ]);
+  });
+
+  it("sends a first attachment still being copied to the machine its thread moved to", () => {
+    const from = { environmentId: EnvironmentId.make("left"), threadId: ThreadId.make("thread") };
+    const to = { environmentId: EnvironmentId.make("joined"), threadId: ThreadId.make("moved") };
+    const shellAtom = Atom.make<Pick<EnvironmentThreadShell, "handoff">>({ handoff: null }).pipe(
+      Atom.keepAlive,
+    );
+    onTestFinished(
+      subscribeMovedThreadDrafts({
+        registry: appAtomRegistry,
+        draftKeysAtom: unsentComposerDraftKeysAtom,
+        threadRefsAtom: Atom.make([from]),
+        threadShellAtom: () => shellAtom,
+        catalogValueAtom: Atom.make({ isReady: true, entries: new Map() }),
+        move: (source, target) =>
+          moveComposerDraftContent(scopedThreadKey(source), scopedThreadKey(target)),
+      }),
+    );
+    // A model picked for the thread leaves a draft with nothing written in it.
+    updateComposerDraftSettings(scopedThreadKey(from), { runtimeMode: "full-access" });
+    const pick = startComposerDraftOperation(scopedThreadKey(from));
+    onTestFinished(pick.finish);
+    pick.startAttachmentImport();
+
+    appAtomRegistry.set(shellAtom, {
+      handoff: { state: "departed", handoffId: "handoff", label: "Joined", ...to },
+    });
+
+    expect(pick.draftKey()).toBe(scopedThreadKey(to));
+    expect(pick.signal.aborted).toBe(false);
   });
 
   it("keeps attachments in the order they were added when an earlier one is ready last", () => {
