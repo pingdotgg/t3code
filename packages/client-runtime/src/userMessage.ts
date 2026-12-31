@@ -139,7 +139,7 @@ export function resolveUserMessageFileCards(message: {
   return remaining.trim() === "" ? files : null;
 }
 
-export function resolveUserMessagePresentation(message: {
+type UserMessagePresentationInput = {
   readonly id?: string;
   readonly role: string;
   readonly text: string;
@@ -147,7 +147,9 @@ export function resolveUserMessagePresentation(message: {
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
-}): {
+};
+
+export function resolveUserMessagePresentation(message: UserMessagePresentationInput): {
   readonly text: string;
   readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
@@ -201,7 +203,12 @@ export function resolveUserMessagePresentation(message: {
   };
 }
 
-type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
+/** A user-role message the person wrote, not one an agent, automation or guest sent. */
+export function isOwnUserMessage(message: UserMessagePresentationInput): boolean {
+  return message.role === "user" && resolveUserMessagePresentation(message).attribution === null;
+}
+
+type GroupableUserMessage = UserMessagePresentationInput & {
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
 };
 
@@ -233,7 +240,7 @@ export function resolveUserMessageGrouping(
   next: GroupableUserMessage | undefined,
 ) {
   const isOwnMessage = (value: GroupableUserMessage | undefined) =>
-    value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
+    value !== undefined && isOwnUserMessage(value);
   const isSteer = (value: GroupableUserMessage | undefined) => isSteerIntent(value?.inputIntent);
   const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
   return {
