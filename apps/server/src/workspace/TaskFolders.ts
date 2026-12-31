@@ -1088,7 +1088,8 @@ const make = Effect.gen(function* () {
     const removed: string[] = [];
     const kept: Array<{ path: string; reason: string }> = [];
     let remaining = taskFolder.repositories;
-    // A project's own layout command rebuilds every checkout on the thread's branch.
+    // A project's own layout command rebuilds every checkout on the thread's branch. Git refuses
+    // that while another checkout holds the branch, so a folder removed then could not come back.
     const usesLayout =
       input.resumeBranch !== undefined &&
       (yield* worktreeLayout(taskFolder.projectRoot))?.create !== undefined;
