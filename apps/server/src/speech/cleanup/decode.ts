@@ -63,12 +63,13 @@ function casing(raw: string, edit: number): string {
 }
 
 const QUOTE_CLOSERS = "\"'”’)]}";
+const PUNCT_MARKS = ["", "", ",", ".", "?", "!", ":"];
 
 function punctuation(core: string, sep: string, edit: number, next: string | undefined) {
   if (edit === 0 || (next === undefined && (edit === 7 || edit === 8))) return { core, sep };
   const end = trimEndChars(core, QUOTE_CLOSERS).length;
   const bare = trimEndChars(core.slice(0, end), ",.?!;:" + DASHES);
-  const mark = ["", "", ",", ".", "?", "!", ":"][edit] ?? "";
+  const mark = PUNCT_MARKS[edit] ?? "";
   const out = `${bare}${mark}${core.slice(end)}`;
   let gap = chars(sep)
     .filter((ch) => !DASHES.includes(ch) && ch !== "-")
@@ -322,6 +323,18 @@ function render(
       danglingNonseamTerminal(atom.core, prevEndedSentence, nextCore, clauseHasWh)
     )
       punct = 0;
+    // A deleted final filler leaves its sentence mark and takes its comma: "test it, uh." is
+    // "test it."
+    if (
+      next === undefined &&
+      seam &&
+      punct < 3 &&
+      actions.slice(i + 1).every((action) => action === "filler") &&
+      !endsWithAny(trimEndChars(core, QUOTE_CLOSERS), ".?!;:…")
+    ) {
+      const ending = lastChar(trimEndChars(items.at(-1)!.core, QUOTE_CLOSERS)) ?? "";
+      punct = Math.max(1, PUNCT_MARKS.indexOf(ending, 3));
+    }
     let caseEdit = 0;
     if (!caseLocked(core) && !run.some((a) => caseLocked(a.core) || terms.contains(a.core))) {
       caseEdit = winner(logits[start]!.case, decode.minCaseEditProb);
