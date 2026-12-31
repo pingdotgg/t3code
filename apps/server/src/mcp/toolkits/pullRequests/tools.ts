@@ -897,6 +897,9 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
     ...ThreadPullRequestInput.fields,
     title: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(Schema.String),
+    expectedBody: Schema.optional(Schema.String).annotate({
+      description: "The body you edited; fails if it changed since.",
+    }),
     ready: Schema.optional(Schema.Boolean),
     state: Schema.optional(Schema.Literals(["open", "closed"])),
     addLabels: Schema.optional(UpdateNames),

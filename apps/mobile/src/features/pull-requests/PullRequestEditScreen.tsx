@@ -53,12 +53,18 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
   const [draft, setDraft] = useState<string | null>(null);
+  // What the draft started from: a refresh can replace `original` while someone types.
+  const [draftBase, setDraftBase] = useState<string | null>(null);
+  const editDraft = (next: string) => {
+    if (draft === null) setDraftBase(original);
+    setDraft(next);
+  };
   const value = draft ?? original ?? "";
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
     value: value,
-    onChangeValue: setDraft,
+    onChangeValue: editDraft,
     support: params.field === "title" ? null : (pr?.capabilities ?? null),
   });
   const [busy, setBusy] = useState(false);
@@ -114,11 +120,16 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
             ...target,
             input: {
               ...target.input,
-              ...(params.field === "title" ? { title: value.trim() } : { body: value }),
+              ...(params.field === "title"
+                ? { title: value.trim() }
+                : { body: value, expectedBody: draftBase ?? undefined }),
             },
           });
     inFlight.current = false;
     setBusy(false);
+    // updateComment refreshes the activity on its own; a title or body lives on the detail.
+    // A refused save refreshes too, so reopening the editor starts from the host's latest text.
+    if (params.field !== "comment") detail.refresh();
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
@@ -128,8 +139,6 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       );
       return;
     }
-    // updateComment refreshes the activity on its own; a title or body lives on the detail.
-    if (params.field !== "comment") detail.refresh();
     if (navigation.isFocused()) navigation.goBack();
   };
   const title =
@@ -191,7 +200,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         placeholderTextColorClassName="accent-foreground-muted"
         maxLength={params.field === "title" ? 1024 : 65536}
         value={value}
-        onChangeText={setDraft}
+        onChangeText={editDraft}
         returnKeyType={params.field === "title" ? "done" : undefined}
         onSubmitEditing={params.field === "title" ? () => void save() : undefined}
         className={

@@ -589,6 +589,9 @@ function providerDetail(
   return unavailableRequirement(requirementOf, error) ?? error.detail;
 }
 
+/** Hosts may store other line endings, or drop trailing whitespace, than what was sent. */
+const comparableBody = (body: string) => body.replaceAll("\r\n", "\n").trimEnd();
+
 /**
  * Whether a write may have changed the change request: a host can apply part of a write it then
  * rejects, while a refusal before any host call carries no provider error.
@@ -3071,17 +3074,43 @@ const make = Effect.gen(function* () {
             }),
           );
         }
-        return rewrite({
+        const ref = {
           cwd: project.project.workspaceRoot,
           repository: project.repository,
           host: project.host,
           number: input.number,
+        };
+        const { body, expectedBody } = input;
+        const requireUnchangedBody =
+          body === undefined || expectedBody === undefined
+            ? Effect.void
+            : (project.api.forgetChangeRequestReads?.(ref) ?? Effect.void).pipe(
+                Effect.andThen(project.api.getChangeRequest(ref)),
+                Effect.provideService(SourceControlRateLimit.Interactive, true),
+                Effect.mapError(toPullRequestError("update")),
+                Effect.flatMap((current) => {
+                  const onHost = comparableBody(current.body);
+                  // A retry of a save that did land finds its own text there.
+                  return onHost === comparableBody(expectedBody) || onHost === comparableBody(body)
+                    ? Effect.void
+                    : Effect.fail(
+                        new PullRequestOperationError({
+                          operation: "update",
+                          detail:
+                            "The description changed on the host since it was loaded, so this edit was not saved. Reopen it and make the edit again.",
+                        }),
+                      );
+                }),
+              );
+        const write = rewrite({
+          ...ref,
           ...(input.maintainerCanModify === undefined
             ? {}
             : { maintainerCanModify: input.maintainerCanModify }),
           ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.body === undefined ? {} : { body: input.body }),
+          ...(body === undefined ? {} : { body }),
         }).pipe(Effect.mapError(toPullRequestError("update")));
+        return requireUnchangedBody.pipe(Effect.andThen(write));
       }),
     );
 

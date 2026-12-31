@@ -147,6 +147,41 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
+it.effect("refuses a description edit that started from a body the host no longer has", () =>
+  Effect.gen(function* () {
+    let hostBody = "- [ ] One\r\n- [ ] Two\r\n";
+    const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+      getChangeRequest: () => Effect.sync(() => hostedChangeRequest(hostBody)),
+      updateChangeRequest: (input) =>
+        Effect.sync(() => {
+          hostBody = input.body!;
+        }),
+    });
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        {
+          ...provider,
+          capabilities: { ...provider.capabilities, edit: { changeRequest: true, comment: true } },
+        },
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const loaded = "- [ ] One\n- [ ] Two";
+    const ticked = "- [x] One\n- [ ] Two";
+    yield* service.update({ ...ref, body: ticked, expectedBody: loaded });
+    assert.strictEqual(hostBody, ticked);
+
+    const remote = "- [x] One\n- [x] Two\n\nTeammate note";
+    hostBody = remote;
+    const error = yield* Effect.flip(
+      service.update({ ...ref, body: "- [ ] One\n- [ ] Two", expectedBody: ticked }),
+    );
+    assert.include(error.message, "The description changed on the host");
+    assert.strictEqual(hostBody, remote);
+  }),
+);
+
 it.effect.each(["notes", "web"] as const)(
   "shows a description an agent of a project without a remote edited during its turn (%s ref)",
   (refProject) =>

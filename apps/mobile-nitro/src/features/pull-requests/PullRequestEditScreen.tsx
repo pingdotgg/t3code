@@ -46,6 +46,9 @@ export function PullRequestEditScreen() {
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
   const [draft, setDraft] = useState<string | null>(null);
+  // The field keeps the text it mounted with, so later refreshes of `original` are not in it.
+  const [loaded, setLoaded] = useState(original);
+  if (loaded === null && original !== null) setLoaded(original);
   const value = draft ?? original ?? "";
   // Titles take no mentions or references, as in apps/mobile.
   const completions = usePullRequestCompletions({
@@ -105,7 +108,9 @@ export function PullRequestEditScreen() {
               ...target,
               input: {
                 ...target.input,
-                ...(params.field === "title" ? { title: value.trim() } : { body: value }),
+                ...(params.field === "title"
+                  ? { title: value.trim() }
+                  : { body: value, expectedBody: loaded ?? undefined }),
               },
             },
             { reportFailure: false },
@@ -113,13 +118,14 @@ export function PullRequestEditScreen() {
     ).then((result) => {
       inFlight.current = false;
       setBusy(false);
+      // A refused save refreshes too, so reopening the editor starts from the host's latest text.
+      if (params.field !== "comment") appAtomRegistry.refresh(pullRequests.detail(target));
       const failure = commandError(result);
       if (failure !== null) {
         setError(failure);
         return;
       }
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
-      else appAtomRegistry.refresh(pullRequests.detail(target));
       if (navigation.isFocused()) navigation.goBack();
     });
   };
