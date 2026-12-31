@@ -2848,6 +2848,19 @@ export const layer: Layer.Layer<
                           ? rootProviderTurn
                           : null;
                   const openRootTurnId = routing.rootTurnEnded ? null : routing.rootProviderTurnId;
+                  if (
+                    input.abandonStart !== undefined &&
+                    isRunExecutionIngestError(squashed) &&
+                    isDelegatedTurnStartTimeout(squashed.cause)
+                  )
+                    // Before the run settles: the thread's next run would reuse this session.
+                    yield* input.abandonStart.pipe(
+                      Effect.timeout("1 minute"),
+                      Effect.ignoreCause({
+                        log: true,
+                        message: "Failed to end the session of a delegated start that timed out.",
+                      }),
+                    );
                   let interruptUnconfirmed = false;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const abandonedProviderTurn =
@@ -3197,21 +3210,7 @@ export const layer: Layer.Layer<
               }),
             ),
           );
-          yield* Effect.raceFirst(
-            Fiber.await(providerEventFiber).pipe(Effect.as(false)),
-            expired,
-          ).pipe(
-            Effect.flatMap((timedOut) =>
-              timedOut
-                ? Fiber.await(providerEventFiber).pipe(
-                    Effect.andThen(input.abandonStart ?? Effect.void),
-                  )
-                : Effect.void,
-            ),
-            Effect.ignoreCause({
-              log: true,
-              message: "Failed to end the session of a delegated start that timed out.",
-            }),
+          yield* Effect.raceFirst(Fiber.await(providerEventFiber), expired).pipe(
             Effect.forkIn(scope),
           );
         }
