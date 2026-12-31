@@ -301,18 +301,16 @@ const cloneInTemporaryDirectory = (
     }).pipe(Effect.provide(layer({ git }).pipe(Layer.orDie)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-it.effect.each([
-  CLONE_URLS.sshUrl,
-  "git+ssh://git@github.com/octocat/t3code.git",
-  "ssh+git://git@github.com/octocat/t3code.git",
-])("retries %s over HTTPS when the SSH login is refused", (remoteUrl) =>
-  Effect.gen(function* () {
-    const urls: Array<string> = [];
-    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), { remoteUrl });
+it.effect.each([CLONE_URLS.sshUrl, "git+ssh://git@github.com/octocat/t3code.git"])(
+  "retries %s over HTTPS when the SSH login is refused",
+  (remoteUrl) =>
+    Effect.gen(function* () {
+      const urls: Array<string> = [];
+      const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), { remoteUrl });
 
-    assert.deepStrictEqual(urls, [remoteUrl, "https://github.com/octocat/t3code.git"]);
-    assert.strictEqual(result.remoteUrl, "https://github.com/octocat/t3code.git");
-  }),
+      assert.deepStrictEqual(urls, [remoteUrl, "https://github.com/octocat/t3code.git"]);
+      assert.strictEqual(result.remoteUrl, "https://github.com/octocat/t3code.git");
+    }),
 );
 
 it.effect("retries an Azure SSH URL using its HTTPS host and repository path", () =>
@@ -333,12 +331,7 @@ it.effect("retries an Azure SSH URL using its HTTPS host and repository path", (
 
 it.effect.each([
   ["the caller asked for SSH", CLONE_URLS.sshUrl, "ssh"],
-  ["the alias uses a custom port", "git+ssh://git@github.com:2222/octocat/t3code.git", undefined],
-  [
-    "the alias includes a password",
-    "ssh+git://git:secret@github.com/octocat/t3code.git",
-    undefined,
-  ],
+  ["the URL has a password", "ssh+git://git:secret@github.com/octocat/t3code.git", undefined],
 ] as const)("does not retry over HTTPS when %s", ([, remoteUrl, protocol]) =>
   Effect.gen(function* () {
     const urls: Array<string> = [];

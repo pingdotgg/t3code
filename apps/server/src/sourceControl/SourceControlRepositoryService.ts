@@ -202,8 +202,9 @@ function fallbackClone(
     if (
       input.protocol === "ssh" ||
       withoutRemoteUrlCredentials(prepared.cloneUrl) !== prepared.cloneUrl
-    )
+    ) {
       return null;
+    }
     const url =
       prepared.repository?.sshUrl === prepared.cloneUrl
         ? prepared.repository.url
