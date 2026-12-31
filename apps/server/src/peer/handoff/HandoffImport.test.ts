@@ -100,6 +100,11 @@ it.effect(
           "> >",
         ].join("\n"),
       );
+      const awkward = new Map([["/tmp/fallback.png", "/R&D <x>|/f.png"]]);
+      assert.equal(
+        relink('![a](/tmp/fallback.png "a \\| &amp;amp;")', awkward).text,
+        '![a](</R%26D %3Cx%3E%7C/f.png> "a \\| \\&amp;")',
+      );
       const nested = `${"<div>".repeat(10_000)}<img src="/tmp/fallback.png">`;
       assert.doesNotThrow(() => relink(nested, targets));
     }),

@@ -13,6 +13,7 @@ import {
   viewedImageMarkdownSource,
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -121,7 +122,11 @@ export const loadRelink = Effect.promise(() => import("@t3tools/shared/markdownP
       .toSorted((left, right) => right.start - left.start);
     let linked = text;
     for (const { source, title, file, start, end } of images) {
-      const target = viewedImageMarkdownSource(file.replaceAll("\\", "/"));
+      // The folder here may hold what would end a destination, an attribute or a table cell.
+      const target = viewedImageMarkdownSource(file.replaceAll("\\", "/")).replace(
+        /[<>"&|]/g,
+        encodeURIComponent,
+      );
       const next = linked.startsWith("![", start)
         ? linked.slice(0, start) +
           markdownImage(linked.slice(start, end), target, title) +
@@ -154,7 +159,7 @@ const labelEnd = (image: string): number => {
 // Rewritten whole, so escapes and reference definitions need no matching.
 const markdownImage = (written: string, target: string, title: string | undefined) =>
   `${written.slice(0, labelEnd(written))}(<${target}>${
-    title === undefined ? "" : ` "${title.replace(/[\\"]/g, "\\$&")}"`
+    title === undefined ? "" : ` "${title.replace(/[\\"&|]/g, "\\$&")}"`
   })`;
 
 // A tag inside a blockquote carries the quote's `>` on each line it spans.
@@ -187,4 +192,8 @@ const relinkTag = (text: string, from: number, source: string, target: string): 
   return text;
 };
 
-const comparable = (path: string) => safeDecodeURIComponent(path).replaceAll("\\", "/");
+// Only Windows treats a backslash as a separator; elsewhere it is part of the name.
+const comparable = (path: string) => {
+  const decoded = safeDecodeURIComponent(path);
+  return isWindowsAbsolutePath(decoded) ? decoded.replaceAll("\\", "/") : decoded;
+};
