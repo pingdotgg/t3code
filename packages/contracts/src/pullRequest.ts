@@ -560,6 +560,13 @@ export const PullRequestMergeQueueEntry = Schema.Struct({
 });
 export type PullRequestMergeQueueEntry = typeof PullRequestMergeQueueEntry.Type;
 
+export const PullRequestPreviewInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  /** Reads the host rather than answer from a listed row that cannot say whether it is queued. */
+  withMergeQueue: Schema.optional(Schema.Boolean),
+});
+export type PullRequestPreviewInput = typeof PullRequestPreviewInput.Type;
+
 export const PullRequestPreview = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,

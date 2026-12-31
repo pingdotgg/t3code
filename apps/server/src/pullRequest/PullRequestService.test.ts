@@ -2255,9 +2255,11 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
 );
 
 it.effect(
-  "asks the host whether a listed pull request is queued when its listings do not say",
+  "a listed pull request previews from its row until the host says whether it is queued",
   () =>
     Effect.gen(function* () {
+      let paused = true;
+      let reads = 0;
       const mergeQueue = { state: "queued" as const, position: 1 };
       const row = changeRequest(1, "2026-07-02T00:00:00Z");
       const service = yield* makeService({
@@ -2269,17 +2271,38 @@ it.effect(
             listingsOmitMergeQueue: true,
             listChangeRequests: () =>
               Effect.succeed({ items: [row], truncated: false, continues: false }),
-            getChangeRequestPreview: () => Effect.succeed({ ...row, mergeQueue }),
+            getChangeRequestPreview: () =>
+              Effect.suspend(() => {
+                reads += 1;
+                return paused
+                  ? Effect.fail(
+                      new PullRequestProviderError({
+                        provider: SourceControlProviderKind.make("github"),
+                        operation: "getChangeRequestPreview",
+                        reason: "rate-limited",
+                        detail: "GitHub API rate limit exceeded.",
+                      }),
+                    )
+                  : Effect.succeed({ ...row, mergeQueue });
+              }),
           }),
         ],
       });
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
       yield* service.list({ state: "open" });
-      const preview = yield* service.preview({
-        projectId: "p1" as ProjectId,
-        repository: "acme/web",
-        number: 1,
-      });
-      assert.deepStrictEqual(preview.mergeQueue, mergeQueue);
+      assert.strictEqual((yield* service.preview(reference)).url, row.url);
+      assert.strictEqual(reads, 0);
+
+      yield* Effect.flip(service.preview({ ...reference, withMergeQueue: true }));
+      assert.strictEqual((yield* service.preview(reference)).url, row.url);
+      assert.strictEqual(reads, 1);
+
+      paused = false;
+      yield* TestClock.adjust("40 seconds");
+      const queued = yield* service.preview({ ...reference, withMergeQueue: true });
+      assert.deepStrictEqual(queued.mergeQueue, mergeQueue);
+      assert.deepStrictEqual((yield* service.preview(reference)).mergeQueue, mergeQueue);
+      assert.strictEqual(reads, 2);
     }),
 );
 

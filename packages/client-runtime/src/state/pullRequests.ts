@@ -6,6 +6,7 @@ import {
   PullRequestActivity,
   PullRequestDetail as PullRequestDetailSchema,
   PullRequestPreview,
+  type PullRequestPreviewInput,
   PullRequestStack,
   PullRequestListResult,
   PullRequestChecks,
@@ -1699,52 +1700,61 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     detailReadVersions(detail(target))(detailAnswers(target)),
   );
   const previewPersistence = persistQuery(PullRequestPreview);
-  const previewQuery = (label: string) =>
-    normalizePullRequestQuery(
-      actionPatchedQuery(
-        createEnvironmentRpcQueryAtomFamily(runtime, {
-          label,
-          persistence: previewPersistence,
-          tag: WS_METHODS.pullRequestsPreview,
-          execute: (input) => routedRequest(WS_METHODS.pullRequestsPreview, input),
-          staleTimeMs: 60_000,
-          refreshTrigger: refRefreshTrigger,
-        }),
-        {
-          label,
-          persistence: previewPersistence,
-          concerns: samePullRequest,
-          rereadWithoutReply: true,
-          // Servers before action replies send unstamped previews, which only a read can order.
-          patch: (_input, value, _reference, reply) =>
-            value.updatedAt === undefined && value.observedAt === undefined
-              ? "refresh"
-              : isStalePullRequestReply(value, reply)
-                ? value
-                : {
-                    ...value,
-                    ...pickDefined(reply, [
-                      "title",
-                      "url",
-                      "author",
-                      "state",
-                      "isDraft",
-                      "updatedAt",
-                      "observedAt",
-                    ]),
-                  },
-          edit: (_input, value, edits) =>
-            edits.reduce(
-              (current, edit) => withEdit(current, edit, ["state", "isDraft", "title"]),
-              value,
-            ),
-        },
-      ),
+  const previewQuery = (
+    label: string,
+    options?: Pick<PullRequestPreviewInput, "withMergeQueue">,
+  ) => {
+    const query = actionPatchedQuery(
+      createEnvironmentRpcQueryAtomFamily(runtime, {
+        label,
+        persistence: previewPersistence,
+        tag: WS_METHODS.pullRequestsPreview,
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsPreview, input),
+        staleTimeMs: 60_000,
+        refreshTrigger: refRefreshTrigger,
+      }),
+      {
+        label,
+        persistence: previewPersistence,
+        concerns: samePullRequest,
+        rereadWithoutReply: true,
+        // Servers before action replies send unstamped previews, which only a read can order.
+        patch: (_input, value, _reference, reply) =>
+          value.updatedAt === undefined && value.observedAt === undefined
+            ? "refresh"
+            : isStalePullRequestReply(value, reply)
+              ? value
+              : {
+                  ...value,
+                  ...pickDefined(reply, [
+                    "title",
+                    "url",
+                    "author",
+                    "state",
+                    "isDraft",
+                    "updatedAt",
+                    "observedAt",
+                  ]),
+                },
+        edit: (_input, value, edits) =>
+          edits.reduce(
+            (current, edit) => withEdit(current, edit, ["state", "isDraft", "title"]),
+            value,
+          ),
+      },
     );
+    return normalizePullRequestQuery(({ environmentId, input }) =>
+      query({ environmentId, input: { ...input, ...options } }),
+    );
+  };
   const preview = previewQuery("environment-data:pull-requests:preview");
   // Hover cards read their own atoms, so a pending or failed hover read never decides where a
   // click on the same link goes.
   const previewCard = previewQuery("environment-data:pull-requests:preview-card");
+  // Read behind an open card, whose own answer can come from a list that does not know the queue.
+  const previewMergeQueue = previewQuery("environment-data:pull-requests:preview-merge-queue", {
+    withMergeQueue: true,
+  });
   const labelCandidateQueries = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:label-candidates",
@@ -2017,6 +2027,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     detailReadVersion,
     preview,
     previewCard,
+    previewMergeQueue,
     checks,
     activity,
     artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -2342,6 +2353,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           if (input.reference !== undefined) {
             registry.refresh(preview({ environmentId, input: input.reference }));
             registry.refresh(previewCard({ environmentId, input: input.reference }));
+            registry.refresh(previewMergeQueue({ environmentId, input: input.reference }));
           }
         }),
       scheduler: commandScheduler,

@@ -19,7 +19,11 @@ const known = vi.hoisted(
       updatedAt: "2026-09-01T00:00:00Z",
     }) as PullRequestSummary,
 );
-const state = vi.hoisted(() => ({ restoredPreview: null as unknown, activity: null as unknown }));
+const state = vi.hoisted(() => ({
+  restoredPreview: null as unknown,
+  activity: null as unknown,
+  mergeQueueRead: null as unknown,
+}));
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   // The host has not answered the preview read yet.
@@ -29,7 +33,9 @@ vi.mock(import("~/state/query"), async (original) => ({
         ? null
         : typeof atom === "object" && "activity" in atom
           ? state.activity
-          : state.restoredPreview,
+          : typeof atom === "object" && "mergeQueueRead" in atom
+            ? state.mergeQueueRead
+            : state.restoredPreview,
     dataUpdatedAt: 0,
     error: null,
     failure: null,
@@ -46,6 +52,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
       activity: ((target: unknown) => ({ activity: target })) as never,
+      previewMergeQueue: ((target: unknown) => ({ mergeQueueRead: target })) as never,
     },
   };
 });
@@ -54,7 +61,7 @@ import { render } from "../../../test/render";
 import { PullRequestLinkPreview } from "./PullRequestLinkPreview";
 
 function setup(next: Partial<typeof state> = {}) {
-  Object.assign(state, { restoredPreview: null, activity: null }, next);
+  Object.assign(state, { restoredPreview: null, activity: null, mergeQueueRead: null }, next);
 }
 
 function renderPreview(locale?: string) {
@@ -116,6 +123,29 @@ it("says a pull request waiting in the merge queue is queued", async () => {
   await expect.element(page.getByText("Waiting title")).toBeVisible();
   await expect.element(page.getByText(/^Queued/)).toBeVisible();
   expect(page.getByText("Open", { exact: true }).query()).toBeNull();
+});
+
+it("says a pull request previewed from a list is queued once the host has answered", async () => {
+  const listed = {
+    projectId: "project",
+    repository: "owner/repo",
+    number: 1,
+    title: "Listed title",
+    url: known.url,
+    author: { login: "octocat" },
+    state: "open",
+    isDraft: false,
+    createdAt: "2026-08-01T00:00:00Z",
+  };
+  setup({
+    restoredPreview: listed,
+    mergeQueueRead: { ...listed, mergeQueue: { state: "queued", position: 2 } },
+  });
+  await using screen = await renderPreview();
+
+  await userEvent.hover(screen.getByRole("link"));
+
+  await expect.element(page.getByText("Queued", { exact: true })).toBeVisible();
 });
 
 it.each(["de", "fr"])(

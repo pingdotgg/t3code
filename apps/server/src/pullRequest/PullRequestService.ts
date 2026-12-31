@@ -34,6 +34,7 @@ import {
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
   type PullRequestPreview,
+  type PullRequestPreviewInput,
   type PullRequestChecks,
   type PullRequestDiffFileContentsInput,
   type PullRequestDiffFileContentsResult,
@@ -286,7 +287,7 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
     readonly preview: (
-      input: PullRequestRef,
+      input: PullRequestPreviewInput,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
     readonly checks: (
       input: PullRequestRef,
@@ -2252,28 +2253,27 @@ const make = Effect.gen(function* () {
     if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
       const seeds = entries
         .slice(0, DETAIL_CACHE_CAPACITY / 2)
-        .flatMap((entry) => {
+        .map((entry) => {
           const source = projects.find(
             (project) =>
               project.project.id === entry.projectId &&
               project.host === entry.host.toLowerCase() &&
               project.repository.toLowerCase() === entry.repository.toLowerCase(),
           );
-          // Such a row would show a queued pull request as merely open.
-          if (source?.api.listingsOmitMergeQueue && entry.state === "open" && !entry.isDraft)
-            return [];
           // Reads of a repository with its own account are cached under that account.
           const scope = source?.credentialScope ?? "";
-          return [
-            [
-              refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
-              previewFields(entry),
-            ] as const,
-          ];
+          const key = refCacheKey(
+            scope === "" ? entry : { ...entry, [credentialNamespace]: scope },
+          );
+          const partial =
+            source?.api.listingsOmitMergeQueue === true && entry.state === "open" && !entry.isDraft;
+          return [key, partial ? listedPreviewKey(key) : key, previewFields(entry)] as const;
         })
         .toReversed();
-      for (const [key, value] of seeds) {
-        if (!(yield* Cache.has(previewCache, key))) yield* Cache.set(previewCache, key, value);
+      for (const [key, seedKey, value] of seeds) {
+        if (yield* Cache.has(previewCache, key)) continue;
+        if (!(yield* Cache.has(previewCache, seedKey)))
+          yield* Cache.set(previewCache, seedKey, value);
       }
     }
 
@@ -3757,6 +3757,8 @@ const make = Effect.gen(function* () {
       ref.expectedAccountId ?? null,
       ref[credentialNamespace] ?? null,
     ]);
+  /** Where a listed row that cannot say whether it is queued waits, apart from the host's answer. */
+  const listedPreviewKey = (key: string) => `listed:${key}`;
   const refOfCacheKey = (key: string): PullRequestRef => {
     const [, projectId, host, repository, number, expectedAccountId, fingerprint] = JSON.parse(
       key,
@@ -4430,14 +4432,17 @@ const make = Effect.gen(function* () {
   );
   const preview: PullRequestService["Service"]["preview"] = (input) => {
     const key = refCacheKey(input);
-    return Cache.getSuccess(detailCache, key).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Cache.get(previewCache, key),
-          onSome: (detail) => Effect.succeed(previewFields(detail)),
-        }),
-      ),
-    );
+    return Effect.gen(function* () {
+      const detail = yield* Cache.getSuccess(detailCache, key);
+      if (Option.isSome(detail)) return previewFields(detail.value);
+      if (input.withMergeQueue !== true) {
+        const read = yield* Cache.getSuccess(previewCache, key);
+        if (Option.isSome(read)) return read.value;
+        const listed = yield* Cache.getSuccess(previewCache, listedPreviewKey(key));
+        if (Option.isSome(listed)) return listed.value;
+      }
+      return yield* Cache.get(previewCache, key);
+    });
   };
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
     if (typeof mode === "object") return activityUncached(input, mode);

@@ -125,7 +125,16 @@ export function PullRequestLinkPreview({
     card === null
       ? null
       : resolvePullRequestState({ state: card.state, isDraft: card.isDraft ?? false }, messages);
-  const queued = card?.state === "open" && !card.isDraft && card.mergeQueue !== undefined;
+  const mayBeQueued = preview?.state === "open" && !preview.isDraft;
+  const queueQuery = useEnvironmentQuery(
+    open && mayBeQueued && preview.mergeQueue === undefined
+      ? pullRequestEnvironment.previewMergeQueue({
+          environmentId: target.environmentId,
+          input: target.input,
+        })
+      : null,
+  );
+  const queued = mayBeQueued && (preview.mergeQueue ?? queueQuery.data?.mergeQueue) !== undefined;
   const authorLabel =
     card?.author === null
       ? "ghost"
