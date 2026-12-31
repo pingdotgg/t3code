@@ -229,6 +229,10 @@ export function ProviderAuthenticationSection({
     setError({ linkId: draftId, message });
   }
 
+  function clearLinkError() {
+    setError((current) => (current !== null && "linkId" in current ? null : current));
+  }
+
   function closeDialog() {
     setError(null);
     setSession(null);
@@ -542,6 +546,7 @@ export function ProviderAuthenticationSection({
                         url={url}
                         disabled={disabled}
                         onCopy={() => {
+                          clearLinkError();
                           if (interaction?.type === "browser" && interaction.requiresConsent)
                             void send({ type: "browser", action: "accept" });
                         }}
@@ -572,6 +577,7 @@ export function ProviderAuthenticationSection({
                         failureMessage: msg("Failed to copy the sign-in code to the clipboard."),
                       }}
                       disabled={disabled}
+                      onCopy={clearLinkError}
                       onError={() => setLinkError(gt`Could not copy the sign-in code.`)}
                     />
                   </div>
