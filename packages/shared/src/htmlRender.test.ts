@@ -100,6 +100,26 @@ describe("htmlRenderHeightFollower", () => {
     }
     expect(applied).toEqual([100, 200, 100, 200, 100, 150, 120, 150, 120, 150, 150, 150, 150]);
   });
+
+  it("releases a fixed-width flip hold when the frame width changes", () => {
+    using _now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const follow = htmlRenderHeightFollower();
+    const applied: number[] = [];
+    for (const [height, width] of [
+      [100, 500],
+      [200, 500],
+      [100, 500],
+      [200, 500],
+      [100, 500],
+      [200, 500],
+      [100, 500],
+      [120, 600],
+      [140, 600],
+    ] as const) {
+      follow(height, width, (next) => applied.push(next));
+    }
+    expect(applied).toEqual([100, 200, 100, 200, 100, 200, 200, 120, 140]);
+  });
 });
 
 describe("injectHtmlRenderBootstrap", () => {
