@@ -180,6 +180,7 @@ export class HandoffGit extends Context.Service<
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
      * branch, with the working tree as it was. Nothing is left behind on failure.
+     * The returned path has the move's id appended when `worktreePath` was taken.
      */
     readonly apply: (input: {
       readonly repoRoot: string;
@@ -199,7 +200,11 @@ export class HandoffGit extends Context.Service<
         | undefined;
     }) => Effect.Effect<
       /** `undo` takes the checkout and the branch change back out, for a caller that fails later. */
-      { readonly branch: string | null; readonly undo: Effect.Effect<void> },
+      {
+        readonly worktreePath: string;
+        readonly branch: string | null;
+        readonly undo: Effect.Effect<void>;
+      },
       HandoffGitError
     >;
   }
@@ -2304,7 +2309,7 @@ const make = Effect.gen(function* () {
         }
       }
 
-      const branch = yield* repoLocks.withLock(
+      const { branch, worktreePath } = yield* repoLocks.withLock(
         resolvedCommonDir,
         Effect.gen(function* () {
           // A returning subagent branch follows the same fast-forward and rollback rules
@@ -2366,8 +2371,14 @@ const make = Effect.gen(function* () {
               ),
             );
           }
+          const taken = (target: string) =>
+            fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
+          // Chosen under the lock: another move of the same branch may have just taken the folder.
+          const worktreePath = (yield* taken(input.worktreePath))
+            ? `${input.worktreePath}-${input.handoffId.slice(0, 8)}`
+            : input.worktreePath;
           // The removal below is forced, so it must never meet a checkout that was already there.
-          if (yield* fileSystem.exists(input.worktreePath).pipe(Effect.orElseSucceed(() => true))) {
+          if (yield* taken(worktreePath)) {
             return yield* new HandoffGitStepError({
               step: "worktree",
               detail: "A checkout already sits where this one would go.",
@@ -2375,7 +2386,7 @@ const make = Effect.gen(function* () {
           }
           // Registered first: a failing checkout leaves the worktree behind.
           undo.push(
-            git(repoRoot, [...NO_HOOKS_ARGS, "worktree", "remove", "--force", input.worktreePath], {
+            git(repoRoot, [...NO_HOOKS_ARGS, "worktree", "remove", "--force", worktreePath], {
               env: noHooksEnv,
             }).pipe(Effect.ignore),
           );
@@ -2386,20 +2397,24 @@ const make = Effect.gen(function* () {
             [
               ...NO_HOOKS_ARGS,
               ...(targetBranch === null
-                ? ["worktree", "add", "--no-checkout", "--detach", input.worktreePath, input.tip]
-                : ["worktree", "add", "--no-checkout", input.worktreePath, targetBranch]),
+                ? ["worktree", "add", "--no-checkout", "--detach", worktreePath, input.tip]
+                : ["worktree", "add", "--no-checkout", worktreePath, targetBranch]),
             ],
             { env: noHooksEnv },
           );
           // The branch may have moved between the check above and the checkout.
-          if ((yield* out(input.worktreePath, ["rev-parse", "HEAD"])) !== input.tip) {
+          if ((yield* out(worktreePath, ["rev-parse", "HEAD"])) !== input.tip) {
             return yield* new HandoffGitStepError({
               step: "worktree",
               detail: "The branch moved while the handed-off work was being checked out.",
             });
           }
-          return targetBranch;
-        }).pipe(Effect.onError(() => rollback)),
+          return { branch: targetBranch, worktreePath };
+        }).pipe(
+          Effect.onError(() => rollback),
+          // Two projects whose folders share a name aim at the same path from different repos.
+          (add) => repoLocks.withLock(input.worktreePath, add),
+        ),
       );
 
       // Re-read hooks in the new worktree before checking out so worktree-scoped includeIf
@@ -2408,7 +2423,7 @@ const make = Effect.gen(function* () {
         new Map([
           ...HOOK_EVENT_DISABLES,
           ...hookDisables,
-          ...(yield* readConfiguredHookDisables(input.worktreePath)),
+          ...(yield* readConfiguredHookDisables(worktreePath)),
         ]).entries(),
       );
       const worktreeNoHooksEnv = withGitConfigs(
@@ -2429,11 +2444,10 @@ const make = Effect.gen(function* () {
       // the index as the sender had it staged (or the tip) so the changes show as uncommitted.
       // A sparse checkout would otherwise leave out handed-off files outside its patterns.
       const snapshotHasFiles =
-        (yield* git(input.worktreePath, ["ls-tree", "-z", "--name-only", input.snapshot]))
-          .stdout !== "";
+        (yield* git(worktreePath, ["ls-tree", "-z", "--name-only", input.snapshot])).stdout !== "";
       if (snapshotHasFiles) {
         yield* git(
-          input.worktreePath,
+          worktreePath,
           [
             ...NO_HOOKS_ARGS,
             "checkout",
@@ -2448,7 +2462,7 @@ const make = Effect.gen(function* () {
       }
       if (submoduleMode !== "none" && plannedSubmodules.length > 0) {
         yield* checkOutAndVerifySubmodules(
-          input.worktreePath,
+          worktreePath,
           plannedSubmodules,
           submoduleMode,
           input.fenced === true,
@@ -2459,7 +2473,7 @@ const make = Effect.gen(function* () {
       }
       // By path, so the index is reset without writing the branch someone may have moved since.
       yield* git(
-        input.worktreePath,
+        worktreePath,
         [
           ...NO_HOOKS_ARGS,
           ...(snapshotHasFiles ? [] : ["-c", "core.sparseCheckout=false"]),
@@ -2476,7 +2490,7 @@ const make = Effect.gen(function* () {
           env: noHooksEnv,
         }).pipe(Effect.ignore),
       );
-      return { branch, undo: repoLocks.withLock(resolvedCommonDir, rollback) };
+      return { worktreePath, branch, undo: repoLocks.withLock(resolvedCommonDir, rollback) };
       // An interrupted apply is taken back like a failed one.
     }).pipe(
       Effect.onError(() =>
