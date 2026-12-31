@@ -394,8 +394,8 @@ export interface AcpRegistryModelDiscovery {
     result: AcpRegistryConfigurationProbeResult,
   ) => Effect.Effect<ReadonlyArray<string>>;
   readonly onDiscovered: (configuration: AcpRegistryLiveConfiguration) => Effect.Effect<void>;
-  /** The agent was too slow for a batch, so models are left for a later probe. */
-  readonly onTimedOut: Effect.Effect<void>;
+  /** A switch failed or the agent was too slow, so models are left for a later probe. */
+  readonly onIncomplete: Effect.Effect<void>;
 }
 
 export interface AcpRegistryConfigurationProbeInput {
@@ -455,11 +455,11 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
                   : Effect.void;
               }),
               // A model the agent refuses keeps no options; the rest still count.
-              Effect.ignore,
+              Effect.catch(() => discovery.onIncomplete),
             ),
           { discard: true },
         ).pipe(Effect.timeoutOption(MODEL_DISCOVERY_BATCH_TIMEOUT));
-        if (Option.isNone(finished)) return yield* discovery.onTimedOut;
+        if (Option.isNone(finished)) return yield* discovery.onIncomplete;
       }
     });
     yield* discoverBatches.pipe(

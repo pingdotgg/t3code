@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -93,7 +94,12 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     ) => Effect.Effect<void>;
     /** A real session was refused for missing or rejected credentials. */
     readonly reportAuthRejection: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
-    readonly getAuthRejections: (instanceId: ProviderInstanceId) => Effect.Effect<number>;
+    /** The instances of later rejections. */
+    readonly subscribeAuthRejections: Effect.Effect<
+      Stream.Stream<ProviderInstanceId>,
+      never,
+      Scope.Scope
+    >;
     readonly requestUrlAuthentication: (
       instanceId: ProviderInstanceId,
       action: AcpRegistryUrlAuthAction,
@@ -141,7 +147,7 @@ const make = Effect.gen(function* () {
   const pendingUrlAuthActions = yield* SubscriptionRef.make<
     ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
   >(new Map());
-  const authRejections = yield* Ref.make<ReadonlyMap<ProviderInstanceId, number>>(new Map());
+  const authRejections = yield* PubSub.unbounded<ProviderInstanceId>();
   const sessionMutationPermit = yield* Semaphore.make(1);
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
@@ -262,17 +268,6 @@ const make = Effect.gen(function* () {
         Stream.runForEach((entry) => onUpdate(entry.configuration, entry.revision)),
       );
 
-  const reportAuthRejection: AcpRegistryRuntimeCoordinator["Service"]["reportAuthRejection"] = (
-    instanceId,
-  ) =>
-    Ref.update(authRejections, (current) =>
-      new Map(current).set(instanceId, (current.get(instanceId) ?? 0) + 1),
-    );
-
-  const getAuthRejections: AcpRegistryRuntimeCoordinator["Service"]["getAuthRejections"] = (
-    instanceId,
-  ) => Ref.get(authRejections).pipe(Effect.map((current) => current.get(instanceId) ?? 0));
-
   const requestUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["requestUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.requestUrlAuthentication")(
       function* (instanceId, action) {
@@ -348,8 +343,14 @@ const make = Effect.gen(function* () {
     getLiveConfiguration,
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
-    reportAuthRejection,
-    getAuthRejections,
+    reportAuthRejection: Effect.fn("AcpRegistryRuntimeCoordinator.reportAuthRejection")(
+      function* (instanceId) {
+        yield* PubSub.publish(authRejections, instanceId);
+      },
+    ),
+    subscribeAuthRejections: PubSub.subscribe(authRejections).pipe(
+      Effect.map((subscription) => Stream.fromSubscription(subscription)),
+    ),
     requestUrlAuthentication,
     acceptUrlAuthentication,
     getUrlAuthAction,

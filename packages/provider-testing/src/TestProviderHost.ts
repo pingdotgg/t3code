@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
@@ -46,6 +47,7 @@ export const layer = (
         yield* fileSystem.makeDirectory(directory, { recursive: true }).pipe(Effect.orDie);
       }
       const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
+      const settingsChanges = yield* PubSub.unbounded<ServerSettings>();
       const credentials = new Map<string, Uint8Array>();
       const host = ProviderHost.ProviderHost.of({
         compatibility: options.compatibility ?? noCompatibilityPolicy,
@@ -60,7 +62,9 @@ export const layer = (
           get: Ref.get(settings),
           withSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),
           changes: Stream.empty,
-          subscribe: Effect.succeed(Stream.empty),
+          subscribe: PubSub.subscribe(settingsChanges).pipe(
+            Effect.map((subscription) => Stream.fromSubscription(subscription)),
+          ),
         },
         shouldRunBackgroundWork: Effect.fn("ProviderHost.shouldRunBackgroundWork")(function () {
           return Effect.succeed(options.runBackgroundWork ?? true);
@@ -80,7 +84,11 @@ export const layer = (
       });
       return Context.make(ProviderHost.ProviderHost, host).pipe(
         Context.add(TestProviderHostSettings, {
-          set: (next) => Ref.set(settings, next),
+          set: (next) =>
+            Ref.set(settings, next).pipe(
+              Effect.andThen(PubSub.publish(settingsChanges, next)),
+              Effect.asVoid,
+            ),
         }),
       );
     }),
