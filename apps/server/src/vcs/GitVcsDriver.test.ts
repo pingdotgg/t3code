@@ -872,6 +872,15 @@ it.effect.each([
       ),
   },
   {
+    name: "HEAD now has a submodule in place of captured files",
+    reuses: true,
+    setup: ({ write }: CaptureIndexChange) => write("nested.txt", "beside it\n"),
+    change: ({ git }: CaptureIndexChange) =>
+      git(["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},nested`]).pipe(
+        Effect.andThen(git(["commit", "--quiet", "-m", "add submodule"])),
+      ),
+  },
+  {
     name: "an untracked repository switched to an unborn branch",
     reuses: false,
     setup: makeNestedRepository,
@@ -1062,6 +1071,7 @@ it.effect.each([
       const path = yield* Path.Path;
       const liveProcess = yield* VcsProcess.VcsProcess;
       let rebuilt = 0;
+      let matched: string | undefined;
       let afterPublish: Effect.Effect<void> = Effect.void;
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
@@ -1071,6 +1081,20 @@ it.effect.each([
               input.args.includes("read-tree")
             )
               rebuilt++;
+            if (
+              input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION &&
+              input.args.includes("check-ignore")
+            ) {
+              // Without --no-index Git scans the whole index for each path it is asked about.
+              if (!input.args.includes("--no-index")) assert.strictEqual(input.stdin, matched);
+              return liveProcess.run(input).pipe(
+                Effect.tap((result) =>
+                  Effect.sync(() => {
+                    matched = result.exitCode === 0 ? result.stdout : undefined;
+                  }),
+                ),
+              );
+            }
             const onStdoutChunk = input.onStdoutChunk;
             if (cutListing && onStdoutChunk && input.args.includes("diff-tree")) {
               return liveProcess.run({
@@ -2879,6 +2903,8 @@ it.effect("copies a checkpoint only while a capture would record the same files"
       "a captured file becoming ignored",
       write(".git/info/exclude", "*.log\nuntracked.txt\n"),
     );
+    yield* refusesAfter("an ignored file being staged", git(["add", "--force", "untracked.txt"]));
+    assert.isTrue(yield* copy(ordinal, { excludePaths }));
     // Git hashes a file whose stat is unchanged by the rules it was first hashed under.
     yield* git(["config", "core.autocrlf", "input"]);
     assert.isFalse(yield* copy(ordinal, { excludePaths }));
