@@ -3185,6 +3185,8 @@
   "3e18133e696d7e8c": "Paste as text",
   "f68ff0d3f701cb10": "Save privately",
   "be8d454af1a073e6": "The key was taken out of your draft. Paste it again to retry.",
+  "caa7eab3d2b45bf3": [["environment"], " is not connected."],
+  "db403fb62a8e472f": "Reconnect it, or choose another place to transcribe in Voice settings.",
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],

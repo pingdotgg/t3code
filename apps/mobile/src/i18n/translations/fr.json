@@ -3185,6 +3185,8 @@
   "3e18133e696d7e8c": "Coller comme texte",
   "f68ff0d3f701cb10": "Enregistrer en privé",
   "be8d454af1a073e6": "La clé a été retirée de votre brouillon. Collez-la à nouveau pour réessayer.",
+  "caa7eab3d2b45bf3": [["environment"], " n’est pas connecté."],
+  "db403fb62a8e472f": "Reconnectez-le ou choisissez un autre emplacement de transcription dans les Paramètres vocaux.",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
