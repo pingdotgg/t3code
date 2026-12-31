@@ -431,10 +431,13 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
+          const attemptId = loaded.providerTurn.runAttemptId;
           const runtimeMode =
-            storedMessage.scheduledTaskId === undefined
+            storedMessage.scheduledTaskId === undefined || attemptId === null
               ? undefined
-              : (yield* projections.getThread(input.threadId)).runtimeMode;
+              : (yield* projections.getThreadRecords(input.threadId, ["attempts"], {
+                  attemptIds: [attemptId],
+                })).attempts[0]?.startedModes?.runtimeMode;
           const message = withMessageReferences(
             storedMessage,
             loaded.session.value,

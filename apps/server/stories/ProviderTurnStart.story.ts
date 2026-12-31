@@ -715,6 +715,11 @@ describe("Regressions: Provider turn startup", () => {
         Story.when(Thread.setRuntimeMode(thread, "auto-accept-edits")),
         Story.when(Thread.send(thread, body, { scheduledTaskId })),
         Story.turnStarts(thread, /MARKER_SCHEDULED_BODY/),
+        // The running turn keeps the mode it started with.
+        Story.when(Thread.setRuntimeMode(thread, "full-access")),
+        Story.when(Thread.steer(thread, body, { scheduledTaskId })),
+        Story.call(Provider.steerTurn, { threadId: thread, text: /MARKER_SCHEDULED_BODY/ }),
+        Story.succeed(Provider.steerTurn),
       );
     },
   );
