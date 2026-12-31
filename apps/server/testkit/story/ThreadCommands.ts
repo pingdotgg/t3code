@@ -639,6 +639,21 @@ export const Thread = {
       }),
     ),
 
+  setDelegatedWakePolicy: (
+    parentThreadId: ThreadId,
+    child: ThreadId | number = 0,
+    completionWake: "always" | "settled_only" = "always",
+  ): CommandBuilder =>
+    delegatedTaskCommand("wake-policy", parentThreadId, child, (ctx, projection, taskId) =>
+      Effect.succeed({
+        type: "delegated_task.wake-policy" as const,
+        commandId: ctx.nextCommandId("wake-policy"),
+        parentThreadId: projection.thread.id,
+        taskId,
+        completionWake,
+      }),
+    ),
+
   respond: (
     threadId: ThreadId,
     requestId: string,
@@ -906,7 +921,7 @@ export const Thread = {
 };
 
 function delegatedTaskCommand(
-  action: "acknowledge" | "dispose" | "completeRemote",
+  action: "acknowledge" | "dispose" | "completeRemote" | "wake-policy",
   parentThreadId: ThreadId,
   child: ThreadId | number,
   build: (
