@@ -1685,11 +1685,49 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
   });
 }
 
+function looksLikeSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
+  return a.mimeType === b.mimeType && a.sizeBytes === b.sizeBytes && a.name === b.name;
+}
+
+const fileDigests = new WeakMap<DraftComposerAttachment, string>();
+
+/**
+ * Await before appending picked files: an edited file can keep its name and size, so only its
+ * contents tell it from a repeat. Reads files only when two look the same, so other picks never wait.
+ */
+export async function digestLookalikeFiles(
+  draftKey: string,
+  incoming: ReadonlyArray<DraftComposerAttachment>,
+): Promise<void> {
+  const files = [...getComposerDraftSnapshot(draftKey).attachments, ...incoming].filter(
+    (attachment) => attachment.type === "file",
+  );
+  const lookalikes = files.filter(
+    (file) =>
+      !fileDigests.has(file) &&
+      files.some((other) => other !== file && looksLikeSameAttachment(other, file)),
+  );
+  if (lookalikes.length === 0) return;
+  const { File } = await import("expo-file-system");
+  await Promise.all(
+    lookalikes.map(async (file) => {
+      try {
+        fileDigests.set(file, await new File(file.fileUri).digest("SHA-256"));
+      } catch (error) {
+        console.warn("[composer-attachments] could not compare a file", error);
+      }
+    }),
+  );
+}
+
 // Pasted images all share one name, so an image's bytes decide whether it is a repeat.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
-  if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
-  // When only one has a digest both stay: a repeat can be removed, a dropped edit goes unseen.
-  if (a.type === "file" && b.type === "file") return a.contentDigest === b.contentDigest;
+  if (!looksLikeSameAttachment(a, b)) return false;
+  if (a.type === "file" && b.type === "file") {
+    // Without both digests both stay: a repeat can be removed, a dropped edit goes unseen.
+    const digest = fileDigests.get(a);
+    return digest !== undefined && digest === fileDigests.get(b);
+  }
   if (a.type !== "image" || b.type !== "image") return true;
   if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
     return a.contentDigest === b.contentDigest;

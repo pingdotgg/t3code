@@ -98,7 +98,13 @@ const composerDraftFileMocks = vi.hoisted(() => {
       parentDirectory = null;
       uri = "file:///documents/attachment.png";
 
+      constructor(readonly source?: unknown) {}
+
       create() {}
+
+      async digest() {
+        return String(this.source).includes("edited") ? "digest-edited" : "digest-original";
+      }
 
       async copy() {}
 
@@ -199,6 +205,7 @@ import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
+  digestLookalikeFiles,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
   clearComposerDraftContent,
@@ -972,30 +979,19 @@ describe("mobile composer drafts", () => {
       [draftKey]: { text: "", attachments: [makeVideo("held")] },
     });
 
-    expect(
-      appendComposerDraftAttachments(draftKey, [makeVideo("again"), makeVideo("again-2")]),
-    ).toBe(0);
+    // An edited file can keep its name and size, so only its contents tell it from a repeat.
+    const picked = [makeVideo("again"), makeVideo("edited"), makeVideo("again-2")];
+    await digestLookalikeFiles(draftKey, picked);
+    expect(appendComposerDraftAttachments(draftKey, picked)).toBe(0);
     expect(appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments).toEqual([
       makeVideo("held"),
+      makeVideo("edited"),
     ]);
     await cleanup.promise;
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(makeVideo("again").fileUri);
 
     appendComposerDraftAttachments(draftKey, [makeVideo("restored")], { restore: true });
-    expect(appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments).toHaveLength(2);
-
-    // An edited file can keep its name and size, so only the content digest catches a repeat.
-    const makePicked = (id: string, contentDigest: string) => ({ ...makeVideo(id), contentDigest });
-    const pickedKey = "new-task:environment-1:project-picked";
-    appendComposerDraftAttachments(pickedKey, [
-      makeVideo("shared-without-digest"),
-      makePicked("first", "digest-first"),
-      makePicked("edited", "digest-edited"),
-      makePicked("first-again", "digest-first"),
-    ]);
-    expect(
-      appAtomRegistry.get(composerDraftsAtom)[pickedKey]?.attachments.map(({ id }) => id),
-    ).toEqual(["shared-without-digest", "first", "edited"]);
+    expect(appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments).toHaveLength(3);
 
     // Every native paste is named pasted-image.png, so only the bytes tell two pastes apart.
     const makePaste = (id: string, base64: string) => ({

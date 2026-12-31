@@ -14,6 +14,7 @@ import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
+  digestLookalikeFiles,
   getComposerDraftSnapshot,
   releaseUnusedComposerAttachmentFiles,
 } from "./use-composer-drafts";
@@ -45,6 +46,8 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       result: { attachments: ReadonlyArray<DraftComposerAttachment>; error: string | null },
       scope: QuestionAttachmentScope,
     ) => {
+      const compared = currentDestination();
+      if (compared !== null) await digestLookalikeFiles(compared, result.attachments);
       const target = currentDestination();
       if (target === null || (target === key && !scope.isActive())) {
         await releaseUnusedComposerAttachmentFiles(result.attachments);

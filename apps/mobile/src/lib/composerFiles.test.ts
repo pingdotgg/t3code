@@ -73,10 +73,6 @@ vi.mock("expo-file-system", () => {
       return mocks.readBase64(this.uri);
     }
 
-    async digest(): Promise<string> {
-      return `digest of ${this.uri.split("/").at(-1)}`;
-    }
-
     delete(): void {
       mocks.delete(this.uri);
     }
@@ -364,7 +360,6 @@ describe("composer file attachments", () => {
             mimeType: "video/quicktime",
             sizeBytes: video.fileSize,
             fileUri: "file:///documents/t3-composer-attachments/attachment-id-clip.mov",
-            contentDigest: "digest of attachment-id-clip.mov",
           },
         ],
         error: null,
@@ -619,7 +614,6 @@ describe("composer file attachments", () => {
           mimeType: "application/pdf",
           sizeBytes: 42,
           fileUri: "file:///documents/t3-composer-attachments/attachment-id-report.pdf",
-          contentDigest: "digest of attachment-id-report.pdf",
         },
       ],
       error: null,
@@ -656,7 +650,6 @@ describe("composer file attachments", () => {
           mimeType: "video/mp4",
           sizeBytes: 620_992,
           fileUri: "file:///documents/t3-composer-attachments/attachment-id-preview-h264.mp4",
-          contentDigest: "digest of attachment-id-preview-h264.mp4",
         },
       ],
       error: null,
@@ -751,7 +744,6 @@ describe("composer file attachments", () => {
           mimeType: "application/pdf",
           sizeBytes: 42,
           fileUri: "file:///documents/t3-composer-attachments/attachment-id-report.pdf",
-          contentDigest: "digest of attachment-id-report.pdf",
         },
       ],
       error: null,

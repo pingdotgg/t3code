@@ -85,7 +85,10 @@ import {
   removePersistedComposerAttachmentFile,
 } from "../../lib/composerImages";
 import { useNewSession } from "../../state/assets";
-import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
+import {
+  appendComposerDraftAttachments,
+  digestLookalikeFiles,
+} from "../../state/use-composer-drafts";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
 import { zipDownloadTimeLeft } from "./zipFile";
@@ -771,6 +774,7 @@ async function addZipEntry(
       sizeBytes: entry.sizeBytes,
       maxBytes: input.maxBytes,
     });
+    await digestLookalikeFiles(input.draftKey, [attachment]);
     if (signal.aborted) {
       await removePersistedComposerAttachmentFile(attachment.fileUri);
       signal.throwIfAborted();

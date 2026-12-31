@@ -28,6 +28,7 @@ import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
+  digestLookalikeFiles,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
   type ComposerDraftInsertion,
@@ -70,6 +71,7 @@ export function useComposerAttachmentActions(props: {
     prepared: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ): Promise<{ readonly rejected: number; readonly problems: ReadonlyArray<string> }> => {
+    await digestLookalikeFiles(operation.draftKey(), prepared);
     if (operation.signal.aborted) {
       await removeFiles(prepared);
       return { rejected: 0, problems: [] };
