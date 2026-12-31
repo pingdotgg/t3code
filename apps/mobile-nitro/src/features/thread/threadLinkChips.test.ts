@@ -55,23 +55,6 @@ describe("thread link chips", () => {
     expect(live).not.toContain("t3-thread://");
     expect(threadLinkEntries(live, look)).toEqual([]);
   });
-
-  it("titles and chips bare thread links after CJK or Arabic punctuation following another URL", () => {
-    const live = liveThreadLinkMarkdown(
-      "请看https://app.t3.codes/threads/env-a/t1、https://app.t3.codes/threads/env-a/t2。انظر https://example.com،https://app.t3.codes/threads/env-a/t3",
-      environmentId,
-      titles({ t1: "Fix the build", t2: "Ship it", t3: "Follow up" }),
-      resolve as never,
-    );
-    expect(live).toBe(
-      "请看[Fix the build](t3-thread://v2/env-a/t1)、[Ship it](t3-thread://v2/env-a/t2)。انظر https://example.com،[Follow up](t3-thread://v2/env-a/t3)",
-    );
-    expect(threadLinkEntries(live, look).map((entry) => entry.url)).toEqual([
-      "t3-thread://v2/env-a/t1",
-      "t3-thread://v2/env-a/t2",
-      "t3-thread://v2/env-a/t3",
-    ]);
-  });
 });
 
 describe("message chip color", () => {

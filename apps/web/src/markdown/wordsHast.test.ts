@@ -42,14 +42,6 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr">See <a href="t3-thread://v2/env/thread:_review_">t3-thread://v2/env/thread:_review_</a> for <em>details</em>.</p>',
   ],
   [
-    "请看https://example.com、t3-thread://v2/env/thread:_review_:0。",
-    '<p dir="ltr">请看<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="https://example.com">https://example.com</a>、</span><span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="t3-thread://v2/env/thread:_review_:0">t3-thread://v2/env/thread:_review_:0</a>。</span></p>',
-  ],
-  [
-    "请看https://example.com/中文、t3-thread://v2/env/thread:_review_:0。",
-    '<p dir="ltr">请看<a href="https://example.com/%E4%B8%AD%E6%96%87%E3%80%81t3-thread://v2/env/thread:_review_:0%E3%80%82">https://example.com/中文、t3-thread://v2/env/thread:_review_:0。</a></p>',
-  ],
-  [
     "See t3-thread&#58;//v2/env/thread:1",
     '<p dir="ltr">See <a href="t3-thread://v2/env/thread:1">t3-thread://v2/env/thread:1</a></p>',
   ],

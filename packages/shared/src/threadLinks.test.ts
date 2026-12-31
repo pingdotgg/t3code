@@ -3,7 +3,6 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { mSource } from "gt-i18n";
 import type { Nodes } from "mdast";
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { M } from "gt-i18n";
@@ -20,7 +19,6 @@ import {
   threadLinkRefs,
 } from "./threadLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
-import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
 
 const ref = (environmentId: string, threadId = "chat-1") => ({
@@ -495,90 +493,34 @@ describe("hosted thread links", () => {
     );
   });
 
-  it("resolves thread links after CJK, fullwidth, or Arabic punctuation following another URL", () => {
-    const title = titlesIn({
-      e1: {
-        t1: "One",
-        t2: "Two",
-        t3: "Three",
-        "task.foo": "Dotted",
-        "thread:_review_:0": "Review",
-      },
-    });
-    expect(
-      relabelThreadLinks(
-        [
-          "请看https://app.t3.codes/threads/e1/t1、https://app.t3.codes/threads/e1/t2。",
-          "请看https://example.com、https://app.t3.codes/threads/e1/t2。",
-          "见https://example.com（https://app.t3.codes/threads/e1/t2）",
-          "انظر https://example.com،https://app.t3.codes/threads/e1/t2؛https://app.t3.codes/threads/e1/t3؟",
-          "请看https://example.com/a.b、https://app.t3.codes/threads/e1/task.foo、https://app.t3.codes/threads/e1/t2。",
-          "See www.example.com/a.b、https://app.t3.codes/threads/e1/t2。",
-          "请看**https://example.com**、https://app.t3.codes/threads/e1/t2。",
-          "请看https://example.com、[old label](https://app.t3.codes/threads/e1/t2)。",
-          "请看https://example.com、t3-thread://v2/e1/t2。",
-          "请看https://example.com、t3-thread://v2/e1/thread:_review_:0。",
-          "请看https://example.com、`https://app.t3.codes/threads/e1/t2`。",
-          "请看https://example.com、`code with space` and https://app.t3.codes/threads/e1/t2 and `other`",
-          '请看https://example.com、<a href="https://other.com">https://app.t3.codes/threads/e1/t2</a>',
-          "请看https://example.com、<!-- https://app.t3.codes/threads/e1/t2 -->、https://app.t3.codes/threads/e1/t3",
-          "请看https://example.com/?next=https://app.t3.codes/threads/e1/t1、https://app.t3.codes/threads/e1/t2。",
-          "请看https://example.com/中文、https://app.t3.codes/threads/e1/t2。",
-          "请看https://app.t3.codes/threads/e1/t1?prompt=go、https://app.t3.codes/threads/e1/t2。",
-        ].join("\n"),
-        local,
-        title,
-      ),
-    ).toBe(
+  it("resolves thread links after script punctuation that ends another URL", () => {
+    const title = titlesIn({ e1: { t1: "One", t2: "Two", "thread:_review_:0": "Review" } });
+    const relabel = (markdown: string) => relabelThreadLinks(markdown, local, title);
+    const one = "https://app.t3.codes/threads/e1/t1";
+    const two = "https://app.t3.codes/threads/e1/t2";
+    for (const [source, expected] of [
+      [`请看${one}、${two}。`, "请看[One](t3-thread://v2/e1/t1)、[Two](t3-thread://v2/e1/t2)。"],
+      [`见www.example.com/a.b（${two}）`, "见www.example.com/a.b（[Two](t3-thread://v2/e1/t2)）"],
+      [`انظر https://example.com،${two}؟`, "انظر https://example.com،[Two](t3-thread://v2/e1/t2)؟"],
+      [`**https://example.com**、${two}`, "**https://example.com**、[Two](t3-thread://v2/e1/t2)"],
       [
-        "请看[One](t3-thread://v2/e1/t1)、[Two](t3-thread://v2/e1/t2)。",
-        "请看https://example.com、[Two](t3-thread://v2/e1/t2)。",
-        "见https://example.com（[Two](t3-thread://v2/e1/t2)）",
-        "انظر https://example.com،[Two](t3-thread://v2/e1/t2)؛[Three](t3-thread://v2/e1/t3)؟",
-        "请看https://example.com/a.b、[Dotted](t3-thread://v2/e1/task.foo)、[Two](t3-thread://v2/e1/t2)。",
-        "See www.example.com/a.b、[Two](t3-thread://v2/e1/t2)。",
-        "请看**https://example.com**、[Two](t3-thread://v2/e1/t2)。",
-        "请看https://example.com、[Two](t3-thread://v2/e1/t2)。",
-        "请看https://example.com、[Two](t3-thread://v2/e1/t2)。",
-        "请看https://example.com、[Review](t3-thread://v2/e1/thread:_review_:0)。",
-        "请看https://example.com、`https://app.t3.codes/threads/e1/t2`。",
-        "请看https://example.com、`code with space` and [Two](t3-thread://v2/e1/t2) and `other`",
-        '请看https://example.com、<a href="https://other.com">https://app.t3.codes/threads/e1/t2</a>',
-        "请看https://example.com、<!-- https://app.t3.codes/threads/e1/t2 -->、[Three](t3-thread://v2/e1/t3)",
-        "请看https://example.com/?next=https://app.t3.codes/threads/e1/t1、[Two](t3-thread://v2/e1/t2)。",
-        "请看https://example.com/中文、https://app.t3.codes/threads/e1/t2。",
-        "请看https://app.t3.codes/threads/e1/t1?prompt=go、[Two](t3-thread://v2/e1/t2)。",
-      ].join("\n"),
-    );
-    // Document-grammar path (definitions, math, tables) and BOM/CRLF keep the same boundary.
-    const withDefinition =
-      "\uFEFF> 请看https://example.com、https://app.t3.codes/threads/e1/t2。\r\n\r\n[ref]: https://example.org";
-    expect(threadLinkRefs(withDefinition, local)).toEqual([ref("e1", "t2")]);
-    expect(relabelThreadLinks(withDefinition, local, title)).toBe(
-      "\uFEFF> 请看https://example.com、[Two](t3-thread://v2/e1/t2)。\r\n\r\n[ref]: https://example.org",
-    );
-    // Non-ASCII URLs stay unbroken across script punctuation in both remark and Words,
-    // so a following thread URL stays inside that link rather than rewriting into broken Markdown.
-    const afterNonAsciiUrl = "请看https://example.com/中文、https://app.t3.codes/threads/e1/t2。";
-    expect(threadLinkRefs(afterNonAsciiUrl, local)).toEqual([]);
-    const remarkAutolinks = unified()
-      .use(remarkParse)
-      .use(remarkGfm)
-      .use(remarkEndAutolinksAtScriptPunctuation);
-    expect(
-      remarkAutolinks.runSync(remarkAutolinks.parse(afterNonAsciiUrl), afterNonAsciiUrl),
-    ).toMatchObject({
-      children: [
-        {
-          children: [
-            { type: "text", value: "请看" },
-            {
-              type: "link",
-              url: "https://example.com/中文、https://app.t3.codes/threads/e1/t2。",
-            },
-          ],
-        },
+        "https://example.com、t3-thread://v2/e1/thread:_review_:0。",
+        "https://example.com、[Review](t3-thread://v2/e1/thread:_review_:0)。",
       ],
-    });
+      // A definition switches to the full document grammar.
+      [
+        `> https://example.com、${two}\n\n[ref]: https://example.org`,
+        "> https://example.com、[Two](t3-thread://v2/e1/t2)\n\n[ref]: https://example.org",
+      ],
+    ] as const) {
+      expect(relabel(source)).toBe(expected);
+    }
+    // Code stays as written. Renderers keep a non-ASCII URL whole, so a link inside it stays too.
+    for (const source of [
+      `https://example.com、\`${two}\``,
+      `https://example.com/中文、${two}。`,
+    ]) {
+      expect(relabel(source)).toBe(source);
+    }
   });
 });

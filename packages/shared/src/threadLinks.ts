@@ -305,9 +305,9 @@ const isScriptPunctuationCode = (code: Code) =>
   code <= 0xffef &&
   SCRIPT_PUNCTUATION.test(String.fromCharCode(code));
 
-// Match `scriptPunctuationAfterAscii` (`remarkEndAutolinksAtScriptPunctuation` and Words'
-// `autolinkBoundaries`): end ASCII bare URLs at script punctuation while keeping non-ASCII
-// URLs unbroken so relabeling never rewrites `[title](t3-thread://...)` inside a single `<a>`.
+// Renderers end a bare URL where its ASCII text meets script punctuation
+// (`scriptPunctuationAfterAscii`). Showing GFM's tokenizer an end of file there does the same in
+// one pass. The URL is read by nested attempts and checks, so each of those is wrapped too.
 function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
   return {
     ...construct,
@@ -416,6 +416,19 @@ const withScriptPunctuation = (rule: Construct) =>
     : rule;
 const scriptPunctuationExtensions = mapTextConstructs(extensions, withScriptPunctuation);
 const scriptPunctuationWithoutEmail = mapTextConstructs(withoutEmail, withScriptPunctuation);
+// The wrapped rules are slower, so only text where a URL meets such a mark uses them.
+const URL_BEFORE_SCRIPT_PUNCTUATION = new RegExp(
+  `(?:https?://|www\\.)[!-~]+${SCRIPT_PUNCTUATION.source}`,
+  "iu",
+);
+
+function parserExtensions(source: string) {
+  const email = source.includes("@");
+  if (URL_BEFORE_SCRIPT_PUNCTUATION.test(source)) {
+    return email ? scriptPunctuationExtensions : scriptPunctuationWithoutEmail;
+  }
+  return email ? extensions : withoutEmail;
+}
 
 // For long unformatted paragraphs use the parser's own trigger characters. A GFM web
 // address starts with a scheme or www, so ordinary words starting in h or w are cheap.
@@ -453,16 +466,7 @@ const blocks = markdown.configure([
 
 function* threadLinkNodes(source: string) {
   const nodes: InlineNode[] = [];
-  const hasScriptPunctuation = SCRIPT_PUNCTUATION.test(source);
-  const parser = parse({
-    extensions: source.includes("@")
-      ? hasScriptPunctuation
-        ? scriptPunctuationExtensions
-        : extensions
-      : hasScriptPunctuation
-        ? scriptPunctuationWithoutEmail
-        : withoutEmail,
-  });
+  const parser = parse({ extensions: parserExtensions(source) });
   // Use the renderer's full document grammar for definitions and math blocks.
   if (
     source.includes("]:") ||

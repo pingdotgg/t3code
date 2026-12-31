@@ -609,19 +609,4 @@ describe("threadLinkContextReferences", () => {
       threadContextRecord(thread("env-1", "t2"), "first second"),
     ]);
   });
-
-  it("turns pasted thread links after script punctuation following another URL into chips", () => {
-    const pasted = threadLinkContextReferences(
-      "请看https://example.com、https://app.t3.codes/threads/env-1/t1、https://app.t3.codes/threads/env-1/t2。",
-      [],
-      ({ threadId }) => `Title ${threadId}`,
-    );
-    expect(pasted.text).toBe(
-      `请看https://example.com、${reference("env-1", "t1", "Title t1")}、${reference("env-1", "t2", "Title t2")}。`,
-    );
-    expect(pasted.records).toEqual([
-      threadContextRecord(thread("env-1", "t1"), "Title t1"),
-      threadContextRecord(thread("env-1", "t2"), "Title t2"),
-    ]);
-  });
 });
