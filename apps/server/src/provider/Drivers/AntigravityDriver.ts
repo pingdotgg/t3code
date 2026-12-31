@@ -126,13 +126,16 @@ const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
  * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
  * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
  * T3's own address for a server differs per worktree, so its name counts there.
+ * agy also gives every session the folders of all others in its process, with their rules and hooks.
  */
 const sharedProcessKey = (
   executable: AntigravityInstallation.AntigravityExecutable,
   { process, session }: ReturnType<typeof splitSessionEnvironment>,
   mcpServers: ReadonlyArray<McpServer>,
+  folders: ReadonlyArray<string>,
 ) =>
   JSON.stringify([
+    folders,
     executable.executablePath,
     executable.version,
     process,
@@ -873,11 +876,15 @@ export const AntigravityDriver: ProviderDriver<
               threadId: shared.session.T3CODE_THREAD_ID,
               connect: sharedProcesses
                 .connect({
-                  key: sharedProcessKey(executable, shared, mcpServers),
+                  key: sharedProcessKey(executable, shared, mcpServers, [
+                    runtimeInput.cwd,
+                    ...(runtimeInput.additionalDirectories ?? []),
+                    ...(runtimeInput.extraRoots ?? []),
+                  ]),
                   start: startSharedProcess(
                     spawnAcpAgent,
-                    // The process outlives this thread, so it must not hold on to its worktree.
-                    { ...spawn, cwd: profileDirectory, env: shared.process },
+                    // agy adds the folder it starts in to every session's workspaces.
+                    { ...spawn, env: shared.process },
                     profileMcpLogFile,
                   ),
                   onSession: ({ shell }, sessionId) =>

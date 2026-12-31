@@ -606,12 +606,20 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const h = yield* makeHarness();
         h.controls.selected = yield* h.makeExecutable("1.6.7", { agentVersion: "1.6.7" });
         const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
-        for (const name of ["worktree", "main"]) {
+        const worktree = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-worktree-" });
+        const main = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-main-" });
+        for (const { name, cwd, extraRoots } of [
+          { name: "worktree", cwd: worktree, extraRoots: [] },
+          { name: "main", cwd: main, extraRoots: [] },
+          { name: "main-again", cwd: main, extraRoots: [] },
+          { name: "main-and-worktree", cwd: main, extraRoots: [worktree] },
+        ]) {
           const threadId = ThreadId.make(`thread-antigravity-${name}`);
           const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode: "approval-required",
             interactionMode: "default",
-            cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: `t3-ag-${name}-` }),
+            cwd,
+            workspace: { folders: [], extraRoots },
           });
           const session = yield* h.instance.orchestrationAdapter.openSession({
             threadId,
@@ -623,8 +631,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }
         expect(
           (yield* h.readRequests).filter((request) => request.method === "session/new"),
-        ).toHaveLength(2);
-        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(2);
+        ).toHaveLength(4);
+        expect(h.launches.filter((launch) => launch.agent).map((launch) => launch.cwd)).toEqual([
+          worktree,
+          main,
+          main,
+        ]);
       }),
   );
 
