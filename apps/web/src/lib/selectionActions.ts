@@ -160,9 +160,16 @@ export function observeSelectionActions({
     }, delay);
   };
   const onContextMenu = (event: PointerEvent) => {
+    // Android Chrome sends another one when a handle is let go. A new press or key would have
+    // cleared touchSelection first.
+    const handleReleased = touchSelection;
     cancel();
     onDismiss("interaction");
-    if (event.pointerType !== "touch" || !canHandleTouchSelection?.(event.target)) return;
+    if (
+      !handleReleased &&
+      (event.pointerType !== "touch" || !canHandleTouchSelection?.(event.target))
+    )
+      return;
     // The desktop app's edit menu opens over the selection handles. In a browser this event also
     // brings up the native Copy bar, which has to stay.
     if (isElectron) event.preventDefault();

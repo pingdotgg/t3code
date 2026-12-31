@@ -1997,6 +1997,8 @@ it("offers Cite after a touch long press and follows selection handle changes", 
   });
   selection.extend(reply.firstChild!, 12);
   await changed;
+  // Android Chrome sends another contextmenu when the handle is let go.
+  reply.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true }));
   await expect.element(cite).toBeVisible();
   await userEvent.click(cite);
   await expect.element(page.getByLabelText("Comment on selected text")).toHaveFocus();
