@@ -11,7 +11,11 @@ import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComp
 import * as Schema from "effect/Schema";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
-import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
+import {
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+  pullRequestSearchKey,
+} from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -383,57 +387,27 @@ export type PullRequestSavedViewScope = Pick<
   "environmentId" | "controls" | "query"
 >;
 
-const normalizeCaseOnly = (value: string) => value.normalize("NFC").toLowerCase();
-
-/** A stable key for the query and menu filters that define a pull-request list. */
-export function pullRequestViewFilterKey(
-  query: string,
-  menuFilters: PullRequestListFilters,
-): string {
-  const normalize = (value: string) => value.toLowerCase();
-  const parsed = parsePullRequestQuery(query);
-  const filters = combinePullRequestFilters(menuFilters, parsed.filters);
-  const labels = [...(menuFilters.labels ?? []), ...(parsed.filters.labels ?? [])];
-  const excludedLabels = [
-    ...(menuFilters.excludedLabels ?? []),
-    ...(parsed.filters.excludedLabels ?? []),
-  ];
-  const normalizedLabels = labels
-    .map((group) => [...new Set(group.map((label) => label.trim()))].sort())
-    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
-    .filter(
-      (group, index, sorted) =>
-        index === 0 || JSON.stringify(group) !== JSON.stringify(sorted[index - 1]),
-    );
-  const author = filters.author?.trim();
-  return JSON.stringify([
-    normalizeCaseOnly(parsed.text),
-    filters.draft,
-    filters.review,
-    filters.checks,
-    author === undefined ? undefined : /^@?me$/i.test(author) ? "me" : normalize(author),
-    normalizedLabels.length > 0 ? normalizedLabels : undefined,
-    excludedLabels.length > 0
-      ? [...new Set(excludedLabels.map((label) => label.trim()))].sort()
-      : undefined,
-  ]);
-}
-
 export function pullRequestViewMatches(
   view: PullRequestSavedViewScope,
   scope: PullRequestSavedViewScope,
 ) {
-  const key = ({ environmentId, controls, query }: PullRequestSavedViewScope) => {
-    return JSON.stringify([
+  const key = ({ environmentId, controls, query }: PullRequestSavedViewScope) =>
+    JSON.stringify([
       environmentId,
+      pullRequestSearchKey(query, controls.filters.author),
       controls.state,
       controls.involvement,
       controls.sort,
       controls.projectId,
       controls.projectEnvironmentId,
-      pullRequestViewFilterKey(query, controls.filters),
+      controls.filters.draft,
+      controls.filters.review,
+      controls.filters.checks,
+      controls.filters.labels
+        ?.map((group) => [...group].sort())
+        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+      controls.filters.excludedLabels ? [...controls.filters.excludedLabels].sort() : undefined,
     ]);
-  };
   return key(view) === key(scope);
 }
 

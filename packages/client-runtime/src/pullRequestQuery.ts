@@ -207,6 +207,24 @@ export function boundPullRequestFilters(filters: PullRequestListFilters): PullRe
   };
 }
 
+/**
+ * What a saved view compares of its query and menu author: case and `@me` for `me` change no
+ * results, so they do not count. Labels keep their spelling, and every other edit counts, even to
+ * qualifiers the list ignores: a match hides "Update saved view", so it could not be saved.
+ */
+export function pullRequestSearchKey(query: string, menuAuthor: string | undefined): string {
+  const { labels, excludedLabels } = parsePullRequestQuery(query).filters;
+  return JSON.stringify([
+    query
+      .trim()
+      .toLowerCase()
+      .replace(/(^|\s)author:@me(?=\s|$)/g, "$1author:me"),
+    labels,
+    excludedLabels,
+    menuAuthor === undefined ? undefined : authorKey(menuAuthor),
+  ]);
+}
+
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */
 const MENU_QUALIFIERS = ["author", "draft", "review", "checks"] as const;
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];

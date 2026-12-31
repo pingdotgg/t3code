@@ -23,53 +23,15 @@ const preferences = {
 } as const satisfies PullRequestListPreferences;
 
 describe("saved PR views", () => {
-  it("matches case-only query and filter edits", () => {
-    for (const [savedQuery, currentQuery] of [
-      ["Fix Bug", "fix bug"],
-      ["author:@me", "author:me"],
-    ]) {
-      const saved = {
-        id: "view",
-        name: "Fixes",
-        preferences: pullRequestListPreferences({ ...preferences, q: savedQuery }),
-      };
-      expect(PULL_REQUEST_SAVED_VIEWS.matches(saved, { ...preferences, q: currentQuery })).toBe(
-        true,
-      );
-    }
-    expect(
-      PULL_REQUEST_SAVED_VIEWS.matches(
-        {
-          id: "view",
-          name: "Fixes",
-          preferences: pullRequestListPreferences({
-            ...preferences,
-            author: "Alice",
-          }),
-        },
-        { ...preferences, author: "alice" },
-      ),
-    ).toBe(true);
-  });
-
-  it("keeps label case changes modified", () => {
-    const saved = {
+  it("stays selected when only the case of the query and author changes", () => {
+    const view = {
       id: "view",
-      name: "Docs",
-      preferences: pullRequestListPreferences({ ...preferences, labels: ["Bug"] }),
+      name: "Fixes",
+      preferences: pullRequestListPreferences({ ...preferences, q: "Fix Bug", author: "Alice" }),
     };
-    expect(PULL_REQUEST_SAVED_VIEWS.matches(saved, { ...preferences, labels: ["bug"] })).toBe(
-      false,
-    );
-  });
-
-  it("keeps accent changes in the query modified", () => {
-    const saved = {
-      id: "view",
-      name: "Spanish",
-      preferences: pullRequestListPreferences({ ...preferences, q: "espanol" }),
-    };
-    expect(PULL_REQUEST_SAVED_VIEWS.matches(saved, { ...preferences, q: "español" })).toBe(false);
+    const current = { ...preferences, q: "fix bug", author: "alice" };
+    expect(PULL_REQUEST_SAVED_VIEWS.matches(view, current)).toBe(true);
+    expect(PULL_REQUEST_SAVED_VIEWS.matches(view, { ...current, q: "fix bugs" })).toBe(false);
   });
 
   it("replaces all filters while preserving the selected PR", () => {

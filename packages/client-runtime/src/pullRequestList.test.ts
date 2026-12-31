@@ -89,50 +89,18 @@ describe("filterPullRequestList", () => {
 });
 
 describe("pullRequestViewMatches", () => {
-  const scope = (query: string, filters: PullRequestListControls["filters"] = {}) => ({
-    environmentId: null,
-    controls: { ...DEFAULT_PR_LIST_CONTROLS, filters },
-    query,
-  });
-
-  it("ignores case-only query and filter edits", () => {
-    expect(pullRequestViewMatches(scope("Fix Bug"), scope("fix bug"))).toBe(true);
-    expect(pullRequestViewMatches(scope("author:@me"), scope("author:me"))).toBe(true);
-    expect(
-      pullRequestViewMatches(scope("", { author: "Alice" }), scope("", { author: "alice" })),
-    ).toBe(true);
-  });
-
-  it("keeps label case changes modified", () => {
-    expect(pullRequestViewMatches(scope("label:Bug"), scope("label:bug"))).toBe(false);
-    expect(
-      pullRequestViewMatches(scope("", { labels: [["Bug"]] }), scope("", { labels: [["bug"]] })),
-    ).toBe(false);
-    expect(
-      pullRequestViewMatches(
-        scope("", { excludedLabels: ["Bug"] }),
-        scope("", { excludedLabels: ["bug"] }),
-      ),
-    ).toBe(false);
-  });
-
-  it("preserves typed label spelling alongside menu filters", () => {
-    const menuFilters = { labels: [["Bug"]] };
-    expect(
-      pullRequestViewMatches(scope("label:Bug", menuFilters), scope("label:bug", menuFilters)),
-    ).toBe(false);
-    expect(pullRequestViewMatches(scope("label:Bug", menuFilters), scope("", menuFilters))).toBe(
-      true,
-    );
-    expect(
-      pullRequestViewMatches(
-        scope("-label:Bug", { excludedLabels: ["Bug"] }),
-        scope("-label:bug", { excludedLabels: ["Bug"] }),
-      ),
-    ).toBe(false);
-  });
-
-  it("keeps accent changes in the query modified", () => {
-    expect(pullRequestViewMatches(scope("espanol"), scope("español"))).toBe(false);
+  it.each([
+    ["Fix Bug", "fix bug", true],
+    ["author:@me", "Author:me", true],
+    ["label:Bug", "label:bug", false],
+    ["espanol", "español", false],
+    ["fix", "fix repo:t3code", false],
+  ])("compares the saved query %j with %j", (saved, current, matches) => {
+    const scope = (query: string, author: string) => ({
+      environmentId: null,
+      controls: { ...DEFAULT_PR_LIST_CONTROLS, filters: { author } },
+      query,
+    });
+    expect(pullRequestViewMatches(scope(saved, "Alice"), scope(current, "alice"))).toBe(matches);
   });
 });
