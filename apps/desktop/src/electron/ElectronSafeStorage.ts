@@ -75,13 +75,34 @@ const isLinuxKeyringCiphertext = (ciphertext: Buffer) =>
     .subarray(0, LINUX_KEYRING_CIPHERTEXT_PREFIX.length)
     .equals(LINUX_KEYRING_CIPHERTEXT_PREFIX);
 
+// Some sessions never show the unlock prompt, so a locked keyring may never answer. Report it as
+// unavailable after a while, and to every later caller until it does answer.
+const makeLinuxKeyringAvailability = () => {
+  let unanswered = false;
+  const probe = Effect.tryPromise({
+    try: () =>
+      Electron.safeStorage
+        .encryptStringAsync("probe")
+        .then(isLinuxKeyringCiphertext)
+        .finally(() => (unanswered = false)),
+    catch: (cause) => new ElectronSafeStorageAvailabilityError({ cause }),
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "20 seconds",
+      orElse: () => {
+        unanswered = true;
+        return Effect.logWarning("The system keyring did not answer. It may be locked.").pipe(
+          Effect.as(false),
+        );
+      },
+    }),
+  );
+  return Effect.suspend(() => (unanswered ? Effect.succeed(false) : probe));
+};
+
 // The sync API blocks the Linux main loop while a locked keyring waits to be unlocked.
 const makeLinux = () => ({
-  isEncryptionAvailable: Effect.tryPromise({
-    try: async () =>
-      isLinuxKeyringCiphertext(await Electron.safeStorage.encryptStringAsync("probe")),
-    catch: (cause) => new ElectronSafeStorageAvailabilityError({ cause }),
-  }),
+  isEncryptionAvailable: makeLinuxKeyringAvailability(),
   encryptString: Effect.fn("ElectronSafeStorage.encryptString")(function (value: string) {
     return Effect.tryPromise({
       try: async () => {
