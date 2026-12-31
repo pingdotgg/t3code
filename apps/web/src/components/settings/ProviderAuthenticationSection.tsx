@@ -275,7 +275,10 @@ export function ProviderAuthenticationSection({
     const confirmed = await ensureLocalApi().dialogs.confirm(
       note === null ? question : `${question} ${m(note)}`,
     );
-    if (confirmed && (await run("signOut", () => logout({ environmentId, input: providerSignOutInput(provider) })))) {
+    if (
+      confirmed &&
+      (await run("signOut", () => logout({ environmentId, input: providerSignOutInput(provider) })))
+    ) {
       toastManager.add({ type: "success", title: gt`Signed out of ${{ provider: name }}` });
     }
   }

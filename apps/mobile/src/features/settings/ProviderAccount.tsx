@@ -253,7 +253,11 @@ export function ProviderAccount({
         text: gt`Sign out`,
         style: "destructive",
         onPress: () => {
-          void run(() => (signOutOfAgent ? logoutAgent(target) : logout({ environmentId, input: providerSignOutInput(provider) }))).then((done) => {
+          void run(() =>
+            signOutOfAgent
+              ? logoutAgent(target)
+              : logout({ environmentId, input: providerSignOutInput(provider) }),
+          ).then((done) => {
             if (done && signOutOfAgent) setSignedOutOfAgent(true);
           });
         },

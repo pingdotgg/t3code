@@ -422,9 +422,7 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
     yield* stopSessions;
     // By id, so an account that signed in meanwhile stays.
     yield* bounded(
-      server.withConnection((connection) =>
-        connection.client.credential.remove({ credentialID }),
-      ),
+      server.withConnection((connection) => connection.client.credential.remove({ credentialID })),
     );
     return "Signed out of OpenCode.";
   }, Effect.ensuring(options.onChanged));
