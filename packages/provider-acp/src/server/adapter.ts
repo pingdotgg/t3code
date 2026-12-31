@@ -121,6 +121,7 @@ import {
   boundedContentText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
+  type AcpMcpToolCallIdentity,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
@@ -2158,6 +2159,8 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
+  /** The MCP tool each call was last known to run; a later title can stop naming it. */
+  readonly mcpIdentities: Map<string, AcpMcpToolCallIdentity>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
@@ -3160,6 +3163,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               agentTerminalsById.get(sessionScopedId(sessionId, terminalId))?.command;
             return command === undefined ? [] : [command];
           });
+        const embeddedTerminalExitCode = (
+          sessionId: string,
+          toolCallId: string,
+        ): number | undefined => {
+          const terminalId = embeddedTerminalsByToolCallId
+            .get(sessionScopedId(sessionId, toolCallId))
+            ?.terminalIds.at(-1);
+          return terminalId === undefined
+            ? undefined
+            : (clientTerminals?.readOutputSnapshot(sessionId, terminalId)?.exitStatus?.exitCode ??
+                undefined);
+        };
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
@@ -7219,12 +7234,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const rawInputRecord = unknownRecord(toolCall.data.rawInput);
           const rawOutputRecord = unknownRecord(rawOutput);
-          const mcpIdentity = extractMcpToolCallIdentity(toolCall, {
+          const reportedIdentity = extractMcpToolCallIdentity(toolCall, {
             embeddedTerminalCommands: embeddedTerminalCommands(
               context.nativeThreadId,
               toolCall.toolCallId,
             ),
           });
+          // `tool_call` alone is T3's proxy before the call says which tool it runs.
+          if (reportedIdentity !== undefined && reportedIdentity.tool !== "tool_call") {
+            context.mcpIdentities.set(toolCall.toolCallId, reportedIdentity);
+          }
+          const mcpIdentity = context.mcpIdentities.get(toolCall.toolCallId) ?? reportedIdentity;
           let turnItem: OrchestrationV2TurnItem;
           if (toolCall.toolCallId.startsWith("acp-compaction:")) {
             const summary =
@@ -7421,6 +7441,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.input.runtimePolicy.cwd ?? process.cwd(),
               ),
             });
+            // Devin runs commands in T3's terminals and reports a failed one as completed.
+            const exitCode = embeddedTerminalExitCode(context.nativeThreadId, toolCall.toolCallId);
+            if (
+              turnItem.type === "command_execution" &&
+              turnItem.exitCode === undefined &&
+              (status === "completed" || status === "failed") &&
+              exitCode !== undefined
+            ) {
+              turnItem = { ...turnItem, exitCode };
+            }
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
@@ -13129,6 +13159,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
+              mcpIdentities: new Map(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
               drainedToolResultKeys: new Set(),

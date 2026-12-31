@@ -2251,6 +2251,43 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a call's T3 tool and a command's exit code when Devin reports neither", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        clientTerminals: { shellCommands: true },
+        flavor: devinFlavor,
+        runtime: {
+          onPrompt: Effect.fn("devin.onPrompt")(function* (_p, _o, ctrl) {
+            const { terminalId } = yield* ctrl.createTerminal({
+              sessionId: SESSION_ID,
+              command: "exit 3",
+            });
+            yield* ctrl.terminalWaitForExit({ sessionId: SESSION_ID, terminalId });
+            yield* emit(
+              ctrl,
+              u.tc("merge", "Calling tool_call from t3-code", "other", "in_progress", {
+                rawInput: {
+                  arguments: { name: "pull_request_merge", arguments: { number: 7 } },
+                },
+              }),
+              u.done("merge", { title: "Merged pull request", rawInput: {} }),
+              u.tc("sh", "Ran command", "execute", "completed", {
+                content: [{ type: "terminal", terminalId }],
+              }),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("merge");
+      const merge = acp.items().findLast((item) => item.type === "dynamic_tool");
+      assert.equal(merge?.toolName, "t3-code.pull_request_merge");
+      assert.deepEqual(merge?.input, { number: 7 });
+      const command = acp.items().findLast((item) => item.type === "command_execution");
+      assert.equal(command?.exitCode, 3);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("routes interleaved Copilot subagent output into subagent threads", () =>
     Effect.gen(function* () {
       const routing = makeCopilotSubagentRouting();
