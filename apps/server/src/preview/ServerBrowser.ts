@@ -468,7 +468,10 @@ interface ServerTab {
   earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
-  agentOperations: number;
+  /** Operations whose pickers are intercepted; one that is no longer current gets its picker dropped. */
+  readonly agentOperations: Set<{ current: boolean }>;
+  /** When a person last clicked or typed in the page at the desktop window. */
+  localInputAt: number;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -794,7 +797,8 @@ const make = Effect.gen(function* () {
 
   const updateFileChooserInterception = (tab: ServerTab) => {
     // Only agents and streamed controllers can answer intercepted uploads; native desktop views use the OS picker.
-    const intercept = !tab.desktop || tab.agentOperations > 0 || tab.control.controller !== null;
+    const intercept =
+      !tab.desktop || tab.agentOperations.size > 0 || tab.control.controller !== null;
     if (intercept === tab.fileChooserIntercepted) return;
     tab.fileChooserIntercepted = intercept;
     if (intercept) tab.page.on("filechooser", tab.onFileChooser);
@@ -1407,11 +1411,19 @@ const make = Effect.gen(function* () {
       earlierRequests: [],
       actionTimeline: [],
       control,
-      agentOperations: 0,
+      agentOperations: new Set(),
+      localInputAt: 0,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
+        // Soon after a person's input, or while an ended turn's operation still listens, it may be theirs.
+        const operations = [...tab.agentOperations];
+        const operation =
+          Date.now() - tab.localInputAt > FILE_CHOOSER_GRACE_MS &&
+          operations.every(({ current }) => current)
+            ? operations.at(-1)
+            : undefined;
         pendingFileChooserOffer = pendingFileChooserOffer
-          .then(() => offerFileChooser(tab, chooser))
+          .then(() => offerFileChooser(tab, chooser, operation))
           .catch(Function.constVoid);
       },
       isolatedContext,
@@ -1494,6 +1506,13 @@ const make = Effect.gen(function* () {
         // Recording frames scale the cursor by this width, so keep it current mid-recording.
         if (tab.recording) return layoutSize(tab).catch(Function.constVoid);
       };
+      // Sent by the desktop, not Chromium: a person clicked or typed in the page at this window.
+      cdp.on("T3.localInput" as never, () => {
+        tab.localInputAt = Date.now();
+        forgetAgentFileChooser(tab);
+        tab.agentOperations.clear();
+        updateFileChooserInterception(tab);
+      });
       cdp.on("Page.frameResized", () => {
         const drawn = tab.desktopResize;
         tab.desktopResize = Promise.withResolvers();
@@ -1862,7 +1881,11 @@ const make = Effect.gen(function* () {
       )
       .catch(() => false);
 
-  const offerFileChooser = async (tab: ServerTab, chooser: FileChooser) => {
+  const offerFileChooser = async (
+    tab: ServerTab,
+    chooser: FileChooser,
+    operation: { readonly current: boolean } | undefined,
+  ) => {
     const previous = tab.fileChooser;
     const accept =
       (await chooser
@@ -1870,6 +1893,7 @@ const make = Effect.gen(function* () {
         .getAttribute("accept")
         .catch(() => null)) ?? "";
     if (!(await isFileChooserCurrent(chooser))) return;
+    if (tab.desktop && tab.control.controller === null && !operation?.current) return;
     if (previous) closeFileChooser(tab);
     tab.fileChooser = {
       id: NodeCrypto.randomUUID(),
@@ -1905,6 +1929,12 @@ const make = Effect.gen(function* () {
   const releaseFileChooser = async (tab: ServerTab) => {
     if (await runPromise(agentActivity.active(tab.threadId))) return;
     if (!tab.fileChooserIntercepted) closeFileChooser(tab);
+  };
+
+  const forgetAgentFileChooser = (tab: ServerTab) => {
+    if (!tab.desktop || tab.control.controller !== null) return;
+    for (const operation of tab.agentOperations) operation.current = false;
+    closeFileChooser(tab);
   };
 
   const setChooserFiles = async (
@@ -3425,13 +3455,14 @@ const make = Effect.gen(function* () {
           });
         const generation = tab.control.generation;
         const operating = !READ_OPERATIONS.has(request.operation);
-        if (operating) tab.agentOperations += 1;
+        const operation = { current: true };
+        if (operating) tab.agentOperations.add(operation);
         updateFileChooserInterception(tab);
         try {
           return await executeTabOperation(tab, request, deadlineMs, signal);
         } finally {
           const stopListening = () => {
-            tab.agentOperations -= 1;
+            tab.agentOperations.delete(operation);
             updateFileChooserInterception(tab);
             void releaseFileChooser(tab);
           };
@@ -4576,7 +4607,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach((change) => {
       if (!change.active)
         for (const tab of tabs.values())
-          if (tab.threadId === change.threadId) void releaseFileChooser(tab);
+          if (tab.threadId === change.threadId) forgetAgentFileChooser(tab);
       return desktopChannel.turn(change.threadId, change.active);
     }),
     Effect.forkScoped,

@@ -36,6 +36,7 @@ const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 const LOCAL_PRESS = new Set<string>(["mouseDown", "keyDown", "touchStart"]);
+const LOCAL_RELEASE = new Set<string>(["mouseUp", "keyUp", "touchEnd"]);
 /** The relayed input Electron reports as one of those. */
 const RELAYED_PRESS = new Set<unknown>(["mousePressed", "keyDown", "rawKeyDown", "touchStart"]);
 /**
@@ -177,6 +178,8 @@ interface AttachedTab {
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
+  /** A person's press at this window whose release has not come yet. */
+  localPress: boolean;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
@@ -953,8 +956,15 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
+      localPress: false,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
+        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) {
+          tab.agentOwnsPage = false;
+          tab.localPress = true;
+        } else if (tab.localPress && LOCAL_RELEASE.has(input.type)) tab.localPress = false;
+        else return;
+        // Pages open file pickers on the release, and an agent's action can start in between.
+        tab.relay?.event("T3.localInput", {}, "");
       },
       focusEmulated: false,
       focusChange: null,
