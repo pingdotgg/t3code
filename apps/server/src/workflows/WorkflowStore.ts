@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import type { Woke } from "./workflow.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
@@ -216,6 +217,10 @@ const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Enough to read what a step said; the page that shows it is not a place for a whole report.
 const STEP_RESULT_KEPT = 8_000;
 const stepResultCut = (text: string) => `${graphemePrefix(text, STEP_RESULT_KEPT)}…`;
+const stepResultJson = (value: Schema.Json) => {
+  const full = jsonText(value);
+  return full.length <= STEP_RESULT_KEPT ? full : jsonText(stepResultCut(full));
+};
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
 const DETAIL_KEPT = 2_000;
@@ -1111,12 +1116,30 @@ export const make = Effect.gen(function* () {
               WHERE run_id = ${runId} AND ended_at IS NULL
               RETURNING run_id
             `;
-            const closed = yield* sql<{ name: string; question_at: string | null }>`
+            const closed = yield* sql<{
+              name: string;
+              question_at: string | null;
+              resolution: string | null;
+            }>`
               DELETE FROM workflow_waits WHERE run_id = ${runId}
               RETURNING name, CASE WHEN request_json IS NOT NULL AND signalled_at IS NULL
-                THEN opened_at END AS question_at
+                THEN opened_at END AS question_at,
+                CASE WHEN request_json IS NOT NULL THEN woke_json END AS resolution
             `;
             if (rows.length > 0) {
+              // A paused run keeps the answer in its wait until it resumes. Cancellation can
+              // remove that wait before the step records the answer in the run's history.
+              for (const wait of closed) {
+                if (wait.resolution === null) continue;
+                const woke = jsonValue(wait.resolution) as typeof Woke.Type;
+                if (woke.expired && woke.withdrawn === undefined) continue;
+                const value =
+                  woke.withdrawn === undefined ? woke.value : { withdrawn: woke.withdrawn };
+                yield* sql`
+                  UPDATE workflow_steps SET result_json = ${stepResultJson(value)}
+                  WHERE run_id = ${runId} AND name = ${wait.name} AND result_json IS NULL
+                `;
+              }
               const preview = resultPreviewJson(resultJson);
               if (preview !== null) {
                 yield* sql`
@@ -1731,8 +1754,7 @@ export const make = Effect.gen(function* () {
       })),
     ),
     stepResult: Effect.fn("WorkflowStore.stepResult")(function* (runId, name, value, said) {
-      const full = jsonText(value);
-      const kept = full.length <= STEP_RESULT_KEPT ? full : jsonText(stepResultCut(full));
+      const kept = stepResultJson(value);
       const words = said?.trim() ?? "";
       const keptSaid =
         words === "" ? null : words.length <= STEP_RESULT_KEPT ? words : stepResultCut(words);

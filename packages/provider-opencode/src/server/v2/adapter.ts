@@ -279,6 +279,14 @@ interface SubagentCall {
   stopped: boolean;
 }
 
+interface EndedShell {
+  readonly status: "completed" | "failed" | "interrupted";
+  readonly exit?: number;
+  readonly directory: string;
+  /** The report named no exit, so a later `shell.exited` can still correct the status. */
+  readonly provisional?: true;
+}
+
 interface Wake {
   readonly messageId: MessageId | undefined;
   readonly events: Array<OpenCode2Client.OpenCode2StreamEvent>;
@@ -293,14 +301,7 @@ interface Wake {
   readonly needsUserAction: Set<string>;
   readonly shellDirectories: Map<string, string>;
   /** Held shell launches whose end report arrived first; the report already cleared their status. */
-  readonly ended: Map<
-    string,
-    {
-      readonly status: "completed" | "failed" | "interrupted";
-      readonly exit?: number;
-      readonly directory: string;
-    }
-  >;
+  readonly ended: Map<string, EndedShell>;
 }
 
 interface OpenBlock {
@@ -318,6 +319,8 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
+  /** Exited shells of a subagent whose reports, which wake it, OpenCode has yet to queue. */
+  readonly awaitedShellReports: Set<string>;
   /** Work that died with the server, on the root thread until the agent is told. */
   readonly lostTasks: Array<OrchestrationV2PendingBackgroundTask>;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
@@ -343,6 +346,8 @@ interface ThreadState {
   unsettled: boolean;
   /** A late first start belongs to the failed prompt; only a subsequent start proves a lost end. */
   unsettledStarted: boolean;
+  /** Stopped after the stream was resubscribed: its end, and maybe its start, are still to be read. */
+  stoppedEndAhead: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   /** OpenCode interrupted its last run itself, so no report of that run comes. */
@@ -719,6 +724,12 @@ const reportOutcome = (state: string | undefined) =>
         ? ("cancelled" as const)
         : ("unknown" as const);
 
+const endedShellStatus = (shell: {
+  readonly status: string;
+  readonly exit?: number | undefined;
+}): EndedShell["status"] =>
+  shell.status === "killed" ? "interrupted" : shell.exit === 0 ? "completed" : "failed";
+
 // OpenCode 2.4 renamed the report's <subagent> tag to <background-result kind="subagent">. Its last
 // attribute, the description, is written unescaped, so it can hold ">" and line breaks.
 const subagentOutput = (text: string, description?: string) => {
@@ -804,6 +815,14 @@ const usageLimitResetAt = (body: string | undefined) =>
     Option.getOrNull,
   );
 
+const executionFailure = (error: EventOf<"session.execution.failed">["data"]["error"]) =>
+  makeProviderFailure({
+    message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
+    code: error.type,
+    class: isUsageLimit(error) ? "usage_limit" : "provider_error",
+    resetAt: claudeUsageLimit(error.message)?.resetAt ?? usageLimitResetAt(error.response?.body),
+  });
+
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
 const RECONNECT_ATTEMPTS = 5;
@@ -865,6 +884,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
 const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
+const SHELL_REPORT_TIMEOUT = "10 seconds";
 const MODEL_DISCOVERY_WINDOW_MS = 20_000;
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const FAILED_CHILD_GRACE = "30 seconds";
@@ -1236,8 +1256,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
     });
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
-    const markUnsettled = (state: ThreadState) => {
+    const markUnsettled = (state: ThreadState, stoppedEndAhead = false) => {
       state.unsettled = true;
+      state.stoppedEndAhead = stoppedEndAhead;
       state.unsettledStarted = busy.has(state.sessionId);
     };
 
@@ -1250,6 +1271,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Set(),
+      awaitedShellReports: new Set(),
       lostTasks: [],
       imageJobs: new Map(),
       goalRevision: 0,
@@ -1259,6 +1281,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       model: undefined,
       unsettled: false,
       unsettledStarted: false,
+      stoppedEndAhead: false,
       starts: 0,
       cutShort: false,
       reportsSent: 0,
@@ -1342,6 +1365,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     const shellInfo = new Map<string, Shell.Info & { readonly directory?: string | undefined }>();
+    /** Shells whose completion report arrived before `session.tool.success`. */
+    const endedShells = new Map<string, EndedShell>();
     const shells = new Map<
       string,
       {
@@ -1367,6 +1392,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         outputPublished?: boolean;
       }
     >();
+    type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
+    /** Shells settled by a provisional report, until `shell.exited` confirms how they ended. */
+    const settledShells = new Map<string, TrackedShell>();
+    const rememberBounded = <V>(map: Map<string, V>, id: string, value: V) => {
+      map.set(id, value);
+      if (map.size > 128) map.delete(map.keys().next().value!);
+    };
 
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
@@ -1386,6 +1418,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const wake = heldLaunch(state, taskId);
       return wake === undefined ||
         wake.ended.has(taskId) ||
+        endedShells.has(taskId) ||
         (shellInfo.get(taskId)?.status ?? "running") !== "running" ||
         // An end report held with the launch replays after it.
         wake.events.some(
@@ -1402,6 +1435,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const runsJobs = (state: ThreadState) =>
       state.scriptJobs.size > 0 ||
+      state.awaitedShellReports.size > 0 ||
       [...shells.values()].some((shell) => shell.state === state && shell.running) ||
       [...state.imageJobs.values()].some((job) => job.status === "running");
 
@@ -1794,6 +1828,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly nativeTaskId?: string;
         readonly metadata: unknown;
         readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }>;
+        readonly sessionScoped?: boolean;
       },
     ) {
       const tool = turn.tools.get(id);
@@ -1930,7 +1965,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : undefined,
         },
       );
-      yield* emit({ type: "turn_item.updated", driver, turnItem });
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        ...(result?.sessionScoped === true ? { sessionScoped: true } : {}),
+        turnItem,
+      });
       if (status === "running" || mcpServerName === undefined) return;
       // A script that returns the reference already renders through its own item.
       const returnedPage =
@@ -2410,6 +2450,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    // Only a pending subagent has a run that stores its turns, so it stays pending until the report
+    // that wakes it. The limit covers a report that never comes.
+    const awaitShellReport = Effect.fnUntraced(function* (state: ThreadState, id: string) {
+      state.awaitedShellReports.add(id);
+      yield* Effect.suspend(() =>
+        state.awaitedShellReports.delete(id)
+          ? Effect.andThen(releaseQuiet(state), syncRosterAncestors(state))
+          : Effect.void,
+      ).pipe(lock.withPermit, Effect.delay(SHELL_REPORT_TIMEOUT), Effect.forkIn(sessionScope));
+    });
+
     const refreshDirectory = Effect.fnUntraced(function* (state: ThreadState) {
       while (state.directoryInvalidation !== undefined) {
         const invalidation = state.directoryInvalidation;
@@ -2420,8 +2471,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.directoryInvalidation = undefined;
       }
     });
-
-    type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
 
     const lookupShell = Effect.fn("OpenCode2Adapter.lookupShell")(function* (
       id: string,
@@ -2545,8 +2594,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       id: string,
       status: "running" | "completed" | "failed" | "interrupted",
       exit?: number,
+      target?: TrackedShell,
     ) {
-      const shell = shells.get(id);
+      const shell = target ?? shells.get(id);
       if (shell === undefined) return;
       // Live output streams via command_output.delta. A running row stores output once so the wire
       // flags it fetchable (the fetch reads the live tail); settlement stores the bounded tail.
@@ -2584,10 +2634,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       shell.turn.tools.set(shell.toolId, shell.tool);
+      const { runId } = shell.turn.input;
       yield* emitTool(shell.state, shell.turn, shell.toolId, status, {
         output,
         nativeTaskId: id,
         metadata: { shellID: id, exit },
+        // A live run still has the earlier status queued, which would overwrite a direct write.
+        sessionScoped:
+          target !== undefined &&
+          runId !== null &&
+          rootOf(shell.state).active?.input.runId !== runId,
       });
       shell.turn.tools.delete(shell.toolId);
       shell.published = true;
@@ -2742,11 +2798,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             shell.running = info.status === "running";
             if (!shell.running) {
               if (shellInfo.has(id)) shellInfo.set(id, { ...info, directory: shell.directory });
-              yield* emitShell(
-                id,
-                info.status === "killed" ? "interrupted" : info.exit === 0 ? "completed" : "failed",
-                info.exit,
-              );
+              yield* emitShell(id, endedShellStatus(info), info.exit);
               shells.delete(id);
             } else {
               if (shell.published !== true || needsOutputRow(shell))
@@ -4043,7 +4095,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             event.data.metadata?.["timeout"] !== true
           ) {
             const known = shellInfo.get(shellId);
-            const ended = replaying?.ended.get(shellId);
+            const ended = endedShells.get(shellId) ?? replaying?.ended.get(shellId);
             const recovered = shells.get(shellId);
             const startedIn = known?.directory ?? replaying?.shellDirectories.get(shellId);
             shells.set(shellId, {
@@ -4071,22 +4123,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const delta = yield* readShellDelta(shellId, !tracked.running);
             yield* emitShell(
               shellId,
-              tracked.running
-                ? "running"
-                : (ended?.status ??
-                    (known?.status === "killed"
-                      ? "interrupted"
-                      : known?.exit === 0
-                        ? "completed"
-                        : "failed")),
+              ended?.status ??
+                (known === undefined || tracked.running ? "running" : endedShellStatus(known)),
               ended?.exit ?? known?.exit,
             );
             if (tracked.running) yield* emitShellOutputDelta(shellId, delta, true);
-            if (ended !== undefined) shells.delete(shellId);
+            if (!tracked.running) {
+              shells.delete(shellId);
+              shellInfo.delete(shellId);
+              endedShells.delete(shellId);
+              if (ended?.provisional === true) rememberBounded(settledShells, shellId, tracked);
+            }
             yield* syncRosterAncestors(state);
             return;
           }
-          if (shellId !== undefined) shellInfo.delete(shellId);
+          if (shellId !== undefined) {
+            shellInfo.delete(shellId);
+            endedShells.delete(shellId);
+            settledShells.delete(shellId);
+          }
           const output = textOf(event.data.content);
           yield* emitTool(state, turn, event.data.id, "completed", {
             output,
@@ -4172,18 +4227,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         case "session.execution.interrupted":
           return yield* endExecution(state, turn, { status: "interrupted" });
-        case "session.execution.failed": {
-          const { type, message, status, response } = event.data.error;
+        case "session.execution.failed":
           return yield* endExecution(state, turn, {
             status: "failed",
-            failure: makeProviderFailure({
-              message: readableProviderErrorMessage(message, status, response?.body),
-              code: type,
-              class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
-            }),
+            failure: executionFailure(event.data.error),
           });
-        }
         default:
           return;
       }
@@ -4354,6 +4402,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       if (stringField(payload.metadata, "source") === "shell") {
         const id = stringField(payload.metadata, "shellID");
+        if (id !== undefined) state.awaitedShellReports.delete(id);
         const shell = id === undefined ? undefined : shells.get(id);
         if (shell !== undefined && shell.state !== state) return;
         state.reports.set(inboxId, {
@@ -4366,41 +4415,46 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             outcome: reportOutcome(stringField(payload.metadata, "state")),
           },
         });
-        if (id !== undefined && shell === undefined) {
-          const outcome = reportOutcome(stringField(payload.metadata, "state"));
+        if (id === undefined) return;
+        const outcome = reportOutcome(stringField(payload.metadata, "state"));
+        const rawExit = payload.metadata?.["exit"];
+        const exit = typeof rawExit === "number" ? rawExit : undefined;
+        // OpenCode reports a nonzero exit, a signal and a timeout as "completed".
+        const status =
+          outcome === "cancelled"
+            ? "interrupted"
+            : outcome === "failed" ||
+                openCodeCommandFailed("shell", payload.metadata) ||
+                stringField(payload.metadata, "signal") !== undefined
+              ? "failed"
+              : "completed";
+        const provisional = status === "completed" && exit === undefined;
+        if (shell === undefined) {
           const known = shellInfo.get(id);
-          const exit = known?.exit;
-          // A known exit outranks the report, which says "completed" for a timeout.
-          heldLaunch(state, id)?.ended.set(id, {
-            directory: known?.directory ?? state.directory,
-            status:
-              known !== undefined && known.status !== "running"
-                ? known.status === "killed"
-                  ? "interrupted"
-                  : exit === 0
-                    ? "completed"
-                    : "failed"
-                : outcome === "failed"
-                  ? "failed"
-                  : outcome === "cancelled"
-                    ? "interrupted"
-                    : "completed",
-            ...(exit === undefined ? {} : { exit }),
-          });
+          const directory = known?.directory ?? state.directory;
+          const settled: EndedShell =
+            known !== undefined && known.status !== "running"
+              ? {
+                  directory,
+                  status: endedShellStatus(known),
+                  ...(known.exit === undefined ? {} : { exit: known.exit }),
+                }
+              : {
+                  directory,
+                  status,
+                  ...(exit === undefined ? {} : { exit }),
+                  ...(provisional ? { provisional } : {}),
+                };
+          // A held launch can outlive the bounded map.
+          heldLaunch(state, id)?.ended.set(id, settled);
+          rememberBounded(endedShells, id, settled);
         }
-        if (id !== undefined && shell?.stopping !== true) {
-          if (shell?.running === true && shell.state === state) {
+        if (shell?.stopping !== true) {
+          if (shell?.running === true) {
             yield* readShellOutput(id, true).pipe(Effect.ignore({ log: true }));
             shell.running = false;
-            const outcome = reportOutcome(stringField(payload.metadata, "state"));
-            yield* emitShell(
-              id,
-              outcome === "failed"
-                ? "failed"
-                : outcome === "cancelled"
-                  ? "interrupted"
-                  : "completed",
-            );
+            yield* emitShell(id, status, exit);
+            if (provisional) rememberBounded(settledShells, id, shell);
           }
           shells.delete(id);
           shellInfo.delete(id);
@@ -4777,6 +4831,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             status: event.type === "shell.deleted" ? "killed" : event.data.status,
             exit: "exit" in event.data ? event.data.exit : undefined,
           });
+        const settled = settledShells.get(event.data.id);
+        settledShells.delete(event.data.id);
+        if (event.type === "shell.exited") {
+          const { id, exit } = event.data;
+          const status = endedShellStatus(event.data);
+          const ended = endedShells.get(id);
+          if (ended?.provisional === true)
+            endedShells.set(id, {
+              directory: ended.directory,
+              status,
+              ...(exit === undefined ? {} : { exit }),
+            });
+          if (settled !== undefined && threads.get(settled.state.sessionId) === settled.state)
+            yield* emitShell(id, status, exit, settled);
+        }
         const shell = shells.get(event.data.id);
         if (shell === undefined || !shell.running || shell.stopping === true) return;
         if (event.type === "shell.exited")
@@ -4784,15 +4853,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         shell.running = false;
         yield* emitShell(
           event.data.id,
-          event.type === "shell.deleted" || event.data.status === "killed"
-            ? "interrupted"
-            : event.data.exit === 0
-              ? "completed"
-              : "failed",
+          event.type === "shell.deleted" ? "interrupted" : endedShellStatus(event.data),
           "exit" in event.data ? event.data.exit : undefined,
         );
         shells.delete(event.data.id);
         shellInfo.delete(event.data.id);
+        if (shell.state.subagent !== undefined) yield* awaitShellReport(shell.state, event.data.id);
         yield* syncRosterAncestors(shell.state);
         return;
       }
@@ -5112,6 +5178,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const turn = state.active;
       if (turn === undefined) {
+        if (started && state.unsettled && state.stoppedEndAhead) return;
         if (started && state.subagent === undefined) return yield* onWake(state);
         // A subagent busy period that began while the stream was down ends without a turn here.
         if (state.subagent !== undefined && event.type === "session.execution.failed") {
@@ -5135,6 +5202,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     // Terminal events are volatile; reconnects lose events and restarted servers cannot end lost executions.
     let streamFailure: string | undefined;
+    /** While reconnecting: the new stream is open, so nothing OpenCode does from here on is missed. */
+    let resubscribed = false;
     let reconnected = yield* Deferred.make<void>();
     const emitLost = Effect.fnUntraced(function* (state: ThreadState) {
       const lost = state.lostTasks.splice(0);
@@ -5229,6 +5298,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
           );
           let answered = lastShown !== undefined;
+          // Settled items predate the gap, so skipping one restores what it and later items had set.
+          const { answer, closingText } = turn;
+          const skipSettled = () => {
+            turn.answer = answer;
+            turn.closingText = closingText;
+          };
           for (const message of recent.toReversed()) {
             if (state.active !== turn) break;
             if (message === lastShown) answered = false;
@@ -5241,6 +5316,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {
                 const block = { assistantMessageID: message.id, ordinal: ordinals[part.type]++ };
+                const nativeId = `${message.id}:${part.type}:${block.ordinal}`;
+                if (turn.ordinals.has(nativeId) && !turn.texts.has(nativeId)) {
+                  skipSettled();
+                  continue;
+                }
                 // OpenCode saves a block's text only when the block ends, and several can be open at
                 // once, so one without saved text stays open and keeps the text that already arrived.
                 const open =
@@ -5258,6 +5338,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               if (part.type !== "tool") continue;
               turn.closingText = undefined;
+              if (part.name === "question") continue;
               // Background shell launches record as completed in history while the shell still runs.
               if (
                 [...shells.values()].some(
@@ -5267,6 +5348,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 continue;
               }
               if (!turn.tools.has(part.id)) {
+                const nativeId = `${turn.scope}${part.id}`;
+                // A subagent call keeps no start time here, only its ordinal once it settled.
+                if (
+                  turn.startedAt.has(part.id) ||
+                  (turn.ordinals.has(nativeId) && !state.calls.has(nativeId))
+                ) {
+                  skipSettled();
+                  continue;
+                }
                 turn.tools.set(part.id, { name: part.name, input: {} });
                 turn.startedAt.set(part.id, yield* DateTime.now);
               }
@@ -5316,7 +5406,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           // The dropped events may have included the start of a command a steer is waiting on.
           yield* backgroundForSteers(state, turn);
-          return idle === undefined ? undefined : { outcome: idle.outcome, idleID: idle.id };
+          return idle === undefined
+            ? undefined
+            : { outcome: idle.outcome, idleID: idle.id, error: idle.error };
         }),
       );
     });
@@ -5415,7 +5507,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (threads.get(sessionId)?.subagent !== undefined) busy.add(sessionId);
       }
       for (const state of threads.values()) {
-        if (state.unsettled && !(state.sessionId in active)) state.unsettledStarted = true;
+        if (state.unsettled && !state.stoppedEndAhead && !(state.sessionId in active)) {
+          state.unsettledStarted = true;
+        }
       }
       for (const childId of strays.keys()) if (!(childId in active)) strays.delete(childId);
       const recovered = new Set<ThreadState>();
@@ -5603,11 +5697,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 : ended?.outcome === "failed"
                   ? {
                       status: "failed",
-                      failure: makeProviderFailure({
-                        message:
-                          "OpenCode ended the turn with an error while T3 Code was reconnecting.",
-                        class: "provider_error",
-                      }),
+                      failure:
+                        ended.error === undefined
+                          ? makeProviderFailure({
+                              message:
+                                "OpenCode ended the turn with an error while T3 Code was reconnecting.",
+                              class: "provider_error",
+                            })
+                          : executionFailure(ended.error),
                     }
                   : { status: "interrupted" };
             yield* endExecution(
@@ -5706,6 +5803,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         },
       };
       currentScope = scope;
+      resubscribed = true;
+      // A retry replaces the stream that was to bring a stopped run's end.
+      for (const state of threads.values()) state.stoppedEndAhead = false;
       yield* Scope.close(previous, Exit.void);
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
       // The user's stay tracked for removal: a server that only dropped its stream still holds them.
@@ -5794,6 +5894,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.flatMap(() =>
           Effect.gen(function* () {
             streamFailure = "The OpenCode event stream was lost. Reconnecting.";
+            resubscribed = false;
             yield* lock.withPermit(
               Effect.forEach(
                 threads.values(),
@@ -7701,6 +7802,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               turn.stoppedAwaitingApproval = undefined;
             }
           };
+          const sentOn = currentScope;
           const reply = yield* client.session
             .interrupt({ sessionID: Session.ID.make(sessionId) })
             .pipe(
@@ -7725,7 +7827,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* lock.withPermit(
               Effect.gen(function* () {
                 if (state.active !== turn) return;
-                markUnsettled(state);
+                // Only a stream already open when Stop was sent is sure to bring the run's end.
+                markUnsettled(state, resubscribed && currentScope === sentOn);
                 yield* finishTurn(state, { status: "interrupted" });
               }),
             );
