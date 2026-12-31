@@ -144,6 +144,7 @@ export function mergePullRequestLists(
 export interface AssignableProject {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
+  readonly archivedAt?: string | null | undefined;
   readonly repositoryIdentity?:
     | Partial<Pick<RepositoryIdentity, "canonicalKey" | "provider" | "locator">>
     | null
@@ -319,9 +320,10 @@ export function assignProjectsToEnvironments(
  * The reads a list across environments makes, each project
  * on its one environment. An environment that reads all its projects asks for all of them; one
  * that reads some names them, at most a hundred per read; one that reads none is not asked.
+ * Archived projects are left out, as the server does when it is asked for all of them.
  */
 export function pullRequestProjectQueries(
-  projects: ReadonlyArray<AssignableProject>,
+  allProjects: ReadonlyArray<AssignableProject>,
   environmentIds: ReadonlyArray<EnvironmentId>,
   hostAvailability?: PullRequestHostAvailability,
   unreachableEnvironmentIds?: ReadonlySet<EnvironmentId>,
@@ -329,6 +331,9 @@ export function pullRequestProjectQueries(
   readonly environmentId: EnvironmentId;
   readonly projectIds?: ReadonlyArray<ProjectId>;
 }> {
+  const active = allProjects.filter((project) => project.archivedAt == null);
+  // Still asked with only archived ones left: the empty answer is what clears the rows on screen.
+  const projects = active.length > 0 ? active : allProjects;
   const assignment = assignProjectsToEnvironments(
     projects,
     environmentIds,
@@ -342,7 +347,8 @@ export function pullRequestProjectQueries(
   return environmentIds.flatMap((environmentId) => {
     const projectIds = assignment.get(environmentId);
     if (projectIds === undefined) return [];
-    if (projectIds.length === totals.get(environmentId)) return [{ environmentId }];
+    if (active.length === 0 || projectIds.length === totals.get(environmentId))
+      return [{ environmentId }];
     const queries: Array<{ environmentId: EnvironmentId; projectIds: ReadonlyArray<ProjectId> }> =
       [];
     for (let offset = 0; offset < projectIds.length; offset += PULL_REQUEST_LIST_PROJECT_LIMIT) {
