@@ -4958,6 +4958,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* client.raw
                 .request("thread/read", { threadId: input.nativeThreadId, includeTurns: false })
                 .pipe(
+                  clearsUnanswered(`thread/read:${input.nativeThreadId}`),
                   Effect.flatMap(decodeCodexChildThread),
                   Effect.map((response): typeof CodexChildSelection.Type | null =>
                     response.thread.id === input.nativeThreadId && response.thread.model?.trim()
@@ -9567,8 +9568,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               loadId,
             );
           // Codex runs a thread's resumes in order, so its answer to this one shows that the earlier
-          // one's was lost. The overload error skips that order.
+          // one's was lost, and that the thread's reads are not stuck. The overload error skips that
+          // order.
           const endUnanswered = Effect.suspend(() => {
+            unansweredLoads.delete(`thread/read:${threadId}`);
             lastAnsweredResume.set(threadId, order);
             const first = unansweredResumes.get(threadId);
             return first !== undefined && first.order < order
@@ -11804,6 +11807,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const threadId = yield* getNativeThreadId(threadInput.providerThread);
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(client.request("thread/read", { threadId, includeTurns: true })),
+                clearsUnanswered(`thread/read:${threadId}`),
               );
               return {
                 providerThread: {
@@ -11963,6 +11967,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               const { historyMode, loaded, cwd } = yield* ensureInitialized.pipe(
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
+                clearsUnanswered(`thread/read:${threadId}`),
               );
               if (historyMode !== "paginated") {
                 return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({

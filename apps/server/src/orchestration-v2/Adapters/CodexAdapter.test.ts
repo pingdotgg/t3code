@@ -1262,6 +1262,44 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["resume", "snapshot"] as const)(
+    "a thread/read miss counts as a retry only without an answered %s of that thread in between",
+    (between) =>
+      Effect.gen(function* () {
+        let hanging = false;
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `thread-read-then-${between}`,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (hanging && method === "mcpServerStatus/list") {
+                return Effect.fail(codexRpcError(method, -32600, "thread not found: idle"));
+              }
+              return hanging && method === "thread/read" ? Effect.never : fallback();
+            },
+          },
+        });
+        const providerThread = thread.currentProviderThread();
+        const miss = Effect.gen(function* () {
+          hanging = true;
+          const listing = yield* harness.session
+            .mcpApps!.listTools({ providerThread, server: "docs" })
+            .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+          yield* TestClock.adjust("121 seconds");
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(listing)));
+          hanging = false;
+        });
+        yield* miss;
+        yield* between === "resume"
+          ? thread.resume()
+          : harness.session.readThreadSnapshot({ providerThread });
+        yield* miss;
+        yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+        yield* miss;
+        assert.isTrue(Exit.isFailure(yield* harness.awaitStreamExit()));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { since: "nothing", reloads: 1 },
     { since: "an unload", reloads: 0 },
