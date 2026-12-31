@@ -8,6 +8,7 @@ import {
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
   makeRevisionedAssetUrlFamily,
+  NO_SHOWN_ASSET_URL_ATOM,
   type OpenAssetUrl,
   retainLoadedAssetUrl,
   retainShownAssetUrl,
@@ -124,12 +125,27 @@ function useDerivedAssetUrlState(
   });
 }
 
-/** {@link useImageAssetUrlState}'s URL, or null while loading or once refused by the host. */
+/**
+ * The state of an image shown in place, which stays resolved through a dropped connection. Reads
+ * one shared atom, where {@link useImageAssetUrlState} also takes a file revision.
+ */
+export function useShownAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+) {
+  return useAtomValue(
+    environmentId === null || resource === null
+      ? NO_SHOWN_ASSET_URL_ATOM
+      : assetEnvironment.shownUrl({ environmentId, resource }),
+  );
+}
+
+/** {@link useShownAssetUrlState}'s URL, or null while loading or once refused by the host. */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): string | null {
-  const state = useImageAssetUrlState(environmentId, resource);
+  const state = useShownAssetUrlState(environmentId, resource);
   return state._tag === "Success" ? state.url : null;
 }
 

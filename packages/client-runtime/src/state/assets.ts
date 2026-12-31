@@ -1,6 +1,6 @@
-import { AuthFilesystemReadScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { nativeAppLinkTargets, type AppLinkContext } from "../appLinks.ts";
-import { createEnvironmentSessionAtoms } from "./session.ts";
+import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
 import type {
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -37,6 +37,7 @@ import {
   createRuntimeCommand,
   environmentConnectionAtom,
 } from "./runtime.ts";
+import { reuseUnchanged } from "./serverConfigProjection.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
@@ -46,6 +47,10 @@ const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
 function parseAssetCollectionKey(key: string) {
   return JSON.parse(key) as readonly [EnvironmentId, ReadonlyArray<AssetResource>];
 }
+
+export const NO_SHOWN_ASSET_URL_ATOM = Atom.make((): AssetUrlState => ({ _tag: "Loading" })).pipe(
+  Atom.withLabel("asset-url:none-shown"),
+);
 
 export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("asset-url:empty"),
@@ -67,6 +72,12 @@ export type AssetUrlState =
       readonly mcpAppDocumentProof?: string;
     };
 
+const isHostFile = (resource: AssetResource) =>
+  resource._tag === "workspace-file" ||
+  resource._tag === "media-file" ||
+  resource._tag === "draft-workspace-file" ||
+  (resource._tag === "native-app-icon" && resource.app._tag === "app-path");
+
 export function blockedAssetUrlState(
   resource: AssetResource | null,
   fileAccess: {
@@ -75,16 +86,7 @@ export function blockedAssetUrlState(
     readonly error: string | null;
   },
 ): AssetUrlState | null {
-  if (
-    resource === null ||
-    fileAccess.canReadFiles ||
-    (resource._tag !== "workspace-file" &&
-      resource._tag !== "media-file" &&
-      resource._tag !== "draft-workspace-file" &&
-      !(resource._tag === "native-app-icon" && resource.app._tag === "app-path"))
-  ) {
-    return null;
-  }
+  if (resource === null || fileAccess.canReadFiles || !isHostFile(resource)) return null;
   if (fileAccess.isPending) return { _tag: "Loading" };
   return fileAccess.error === null
     ? { _tag: "Failure", reason: "missing-file-access" }
@@ -331,24 +333,61 @@ export function createAssetEnvironmentAtoms<R, E>(
     refreshTrigger: ({ input }) =>
       input.resource._tag === "media-file" ? localMediaEnvironment : undefined,
   });
-  const createUrlsFamily = Atom.family((key: string) => {
-    const [environmentId, resources] = parseAssetCollectionKey(key);
-    return Atom.make((get) =>
-      resources.map((resource) =>
-        get(
-          createUrl({
-            environmentId,
-            input: { resource },
-          }),
-        ),
-      ),
-    ).pipe(
-      Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS),
-      Atom.withLabel(`environment-data:assets:create-urls:${key}`),
+  const session = createEnvironmentSessionAtoms(runtime);
+  // One per image, so a list that changes while the host is away keeps the images it still has.
+  const shownUrlFamily = Atom.family((key: string) => {
+    const [environmentId, resource] = JSON.parse(key) as readonly [EnvironmentId, AssetResource];
+    return Atom.make((get): AssetUrlState => {
+      const previous = Option.getOrNull(get.self<AssetUrlState>());
+      const shown = previous?._tag === "Success" ? { key, state: previous } : null;
+      if (isHostFile(resource)) {
+        const access = get(session.sessionStateAtom(environmentId));
+        if (sessionDeniesScope(access, AuthFilesystemReadScope)) {
+          return { _tag: "Failure", reason: "missing-file-access" };
+        }
+        if (Option.isNone(AsyncResult.value(access))) return shown?.state ?? { _tag: "Loading" };
+      }
+      const connection = Option.getOrNull(get(session.preparedConnectionValueAtom(environmentId)));
+      const result = get(createUrl({ environmentId, input: { resource } }));
+      const state = assetUrlStateFromResult(result, connection?.httpBaseUrl ?? null);
+      const isConnected =
+        state._tag === "Failure" &&
+        AsyncResult.getOrElse(
+          get(environmentConnectionAtom(runtime, environmentId)),
+          () => null,
+        )?.[0].phase === "connected";
+      const next = retainShownAssetUrl(
+        shown,
+        key,
+        state,
+        isAssetUrlRefused(state, isConnected ? "connected" : undefined, result.waiting),
+      );
+      if (next !== null) return next.state;
+      return reuseUnchanged(
+        previous,
+        state._tag === "Failure" && result.waiting ? { _tag: "Loading" } : state,
+      );
+    }).pipe(
+      // Only while it is on screen: an image mounted anew has nothing loaded to keep.
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-data:assets:shown-url:${key}`),
     );
   });
+  const shownUrl = (target: {
+    readonly environmentId: EnvironmentId;
+    readonly resource: AssetResource;
+  }) => shownUrlFamily(JSON.stringify([target.environmentId, target.resource]));
+  const shownUrlsFamily = Atom.family((key: string) => {
+    const [environmentId, resources] = parseAssetCollectionKey(key);
+    return Atom.make((get) => {
+      const urls = resources.map((resource) => {
+        const state = get(shownUrl({ environmentId, resource }));
+        return state._tag === "Success" ? state.url : null;
+      });
+      return reuseUnchanged(Option.getOrNull(get.self<typeof urls>()), urls);
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:assets:shown-urls:${key}`));
+  });
 
-  const session = createEnvironmentSessionAtoms(runtime);
   const emptyIcons: ReadonlyMap<string, string> = new Map();
   const noIcons = Atom.make(emptyIcons);
   const appIcons = Atom.family(
@@ -360,33 +399,15 @@ export function createAssetEnvironmentAtoms<R, E>(
       targets: ReturnType<typeof nativeAppLinkTargets>;
     }) =>
       Atom.make((get) => {
-        // A dropped connection clears what is read here, so only an answer removes a shown icon.
-        const shown = Option.getOrElse(get.self<typeof emptyIcons>(), () => emptyIcons);
         const os = get(session.initialConfigValueAtom(environmentId))?.environment.platform.os;
-        if (os === undefined) return shown;
-        if (os !== "darwin") return emptyIcons;
-        const auth = get(session.sessionStateValueAtom(environmentId));
-        if (!auth) return shown;
-        if (!sessionGrantsScope(auth, AuthFilesystemReadScope)) return emptyIcons;
-        const connection = get(session.preparedConnectionValueAtom(environmentId));
-        if (Option.isNone(connection)) return shown;
+        // The config goes with the connection, which says nothing about the icons already shown.
+        const hasIcons = Option.exists(get.self<typeof emptyIcons>(), (icons) => icons.size > 0);
+        if (os !== "darwin" && !(os === undefined && hasIcons)) return emptyIcons;
         const icons = new Map<string, string>();
         for (const { href, path } of targets) {
           const resource = { _tag: "native-app-icon", app: { _tag: "app-path", path } } as const;
-          const result = get(createUrl({ environmentId, input: { resource } }));
-          const asset = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-          if (asset._tag === "Success") {
-            icons.set(href, asset.url);
-            continue;
-          }
-          const shownUrl = shown.get(href);
-          if (shownUrl === undefined) continue;
-          const state = AsyncResult.getOrElse(
-            get(environmentConnectionAtom(runtime, environmentId)),
-            () => null,
-          )?.[0];
-          const phase = state?.phase === "connected" ? "connected" : undefined;
-          if (!isAssetUrlRefused(asset, phase, result.waiting)) icons.set(href, shownUrl);
+          const asset = get(shownUrl({ environmentId, resource }));
+          if (asset._tag === "Success") icons.set(href, asset.url);
         }
         return icons;
       }).pipe(Atom.withLabel("markdown-app-icons")),
@@ -399,10 +420,16 @@ export function createAssetEnvironmentAtoms<R, E>(
       const targets = nativeAppLinkTargets(urls, context.cwd);
       return targets.length ? appIcons({ environmentId: context.environmentId, targets }) : noIcons;
     },
-    createUrls: (target: {
+    /**
+     * The URL of an image shown in place. It stays through a dropped connection, so a loaded image
+     * stays on screen until the host refuses it.
+     */
+    shownUrl,
+    /** {@link shownUrl} of each image, null for one without a URL. */
+    shownUrls: (target: {
       readonly environmentId: EnvironmentId;
       readonly resources: ReadonlyArray<AssetResource>;
-    }) => createUrlsFamily(JSON.stringify([target.environmentId, target.resources])),
+    }) => shownUrlsFamily(JSON.stringify([target.environmentId, target.resources])),
   };
 }
 

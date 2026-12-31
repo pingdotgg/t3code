@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
@@ -5,6 +6,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
+import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -13,7 +15,8 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
+import { useAssetUrlState, useShownImage } from "../../state/assets.ts";
+import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -89,9 +92,12 @@ export function AttachmentImage(props: {
   const open = useOpenAttachment(props.threadRef);
   const { environmentId } = props.threadRef;
   const resource = attachmentResource(attachment);
-  const state = useImageAssetUrlState(environmentId, resource);
+  const state = useShownImage(environmentId, resource);
   // The image stays while its machine is away, but saving and opening it have to load from there.
-  const menu = useAssetUrlState(environmentId, resource);
+  const isConnected = useAtomValue(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+    Option.isSome,
+  );
   const loader = useAssetImageLoader(environmentId, resource, state);
   const cacheKey = `${props.threadRef.environmentId}:attachment:${attachment.id}`;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
@@ -133,7 +139,7 @@ export function AttachmentImage(props: {
   }
   return (
     <MediaMenu
-      url={menu._tag === "Success" ? menu.url : null}
+      url={isConnected ? state.url : null}
       media={{ name: attachment.name, mimeType: attachment.mimeType }}
     >
       <Pressable onPress={() => open(attachment, props.gallery, views)}>

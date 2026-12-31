@@ -29,7 +29,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
+import { type AssetUrlState, useAssetUrlState, useShownImage } from "../../state/assets.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -102,18 +102,14 @@ function useForgeMediaLocation(): ForgeMediaLocation | null {
   };
 }
 
-function useForgeMediaUrl(
-  url: string,
-  location: ForgeMediaLocation | null,
-  kind: "image" | "video" | null,
-) {
+function forgeMediaResource(url: string, location: ForgeMediaLocation | null) {
   const source = forgeMediaSource(url, location);
-  const resource = "resource" in source ? source.resource : null;
-  const live = useAssetUrlState(location?.environmentId ?? null, resource);
-  const shown = useImageAssetUrlState(location?.environmentId ?? null, resource);
-  // Playback fetches from the URL, so a video follows the live state.
-  const asset = kind === "image" ? shown : live;
-  const resolved = forgeMediaUri(url, resource !== null, asset);
+  return "resource" in source ? source.resource : null;
+}
+
+function resolveForgeMedia(url: string, location: ForgeMediaLocation | null, asset: AssetUrlState) {
+  const source = forgeMediaSource(url, location);
+  const resolved = forgeMediaUri(url, "resource" in source, asset);
   return {
     ...resolved,
     source,
@@ -132,7 +128,11 @@ function ForgeInlineImage(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const maxWidth = Math.max(160, useTimelineEmbedWidth() - 16);
-  const media = useForgeMediaUrl(props.url, props.location, "image");
+  const asset = useShownImage(
+    props.location?.environmentId ?? null,
+    forgeMediaResource(props.url, props.location),
+  );
+  const media = resolveForgeMedia(props.url, props.location, asset);
   const size = displaySize(maxWidth, media.dimensions);
 
   const open = () => {
@@ -210,9 +210,14 @@ function ForgeMediaAttachment(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  // An image draws itself below; playback fetches from the URL, so a video follows the live state.
+  const asset = useAssetUrlState(
+    props.location?.environmentId ?? null,
+    forgeMediaResource(props.url, props.location),
+  );
+  const media = resolveForgeMedia(props.url, props.location, asset);
   const [knownKind, setKnownKind] = useState<"image" | "video" | null>(null);
   const kind = props.kind === "unknown" ? knownKind : props.kind;
-  const media = useForgeMediaUrl(props.url, props.location, kind);
   const detected = useAtomValue(pullRequestMediaKind(kind === null ? media.uri : null));
   const detectedKind = detected._tag === "Success" ? detected.value : null;
   if (kind === null && detectedKind !== null) setKnownKind(detectedKind);

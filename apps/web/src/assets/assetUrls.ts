@@ -7,6 +7,7 @@ import {
   EMPTY_ASSET_URL_ATOM,
   isAssetUrlRefused,
   makeRevisionedAssetUrlFamily,
+  NO_SHOWN_ASSET_URL_ATOM,
   resolveAssetUrl,
   retainShownAssetUrl,
   type ShownAssetUrl,
@@ -15,7 +16,6 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AssetResource } from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
@@ -108,57 +108,23 @@ export function useAssetUrlRefresh(
   };
 }
 
-/** The URLs of images shown in place, which stay as {@link useShownImageAssetUrlState}'s do. */
+/** The URL of an image shown in place, which stays through a dropped connection. */
+export function useShownAssetUrl(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+): string | null {
+  const state = useAtomValue(
+    environmentId === null || resource === null
+      ? NO_SHOWN_ASSET_URL_ATOM
+      : assetEnvironment.shownUrl({ environmentId, resource }),
+  );
+  return state._tag === "Success" ? state.url : null;
+}
+
+/** {@link useShownAssetUrl} for a list of images. */
 export function useAssetUrls(
   environmentId: EnvironmentId,
   resources: ReadonlyArray<AssetResource>,
 ): ReadonlyArray<string | null> {
-  const preparedConnection = usePreparedConnection(environmentId);
-  const httpBaseUrl =
-    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
-  const fileAccess = useFilesystemReadAccess(environmentId);
-  const blocked = resources.map((resource) => blockedAssetUrlState(resource, fileAccess));
-  const results = useAtomValue(
-    assetEnvironment.createUrls({
-      environmentId,
-      resources: resources.filter((_, index) => blocked[index] === null),
-    }),
-  );
-  const assets: Array<{ key: string; state: RuntimeAssetUrlState; waiting: boolean }> = [];
-  let resultIndex = 0;
-  for (const [index, resource] of resources.entries()) {
-    const key = JSON.stringify([environmentId, resource]);
-    const blockedState = blocked[index];
-    if (blockedState) {
-      assets.push({ key, state: blockedState, waiting: false });
-      continue;
-    }
-    const result = results[resultIndex] ?? AsyncResult.initial();
-    resultIndex += 1;
-    assets.push({
-      key,
-      state: assetUrlStateFromResult(result, httpBaseUrl),
-      waiting: result.waiting,
-    });
-  }
-  const connectionPhase = useAtomValue(
-    assets.some(({ state }) => state._tag === "Failure")
-      ? environmentPresentations.connectionPhaseAtom(environmentId)
-      : NO_CONNECTION_PHASE_ATOM,
-  );
-  const [shown, setShown] = useState<ReadonlyMap<string, ShownAssetUrl>>(() => new Map());
-  const next = new Map<string, ShownAssetUrl>();
-  for (const { key, state, waiting } of assets) {
-    const kept = retainShownAssetUrl(
-      shown.get(key) ?? null,
-      key,
-      state,
-      isAssetUrlRefused(state, connectionPhase, waiting),
-    );
-    if (kept !== null) next.set(key, kept);
-  }
-  if (next.size !== shown.size || [...next].some(([key, entry]) => shown.get(key) !== entry)) {
-    setShown(next);
-  }
-  return assets.map(({ key }) => next.get(key)?.state.url ?? null);
+  return useAtomValue(assetEnvironment.shownUrls({ environmentId, resources }));
 }

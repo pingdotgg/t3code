@@ -115,7 +115,7 @@ export function ComposerContextAttachment(props: {
           />
         </Pressable>
       ) : null}
-      {error || (!local && asset._tag === "Failure") ? (
+      {error || (!local && asset._tag === "Failure" && !(record.kind === "image" && uri)) ? (
         <Text className="text-foreground-muted">
           {error ?? <T>Attachment unavailable. Reconnect and try again.</T>}
         </Text>

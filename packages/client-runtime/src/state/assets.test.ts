@@ -93,14 +93,6 @@ it.effect(
           );
           expect(Option.getOrThrow(result)).toEqual(shown);
 
-          // The icons stay while the host is away: its route is gone, not its answer.
-          yield* state.platform.setNetworkStatus("offline");
-          state.host(remote).dropSockets();
-          yield* AtomRegistry.toStream(registry, connection).pipe(
-            Stream.filter(Option.isNone),
-            Stream.runHead,
-          );
-          expect(registry.get(icons)).toEqual(shown);
           expect(requests).toEqual([
             {
               resource: {
@@ -109,6 +101,27 @@ it.effect(
               },
             },
           ]);
+
+          // The icons stay while the host is away: its route is gone, not its answer.
+          yield* state.platform.setNetworkStatus("offline");
+          state.host(remote).dropSockets();
+          yield* AtomRegistry.toStream(registry, connection).pipe(
+            Stream.filter(Option.isNone),
+            Stream.runHead,
+          );
+          expect(registry.get(icons)).toEqual(shown);
+
+          // Back again, the host rejects the session: that answer takes them away.
+          state
+            .host(remote)
+            .setHttpHandler("/api/auth/session", () =>
+              Effect.succeed(new Response(null, { status: 401 })),
+            );
+          yield* state.platform.setNetworkStatus("online");
+          yield* AtomRegistry.toStream(registry, icons).pipe(
+            Stream.filter((map) => map.size === 0),
+            Stream.runHead,
+          );
         }),
       ),
     );

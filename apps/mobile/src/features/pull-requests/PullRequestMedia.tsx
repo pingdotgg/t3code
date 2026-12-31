@@ -16,7 +16,9 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { AppText } from "../../components/ui/AppText";
-import { useAssetUrlState, useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { deriveAssetUrlState } from "../../state/asset-url-state";
+import { useRefreshAssetUrl, useShownAssetUrlState } from "../../state/assets";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
 import { VideoAttachmentTile } from "../../components/VideoAttachmentTile";
@@ -38,10 +40,13 @@ export function usePullRequestMediaUrl(url: string, kind: "image" | "video" | nu
   const context = useContext(PullRequestMediaContext);
   const source = pullRequestMediaSource(url, context);
   const resource = "resource" in source ? (source.resource ?? null) : null;
-  const live = useAssetUrlState(context?.environmentId ?? null, resource);
-  const shown = useImageAssetUrlState(context?.environmentId ?? null, resource);
-  // Playback fetches from the URL, so a video follows the live state.
-  const asset = kind === "image" ? shown : live;
+  const { connection } = useEnvironmentConnection(context?.environmentId ?? null);
+  const asset = deriveAssetUrlState({
+    connectionPhase: connection?.phase ?? "available",
+    // Playback fetches from the URL, so a video follows the connection.
+    requiresConnection: kind !== "image",
+    shared: useShownAssetUrlState(context?.environmentId ?? null, resource),
+  });
   const refresh = useRefreshAssetUrl(context?.environmentId ?? null, resource);
   const { uri, proxied, unavailable } = pullRequestMediaUri(url, resource !== null, asset);
   return {

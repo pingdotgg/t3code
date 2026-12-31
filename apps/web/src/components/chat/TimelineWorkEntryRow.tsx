@@ -7,7 +7,6 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2ThreadReference,
@@ -59,7 +58,7 @@ import {
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { useAssetUrlState, useShownImageAssetUrlState } from "../../assets/assetUrls";
+import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomValue } from "@effect/atom-react";
@@ -67,6 +66,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { environmentPresentations } from "../../state/presentation";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useTurnItemDetail } from "../../state/queries";
+import { usePreparedConnection } from "../../state/session";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -987,35 +987,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   );
 }
 
-function AnswerAttachment(props: {
-  readonly environmentId: EnvironmentId;
-  readonly attachment: UserInputAttachments[string][number];
-}) {
-  const { attachment } = props;
-  const resource = { _tag: "attachment", attachmentId: attachment.id } as const;
-  // The image stays while its host is away, but the link has to load from there.
-  const live = useAssetUrlState(props.environmentId, resource);
-  const shown = useShownImageAssetUrlState(props.environmentId, resource, live);
-  return (
-    <a
-      href={live._tag === "Success" ? live.url : undefined}
-      target="_blank"
-      rel="noreferrer"
-      className="text-sm underline"
-    >
-      {attachment.type === "image" && shown._tag === "Success" ? (
-        <img
-          src={shown.url}
-          alt={attachment.name}
-          className="h-20 max-w-32 rounded object-contain"
-        />
-      ) : (
-        attachment.name
-      )}
-    </a>
-  );
-}
-
 function QuestionAnswerHistory({
   answer,
   questions,
@@ -1029,6 +1000,14 @@ function QuestionAnswerHistory({
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
+  const attachments = Object.values(answer.attachmentsByQuestionId).flat();
+  const resources = attachments.map((attachment) => ({
+    _tag: "attachment" as const,
+    attachmentId: attachment.id,
+  }));
+  const urls = useAssetUrls(activeThreadEnvironmentId, resources);
+  // An image stays while its host is away, but a link has to load from there.
+  const isConnected = usePreparedConnection(activeThreadEnvironmentId)._tag === "Some";
   return (
     // Mounted while find is open so a collapsed card's matches exist; `beforematch` does not bubble.
     <div
@@ -1050,13 +1029,28 @@ function QuestionAnswerHistory({
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {entry.attachments.map((attachment) => (
-                <AnswerAttachment
-                  key={attachment.id}
-                  environmentId={activeThreadEnvironmentId}
-                  attachment={attachment}
-                />
-              ))}
+              {entry.attachments.map((attachment) => {
+                const url = urls[attachments.indexOf(attachment)];
+                return (
+                  <a
+                    key={attachment.id}
+                    href={isConnected && url ? url : undefined}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-sm underline"
+                  >
+                    {attachment.type === "image" && url ? (
+                      <img
+                        src={url}
+                        alt={attachment.name}
+                        className="h-20 max-w-32 rounded object-contain"
+                      />
+                    ) : (
+                      attachment.name
+                    )}
+                  </a>
+                );
+              })}
             </div>
           </div>
         );

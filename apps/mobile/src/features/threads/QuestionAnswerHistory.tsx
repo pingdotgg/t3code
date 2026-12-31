@@ -6,32 +6,31 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
-import { useAssetUrl, useAssetUrlState } from "../../state/assets";
+import { useAssetUrl } from "../../state/assets";
+import { useEnvironmentConnection } from "../../state/presentation";
 
 function AnswerFile(props: {
   environmentId: EnvironmentId;
   attachment: UserInputAttachments[string][number];
 }) {
   const resource = { _tag: "attachment", attachmentId: props.attachment.id } as const;
-  const liveState = useAssetUrlState(props.environmentId, resource);
-  const liveUrl = liveState._tag === "Success" ? liveState.url : null;
-  const imageUrl = useAssetUrl(
-    props.environmentId,
-    props.attachment.type === "image" ? resource : null,
-  );
+  const url = useAssetUrl(props.environmentId, resource);
+  // An image stays while its host is away, but a link has to load from there.
+  const isConnected =
+    useEnvironmentConnection(props.environmentId).connection?.phase === "connected";
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={props.attachment.name}
-      disabled={!liveUrl}
+      disabled={!isConnected || !url}
       onPress={() => {
-        if (liveUrl) void tryOpenExternalUrl(liveUrl);
+        if (url) void tryOpenExternalUrl(url);
       }}
       className="gap-1"
     >
-      {props.attachment.type === "image" && imageUrl ? (
+      {props.attachment.type === "image" && url ? (
         <Image
-          source={assetImageSource(props.environmentId, resource, imageUrl)}
+          source={assetImageSource(props.environmentId, resource, url)}
           cachePolicy="memory-disk"
           style={{ width: 160, height: 96 }}
           contentFit="contain"
