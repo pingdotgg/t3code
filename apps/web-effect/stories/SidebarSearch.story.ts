@@ -16,7 +16,7 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { threadPreviewTriggerId } from "../src/components/sidebar/SidebarRows.ts";
 import { AppRoute } from "../src/routes.ts";
 import { project, thread } from "../testkit/FakeServer.ts";
-import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const link = (number: number, linkedAt: string) => ({
@@ -237,4 +237,56 @@ it.effect(
       assert.lengthOf(copied, 1);
       assert.include(copied[0], "thread-2");
     }).pipe(Effect.scoped, Effect.provide(searchApp)),
+);
+
+it.effect(
+  "a new project can be created with a private repository on the signed-in host, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      const palette = HtmlLocator.label("Command palette search");
+      yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+      yield* play.type(palette, "Add project");
+      yield* play.keydown(palette, "Enter");
+      yield* play.type(palette, "New project");
+      yield* play.keydown(palette, "Enter");
+      const publish = HtmlLocator.role("option", { name: "Create private repository on GitHub" });
+      yield* play.expect(Locator.inside(publish, Locator.text("octocat"))).toExist();
+      yield* play.type(palette, "My App");
+      yield* play.expect(Locator.inside(publish, Locator.text("octocat/my-app"))).toExist();
+      yield* play.expect(publish).toHaveAttribute("aria-checked", "false");
+      yield* play.click(publish);
+      yield* play.expect(publish).toHaveAttribute("aria-checked", "true");
+      yield* play.keydown(palette, "Enter");
+
+      yield* play.expect(Locator.text("Published to GitHub", { exact: false })).toExist();
+      assert.deepStrictEqual(
+        server.projects.newProjects.map(({ name }) => name),
+        ["My App"],
+      );
+      assert.deepStrictEqual(
+        server.sourceControl.publishes.map(({ cwd, provider, repository, visibility }) => ({
+          cwd,
+          provider,
+          repository,
+          visibility,
+        })),
+        [
+          {
+            cwd: "/home/me/projects/my-app",
+            provider: "github",
+            repository: "octocat/my-app",
+            visibility: "private",
+          },
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: "/",
+          primary: { serverConfig: { newProjectsRoot: "/home/me/projects" } },
+        }),
+      ),
+    ),
 );

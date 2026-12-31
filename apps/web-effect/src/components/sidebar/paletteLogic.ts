@@ -50,10 +50,15 @@ import {
   getCloneDestinationPath,
   getCloneDirectoryLeafName,
   getCloneDirectoryPath,
+  getNewProjectPathPreview,
+  getNewProjectPublishTarget,
+  getNewProjectRepository,
+  type NewProjectPublishTarget,
   normalizePastedCloneUrl,
   type OfferedSourceControlProviders,
   sortAddProjectProviderSources,
 } from "@t3tools/client-runtime/operations/projects";
+import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
@@ -204,6 +209,8 @@ export type PaletteAction =
       readonly port: number;
     }
   | { readonly _tag: "OpenExternalUrl"; readonly url: string }
+  /** A new project's "Create private repository" option, switched on or off. */
+  | { readonly _tag: "ToggleNewProjectPublish" }
   | { readonly _tag: "Submenu"; readonly submenu: string }
   /** A folder row or `..` while a path is typed: the field becomes `query`, and stays open. */
   | { readonly _tag: "BrowseTo"; readonly query: string }
@@ -349,6 +356,8 @@ export interface PaletteItem {
   readonly status?: ThreadStatusPill | undefined;
   /** The chosen option of a current-thread action group, marked with a check. */
   readonly checked?: boolean | undefined;
+  /** An option switched on or off, drawn as a checkbox at the row's end, as apps/web's. */
+  readonly toggled?: boolean | undefined;
   /** Muted text after the title, such as "Current" on the theme in use. */
   readonly trailing?: string | undefined;
   readonly shortcut?: string | undefined;
@@ -2412,6 +2421,50 @@ export function cloneUrlStep(
   if (trimmed.length === 0) return null;
   const source = { remoteUrl: normalizePastedCloneUrl(trimmed) };
   return { source, destination: cloneDestination(source, settings) };
+}
+
+/**
+ * apps/web's new-project Options group: create a private repository on the first signed-in host
+ * that can hold one, named for the project's folder. None without such a host or a projects root.
+ */
+export function newProjectOptionGroups(input: {
+  readonly targets: ReadonlyArray<NewProjectPublishTarget>;
+  readonly publishes: boolean;
+  readonly name: string;
+  readonly newProjectsRoot: string | undefined;
+  readonly resolve?: M | undefined;
+}): ReadonlyArray<PaletteGroup> {
+  const m = input.resolve ?? mSource;
+  const target = getNewProjectPublishTarget(input.targets, null);
+  if (target === null || input.newProjectsRoot === undefined) return [];
+  const host = sourceControlProviderName(target.definition.kind);
+  const name = input.name.trim();
+  return [
+    {
+      id: "new-project-options",
+      label: m(msg("Options")),
+      items: [
+        {
+          id: "new-project:publish",
+          label:
+            input.targets.length > 1
+              ? m(msg("Create private repository"))
+              : m(msg`Create private repository on ${{ host }}`),
+          description:
+            name.length > 0
+              ? getNewProjectRepository(
+                  target,
+                  getNewProjectPathPreview(input.newProjectsRoot, name),
+                )
+              : (target.owner ?? m(msg`Your ${{ host }} account`)),
+          descriptionBelow: true,
+          keywords: [],
+          toggled: input.publishes,
+          action: { _tag: "ToggleNewProjectPublish" },
+        },
+      ],
+    },
+  ];
 }
 
 export function addProjectOperation(

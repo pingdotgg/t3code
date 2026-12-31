@@ -207,7 +207,12 @@ it.effect(
       yield* play.expect(Locator.text("Failed to clone gadgets", { exact: false })).toExist();
       // The toast stays while its project's empty draft opens.
       yield* router.push(AppRoute.Draft({ params: { draftId: DraftId.make("draft-empty") } }));
-      yield* play.click(HtmlLocator.role("button", { name: "Remove project" }));
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-slot", "toast"),
+          HtmlLocator.role("button", { name: "Remove project" }),
+        ),
+      );
       assert.notMatch(router.location().url, /draft-empty/);
       const drafts = yield* storedDrafts;
       assert.notInclude(drafts.threads, "draft-empty");
@@ -246,4 +251,156 @@ it.effect(
         }),
       ),
     ),
+);
+
+const gadgetsStorage = {
+  local: {
+    [DRAFTS_KEY]: JSON.stringify({
+      version: 9,
+      state: {
+        draftsByThreadKey: {
+          "draft-kept": { prompt: "Plan the next project", attachments: [] },
+        },
+        draftThreadsByThreadKey: {
+          "draft-empty": gadgetsDraft("thread-draft-empty"),
+          "draft-kept": gadgetsDraft("thread-draft-kept"),
+        },
+        logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+      },
+    }),
+  },
+};
+
+it.effect(
+  "Remove project on a failed clone's composer banner removes it, clears its empty drafts and leaves the open one, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const banner = Locator.attr("data-slot", "composer-banner");
+      yield* play
+        .expect(Locator.inside(banner, Locator.text("Failed to clone gadgets", { exact: false })))
+        .toExist();
+      yield* play.click(
+        Locator.inside(banner, HtmlLocator.role("button", { name: "Remove project" })),
+      );
+      const { mutations } = (yield* PlayServers).primary.projects;
+      // Unforced, so a thread made since the failed clone is never deleted with it.
+      assert.deepInclude(
+        mutations.map((mutation) => ({ type: mutation.type, projectId: mutation.projectId })),
+        { type: "project.delete", projectId: GADGETS },
+      );
+      assert.notMatch(router.location().url, /draft-empty/);
+      const drafts = yield* storedDrafts;
+      assert.notInclude(drafts.threads, "draft-empty");
+      assert.include(drafts.threads, "draft-kept");
+    }).pipe(
+      Effect.provide(
+        app({
+          url: "/draft/draft-empty",
+          primary: {
+            shell: {
+              projects: [
+                project({ id: "proj-1" }),
+                project({ id: "proj-2", title: "gadgets", workspaceRoot: "/workspace/gadgets" }),
+              ],
+            },
+            workspace: { clones: [failedClone] },
+          },
+          storage: gadgetsStorage,
+        }),
+      ),
+    ),
+);
+
+const ignoredEntry = (index: number, command: string) =>
+  ({
+    kind: "keybindings.invalid-entry",
+    message: `Unknown command ${command}`,
+    index,
+    entry: { key: `mod+shift+${index}`, command },
+    invalidField: "command",
+  }) as const;
+const ignoredTitle = Locator.text("Some keybindings were ignored", { exact: false });
+
+it.effect(
+  "keybindings the server ignored warn with three of them and how many more, and Show in Settings opens Needs attention, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(ignoredTitle).toExist();
+      yield* play.expect(Locator.text("chat.one")).toExist();
+      yield* play.expect(Locator.text("chat.three")).toExist();
+      yield* play.expect(Locator.text("chat.four")).toBeAbsent();
+      yield* play.expect(Locator.text("1 more")).toExist();
+      yield* play
+        .expect(Locator.text("This version of T3 Code has no command with this name."))
+        .toHaveCount(3);
+      yield* play.click(HtmlLocator.role("button", { name: "Show in Settings" }));
+      yield* play.expect(closing).toExist();
+      assert.match((yield* Router.Router).location().url, /^\/settings\/keybindings/);
+      yield* play.expect(HtmlLocator.role("region", { name: "Needs attention" })).toExist();
+    }).pipe(
+      Effect.provide(
+        app({
+          primary: {
+            serverConfig: {
+              issues: [
+                ignoredEntry(0, "chat.one"),
+                ignoredEntry(1, "chat.two"),
+                ignoredEntry(2, "chat.three"),
+                ignoredEntry(3, "chat.four"),
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a keybindings warning shows only for new problems and closes once they are fixed, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.expect(HtmlLocator.role("complementary", { name: "Sidebar" })).toExist();
+      yield* play.expect(ignoredTitle).toBeAbsent();
+
+      const reload = (issues: ReadonlyArray<ReturnType<typeof ignoredEntry>>) =>
+        server.host.pushServerConfig({
+          version: 1,
+          type: "keybindingsUpdated",
+          payload: { keybindings: server.host.serverConfig.keybindings, issues },
+        });
+      reload([ignoredEntry(0, "chat.one"), ignoredEntry(1, "chat.two")]);
+      yield* play.expect(ignoredTitle).toExist();
+      // Fixing one of two leaves the warning; fixing the last closes it.
+      reload([ignoredEntry(0, "chat.two")]);
+      yield* play.expect(closing).toBeAbsent();
+      reload([]);
+      yield* play.expect(closing).toExist();
+    }).pipe(Effect.provide(app())),
+);
+
+it.effect("a keybindings file that is not a list says it couldn't be read, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Couldn’t read your keybindings", { exact: false })).toExist();
+    yield* play
+      .expect(
+        Locator.text("The file is not a valid JSON list, so the default shortcuts are in use."),
+      )
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      app({
+        primary: {
+          serverConfig: {
+            issues: [{ kind: "keybindings.malformed-config", message: "Expected an array" }],
+          },
+        },
+      }),
+    ),
+  ),
 );

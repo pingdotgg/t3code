@@ -5,6 +5,7 @@ import { type WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders"
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { getNewProjectPathPreview } from "@t3tools/client-runtime/operations/projects";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 
 import type { ServerContext } from "./Context.ts";
@@ -146,8 +147,27 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
     shell.setProject(created);
     return { projectId: created.id };
   });
+  // A new project is a folder named for it in the server's new-projects root, with a first commit.
+  let created = 0;
+  const newProjects = answer(ctx.host, WS_METHODS.projectsCreateNew, ({ name }) => {
+    created += 1;
+    const workspaceRoot = getNewProjectPathPreview(
+      ctx.host.serverConfig.newProjectsRoot ?? "/projects",
+      name,
+    );
+    const row = project({
+      id: `new-${ctx.idPrefix}-${created}`,
+      title: name,
+      workspaceRoot,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    shell.setProject(row);
+    return { projectId: row.id, workspaceRoot };
+  });
   return {
     mutations,
+    newProjects,
     approvals,
     agentSessionScans,
     agentSessionImports,

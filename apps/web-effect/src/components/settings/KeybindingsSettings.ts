@@ -19,6 +19,7 @@ import {
   unsetWhenCondition,
 } from "@t3tools/client-runtime/keybinding-when";
 import {
+  KEYBINDING_ISSUES_ANCHOR_ID,
   keybindingIssueReason,
   removableKeybindingIssueTarget,
 } from "@t3tools/client-runtime/keybinding-issues";
@@ -1139,9 +1140,6 @@ const initialModel: KeybindingsSettingsModel = {
   saving: false,
   error: null,
 };
-
-/** apps/web's anchor for the section of Settings → Keybindings that lists rejected entries. */
-const KEYBINDING_ISSUES_ANCHOR_ID = "keybindings-issues";
 
 /** apps/web's KeybindingIssuesSection: the entries the server rejected, each removable here. */
 function KeybindingIssuesSection(

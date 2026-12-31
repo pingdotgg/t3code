@@ -43,6 +43,7 @@ import {
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
 import {
+  KEYBINDING_ISSUES_ANCHOR_ID,
   keybindingIssueReason,
   removableKeybindingIssueTarget,
 } from "@t3tools/client-runtime/keybinding-issues";
@@ -111,7 +112,6 @@ import {
   whenAstToExpression,
   whenNodeRemoveLabel,
 } from "./KeybindingsSettings.logic";
-import { KEYBINDING_ISSUES_ANCHOR_ID } from "../KeybindingsUpdateToast.logic";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { keybindingSearchAnchorId, useSearchableSetting } from "./settingsSearch";

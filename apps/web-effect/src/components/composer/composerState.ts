@@ -38,6 +38,7 @@ import { HeldSendFailure } from "./heldSends.ts";
 import { ReturnedQuestion, SavedQuestionFile } from "./questionDrafts.ts";
 import { AddedSecret } from "./AddSecretDialog.ts";
 import { PendingKey } from "./pendingKeys.ts";
+import { DraftId } from "../../routes.ts";
 import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
@@ -1585,11 +1586,13 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedOpenProviderSetup: { instanceId: Schema.optional(ProviderInstanceId) },
   PressedSetUpProvider: {},
   ReceivedProjectClone: { clone: Schema.NullOr(ProjectCloneNotice) },
-  PressedProjectCloneAction: { action: Schema.Literals(["cancel", "retry"]) },
+  PressedProjectCloneAction: { action: Schema.Literals(["cancel", "retry", "remove"]) },
   FailedProjectCloneAction: {
-    action: Schema.Literals(["cancel", "retry"]),
+    action: Schema.Literals(["cancel", "retry", "remove"]),
     message: Schema.String,
   },
+  /** The failed clone's project is gone, and with it these drafts that held nothing. */
+  RemovedClonedProject: { draftIds: Schema.Array(DraftId) },
   /** `stayed`: the page is still the one the disconnect started from. */
   SucceededDisconnectServer: { stayed: Schema.Boolean },
   FailedDisconnectServer: { message: Schema.String },

@@ -1,3 +1,7 @@
+import type {
+  SourceControlPublishRepositoryInput,
+  SourceControlPublishRepositoryResult,
+} from "@t3tools/contracts/sourceControl";
 import type { VcsCreateWorktreeInput } from "@t3tools/contracts/git";
 import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import * as Operations from "@t3tools/client-runtime/operations";
@@ -111,6 +115,7 @@ const T3_SERVER_FAILURES = {
   terminalWrite: "Terminal write failed",
   fileSearch: "File search failed",
   createProject: "Create project failed",
+  publishRepository: "Publish repository failed",
   gitPull: "Git pull failed",
   gitAction: "Git action failed",
   openInEditor: "Open in editor failed",
@@ -155,6 +160,7 @@ export class T3ServerRequestError extends Schema.TaggedError<T3ServerRequestErro
       "terminalWrite",
       "fileSearch",
       "createProject",
+      "publishRepository",
       "gitPull",
       "gitAction",
       "openInEditor",
@@ -316,7 +322,16 @@ export class T3Server extends Context.Service<
       readonly cwd: string;
       readonly query: string;
     }) => Effect.Effect<ReadonlyArray<ProjectFileEntry>, T3ServerError>;
-    readonly createNewProject: (name: string) => Effect.Effect<ProjectId, T3ServerError>;
+    readonly createNewProject: (
+      name: string,
+    ) => Effect.Effect<
+      { readonly projectId: ProjectId; readonly workspaceRoot: string },
+      T3ServerError
+    >;
+    /** Makes a repository on a source control host from a folder, and pushes it there. */
+    readonly publishRepository: (
+      input: SourceControlPublishRepositoryInput,
+    ) => Effect.Effect<SourceControlPublishRepositoryResult, T3ServerError>;
     readonly openInEditor: (input: {
       readonly cwd: string;
       readonly editor: "cursor" | "vscode" | "zed";
@@ -906,7 +921,18 @@ const make = Effect.gen(function* () {
     }).pipe(
       Effect.mapError((cause) => new T3ServerRequestError({ operation: "createProject", cause })),
     );
-    return result.projectId;
+    return { projectId: result.projectId, workspaceRoot: result.workspaceRoot };
+  });
+
+  const publishRepository = Effect.fn("T3Server.publishRepository")(function* (
+    input: SourceControlPublishRepositoryInput,
+  ) {
+    const client = yield* getClient;
+    return yield* client[WS_METHODS.sourceControlPublishRepository](input).pipe(
+      Effect.mapError(
+        (cause) => new T3ServerRequestError({ operation: "publishRepository", cause }),
+      ),
+    );
   });
 
   const openInEditor = Effect.fn("T3Server.openInEditor")(function* (input: {
@@ -958,6 +984,7 @@ const make = Effect.gen(function* () {
     terminalWrite,
     searchProjectEntries,
     createNewProject,
+    publishRepository,
     openInEditor,
   };
 });

@@ -193,6 +193,13 @@ import {
 import * as GitHubStarPromptService from "../services/GitHubStarPrompt.ts";
 import * as PermissionUpdateNoticesService from "../services/PermissionUpdateNotices.ts";
 import {
+  CloseKeybindingIssuesToast,
+  KEYBINDING_ISSUES_TOAST_ID,
+  keybindingIssuesToastActions,
+  OpenKeybindingsFile,
+} from "./app/KeybindingIssuesToast.ts";
+import { KEYBINDING_ISSUES_ANCHOR_ID } from "@t3tools/client-runtime/keybinding-issues";
+import {
   ChoosePermissionNoticeAction,
   parsePermissionNoticeToastId,
   permissionNoticeActions,
@@ -606,6 +613,44 @@ const landsOnDraft = (route: AppRoute) =>
 
 const isSettingsRoute = (route: AppRoute) =>
   route._tag === "Settings" || route._tag === "SettingsSection";
+
+/** Opening a settings section (and a row in it, in a scope) from wherever the app is. */
+const settingsSectionChange = (
+  model: AppModel,
+  {
+    section,
+    targetId,
+    environmentId,
+  }: {
+    readonly section: string;
+    readonly targetId?: string | undefined;
+    readonly environmentId?: EnvironmentId | null | undefined;
+  },
+) => {
+  const current = model.route;
+  const machine = environmentId === undefined ? model.settingsEnvironmentId : environmentId;
+  // Moving between sections replaces the entry, as apps/web's settings nav: Back leaves Settings.
+  const inSettings = isSettingsRoute(current);
+  // The scope goes along, as apps/web's retainSettingsScope.
+  const route = AppRoute.SettingsSection({
+    params: { section },
+    search: inSettings
+      ? {
+          project: current._tag === "SettingsSection" ? current.search.project : undefined,
+          machine: machine ?? undefined,
+        }
+      : {},
+  });
+  return {
+    fields: {
+      ...(environmentId === undefined ? {} : { settingsEnvironmentId: environmentId }),
+      ...(targetId === undefined ? {} : ask(model, PageAsk.JumpToSetting({ targetId }))),
+    },
+    navigate: (inSettings ? Router.replace(AppRoute, route) : Router.push(AppRoute, route)).pipe(
+      Command.asNoop,
+    ),
+  };
+};
 
 /** Two animation frames, as apps/web waits before re-enabling panel animations. */
 const afterTwoFrames = Effect.callback<void>((resume) => {
@@ -2149,29 +2194,28 @@ export const AppNoDeps = Html.component({
             Command.asNoop,
           ),
         ),
-      RequestedSettingsSection: ($, { section, targetId, environmentId }) => {
-        const current = $.model.route;
-        const machine = environmentId === undefined ? $.model.settingsEnvironmentId : environmentId;
-        // Moving between sections replaces the entry, as apps/web's settings nav: Back leaves Settings.
-        const inSettings = isSettingsRoute(current);
-        // The scope goes along, as apps/web's retainSettingsScope.
-        const route = AppRoute.SettingsSection({
-          params: { section },
-          search: inSettings
-            ? {
-                project: current._tag === "SettingsSection" ? current.search.project : undefined,
-                machine: machine ?? undefined,
-              }
-            : {},
+      RequestedSettingsSection: ($, target) => {
+        const { fields, navigate } = settingsSectionChange($.model, target);
+        return $.evolve(fields).run(navigate);
+      },
+      PressedKeybindingIssuesToast: ($, { choice }) => {
+        const config = Option.getOrNull(AsyncResult.value($.queries.config));
+        if (choice === "open") {
+          if (config === null || config.availableEditors.length === 0) return $;
+          return $.run(
+            OpenKeybindingsFile.make({
+              path: config.keybindingsConfigPath,
+              editors: config.availableEditors,
+            }),
+          );
+        }
+        // apps/web opens Settings › Keybindings on the primary server, at Needs attention.
+        const { fields, navigate } = settingsSectionChange($.model, {
+          section: "keybindings",
+          targetId: KEYBINDING_ISSUES_ANCHOR_ID,
+          environmentId: config?.environment.environmentId ?? null,
         });
-        return $.evolve({
-          ...(environmentId === undefined ? {} : { settingsEnvironmentId: environmentId }),
-          ...(targetId === undefined ? {} : ask($.model, PageAsk.JumpToSetting({ targetId }))),
-        }).run(
-          (inSettings ? Router.replace(AppRoute, route) : Router.push(AppRoute, route)).pipe(
-            Command.asNoop,
-          ),
-        );
+        return $.evolve(fields).run(CloseKeybindingIssuesToast.make({}), navigate);
       },
       RequestedNavigateWorkspace: ($, { target }) => {
         if (target === "new") {
@@ -2666,6 +2710,14 @@ export const AppNoDeps = Html.component({
                       onPress: AppMessage.PressedHostRequestToast({ choice: "review" }),
                     };
                   }
+                  if (toast.id === KEYBINDING_ISSUES_TOAST_ID) {
+                    const config = Option.getOrNull(AsyncResult.value(h.queries.config));
+                    return keybindingIssuesToastActions(
+                      messagesFor(model.locale),
+                      config !== null && config.availableEditors.length > 0,
+                      (choice) => AppMessage.PressedKeybindingIssuesToast({ choice }),
+                    );
+                  }
                   // apps/web's raw audio hint opens Voice settings at its Raw audio row.
                   if (toast.id === RAW_AUDIO_HINT_TOAST_ID) {
                     return {
@@ -2820,7 +2872,10 @@ export const AppNoDeps = Html.component({
       Confirmations.layer,
       ImageLightbox.layer,
       Toaster.layer,
-      Toast.forwardingLayer,
+      // The keybindings warning's buttons post their toasts through the forwarding.
+      Layer.mergeAll(OpenKeybindingsFile.layer, CloseKeybindingIssuesToast.layer).pipe(
+        Layer.provideMerge(Toast.forwardingLayer),
+      ),
       // App-wide, so the composer's sends, the prompt and App's toast buttons share one instance.
       ChooseStarPromptAction.layer.pipe(
         Layer.provideMerge(GitHubStarPromptService.layer),

@@ -219,6 +219,7 @@ import {
 } from "../lib/imageCompression.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute } from "../routes.ts";
+import { clearEmptyProjectDraftSessions, draftIdOfComposerKey } from "./sidebar/draftSessions.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Microphone from "../services/Microphone.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
@@ -2072,20 +2073,37 @@ class RefreshProviderStatus extends Command.Service<RefreshProviderStatus>()(
 class RunProjectCloneAction extends Command.Service<RunProjectCloneAction>()(
   "t3/ComposerProjectCloneAction",
   {
-    args: { projectId: ProjectId, action: Schema.Literals(["cancel", "retry"]) },
+    args: {
+      environmentId: EnvironmentId,
+      projectId: ProjectId,
+      action: Schema.Literals(["cancel", "retry", "remove"]),
+    },
     success: Schema.Union([ComposerMessage, Component.Noop]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return (input) =>
-        api.projectCloneAction(input).pipe(
+      const owners = yield* VoiceOwners;
+      return ({ environmentId, projectId, action }) =>
+        api.projectCloneAction({ projectId, action }).pipe(
+          // apps/web's useRemoveClonedProject: the project's drafts that held nothing go with it.
+          Effect.flatMap((): Effect.Effect<ComposerMessage | Component.Noop> =>
+            action === "remove"
+              ? Effect.map(
+                  clearEmptyProjectDraftSessions({ environmentId, projectId }).pipe(
+                    Effect.provideService(ComposerApi.ComposerApi, api),
+                    Effect.provideService(VoiceOwners, owners),
+                  ),
+                  (draftIds) => ComposerMessage.RemovedClonedProject({ draftIds }),
+                )
+              : Effect.succeed(Component.noop),
+          ),
           Effect.match({
-            onSuccess: () => Component.noop,
+            onSuccess: (message) => message,
             onFailure: (error) =>
               ComposerMessage.FailedProjectCloneAction({
-                action: input.action,
+                action,
                 message: ComposerApi.composerErrorText(error),
               }),
           }),
@@ -12611,10 +12629,19 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedOpenProviderSetup: ($, { instanceId }) =>
       $.evolve({ panel: "none" }).run(openProviderSettings($.props.environmentId, instanceId)),
     ReceivedProjectClone: ($, { clone }) => $.evolve({ projectClone: clone }),
-    PressedProjectCloneAction: ($, { action }) =>
-      $.props.projectId === undefined
+    PressedProjectCloneAction: ($, { action }) => {
+      const { environmentId, projectId } = $.props;
+      return projectId === undefined || environmentId === undefined
         ? $.model
-        : $.run(RunProjectCloneAction.make({ projectId: $.props.projectId, action })),
+        : $.run(RunProjectCloneAction.make({ environmentId, projectId, action }));
+    },
+    // As the clone toast's Remove project: a draft on screen that went with it leaves for home.
+    RemovedClonedProject: ($, { draftIds }) => {
+      const own = $.props.draftKey === undefined ? null : draftIdOfComposerKey($.props.draftKey);
+      return own !== null && draftIds.includes(own)
+        ? $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop))
+        : $.model;
+    },
     FailedProjectCloneAction: ($, { action, message }) => {
       const m = messagesFor($.reads.i18n.locale);
       return $.send(
@@ -12625,7 +12652,9 @@ export const ComposerNoDeps = ComposerDef.make({
           title:
             action === "cancel"
               ? m(msg("Failed to cancel clone"))
-              : m(msg("Failed to retry clone")),
+              : action === "retry"
+                ? m(msg("Failed to retry clone"))
+                : m(msg("Failed to remove project")),
           description: m(message),
         }),
       );
