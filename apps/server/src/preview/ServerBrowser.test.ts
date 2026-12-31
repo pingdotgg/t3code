@@ -1309,6 +1309,10 @@ it.effect("a person keeps control of an agent's tab when its page crashes", () =
       yield* TestClock.adjust(1);
       // "Not found" would make the broker forget a tab that is still open.
       expect(yield* Fiber.join(closing)).toMatchObject({ _tag: "PreviewAutomationTimeoutError" });
+      // So would a status without the tab, and the next open would add a second one.
+      expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toMatchObject({
+        tabId: desktopTab,
+      });
       const key = { threadId: scope.thread.threadId, tabId: desktopTab };
       desktopDetaches.emit("detach", key);
       desktopDetaches.emit("attach", key);

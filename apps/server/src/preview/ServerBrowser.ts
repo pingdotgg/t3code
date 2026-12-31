@@ -2128,6 +2128,15 @@ const make = Effect.gen(function* () {
     return stalled ? Promise.race([opening, stalled]) : opening;
   };
 
+  const readServerSession = (threadId: string, tabId: string) =>
+    manager
+      .list({ threadId: ThreadId.make(threadId) })
+      .pipe(
+        Effect.map(({ sessions }) =>
+          sessions.find((session) => session.tabId === tabId && session.runtime === "server"),
+        ),
+      );
+
   const findTab = Effect.fn("ServerBrowser.findTab")(function* (
     threadId: string,
     tabId: string,
@@ -2138,13 +2147,7 @@ const make = Effect.gen(function* () {
   ) {
     const existing = tabs.get(tabKey(threadId, tabId));
     if (existing) return existing;
-    const readSession = manager
-      .list({ threadId: ThreadId.make(threadId) })
-      .pipe(
-        Effect.map(({ sessions }) =>
-          sessions.find((session) => session.tabId === tabId && session.runtime === "server"),
-        ),
-      );
+    const readSession = readServerSession(threadId, tabId);
     let snapshot = yield* readSession;
     if (!snapshot || !wanted(snapshot))
       return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
@@ -3194,6 +3197,17 @@ const make = Effect.gen(function* () {
           tab?.control.assertOpen();
           return { url: tab ? statusUrlOf(tab) : null };
         }
+        // A tab waiting for its next page is still open. Without its id the broker would forget it.
+        if (
+          !requested &&
+          request.tabId !== undefined &&
+          (await runPromise(readServerSession(request.threadId, request.tabId)))
+        )
+          return {
+            ...(await statusWithTitle(undefined)),
+            tabId: request.tabId,
+            tabs: (await statusWithTitle(tab, request.agentSessionId)).tabs,
+          };
         return statusWithTitle(tab, request.agentSessionId);
       }
       case "open": {
