@@ -3737,6 +3737,83 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // Newest first, as OpenCode lists it: the first turn, the subagent's report, and the run it woke.
+  const historyAfterWake = [
+    idleMsg("msg_idle_wake", "succeeded", 6),
+    {
+      id: "msg_assistant_wake",
+      time: { created: 5, completed: 5 },
+      type: "assistant",
+      agent: "build",
+      model: defaultModel,
+      content: [{ type: "text", text: "FINAL CHILD_OK" }],
+      finish: "stop",
+    },
+    {
+      id: "msg_report",
+      time: { created: 4 },
+      type: "synthetic",
+      sessionID: SESSION,
+      text: `<subagent sessionID="${CHILD}" state="completed" description="Sleep">\nCHILD_OK\n</subagent>`,
+      description: "Sleep",
+      metadata: { source: "subagent", childID: CHILD, agent: "General", state: "completed" },
+    },
+    idleMsg("msg_idle_first", "succeeded", 3),
+    {
+      id: "msg_assistant_first",
+      time: { created: 2, completed: 2 },
+      type: "assistant",
+      agent: "build",
+      model: defaultModel,
+      content: [{ type: "text", text: "WAITING" }],
+      finish: "stop",
+    },
+    userMsg(PROMPT_ID, "hi"),
+  ];
+
+  it.effect("[#70076] completes a subagent that reported while the event stream was down", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...req("message.list", "<any>", { data: historyAfterWake, cursor: {} }),
+        ],
+        { processExit: Effect.never },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const { subagent } = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.completedAt !== null,
+      );
+      assert.equal(subagent.status, "completed");
+      assert.include(subagent.result ?? "", "CHILD_OK");
+    }),
+  );
+
+  it.effect("[#70076] keeps a woken run's answer out of the turn that ended before it", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...req("message.list", "<any>", { data: historyAfterWake, cursor: {} }),
+        ],
+        { processExit: Effect.never },
+      );
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["WAITING"]);
+    }),
+  );
+
   it.effect("reports no lost subagent when only the event stream dropped", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(
