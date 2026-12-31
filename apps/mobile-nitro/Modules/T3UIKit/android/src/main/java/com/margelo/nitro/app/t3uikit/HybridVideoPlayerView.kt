@@ -19,7 +19,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
@@ -204,7 +207,12 @@ private class VideoPlayer(context: Context) : PlayerView(context), Player.Listen
   private fun syncPlayer() {
     if (!attached) return release()
     if (player != null || url.isBlank() || windowVisibility != View.VISIBLE) return
-    val next = ExoPlayer.Builder(context).setHandleAudioBecomingNoisy(true).build()
+    // Media3 refuses HTTP-to-HTTPS redirects by default, which links in messages rely on.
+    val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+    val next = ExoPlayer.Builder(context)
+      .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+      .setHandleAudioBecomingNoisy(true)
+      .build()
     try {
       next.setMediaItem(MediaItem.fromUri(url), positionMs)
     } catch (_: IllegalStateException) {
