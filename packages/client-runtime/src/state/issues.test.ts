@@ -395,7 +395,7 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
     const newer = new Map([
       [
         environmentId,
-        { entries: [{ ...row, state: closed, updatedAt: "2026-10-08T00:00:00.000Z" }] },
+        { entries: [{ ...row, state: closed, updatedAt: "2026-10-20T00:00:00.000Z" }] },
       ],
     ]);
     expect(editIssuePages(newer, registry.get(issueEditsAtom), "closed")).toEqual(newer);
@@ -415,6 +415,74 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
     host = { ...host, state: open, updatedAt: "2026-10-10T00:00:00.000Z" };
     registry.refresh(atom);
     expect((yield* settled).state).toEqual(open);
+
+    const accepted = yield* Deferred.make<void>();
+    const refused = yield* Deferred.make<void, IssueOperationError>();
+    moves = Deferred.await(accepted);
+    const [closing, reopening] = yield* Effect.all(
+      (["Closed", "Open"] as const).map((state) =>
+        run(setState.run(registry, { environmentId, input: { ...input, state } })),
+      ),
+    );
+    moves = Deferred.await(refused);
+    host = { ...host, body: "Elsewhere", updatedAt: "2026-10-11T00:00:00.000Z" };
+    yield* Deferred.succeed(accepted, undefined);
+    yield* Fiber.join(closing!);
+    expect((yield* settled).body).toBe("Elsewhere");
+    yield* Deferred.fail(refused, new IssueOperationError({ operation: "setState", detail: "No" }));
+    yield* Fiber.join(reopening!);
+    expect((yield* settled).state).toEqual(closed);
+
+    const answers = yield* Effect.all([
+      Deferred.make<void, IssueOperationError>(),
+      Deferred.make<void, IssueOperationError>(),
+      Deferred.make<void, IssueOperationError>(),
+    ]);
+    let sent = 0;
+    moves = Effect.suspend(() => Deferred.await(answers[sent++]!));
+    host = { ...host, state: closed, updatedAt: "2026-10-12T00:00:00.000Z" };
+    registry.refresh(atom);
+    yield* settled;
+    const [reopened, closedAgain, refusedAgain] = yield* Effect.forEach(
+      ["Open", "Closed", "Open"],
+      (state) => run(setState.run(registry, { environmentId, input: { ...input, state } })),
+    );
+    yield* Deferred.succeed(answers[0], undefined);
+    yield* Fiber.join(reopened!);
+    yield* settled;
+    host = { ...host, updatedAt: "2026-10-14T00:00:00.000Z" };
+    yield* Deferred.succeed(answers[1], undefined);
+    yield* Fiber.join(closedAgain!);
+    yield* settled;
+    yield* Deferred.fail(
+      answers[2],
+      new IssueOperationError({ operation: "setState", detail: "No" }),
+    );
+    yield* Fiber.join(refusedAgain!);
+    expect(editIssuePages(newer, registry.get(issueEditsAtom), "closed")).toEqual(newer);
+    host = { ...host, state: open, updatedAt: "2026-10-15T00:00:00.000Z" };
+    registry.refresh(atom);
+    expect((yield* settled).state).toEqual(open);
+
+    const triaged = { category: "open", name: "Triaged" } as const;
+    moves = Effect.void;
+    host = { ...host, state: closed, updatedAt: "2026-10-16T00:00:00.000Z" };
+    yield* setState.run(registry, { environmentId, input: { ...input, state: "Closed" } });
+    yield* settled;
+    const answered = yield* Deferred.make<void>();
+    moves = Deferred.await(answered);
+    const last = yield* run(
+      setState.run(registry, { environmentId, input: { ...input, state: "Open" } }),
+    );
+    host = { ...host, state: triaged, updatedAt: "2026-10-18T00:00:00.000Z" };
+    registry.refresh(atom);
+    yield* settled;
+    yield* Deferred.succeed(answered, undefined);
+    yield* Fiber.join(last);
+    yield* settled;
+    host = { ...host, updatedAt: "2026-10-19T00:00:00.000Z" };
+    registry.refresh(atom);
+    expect((yield* settled).state).toEqual(triaged);
   }),
 );
 

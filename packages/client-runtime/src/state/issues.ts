@@ -88,6 +88,7 @@ export interface IssueEdit {
   readonly changes: Partial<
     Pick<IssueDetail, "state" | "closedAt" | "title" | "body" | "labels" | "assignees">
   >;
+  readonly wrote: IssueEdit["changes"];
   readonly before: IssueEdit["changes"];
   readonly acceptedAfter?: number;
   readonly confirmedAt?: number;
@@ -121,11 +122,12 @@ function confirmIssueEdits(
 ): ReadonlyArray<IssueEdit> {
   const edited = editedIssueOf(issue);
   const updatedAt = Date.parse(issue.updatedAt);
-  const shows = ({ changes }: IssueEdit) => {
-    const own = { ...changes, closedAt: issue.closedAt };
-    return reuseUnchanged(own, { ...own, ...Struct.pick(issue, Struct.keys(changes)) }) === own;
+  const shows = ({ wrote }: IssueEdit) => {
+    const own = { ...wrote, closedAt: issue.closedAt };
+    return reuseUnchanged(own, { ...own, ...Struct.pick(issue, Struct.keys(wrote)) }) === own;
   };
   let oldest = true;
+  let settled = false;
   return edits.map((edit, index) => {
     if (edit.issue !== edited || edit.acceptedAfter === undefined) return edit;
     const confirmed = {
@@ -138,17 +140,20 @@ function confirmIssueEdits(
     oldest = false;
     const shown = shows(edit);
     const unchanged = reuseUnchanged(edit.before, confirmed.changes) === edit.before;
-    const next = edits.findLast(
-      (later, at) =>
-        at > index &&
-        later.issue === edited &&
-        Struct.keys(edit.changes).some((key) => key in later.changes),
-    );
+    const sameField = (other: IssueEdit) =>
+      other.issue === edited && Struct.keys(edit.changes).some((key) => key in other.changes);
+    const maybeOlder =
+      unchanged || edits.slice(0, index).some((one) => sameField(one) && shows(one));
+    const later = edits.slice(index + 1).filter(sameField);
+    const taken = later.filter(({ acceptedAfter }) => acceptedAfter !== undefined);
+    const showsLater = taken.some(shows);
+    if (maybeOlder && !shown && !showsLater && taken.length < later.length) return edit;
     const seen =
       updatedAt > edit.acceptedAfter
-        ? shown || (next === undefined ? isOldest && !unchanged : isOldest || shows(next))
-        : updatedAt === edit.acceptedAfter && isOldest && shown;
-    if (accepted.has(edit.write) && seen) return confirmed;
+        ? shown || showsLater || !maybeOlder
+        : updatedAt === edit.acceptedAfter && (isOldest || settled) && shown;
+    settled = accepted.has(edit.write) && seen;
+    if (settled) return confirmed;
     return shown ? edit : { ...edit, acceptedAfter: Math.max(edit.acceptedAfter, updatedAt) };
   });
 }
@@ -729,14 +734,20 @@ export function createIssueEnvironmentAtoms<R, E>(
           detailQuery({ environmentId: target.environmentId, input: detailRef(target.input) }),
         );
         if (read === null) return command.run(registry, target);
-        const shown = withIssueEdits(read, registry.get(issueEditsAtom));
+        const edits = registry.get(issueEditsAtom);
+        const shown = withIssueEdits(read, edits);
+        const known = withIssueEdits(
+          read,
+          edits.filter(({ confirmedAt }) => confirmedAt !== undefined),
+        );
         const sent = { ...target, input: { ...target.input } };
         const changes = changesOf(target, shown, DateTime.formatIso(now));
         const added: IssueEdit = {
           write: sent.input,
           issue: editedIssueOf(shown),
           changes,
-          before: Struct.pick(read, Struct.keys(changes)),
+          wrote: changes,
+          before: Struct.pick(known, Struct.keys(changes)),
         };
         const drop = (unless: (edit: IssueEdit) => boolean = () => false) =>
           Effect.sync(() =>
