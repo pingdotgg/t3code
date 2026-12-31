@@ -200,6 +200,7 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("node.updated"),
     driver: ProviderDriverKind,
     node: OrchestrationV2ExecutionNode,
+    sessionScoped: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("subagent.updated"),
@@ -932,8 +933,8 @@ export interface ProviderAdapterSessionRuntime {
   /** A running session may outlive the login whose allowance it reports. */
   readonly isUsageLoginCurrent?: (retryLogin?: ServerProviderAuth) => boolean;
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
-  /** Called with the original item after the event pump has persisted or forwarded its update. */
-  readonly onTurnItemDelivered?: (item: OrchestrationV2TurnItem) => void;
+  /** A skipped session update was neither persisted nor forwarded. */
+  readonly onTurnItemDelivered?: (item: OrchestrationV2TurnItem, skipped?: boolean) => void;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: (
     accept?: (event: ProviderAdapterEvent) => boolean,
@@ -949,7 +950,7 @@ export interface ProviderAdapterSessionRuntime {
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
-    options?: { readonly includeSubagents?: boolean },
+    options?: { readonly includeSubagents?: boolean; readonly forIdleUnload?: boolean },
   ) => Effect.Effect<boolean>;
   /** Snapshot of which native tasks may still be running after Stop, excluding reports in flight. */
   readonly backgroundTaskProbeAfterStop?: (
