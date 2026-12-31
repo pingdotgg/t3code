@@ -7170,7 +7170,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : undefined) ??
             toolStatus(toolCall.status);
           const now = yield* DateTime.now;
-          const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
+          // Agents can reuse tool call ids across turns, for example after their process restarts.
+          const nativeItemId = `${context.nativeTurnId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
             yield* closeTextStreamsForNewTool(context);
           }
@@ -7493,7 +7494,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             type: "command_output.delta",
             driver,
             threadId: context.input.threadId,
-            itemId: providerTurnItemId(`${context.nativeThreadId}:tool:${toolCall.toolCallId}`),
+            itemId: providerTurnItemId(`${context.nativeTurnId}:tool:${toolCall.toolCallId}`),
             // The first chunk after a stored update carries what the row already showed.
             ...(row === "streaming" ? { chunk, snapshot } : { chunk: snapshot(), replace: true }),
           });
@@ -9897,7 +9898,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   (context) =>
                     applySteerBoundaryPermissionRequest(context, params).pipe(
                       Effect.as({
-                        nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
+                        nativeItemId: `${context.nativeTurnId}:question:${params.toolCall.toolCallId}`,
                         nativeMethod: "session/request_permission",
                         nativeRequestId: params.toolCall.toolCallId,
                         nativeSessionId: params.sessionId,

@@ -41,6 +41,10 @@ const inputKind = (kind: OrchestrationV2RuntimeRequest["kind"]): MilestoneInputK
 export class OrchestrationMilestones extends Context.Service<
   OrchestrationMilestones,
   {
+    /**
+     * Returns once the pending guest requests are read. Run it after startup recovery, whose events
+     * are not news, and before commands are accepted, or a request answered first is never told.
+     */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
@@ -55,7 +59,7 @@ const make = Effect.gen(function* () {
   const isNew = (at: DateTime.Utc | string) =>
     DateTime.isGreaterThanOrEqualTo(typeof at === "string" ? DateTime.makeUnsafe(at) : at, since);
   /** Each thread's waiting guest messages, so a resolution is told once and a closed link is seen. */
-  const guestPending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
+  let guestPending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
 
   const envelope = (
     id: string,
@@ -239,8 +243,21 @@ const make = Effect.gen(function* () {
   const start: OrchestrationMilestones["Service"]["start"] = Effect.fn(
     "OrchestrationMilestones.start",
   )(function* () {
+    const snapshot = yield* projections
+      .getPendingGuestSnapshot()
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Reading pending guest requests failed", { cause }).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
+    if (snapshot) guestPending = snapshot.pending;
+    const events = snapshot
+      ? engine.streamDomainEventsFrom(snapshot.snapshotSequence)
+      : engine.streamDomainEvents;
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, handle).pipe(
+      Stream.runForEach(events, handle).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration milestone stream failed", { cause }),
         ),

@@ -6,8 +6,10 @@ import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/co
 import {
   EnvironmentId,
   EventId,
+  NodeId,
   ProjectId,
   ThreadId,
+  TurnItemId,
   ProviderSessionId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -76,7 +78,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { makeRun } from "../../testkit/PersistenceFixtures.ts";
+import { makeRun, makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -4330,5 +4332,157 @@ it.effect(
           { kind: "shell", label: "node verify.mjs", id: itemId, awaited: true, runId },
         ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);
+    }),
+);
+
+it.effect.each(["release", "idle unload", "detach"] as const)(
+  "%s reads only the session's provider threads, not those of the thread's other subagents",
+  (path) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-session-filter");
+        const providerSessionId = ProviderSessionId.make("session-filter");
+        const providerThread = (
+          name: string,
+          sessionId: ProviderSessionId | null,
+          appThreadId = ThreadId.make(`thread-session-filter-${name}`),
+        ) => ({
+          ...makeProviderThread({
+            idAllocator,
+            threadId: appThreadId,
+            providerSessionId,
+            now,
+            nativeThreadId: name,
+          }),
+          providerSessionId: sessionId,
+          pendingBackgroundTasks:
+            name === "native" ? [] : [{ taskId: "watcher", kind: "command" as const }],
+        });
+        const parent = providerThread("parent", providerSessionId, threadId);
+        const native = providerThread("native", providerSessionId);
+        // Another thread of the shared session, and not a subagent of this one.
+        const unrelated = providerThread("unrelated", providerSessionId);
+        const unbound = providerThread("unbound", null, threadId);
+        const finished = providerThread("finished", ProviderSessionId.make("session-finished"));
+        const item = makeTurnItem(threadId, TurnItemId.make("open-command"), now, {
+          type: "command_execution",
+          input: "node watch.mjs",
+          providerThreadId: parent.id,
+          status: "running",
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            ...[parent, native, unrelated, unbound, finished].map((payload) => ({
+              id: EventId.make(`event:${payload.id}`),
+              type: "provider-thread.updated" as const,
+              threadId: payload.appThreadId!,
+              occurredAt: now,
+              payload,
+            })),
+            ...[native, finished].map((child) => ({
+              id: EventId.make(`event:task:${child.id}`),
+              type: "subagent.updated" as const,
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: NodeId.make(`task:${child.id}`),
+                threadId,
+                runId: null,
+                parentNodeId: NodeId.make("parent-node"),
+                origin: "provider_native" as const,
+                createdBy: "agent" as const,
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: child.id,
+                childThreadId: child.appThreadId,
+                nativeTaskRef: null,
+                prompt: "Child work",
+                title: null,
+                model: null,
+                status: "completed" as const,
+                result: "Done",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            })),
+            {
+              id: EventId.make("event:open-command"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: item,
+            },
+          ],
+        });
+        const read = (filter?: ProjectionStore.ProjectionRecordFilter) =>
+          store
+            .getThreadRecords(threadId, ["providerThreads"], filter)
+            .pipe(Effect.map((records) => records.providerThreads.map(({ id }) => id).toSorted()));
+        assert.lengthOf(yield* read(), 4);
+        // Reading this finished subagent's provider thread fails.
+        yield* sql`UPDATE orchestration_v2_projection_provider_threads
+          SET payload_json = '{"pendingBackgroundTasks":[{}]}' WHERE provider_thread_id = ${finished.id}`;
+        const ofSession = { providerThreadSessionId: providerSessionId };
+        assert.deepEqual(yield* read(ofSession), [native.id, parent.id]);
+        assert.deepEqual(
+          yield* read({ ...ofSession, providerThreadsWithPendingBackgroundTasksOnly: true }),
+          [parent.id],
+        );
+
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        if (path === "release") {
+          yield* manager.release({ providerSessionId, reason: "manual_shutdown" });
+          const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"]);
+          assert.deepEqual(
+            turnItems.map(({ status }) => status),
+            ["interrupted"],
+          );
+          const { providerThreads } = yield* store.getThreadRecords(threadId, ["providerThreads"], {
+            providerThreadIds: [parent.id],
+          });
+          assert.deepEqual(
+            providerThreads.map((thread) => thread.pendingBackgroundTasks),
+            [[]],
+          );
+          return;
+        }
+        if (path === "detach") {
+          yield* manager.detach({ providerSessionId, threadId });
+        } else {
+          // The session itself stays live through its pending work.
+          yield* runtime.resumeThread({ providerThread: parent });
+          yield* manager.holdForTurnStart(
+            { providerSessionId, providerThreadId: parent.id, runOrdinal: 1 },
+            Effect.void,
+          );
+          yield* TestClock.adjust("3 minutes");
+        }
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds.toSorted(), [
+          "native",
+          "parent",
+        ]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({ state, hasPendingBackgroundWork: Effect.succeed(true) }),
+            layerTestDatabase,
+          ),
+        ),
+        Effect.scoped,
+      );
     }),
 );
