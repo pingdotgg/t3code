@@ -14,6 +14,7 @@ import type {
   ProviderAdapterSessionRuntime,
   ProviderAdapterTurnMessage,
 } from "@t3tools/provider-core/server/ProviderAdapter";
+import { openQuestionsOpening } from "../peer/remoteQuestion.ts";
 
 function delegatedResultLookup(taskIds: ReadonlyArray<string>, fallback: boolean) {
   return taskIds.length === 1
@@ -64,7 +65,10 @@ export function messageReference(
 ): string | undefined {
   if (session.prefersMessageReferences !== true) return undefined;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
-    return delegatedCompletionText(message.delegatedCompletion.taskIds);
+    return (
+      openQuestionsOpening(message.text) +
+      delegatedCompletionText(message.delegatedCompletion.taskIds)
+    );
   }
   if (!isThreadMessage(message, opensThread)) return undefined;
   const reference = threadMessageReference(message);
@@ -107,7 +111,7 @@ export function withMessageReferences<Message extends PromptMessage>(
     const text = `${
       taskIds === undefined
         ? "The full message is"
-        : `Delegated ${taskIds.length === 1 ? "task" : "tasks"} finished. Details are`
+        : `${openQuestionsOpening(message.text)}Delegated ${taskIds.length === 1 ? "task" : "tasks"} finished. Details are`
     } attached above as ${key}. If the attachment is missing, ${lookup}`;
     return withText(text, [{ key, text: message.text }]);
   }
@@ -140,6 +144,15 @@ export function isUnreadSteer(item: OrchestrationV2TurnItem) {
     item.type === "user_message" &&
     item.status === "pending" &&
     (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+  );
+}
+
+/** A question notice shares the source kind, but only it reports `updated`. */
+export function isDelegatedResultItem(item: OrchestrationV2TurnItem) {
+  return (
+    item.type === "notification" &&
+    item.source.kind === "delegated_task" &&
+    item.outcome !== "updated"
   );
 }
 

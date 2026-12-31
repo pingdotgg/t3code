@@ -436,6 +436,10 @@ describe("absoluteFilePathMatches", () => {
     ).toEqual(["/tmp/c.md"]);
   });
 
+  it("skips a file URL with an encoded drive colon on a host that cannot open drives", () => {
+    expect(absoluteFilePathMatches("see file:///C%3A/repo/a.ts:7 now", false)).toEqual([]);
+  });
+
   it("keeps a file URL's escapes and quotes a plain path's percent signs", () => {
     expect(
       absoluteFilePathMatches("see file:///tmp/a%20b.md and /tmp/a%20b.md").map(({ href }) => href),

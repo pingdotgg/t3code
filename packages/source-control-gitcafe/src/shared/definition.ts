@@ -26,8 +26,9 @@ const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const RESERVED_TOP_LEVEL_PATH =
   /^\/(?:settings|api|docs|pricing|admin|new|orgs|users|auth|login|signup)\//iu;
+// The repository's own page matches too, so a README heading's link loses its fragment.
 const REPOSITORY_PAGE_PATH =
-  /^\/([^/]+\/[^/]+)\/(?:(?:tree|blob|pull)\/[^/]|(?:pulls|issues|commits|releases|branches|tags|ci|actions|stacks)(?:\/|$))/u;
+  /^\/([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|pull)\/[^/]|\/(?:pulls|issues|commits|releases|branches|tags|ci|actions|stacks)(?:\/|$))/u;
 const CHECKOUT_COMMAND = /^cafe\s+pr\s+checkout\s+(\S.*)$/iu;
 
 function parseChangeRequestUrl(url: URL) {
