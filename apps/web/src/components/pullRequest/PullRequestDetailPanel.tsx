@@ -89,6 +89,7 @@ import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import {
+  changeRequestSigil,
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -703,9 +704,9 @@ export function PullRequestDetailPanel({
   const [handoff, setHandoff] = useState<string | null>(null);
   const turnRefresh = usePullRequestTurnRefresh(environmentId, reference);
   const handoffSummary = detail ?? sharedSummary;
-  const terminology = sourceControlClients.get(
-    handoffSummary?.provider ?? listEntry?.provider ?? referenceHost.provider,
-  ).changeRequest;
+  const changeRequestProvider =
+    handoffSummary?.provider ?? listEntry?.provider ?? referenceHost.provider;
+  const terminology = sourceControlClients.get(changeRequestProvider).changeRequest;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { copyToClipboard: copyReference } = useCopyToClipboard<string>({
     target: {
@@ -751,7 +752,7 @@ export function PullRequestDetailPanel({
     event.stopPropagation();
     if (!event.repeat)
       copyReference(
-        `#${reference.number}`,
+        `${changeRequestSigil(changeRequestProvider)}${reference.number}`,
         resolve(
           msg`Failed to copy ${select(
             { term: changeRequestTermKind(terminology) },
