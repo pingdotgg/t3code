@@ -52,6 +52,7 @@ import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/she
 
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -669,6 +670,28 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   let length = queries.reduce((total, query) => total + query.data.length, 0);
   while (length > MAX_OMITTED_QUERIES_LENGTH) length -= queries.shift()!.data.length;
   session.omittedQueries = queries;
+}
+
+/** The cursor position report for a shell that no viewer draws, read from its recent output. */
+function cursorPositionReport(session: TerminalSessionState): string {
+  const { history } = session.history.tail(CURSOR_REPORT_HISTORY_BYTES);
+  const moved = [...history.matchAll(/\u001b\[(\d*)(?:;(\d*))?H/g)].at(-1);
+  let row = Number(moved?.[1] || 1);
+  let column = Number(moved?.[2] || 1);
+  const lines = terminalOutputPlainText(
+    moved ? history.slice(moved.index + moved[0].length) : history,
+  ).split("\n");
+  for (const [index, line] of lines.entries()) {
+    if (index > 0) {
+      row += 1;
+      column = 1;
+    }
+    const end = column - 1 + line.length;
+    const wrapped = Math.max(0, Math.ceil(end / session.cols) - 1);
+    row += wrapped;
+    column = Math.min(end - wrapped * session.cols + 1, session.cols);
+  }
+  return `\u001b[${Math.min(row, session.rows)};${column}R`;
 }
 
 /**
@@ -1720,6 +1743,8 @@ const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
+const CURSOR_QUERY = "\u001b[6n";
+const CURSOR_REPORT_HISTORY_BYTES = 16 * 1024;
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
 // introducer is still held, with a final ESC or high surrogate that may begin its end. Other held
 // text starts with ESC.
@@ -3472,6 +3497,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
+            // PowerShell on Linux and macOS waits for the cursor position before every prompt and
+            // reads typed commands as the answer. A viewer that attaches later never gets the query.
+            if (
+              platform !== "win32" &&
+              omitted.at(-1) === CURSOR_QUERY &&
+              nextEvent.data.endsWith(CURSOR_QUERY) &&
+              /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "") &&
+              !terminalViewers.has(toSessionKey(session.threadId, session.terminalId))
+            ) {
+              try {
+                session.process.write(cursorPositionReport(session));
+              } catch {
+                // The PTY is closing, so nothing waits for the answer.
+              }
+            }
           }
           recordOutputDelta(
             session,

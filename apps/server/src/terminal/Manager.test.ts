@@ -897,6 +897,35 @@ it.layer(
     }),
   );
 
+  // Unanswered, PowerShell reads the commands typed later as the answer.
+  it.effect("answers PowerShell's cursor query only while no viewer is attached", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        shellResolver: () => "/usr/bin/pwsh",
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      yield* manager.open(openInput({ cols: 10, rows: 5 }));
+      const process = ptyAdapter.processes[0]!;
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+
+      yield* emitAndWait("PowerShell 7\r\nPS /a> \u001b[6n");
+      expect(process.writes).toEqual(["\u001b[3;8R"]);
+
+      const stop = yield* manager.attachStream(openInput(), () => Effect.void, undefined, "viewer");
+      yield* emitAndWait("\r\nPS /b> \u001b[6n");
+      stop();
+      expect(process.writes).toHaveLength(1);
+    }),
+  );
+
   it.effect.each(["complete", "abort", "timeout", "close"] as const)(
     "releases pending terminal input after paste %s",
     (interruption) =>
