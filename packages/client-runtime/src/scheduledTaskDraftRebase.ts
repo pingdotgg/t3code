@@ -6,22 +6,35 @@ import {
 
 type FieldGroup<T> = ReadonlyArray<keyof T>;
 
-/** `base` holds, per field, what the server last sent while the draft still matched it. */
-export type RebasedDraft<T> = { readonly base: T; readonly draft: T };
+/** `base` holds, per field, what the server last sent while the draft still matched it. `touched`
+ * records fields the user explicitly changed, so a later server value never overwrites them even if
+ * the user types the value back to what `base` held. */
+export type RebasedDraft<T> = {
+  readonly base: T;
+  readonly draft: T;
+  readonly touched: ReadonlySet<PropertyKey>;
+};
 
 const sortedSets = (_key: string, value: unknown) =>
   value instanceof Set ? [...value].sort() : value;
 const sameValue = (left: unknown, right: unknown) =>
   JSON.stringify(left, sortedSets) === JSON.stringify(right, sortedSets);
 
+export { sameValue };
+
 function takeRemote<T extends object>(
-  { base, draft }: RebasedDraft<T>,
+  { base, draft, touched }: RebasedDraft<T>,
   keys: FieldGroup<T>,
   remote: T,
 ): RebasedDraft<T> {
   const values: Partial<T> = {};
-  for (const key of keys) values[key] = remote[key];
-  return { base: { ...base, ...values }, draft: { ...draft, ...values } };
+  const draftValues: Partial<T> = {};
+  for (const key of keys) {
+    if (touched.has(key)) continue;
+    values[key] = remote[key];
+    draftValues[key] = remote[key];
+  }
+  return { base: { ...base, ...values }, draft: { ...draft, ...draftValues }, touched };
 }
 
 /**
@@ -37,11 +50,16 @@ function rebaseFields<T extends object>(
   let rebased = session;
   for (const keys of groups) {
     if (keys.some((key) => !sameValue(session.base[key], session.draft[key]))) {
+      // The user changed at least one field in this group: mark every key in the group as touched
+      // so a later server value can never overwrite the user's input, even if they type it back
+      // to what `base` held.
+      rebased = { ...rebased, touched: new Set([...rebased.touched, ...keys]) };
       const baseline = keys.find((key) => String(key).startsWith("saved"));
       if (baseline !== undefined) {
         rebased = {
           base: rebased.base,
           draft: { ...rebased.draft, [baseline]: remote[baseline] },
+          touched: rebased.touched,
         };
       }
       continue;
@@ -168,11 +186,12 @@ export function rebaseMobileScheduledTaskDraft<T extends MobileTaskDraft>(
       ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
       ["filters", "savedFilters"],
     ],
-    { base: session.base.schedule, draft: session.draft.schedule },
+    { base: session.base.schedule, draft: session.draft.schedule, touched: session.touched },
     remote.schedule,
   );
   return {
     base: { ...base, task: remote.task, schedule: schedule.base },
     draft: { ...draft, task: remote.task, schedule: schedule.draft },
+    touched: session.touched,
   };
 }

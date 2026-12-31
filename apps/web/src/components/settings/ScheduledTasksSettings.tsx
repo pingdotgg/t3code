@@ -4,6 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
+import { sameValue } from "@t3tools/client-runtime/scheduled-task-draft-rebase";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
@@ -1745,11 +1746,25 @@ function ScheduledTaskEditorForm({
           ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         };
-    return { task, base: opened, draft: opened };
+    return { task, base: opened, draft: opened, touched: new Set() };
   });
   const { base, draft } = session;
   const setDraft = (update: (current: DraftState) => DraftState) =>
-    setSession((current) => ({ ...current, draft: update(current.draft) }));
+    setSession((current) => {
+      const oldDraft = current.draft;
+      const newDraft = update(oldDraft);
+      const touchedKeys: PropertyKey[] = [];
+      for (const key of Object.keys(newDraft)) {
+        if (!sameValue(oldDraft[key as keyof DraftState], newDraft[key as keyof DraftState])) {
+          touchedKeys.push(key);
+        }
+      }
+      return {
+        ...current,
+        draft: newDraft,
+        touched: new Set([...(current.touched ?? new Set()), ...touchedKeys]),
+      };
+    });
   // Only a loaded list counts: while disconnected `liveTask` is the task as it was when opened.
   const updatedTask = tasksQuery.data?.tasks.find((entry) => entry.id === draft.editingId);
   if (updatedTask && updatedTask !== session.task) {
