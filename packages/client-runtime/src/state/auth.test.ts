@@ -1,32 +1,19 @@
 import type { AuthAccessSnapshot, AuthAccessStreamSnapshotEvent } from "@t3tools/contracts/auth";
-import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentHttpForbiddenError } from "@t3tools/contracts/environmentConnectHttp";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { mSource } from "gt-i18n";
 
-import { accessFailureMessage } from "../accessMatrix.ts";
-import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
-import { EnvironmentRegistry } from "../connection/registry.ts";
-import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { createdPairingLinkEnded } from "../environmentAccess.ts";
-import { layerRemoteHttpClient } from "../rpc/http.ts";
 import {
   applyAuthAccessStreamEvent,
-  createAuthEnvironmentAtoms,
   EMPTY_AUTH_ACCESS_SNAPSHOT,
   rereadAuthAccess,
 } from "./auth.ts";
-import { createPeerPairingCodeCommand, PeerPairingCodeError } from "./peerPairingCode.ts";
-import { runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
 
 describe("applyAuthAccessStreamEvent", () => {
   it("accumulates rapid pairing-link and client updates into one snapshot", () => {
@@ -105,91 +92,5 @@ describe("rereadAuthAccess", () => {
       if (latest === staleSnapshot) latest = yield* Queue.take(seen);
       expect(createdPairingLinkEnded(created, latest, 0)).toBe(true);
     }),
-  );
-});
-
-describe("pairing credential policy refusal", () => {
-  it.effect(
-    "preserves EnvironmentHttpForbiddenError for pairing link creation and marks peer pairing codes as not_allowed",
-    () =>
-      Effect.gen(function* () {
-        const environmentId = EnvironmentId.make("env-policy");
-        const prepared: PreparedConnection = {
-          environmentId,
-          label: "Work Mac",
-          httpBaseUrl: "http://127.0.0.1:49477",
-          socketUrl: "ws://127.0.0.1:49477/ws",
-          httpAuthorization: { _tag: "Bearer", token: "tok" },
-          target: new BearerConnectionTarget({
-            environmentId,
-            label: "Work Mac",
-            connectionId: "conn-1",
-          }),
-          descriptor: {
-            environmentId,
-            label: "Work Mac",
-            platform: { os: "darwin", arch: "arm64" },
-            serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: true, peerLinkPairingCodes: true },
-          },
-        };
-        const supervisor = EnvironmentSupervisor.of({
-          target: prepared.target,
-          prepared: yield* SubscriptionRef.make(Option.some(prepared)),
-        } as unknown as EnvironmentSupervisor["Service"]);
-        const environmentRegistry = EnvironmentRegistry.of({
-          run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
-        } as Pick<EnvironmentRegistry["Service"], "run"> as EnvironmentRegistry["Service"]);
-        const runtime = Atom.runtime(
-          Layer.merge(
-            Layer.succeed(EnvironmentRegistry, environmentRegistry),
-            layerRemoteHttpClient(() =>
-              Promise.resolve(
-                Response.json(
-                  {
-                    _tag: "EnvironmentHttpForbiddenError",
-                    message: "Remote clients are disabled by policy.",
-                  },
-                  { status: 403 },
-                ),
-              ),
-            ),
-          ),
-        );
-        const registry = AtomRegistry.make();
-        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-
-        const auth = createAuthEnvironmentAtoms(runtime);
-        const createResult = yield* Effect.promise(() =>
-          runAtomCommand(
-            registry,
-            auth.createPairingCredential,
-            { environmentId, input: {} },
-            { reportFailure: false },
-          ),
-        );
-        expect(createResult._tag).toBe("Failure");
-        if (createResult._tag !== "Failure") return;
-        const failure = squashAtomCommandFailure(createResult);
-        expect(failure).toBeInstanceOf(EnvironmentHttpForbiddenError);
-        expect(accessFailureMessage(failure, "Work Mac", mSource)).toBe(
-          "Remote clients are disabled by policy.",
-        );
-
-        const mintPeerCode = createPeerPairingCodeCommand(runtime);
-        const peerResult = yield* Effect.promise(() =>
-          runAtomCommand(
-            registry,
-            mintPeerCode,
-            { environmentId, input: "full-access" },
-            { reportFailure: false },
-          ),
-        );
-        expect(peerResult._tag).toBe("Failure");
-        if (peerResult._tag !== "Failure") return;
-        const peerError = squashAtomCommandFailure(peerResult);
-        expect(peerError).toBeInstanceOf(PeerPairingCodeError);
-        expect((peerError as PeerPairingCodeError).reason).toBe("not_allowed");
-      }).pipe(Effect.scoped),
   );
 });

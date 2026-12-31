@@ -1,4 +1,3 @@
-import { EnvironmentHttpForbiddenError } from "@t3tools/contracts/environmentConnectHttp";
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import { RelayEnvironmentConnectNotAuthorizedError } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
@@ -123,21 +122,6 @@ describe("mapRemoteEnvironmentError / mapRemoteDpopEnvironmentError", () => {
       _tag: "ConnectionBlockedError",
       reason: "authentication",
       failureCause: "dpop_proof_rejected",
-    });
-
-    expect(
-      mapRemoteEnvironmentError(
-        new EnvironmentHttpForbiddenError({
-          message: "Remote clients are disabled by policy.",
-        }),
-        "direct",
-      ),
-    ).toMatchObject({
-      _tag: "ConnectionBlockedError",
-      reason: "permission",
-      detail: "Remote clients are disabled by policy.",
-      hop: "server",
-      via: "direct",
     });
   });
 });

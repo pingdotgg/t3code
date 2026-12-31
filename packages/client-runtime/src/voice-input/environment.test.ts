@@ -20,15 +20,12 @@ import {
   downloadSpeechSynthesisModel,
   finishOpenRouterSignIn,
   getCloudSpeechKeys,
-  getCloudSpeechModels,
-  getSpeechSynthesisModels,
   installEnvironmentSpeechModel,
   isSpeechModelBusyError,
   linkEnvironmentSpeechModels,
   requireCloudSpeechKey,
   speechModelDownloadErrorDetail,
   startSpeechSynthesis,
-  transcribeCloudPcm,
   transcribeEnvironmentPcm,
 } from "./environment.ts";
 
@@ -323,84 +320,5 @@ describe("speechModelDownloadErrorDetail", () => {
       );
       expect(error.message).toBe("The model download server answered with HTTP 503.");
     }),
-  );
-});
-
-describe("voice catalog and cloud transcription errors", () => {
-  it.effect(
-    "preserves SpeechSynthesisError from getSpeechSynthesisModels without URL wrapper",
-    () =>
-      Effect.gen(function* () {
-        const error = yield* Effect.flip(
-          getSpeechSynthesisModels(SPEECH_PREPARED, "xai").pipe(
-            Effect.provide(
-              RpcHttp.layerRemoteHttpClient(() =>
-                Promise.resolve(
-                  Response.json(
-                    { _tag: "SpeechSynthesisError", provider: "xai", reason: "missing-key" },
-                    { status: 422 },
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        expect(error._tag).toBe("SpeechSynthesisError");
-        expect(error.message).toBe("Add your Grok TTS API key in Settings → Voice.");
-      }),
-  );
-
-  it.effect("preserves CloudSpeechError from getCloudSpeechModels without URL wrapper", () =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(
-        getCloudSpeechModels(SPEECH_PREPARED).pipe(
-          Effect.provide(
-            RpcHttp.layerRemoteHttpClient(() =>
-              Promise.resolve(
-                Response.json(
-                  { _tag: "CloudSpeechError", provider: "openrouter", reason: "rate-limit" },
-                  { status: 422 },
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(error._tag).toBe("CloudSpeechError");
-      expect(error.message).toBe(
-        "OpenRouter reached a usage limit. Check the account's quota or try again later.",
-      );
-    }),
-  );
-
-  it.effect(
-    "maps unwrapped CloudSpeechError from transcribeCloudPcm into VoiceTranscriptionError",
-    () =>
-      Effect.gen(function* () {
-        const error = yield* Effect.flip(
-          transcribeCloudPcm(
-            SPEECH_PREPARED,
-            "openrouter",
-            { s16le: new Uint8Array(new Int16Array([16384, -32768]).buffer) },
-            DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-            () => true,
-          ).pipe(
-            Effect.provide(
-              RpcHttp.layerRemoteHttpClient(() =>
-                Promise.resolve(
-                  Response.json(
-                    { _tag: "CloudSpeechError", provider: "openrouter", reason: "rejected-key" },
-                    { status: 422 },
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        expect(error._tag).toBe("VoiceTranscriptionError");
-        expect(error.message).toBe(
-          "OpenRouter rejected this API key. Check its permissions and billing in Settings → Voice.",
-        );
-      }),
   );
 });

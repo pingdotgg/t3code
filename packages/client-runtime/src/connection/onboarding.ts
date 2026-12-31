@@ -314,20 +314,14 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
         request: ({ client, headers }) =>
           client.pairingCredential({ headers, payload: { bindToSessionKey: true } }),
       }).pipe(
-        Effect.mapError((cause) =>
-          cause._tag === "EnvironmentHttpForbiddenError" ||
-          cause._tag === "EnvironmentScopeRequiredError"
-            ? new ConnectionBlockedError({
-                reason: "permission",
-                ...detailFromError(cause),
-                hop: "server",
-              })
-            : new ConnectionTransientError({
-                reason: "remote-unavailable",
-                ...translatableDetail(
-                  msg`The environment could not issue a pairing code: ${{ cause: cause.message }}`,
-                ),
-              }),
+        Effect.mapError(
+          (cause) =>
+            new ConnectionTransientError({
+              reason: "remote-unavailable",
+              ...translatableDetail(
+                msg`The environment could not issue a pairing code: ${{ cause: cause.message }}`,
+              ),
+            }),
         ),
       );
     });

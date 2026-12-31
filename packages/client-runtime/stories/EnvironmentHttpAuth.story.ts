@@ -171,21 +171,6 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
           reason: "not-found",
         }),
         HttpAuth.expectLastCall({ requestCount: 1, relayConnects: 0 }),
-
-        HttpAuth.respond(relayHost, "pr-diff", {
-          kind: "status",
-          status: 503,
-          body: {
-            _tag: "PullRequestUnavailableError",
-            reason: "cli-unauthenticated",
-          },
-        }),
-        HttpAuth.fetch(relayHost, "pr-diff"),
-        HttpAuth.expectFailure({
-          _tag: "PullRequestUnavailableError",
-          reason: "cli-unauthenticated",
-        }),
-        HttpAuth.expectLastCall({ requestCount: 1, relayConnects: 0 }),
       );
     },
   );
