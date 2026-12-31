@@ -322,7 +322,7 @@ export function ProviderModelsSection({
         ) : !canWritePreferences ? (
           <T>This connection lacks permission to change settings on the selected environment.</T>
         ) : builtInModels.length > 0 ? (
-          <T>Turn a model off to hide it from the model picker.</T>
+          <T>Turn a model off to hide it from the model picker and @ suggestions.</T>
         ) : null
       }
       headerAction={

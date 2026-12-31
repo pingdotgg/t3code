@@ -17,7 +17,8 @@ export function matchComposerModelItems(input: {
     if (!isProviderInstancePickerReady(entry)) continue;
     for (const option of input.modelOptionsByInstance.get(entry.instanceId) ?? []) {
       // The picker hides legacy models by default; skip them so they don't fill the result cap.
-      if (option.isLegacy || option.isUnavailable) continue;
+      // It also keeps the thread's own model listed after the user hides it.
+      if (option.isLegacy || option.isUnavailable || option.isHidden) continue;
       candidates.push({ entry, option });
     }
   }

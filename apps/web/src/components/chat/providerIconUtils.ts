@@ -12,6 +12,7 @@ export type ModelEsque = {
   isLegacy?: boolean | undefined;
   notice?: string | undefined;
   isUnavailable?: boolean | undefined;
+  isHidden?: boolean | undefined;
 };
 
 function escapeRegExp(value: string): string {

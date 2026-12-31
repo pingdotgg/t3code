@@ -12356,7 +12356,7 @@
   "e0f88f83bf61971c": "Remove",
   "f68ed8825779e084": "No models yet. They appear here once this provider is set up.",
   "91bccaef24c10509": "This connection lacks permission to change settings on the selected environment.",
-  "66de5cd574abe427": "Turn a model off to hide it from the model picker.",
+  "3f4b9554b0b77b7e": "Turn a model off to hide it from the model picker and @ suggestions.",
   "37dee2b03e62bf76": "HTTP access token",
   "b0da3250ca08b8a4": "Needed together with the project.",
   "da416e6391e24b47": "From the ACP Registry, such as devin.",
