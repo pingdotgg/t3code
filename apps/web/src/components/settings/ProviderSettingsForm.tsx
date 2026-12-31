@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type ArgumentRow, commandArgumentsEqual } from "@t3tools/client-runtime/argument-rows";
+import { newProviderField } from "@t3tools/client-runtime/new-provider";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import {
@@ -125,6 +126,8 @@ interface ProviderSettingsFormProps {
   readonly idPrefix: string;
   /** Returning whether the change was saved shows it beside the field. */
   readonly onChange: (nextConfig: Record<string, unknown> | undefined) => SaveResult;
+  /** Whether the instance is still being added, so its empty fields say what the server fills in. */
+  readonly adding?: boolean | undefined;
   /** Config keys an administrator's policy pins, shown inert with the reason. */
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
@@ -432,14 +435,24 @@ export function ProviderSettingsForm({
   value,
   idPrefix,
   onChange,
+  adding = false,
   managed,
   environmentId,
   part,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
-  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve).filter(
-    (field) => part === undefined || (field.signIn === true) === (part === "signIn"),
-  );
+  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve)
+    .filter((field) => part === undefined || (field.signIn === true) === (part === "signIn"))
+    .map((field) =>
+      adding && definition.driverKind !== undefined
+        ? newProviderField(
+            definition.driverKind,
+            field,
+            managed?.keys.has(field.key) === true,
+            resolve,
+          )
+        : field,
+    );
   const isLocalAcp =
     part !== "signIn" &&
     definition.driverKind === "acpRegistry" &&

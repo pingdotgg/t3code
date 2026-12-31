@@ -784,6 +784,7 @@ export function AddProviderInstanceDialog({
                               value={draft.config}
                               idPrefix={`add-provider-${key}`}
                               onChange={setConfig}
+                              adding
                               managed={managedFields}
                               environmentId={environmentId}
                             />

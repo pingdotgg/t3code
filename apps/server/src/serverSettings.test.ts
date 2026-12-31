@@ -196,14 +196,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   it.effect("removing a custom provider instance drops the preferences that name it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
-      const removed = ProviderInstanceId.make("pi_work");
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const claude = ProviderDriverKind.make("claudeAgent");
+      const removed = ProviderInstanceId.make("claudeAgent_work");
       const kept = ProviderInstanceId.make("codex");
       const projectId = ProjectId.make("project-a");
-      yield* service.updateProviderInstance({
+      const homeOf = (settings: ServerSettings, id: ProviderInstanceId) =>
+        (settings.providerInstances[id]?.config as { readonly homePath?: string } | undefined)
+          ?.homePath;
+      const created = yield* service.updateProviderInstance({
         operation: "create",
         instanceId: removed,
-        instance: { driver: ProviderDriverKind.make("pi"), enabled: true },
+        instance: { driver: claude, enabled: true },
       });
+      const firstHome = homeOf(created, removed);
+      assert.equal(path.dirname(firstHome ?? ""), path.join(stateDir, "providers", "claude"));
       yield* service.updateSettings({
         favorites: [
           { provider: removed, model: "anthropic/claude-fable-5-2" },
@@ -231,6 +239,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         [kept]: { hiddenModels: ["astra"], modelOrder: [] },
       });
       assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);
+
+      // Recreating the same ID gets a fresh folder; clearing via upsert shares ~/.claude again.
+      const recreated = yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId: removed,
+        instance: { driver: claude, enabled: true },
+      });
+      assert.notEqual(homeOf(recreated, removed), firstHome);
+      const cleared = yield* service.updateProviderInstance({
+        operation: "upsert",
+        instanceId: removed,
+        instance: { driver: claude, enabled: true },
+      });
+      assert.isUndefined(homeOf(cleared, removed));
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
@@ -2432,6 +2454,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.deepEqual((yield* service.getSettings).providerInstances[codexId]?.config, {
           launchArgs: "--mine",
         });
+
+        // Locking an unrelated field still gives a newly added Claude account its own folder.
+        const addedClaude = yield* service.updateProviderInstance({
+          operation: "create",
+          instanceId: ProviderInstanceId.make("claudeAgent_side"),
+          instance: { driver: claude },
+        });
+        assert.include(
+          (
+            addedClaude.providerInstances[ProviderInstanceId.make("claudeAgent_side")]?.config as
+              | { readonly homePath?: string }
+              | undefined
+          )?.homePath ?? "",
+          "providers",
+        );
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
   },
@@ -2636,6 +2673,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           displayName: "Claude (work)",
           config: { ...storedClaude.config, autoCompactWindow: "400000" },
         });
+
+        // A ceiling locks homePath, so adding a Claude account succeeds without assigning one.
+        const addedUnderCeiling = yield* service.updateProviderInstance({
+          operation: "create",
+          instanceId: ProviderInstanceId.make("claudeAgent_ceiling"),
+          instance: { driver: claude },
+        });
+        assert.isUndefined(
+          (
+            addedUnderCeiling.providerInstances[ProviderInstanceId.make("claudeAgent_ceiling")]
+              ?.config as { readonly homePath?: string } | undefined
+          )?.homePath,
+        );
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
   },

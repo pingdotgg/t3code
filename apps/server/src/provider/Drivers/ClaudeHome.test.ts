@@ -71,6 +71,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
         const host = {
           CLAUDE_CODE_ENTRYPOINT: "claude-desktop",
+          CLAUDE_CODE_OAUTH_TOKEN: "server-account",
           CLAUDECODE: "1",
           CLAUDE_CODE_SESSION_ID: "host-session",
           CLAUDE_CODE_MESSAGING_SOCKET: "/tmp/host-claude.sock",
@@ -98,6 +99,25 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           CLAUDE_EFFORT: "low",
           KEEP: "1",
         });
+        // Default home keeps the host token; an explicit CLAUDE_CONFIG_DIR or instance token overrides it.
+        expect(
+          (yield* mergeClaudeProcessEnvironment({ homePath: "", enabled: false }, undefined, host))
+            .CLAUDE_CODE_OAUTH_TOKEN,
+        ).toBe("server-account");
+        expect(
+          (yield* mergeClaudeProcessEnvironment(
+            { homePath: "", enabled: false },
+            [{ name: "CLAUDE_CONFIG_DIR", value: homePath, sensitive: false }],
+            host,
+          )).CLAUDE_CODE_OAUTH_TOKEN,
+        ).toBeUndefined();
+        expect(
+          (yield* mergeClaudeProcessEnvironment(
+            { homePath, enabled: false },
+            [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: "own-account", sensitive: true }],
+            host,
+          )).CLAUDE_CODE_OAUTH_TOKEN,
+        ).toBe("own-account");
 
         yield* fileSystem.writeFileString(
           path.join(homePath, "settings.json"),

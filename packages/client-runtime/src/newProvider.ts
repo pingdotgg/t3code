@@ -58,7 +58,11 @@ import {
   settleProviderSecret,
   settleProviderVariable,
 } from "./providerSecretForms.ts";
-import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
+import {
+  deriveProviderSettingsFields,
+  packageFieldText,
+  type ProviderSettingsFieldModel,
+} from "./providerSettingsForm.ts";
 import { getProviderSummary } from "./providerStatus.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
@@ -355,6 +359,9 @@ export const sameSentProvider = (left: SentProvider, right: SentProvider) =>
 const configOf = ({ config }: ProviderInstanceConfig): Record<string, unknown> =>
   config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
 
+const SERVER_CLAUDE_HOME_PATTERN =
+  /(?:^|[/\\])providers[/\\]claude[/\\][0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Whether an environment holds the instance as it was sent. It never sends a secret's value back. */
 function holdsSentProvider(
   held: ProviderInstanceConfig | undefined,
@@ -383,7 +390,14 @@ function holdsSentProvider(
   return (
     [...new Set([...Object.keys(heldConfig), ...Object.keys(sentConfig)])].every(
       (key) =>
-        secretKeys.has(key) || JSON.stringify(heldConfig[key]) === JSON.stringify(sentConfig[key]),
+        secretKeys.has(key) ||
+        // The server assigns a separate config folder when a new Claude account leaves it empty.
+        (sent.driver === "claudeAgent" &&
+          key === "homePath" &&
+          (sentConfig.homePath === undefined || sentConfig.homePath === "") &&
+          typeof heldConfig.homePath === "string" &&
+          SERVER_CLAUDE_HOME_PATTERN.test(heldConfig.homePath)) ||
+        JSON.stringify(heldConfig[key]) === JSON.stringify(sentConfig[key]),
     ) && comparable(held.environment) === comparable(sent.environment)
   );
 }
@@ -574,6 +588,17 @@ function missingProviderProgramsNote(
     : null;
 }
 
+/** The server gives an added Claude account its own folder, so an empty one isn't `~/.claude`. */
+export const newProviderField = (
+  driver: string,
+  field: ProviderSettingsFieldModel,
+  locked: boolean,
+  resolve: M = mSource,
+): ProviderSettingsFieldModel =>
+  driver === "claudeAgent" && field.key === "homePath" && !locked
+    ? { ...field, placeholder: packageFieldText("Automatic", resolve) }
+    : field;
+
 /**
  * Describes a draft as if it were added, for the forms of an instance's own page. A field pinned on
  * any of the environments is locked: they all get the same instance.
@@ -602,15 +627,14 @@ function describeNewProvider(
   const [first] = descriptions;
   if (first === undefined) return undefined;
   const locks = descriptions.flatMap((description) => description.locks ?? []);
-  return locks.length === 0
-    ? first
-    : {
-        ...first,
-        locks: {
-          ...locks[0]!,
-          configKeys: new Set(locks.flatMap(({ configKeys }) => [...configKeys])),
-        },
-      };
+  const configKeys = new Set(locks.flatMap((lock) => [...lock.configKeys]));
+  return {
+    ...first,
+    configFields: first.configFields.map((field) =>
+      newProviderField(draft.driver, field, configKeys.has(field.key), resolve),
+    ),
+    ...(locks.length === 0 ? {} : { locks: { ...locks[0]!, configKeys } }),
+  };
 }
 
 export const MULTIPLE_ACCOUNTS_FAQ_URL =
