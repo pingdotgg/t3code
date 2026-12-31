@@ -485,6 +485,82 @@ export function threadGitRepositories(input: {
   ];
 }
 
+/** Git previews use the selected checkout, while turn diffs always belong to the thread. */
+export function resolveThreadGitCheckout(input: {
+  readonly projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "checkpoints" | "checkpointScopes"
+  > | null;
+  readonly taskFolder: TaskFolder | null;
+  readonly folders: ReadonlyArray<WorkspaceFolder> | null;
+  readonly threadCwd: string | null;
+  readonly threadFolderIsRepo: boolean;
+  readonly repositoryPath: string | null;
+  readonly isPending: boolean;
+  readonly discoveryError: string | null;
+}) {
+  const gitRepositories = threadGitRepositories({
+    changed: input.projection ? threadChangedRepositories(input.projection) : [],
+    taskFolder: input.taskFolder,
+    folders: input.folders,
+    threadCwd: input.threadCwd,
+  });
+  const threadFolderIsRepo =
+    input.threadFolderIsRepo && input.taskFolder?.projectIsWorktree !== false;
+  const saved = gitRepositories.find(
+    (repository) => repository.repositoryPath === input.repositoryPath,
+  );
+  // A checkpoint can still name the checkout a moved thread left. Wait for the current listing.
+  const needsListing = input.repositoryPath !== null || !threadFolderIsRepo;
+  const gitRepositoryResolving = input.isPending && needsListing;
+  const gitRepositoryError = needsListing ? input.discoveryError : null;
+  const gitRepository = saved ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
+  const gitCwd =
+    gitRepositoryResolving || gitRepositoryError !== null
+      ? null
+      : (gitRepository?.cwd ?? (threadFolderIsRepo ? input.threadCwd : null));
+  return {
+    gitRepositories,
+    threadFolderIsRepo,
+    gitRepository,
+    gitCwd,
+    gitRepositoryResolving,
+    gitRepositoryError,
+  };
+}
+
+/** The thread folder is a Git choice only when it has its own checkout. */
+export function reviewRepositoryChoices(
+  checkout: ReturnType<typeof resolveThreadGitCheckout>,
+  rootName: string,
+) {
+  const choices = checkout.gitRepositories.map(({ repositoryPath, name }) => ({
+    repositoryPath,
+    name,
+    selected: checkout.gitRepository?.repositoryPath === repositoryPath,
+  }));
+  return checkout.threadFolderIsRepo && choices.length > 0
+    ? [
+        { repositoryPath: null, name: rootName, selected: checkout.gitRepository === null },
+        ...choices,
+      ]
+    : choices;
+}
+
+/** Keep viewed files and pending comments on identically named files in different checkouts apart. */
+export function reviewSectionForRepository<
+  T extends { readonly kind: string; readonly id: string; readonly title: string },
+>(section: T, repository: ThreadGitRepository | null): T {
+  return repository === null || section.kind === "turn"
+    ? section
+    : {
+        ...section,
+        id: JSON.stringify([section.id, repository.cwd]),
+        // The agent receives the title and checkout-relative file path, but not the section ID.
+        title: `${section.title} · ${repository.cwd}`,
+      };
+}
+
 /**
  * A task folder's repositories, each bound to its worktree: changed ones first, then the rest.
  * A changed repository inside one of those worktrees, such as a submodule, follows them.
@@ -732,8 +808,6 @@ export interface RepositorySectionSummary {
   readonly branch: string | null;
   readonly isRepository: boolean;
   readonly changedFiles: number;
-  readonly insertions: number;
-  readonly deletions: number;
   /** The branch's pull request, from the last remote read anyone made of this folder. */
   readonly pullRequest: NonNullable<VcsStatusResult["pr"]> | null;
 }
@@ -746,8 +820,6 @@ export function repositorySectionSummary(
     branch: status.refName,
     isRepository: status.isRepo,
     changedFiles: status.workingTree.fileCount ?? status.workingTree.files.length,
-    insertions: status.workingTree.insertions,
-    deletions: status.workingTree.deletions,
     pullRequest: status.pr,
   };
 }
