@@ -59,7 +59,6 @@ const HTTP_ANSWER =
 export function isNetworkFailure(failure: {
   readonly class?: OrchestrationV2ProviderFailure["class"] | null | undefined;
   readonly code?: string | null | undefined;
-  readonly retryable?: boolean | null | undefined;
   readonly message: string;
 }): boolean {
   if (
@@ -69,17 +68,14 @@ export function isNetworkFailure(failure: {
   )
     return false;
   if (failure.code === "NETWORK_ERROR") return true;
-  // Codex distinguishes HTTP responses from lost connections at turn end. During retries
-  // it reports both as transport errors, so keep using the message for those.
+  // At turn end Codex reports an HTTP answer as a provider error, whatever its body quotes.
   if (
-    failure.code === "responseStreamDisconnected" ||
-    failure.code === "responseStreamConnectionFailed" ||
-    failure.code === "httpConnectionFailed"
-  ) {
-    if (failure.class === "provider_error") return false;
-    if (failure.class === "transport_error" && failure.retryable !== true)
-      return !HTTP_ANSWER.test(failure.message);
-  }
+    failure.class === "provider_error" &&
+    (failure.code === "responseStreamDisconnected" ||
+      failure.code === "responseStreamConnectionFailed" ||
+      failure.code === "httpConnectionFailed")
+  )
+    return false;
   return (
     CONNECTION_FAILURE.test(failure.message) &&
     !HTTP_ANSWER.test(failure.message) &&
