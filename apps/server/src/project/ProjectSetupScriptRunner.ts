@@ -718,7 +718,8 @@ export const make = Effect.gen(function* () {
                 ...target,
                 data: projectScriptTerminalInput(request),
               });
-              if (!(yield* observed.asked)) return false;
+              // Ask even when the terminal closed first, so a deleted thread's script leaves the queue.
+              if (!(yield* observed.asked)) return yield* Effect.as(input.canWriteCommand, false);
               if (completionShell === "powershell") {
                 // Losing any of these lines must not run the rest: only the block that checked the
                 // hash runs the script, and without all of that block the answer does not parse.
