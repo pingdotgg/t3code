@@ -23,6 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
@@ -580,7 +581,7 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
     try: () => NodeFSP.statfs(directory),
     catch: checkError,
   });
-  return { dev, freeBytes: stats.bavail * stats.bsize };
+  return { dev, freeBytes: stats.bavail * fileSystemBlockSize(stats) };
 });
 
 /**
