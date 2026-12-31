@@ -1518,7 +1518,6 @@ export const make = Effect.gen(function* () {
       readyDirs.add(dir);
       if (readyDirs.size < 1 + reftableDirs.length) return;
       Deferred.doneUnsafe(watching, Exit.void);
-      Deferred.doneUnsafe(ready, Exit.void);
     };
     const watchReftable = (dir: string) =>
       fs.watch(dir, { onReady: () => markReady(dir) }).pipe(
@@ -1586,8 +1585,9 @@ export const make = Effect.gen(function* () {
           FiberHandle.run(pushWatch),
         );
       yield* Deferred.await(registered);
-      // A push may have made the missing directory before the watch could report it.
-      return watchedRef === ref && (yield* isDir(ref));
+      // Before the watch started, a push may have made the missing directory, or `git pack-refs`
+      // may have deleted the watched one.
+      return watchedRef === ref ? yield* isDir(ref) : !(yield* isDir(directory));
     }).pipe(Effect.repeat({ while: (appeared) => appeared === true }));
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
     yield* fs
@@ -1601,6 +1601,7 @@ export const make = Effect.gen(function* () {
             ? fs.exists(headDirectory).pipe(Effect.map((exists) => !exists))
             : Effect.succeed(false),
         ),
+        Stream.ensuring(Effect.sync(() => markReady(headDirectory))),
         // Commits rewrite index; soft resets and other ref moves through HEAD unlink HEAD.lock
         // after updating the branch ref (filtering to Remove avoids firing while the lock is held).
         Stream.filter((event) => {
@@ -1633,9 +1634,16 @@ export const make = Effect.gen(function* () {
         (arrivals) =>
           Stream.unwrap(
             Effect.map(Stream.toQueue(arrivals, { capacity: 1, strategy: "sliding" }), (queue) =>
-              // Before the reads, so a push they miss is one the watch reports.
+              // Before any read, subscribers' too, so a push they miss is one the watch reports.
               Stream.concat(
-                Stream.drain(Stream.fromEffect(watchPushes)),
+                Stream.drain(
+                  Stream.fromEffect(
+                    Deferred.await(watching).pipe(
+                      Effect.andThen(watchPushes),
+                      Effect.andThen(Deferred.succeed(ready, undefined)),
+                    ),
+                  ),
+                ),
                 Stream.fromQueue(queue).pipe(Stream.tap(() => watchPushes)),
               ),
             ),
