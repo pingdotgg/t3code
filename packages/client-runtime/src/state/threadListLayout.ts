@@ -225,8 +225,8 @@ type ThreadLineages = ReadonlyArray<
 >;
 type RemovalTarget = Pick<EnvironmentThreadShell, "lineage"> & {
   readonly archivedAt?: string | EnvironmentThreadShell["source"]["archivedAt"];
-  readonly source?: Pick<EnvironmentThreadShell["source"], "updatedAt">;
-  readonly staleTasks?: boolean;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "updatedAt" | "runningSubagentCount">;
+  readonly newerTaskCount?: number | undefined;
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly runningSubagentCount?: number | undefined;
   readonly subagents?: ThreadTasks | undefined;
@@ -262,11 +262,11 @@ export function threadRemovalLookup(
     return {
       lineage: target.lineage,
       archivedAt: target.archivedAt ?? null,
-      staleTasks: !!(
-        cached &&
-        shell?.source &&
-        DateTime.isLessThan(cached.updatedAt, shell.source.updatedAt)
-      ),
+      // Older servers omit the count. The client fallback of zero cannot rule out local work.
+      newerTaskCount:
+        cached && shell?.source && DateTime.isLessThan(cached.updatedAt, shell.source.updatedAt)
+          ? shell.source.runningSubagentCount
+          : undefined,
       pendingBackgroundTasks: shell?.pendingBackgroundTasks,
       runningSubagentCount: shell?.runningSubagentCount,
       subagents: cached?.subagents,
@@ -277,8 +277,7 @@ export function threadRemovalLookup(
 
 // The shell can report new work before cached details catch up. Only local app-owned tasks block Archive.
 function archivesWithParent(id: ThreadId, chat: RemovalTarget) {
-  // Active runs can omit child IDs. Only a newer zero count rules out local work.
-  if (chat.staleTasks) return chat.runningSubagentCount === 0;
+  if (chat.newerTaskCount != null) return chat.newerTaskCount === 0;
   const children = new Set<string>();
   let unlinked = 0;
   for (const task of chat.subagents ?? []) {

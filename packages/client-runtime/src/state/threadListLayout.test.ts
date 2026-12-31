@@ -213,11 +213,19 @@ it("leaves the removed thread and its pages without losing independent forks", (
   };
   registry.set(tasks, [remote, { ...remote, status: "pending" }]);
   expect(archive()).toEqual([]);
-  const newerShell = { updatedAt: DateTime.makeUnsafe("2026-06-02T00:00:01.000Z") };
-  registry.set(
-    threads,
-    rows.map((row) => (row.id === side ? { ...row, source: newerShell } : row)),
-  );
+  const updatedAt = DateTime.makeUnsafe("2026-06-02T00:00:01.000Z");
+  const setNewerCount = (count?: number) => {
+    const source = count == null ? { updatedAt } : { updatedAt, runningSubagentCount: count };
+    registry.set(
+      threads,
+      rows.map((row) =>
+        row.runningSubagentCount != null
+          ? { ...row, source, runningSubagentCount: count ?? 0 }
+          : row,
+      ),
+    );
+  };
+  setNewerCount(1);
   expect(archive()).toEqual([child, inherited]);
   const pendingBackgroundTasks = [
     { kind: "subagent", taskId: task.id, childThreadId: missing },
@@ -233,14 +241,9 @@ it("leaves the removed thread and its pages without losing independent forks", (
   expect(archive()).toEqual([]);
   registry.set(tasks, [task]);
   expect(archive()).toEqual([child, inherited]);
-  registry.set(
-    threads,
-    rows.map((row) =>
-      row.id === side && row.runningSubagentCount != null
-        ? { ...row, source: newerShell, runningSubagentCount: 0, pendingBackgroundTasks }
-        : row,
-    ),
-  );
+  setNewerCount();
+  expect(archive()).toEqual([child, inherited]);
+  setNewerCount(0);
   expect(archive()).toEqual([]);
   const remove = () =>
     routesAfterThreadRemoval([nested, child, parent], parent.params, "delete", lookup);
