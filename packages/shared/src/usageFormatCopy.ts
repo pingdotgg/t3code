@@ -7,7 +7,29 @@ import {
   formatUsd,
   usageSourceMessages as usageSourceMessagesWith,
 } from "./usageFormat.ts";
-import type { CostQuality, UsageContractMismatch } from "./usageMerge.ts";
+import type { CostQuality, MergedUsage, ModelTotals, UsageContractMismatch } from "./usageMerge.ts";
+
+/** Keep a missing price distinct from a known zero rate, including in provider totals. */
+export function formatUsageCost(
+  usage:
+    | Pick<MergedUsage, "costUsd" | "costQuality">
+    | Pick<ModelTotals, "costUsd" | "records" | "unpricedRecords">
+    | undefined,
+  resolve: M,
+  locale: string,
+): string | null {
+  // No entry means no activity for this provider in the period.
+  if (usage === undefined) return formatUsd(0, locale);
+  const missing =
+    "costQuality" in usage
+      ? usage.costQuality.unpricedShare
+      : usage.records === 0
+        ? 0
+        : usage.unpricedRecords / usage.records;
+  if (missing >= 1) return null;
+  const amount = formatUsd(usage.costUsd, locale);
+  return missing > 0 ? resolve(msg`${{ amount }} (partial)`) : amount;
+}
 
 /** @public */
 export function formatCacheSavings(quality: CostQuality, resolve: M, locale: string): string {

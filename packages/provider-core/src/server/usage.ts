@@ -24,6 +24,8 @@ export interface UsageRecord {
   readonly speed: UsageSpeed;
   /** Number of underlying model requests summed into a turn summary when > 1. */
   readonly modelCalls?: number;
+  /** A whole turn with no request count cannot establish a per-request context tier. */
+  readonly contextSizeUnknown?: true;
   readonly unresolvedServiceTierTurnId?: string;
   readonly dedupeKey: string | null;
 }
@@ -103,6 +105,8 @@ export interface ProviderUsageScanInput<Config> {
   readonly instances: ReadonlyArray<ProviderUsageInstance<Config>>;
   readonly settings: ServerSettings;
   readonly windowStartMs: number;
+  /** Exclusive upper bound for readers that can limit historical queries. */
+  readonly windowEndMs?: number;
   readonly retentionCutoffMs: number;
   readonly awaitRefresh: boolean;
   /** Answer from loaded cache without walking disk or querying databases when available. */

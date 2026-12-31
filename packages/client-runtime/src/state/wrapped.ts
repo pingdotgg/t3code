@@ -289,7 +289,10 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           counting.add(environmentId);
         }
         if (result._tag !== "Success") return null;
-        const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
+        // Wrapped already has T3's own ACP turns. Only external history can add activity here.
+        const isScanning = result.value.sources.some(
+          ({ refreshing, fingerprint }) => refreshing && fingerprint.provider !== "acpRegistry",
+        );
         if (isScanning) counting.add(environmentId);
         for (const { instanceId, driver } of unansweredUsageAccessRequests({
           canAnswer:
@@ -298,7 +301,8 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           summary: result.value,
           config: get(options.server.configValueAtom(environmentId)),
         })) {
-          accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+          if (driver !== "acpRegistry")
+            accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
         }
         // Half a scan would make T3 Code's share look too large.
         return isScanning ? null : result.value;
@@ -316,8 +320,9 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                 hasUnreadAgents:
                   accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
                   config?.providers.some(
-                    ({ instanceId, enabled }) =>
+                    ({ instanceId, enabled, driver }) =>
                       enabled &&
+                      driver !== "acpRegistry" &&
                       config.settings.providerInstances[instanceId]?.usageAccess === "denied",
                   ) === true,
               };

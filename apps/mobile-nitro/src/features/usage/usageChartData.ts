@@ -1,7 +1,10 @@
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
+import { formatTokens } from "@t3tools/shared/usageFormat";
+import { formatUsageCost } from "@t3tools/shared/usageFormatCopy";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
+import { msg, type M } from "gt-i18n";
 
-import { PROVIDER_ORDER } from "./usageProviders.ts";
+import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
 
 export type UsageChartMetric = "cost" | "tokens";
 
@@ -19,7 +22,29 @@ export interface UsageChartBar {
   readonly segments: readonly { readonly provider: UsageProviderKind; readonly height: number }[];
 }
 
-/** Raw stacked totals per period, preserving PROVIDER_ORDER for interactive scrubbing. */
+/** A free or unpriced call has no bar height but is still activity when scrubbing. */
+export function formatChartSelection(
+  period: DailyTotals | undefined,
+  metric: UsageChartMetric,
+  resolve: M,
+  locale: string,
+) {
+  const format = (entry: Omit<DailyTotals, "day" | "byProvider"> | undefined) =>
+    metric === "cost"
+      ? (formatUsageCost(entry, resolve, locale) ??
+        resolve(msg({ context: "model with no known price" })`Unpriced`))
+      : formatTokens(entry?.totalTokens ?? 0, locale);
+  const providers = PROVIDER_ORDER.flatMap((provider) => {
+    const entry = period?.byProvider.get(provider);
+    return entry && entry.records > 0 ? [`${PROVIDER_LABEL[provider]} ${format(entry)}`] : [];
+  });
+  return {
+    total: format(period),
+    detail: providers.join(" · ") || resolve(msg("No activity in this window.")),
+  };
+}
+
+/** Raw stacked totals per period in chart order. */
 export function buildChartDays(
   days: readonly string[],
   daily: readonly DailyTotals[],

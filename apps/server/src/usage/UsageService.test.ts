@@ -13,6 +13,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { usageSourceMessages } from "@t3tools/shared/usageFormat";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -567,6 +568,237 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect(
+    "prices complete ACP turns from allowed instances once, including retained history",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings, transcript } = yield* setup;
+        const driver = ProviderDriverKind.make("acpRegistry");
+        const instance = ProviderInstanceId.make("agent");
+        const time = "2026-08-01T10:00:00.000Z";
+        // The cache can expire while older turns are still present in the database.
+        yield* TestClock.setTime(Date.parse("2026-08-11T10:00:00.000Z"));
+        // The fork's only request is a copy. Both native session IDs represent that request.
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5, "native", "shared"));
+          await NodeFSP.writeFile(
+            NodePath.join(NodePath.dirname(transcript), "fork.jsonl"),
+            claudeLine(1, 5, "native", "fork"),
+          );
+        });
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const complete = {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 3072,
+            cachedInputTokens: 1024,
+            cacheCreationTokens: 512,
+            outputTokens: 512,
+            reasoningTokens: 128,
+          };
+          const turn = Effect.fnUntraced(function* (
+            id: string,
+            usage: object | undefined,
+            owner = "agent",
+            selectionOwner = owner,
+            completedAt = time,
+          ) {
+            if (id !== "run") {
+              for (const [index, model] of ["initial-model", "later-model"].entries()) {
+                yield* sql`INSERT INTO orchestration_events ${sql.insert({
+                  event_id: id + index,
+                  aggregate_kind: "thread",
+                  stream_id: id,
+                  stream_version: index + 1,
+                  event_type: "run.updated",
+                  occurred_at: time,
+                  actor_kind: "system",
+                  metadata_json: "{}",
+                  application_event_version: 2,
+                  payload_json: encodeUnknownJsonString({
+                    id,
+                    status: "running",
+                    activeAttemptId: id,
+                    modelSelection:
+                      id === "retained"
+                        ? { provider: selectionOwner, model }
+                        : { instanceId: selectionOwner, model },
+                  }),
+                })}`;
+              }
+            }
+            yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id,thread_id,provider,driver,provider_instance_id,status,updated_at,payload_json)
+            VALUES (${id},${id},'acpRegistry','acpRegistry',${owner},'idle',${time},'{}')`;
+            if (id === "run") {
+              yield* sql`INSERT INTO orchestration_v2_projection_runs
+              (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+              VALUES (${id},${id},1,'acpRegistry',${owner},'completed',${time},${encodeUnknownJsonString({ modelSelection: { model: "run-model" } })})`;
+            }
+            yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+            (attempt_id,thread_id,run_id,attempt_ordinal,root_node_id,provider,provider_instance_id,provider_thread_id,status,payload_json)
+            VALUES (${id},${id},${id},1,${id},'acpRegistry',${owner},${id},'completed',${encodeUnknownJsonString({ nativeThreadId: id })})`;
+            const payload = encodeUnknownJsonString({
+              tokenUsage: { usedTokens: 99_999 },
+              turnTokenUsage: usage,
+              ...(id === "moved" ? { nativeThreadRef: { nativeId: "shared" } } : {}),
+              ...(id === "dropped" ? { promptDropped: true } : {}),
+            });
+            yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+            (provider_turn_id,thread_id,provider_thread_id,node_id,run_attempt_id,ordinal,status,completed_at,payload_json)
+            VALUES (${id},${id},${id},${id},${id},1,'completed',${completedAt},${payload})`;
+          });
+          yield* turn("retained", complete);
+          yield* turn("run", complete);
+          yield* turn("reported", { ...complete, models: ["reported-model"] });
+          yield* turn("switched", complete, "agent", "other");
+          yield* turn("shared", complete);
+          yield* turn("fork", complete);
+          yield* turn("moved", complete);
+          yield* turn("dropped", complete);
+          yield* turn("snapshot", undefined);
+          yield* turn("partial", { ...complete, usageStatus: "partial" });
+          yield* turn("local", { ...complete, localCommand: true });
+          yield* turn("invalid", { ...complete, cachedInputTokens: 3072 });
+          yield* turn("invalid-reasoning", { ...complete, reasoningTokens: 513 });
+          yield* turn("empty", {
+            ...complete,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            reasoningTokens: 0,
+          });
+          yield* turn("unasked", complete, "unasked");
+          yield* turn("denied", complete, "denied");
+          yield* turn("disabled", complete, "disabled");
+
+          // The test layer grants access to every initial instance. Add this one afterwards.
+          const config = yield* ServerSettings.ServerSettingsService;
+          yield* config.updateSettings({
+            providerInstances: {
+              ...(yield* config.getSettings).providerInstances,
+              [ProviderInstanceId.make("unasked")]: { driver, enabled: true },
+            },
+          });
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary(WINDOW);
+          const buckets = summary.buckets.filter((b) => b.provider === "acpRegistry");
+          assert.deepStrictEqual(
+            summary.accessRequests
+              ?.filter((request) => request.driver === driver)
+              .map((request) => request.instanceId),
+            ["unasked"],
+          );
+          assert.deepStrictEqual(buckets.map((b) => b.model).sort(), [
+            "Unknown",
+            "initial-model",
+            "reported-model",
+            "run-model",
+          ]);
+          assert.strictEqual(summary.buckets.find((b) => b.provider === "claude")?.records, 1);
+          assert.strictEqual(
+            summary.sources.find((s) => s.fingerprint.provider === "claude")?.distinctSessions,
+            1,
+          );
+          for (const bucket of buckets) {
+            assert.strictEqual(bucket.sourcePath, instance);
+            assert.strictEqual(bucket.agentName, "Example agent");
+            assert.strictEqual(bucket.records, 1);
+            assert.deepStrictEqual(bucket.totals, {
+              uncachedInputTokens: 1536,
+              cachedInputTokens: 1024,
+              cacheCreationTokens: 512,
+              outputTokens: 512,
+              reasoningTokens: 128,
+            });
+            if (bucket.model === "Unknown") {
+              assert.strictEqual(bucket.unpricedTokens, 3584);
+            } else {
+              assert.strictEqual(bucket.costSource, "modelPriced");
+              assert.strictEqual(bucket.costUsd, 1);
+              assert.strictEqual(bucket.t3CostUsd, 1);
+            }
+          }
+          // An excluded native model must not reappear under a different ACP model.
+          for (const input of [WINDOW, HOURLY]) {
+            const filtered = yield* service.readSummary({
+              ...input,
+              modelFilter: { exclude: [{ provider: "claude", model: "native" }] },
+            });
+            assert.strictEqual(
+              filtered.buckets.reduce((count, b) => count + b.records, 0),
+              4,
+            );
+          }
+          // A failed scan must surface a warning and stay eligible for a retry.
+          yield* sql`ALTER TABLE orchestration_v2_projection_provider_turns RENAME TO unavailable_turns`;
+          const failed = yield* service.readSummary(HOURLY);
+          const source = failed.sources.find((s) => s.fingerprint.provider === "acpRegistry");
+          assert.strictEqual(source?.status, "failed");
+          assert.include(usageSourceMessages(failed.sources), "Could not read recorded ACP usage.");
+          yield* sql`ALTER TABLE unavailable_turns RENAME TO orchestration_v2_projection_provider_turns`;
+          const recovered = yield* service.readSummary({ ...HOURLY, maxStaleMs: 60_000 });
+          assert.strictEqual(
+            recovered.buckets.filter((b) => b.provider === "acpRegistry").length,
+            4,
+          );
+
+          // A window switch may reuse earlier native scans. Do not add newer ACP turns
+          // to that snapshot before their native transcripts can also be read.
+          const today = UsageDay.make("2026-08-11");
+          yield* service.readSummary({ ...WINDOW, untilDay: today });
+          yield* TestClock.adjust("10 seconds");
+          const completedAt = "2026-08-11T10:00:10.000Z";
+          yield* turn("new", complete, "agent", "agent", completedAt);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(NodePath.dirname(transcript), "new.jsonl"),
+              claudeLine(3, 3, "native", "new").replace("2026-08-01T10:00:00Z", completedAt),
+            ),
+          );
+          const narrow = { ...WINDOW, sinceDay: today, untilDay: today };
+          const cached = yield* service.readSummary({ ...narrow, maxStaleMs: 60_000 });
+          assert.deepStrictEqual(cached.buckets, []);
+          const refreshed = yield* service.readSummary(narrow);
+          assert.deepStrictEqual(
+            refreshed.buckets.map((b) => b.provider),
+            ["claude"],
+          );
+        }).pipe(
+          Effect.provide(
+            layerService({
+              home,
+              prefix: "recorded-acp",
+              settings: {
+                usageHistoryRetentionDays: 1,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [instance]: { driver, displayName: "Example agent", usageAccess: "allowed" },
+                  [ProviderInstanceId.make("denied")]: { driver, usageAccess: "denied" },
+                  [ProviderInstanceId.make("disabled")]: { driver, enabled: false },
+                },
+              },
+              ratesDocument: Object.fromEntries(
+                ["initial-model", "run-model", "reported-model"].map((model) => [
+                  "mistral/" + model,
+                  {
+                    input_cost_per_token: 2 ** -12,
+                    cache_read_input_token_cost: 2 ** -13,
+                    cache_creation_input_token_cost: 2 ** -11,
+                    output_cost_per_token: 2 ** -11,
+                    input_cost_per_token_above_1k_tokens: 2 ** -10,
+                  },
+                ]),
+              ),
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "isolates sample receipts when another Codex instance is unasked, denied or disabled",
     () =>

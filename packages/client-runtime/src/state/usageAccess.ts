@@ -129,6 +129,7 @@ export function usageAccessReadsSentence(driver: string, resolve: M = mSource): 
     case "pi":
     case "muse":
     case "githubCopilot":
+    case "acpRegistry":
       return resolve(msg("Counts its session history on your Usage page."));
     default:
       return null;

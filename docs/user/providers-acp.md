@@ -42,6 +42,10 @@ File reads and searches never wait for approval. Devin runs commands in T3 Code 
 
 ## Token usage
 
+Enable **Show in Usage** on an agent under **Settings → Providers** to include its recorded turns in **Usage → Cost** and **Usage → Tokens**. Choose **ACP Registry** in the provider filter. The model breakdown names the agent next to each model.
+
+Only complete usage recorded by T3 Code counts. If another enabled reader counts the same native session, its history takes precedence. Prices are API estimates. If the agent omits the model, T3 Code looks up the selection for that run attempt. Turns without a known model still count toward tokens. You can [set missing prices](usage.md#custom-model-prices-and-filtering). Workspace quotas still come from [HTTP quota sources](usage.md#connect-an-http-quota-source).
+
 T3 Code records per-turn token usage from any ACP agent that returns standard `PromptResponse.usage` counters (leaving turns as unavailable when an agent omits `usage`). Older agents that report cumulative session totals instead of per-turn counters can inflate recorded turn totals until fixed upstream.
 
 ## Checkpoints

@@ -10,7 +10,7 @@ import {
   formatTokens,
   formatUsd,
 } from "@t3tools/shared/usageFormat";
-import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
+import { formatRelativeHourShort, formatUsageCost } from "@t3tools/shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
 import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
 import { observeResize } from "~/lib/observeResize";
@@ -42,7 +42,6 @@ export interface DayColumn {
     readonly provider: UsageProviderKind;
     readonly value: number;
   }[];
-  readonly total: number;
 }
 
 interface Point {
@@ -71,7 +70,7 @@ function buildPeriodColumns(
       provider,
       value: valueFor(entry, provider, metric),
     }));
-    return { bands, total: bands.reduce((sum, band) => sum + band.value, 0) };
+    return { bands };
   });
 }
 
@@ -228,23 +227,21 @@ function buildChart(
     };
   });
 
-  return { columns, scale, stepX, paths: paths.toSorted((a, b) => b.total - a.total) };
+  return { scale, stepX, paths: paths.toSorted((a, b) => b.total - a.total) };
 }
 
 function UsageChartTooltip({
   tooltipRef,
   label,
-  column,
   providers,
   loadingProviders,
   format,
 }: {
   readonly tooltipRef: React.Ref<HTMLDivElement>;
   readonly label: string;
-  readonly column: DayColumn | undefined;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
-  readonly format: (value: number) => string;
+  readonly format: (provider?: UsageProviderKind) => string;
 }) {
   const partial = providers.some((provider) => loadingProviders.has(provider));
   return (
@@ -275,7 +272,7 @@ function UsageChartTooltip({
                 loadingProviders.has(provider) ? "text-muted-foreground" : "text-foreground",
               )}
             >
-              {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
+              {format(provider)}
             </span>
           </div>
         );
@@ -285,7 +282,7 @@ function UsageChartTooltip({
           <T>Total</T>
         </span>
         <span className={cn("tabular-nums", partial ? "text-muted-foreground" : "text-foreground")}>
-          {format(column?.total ?? 0)}
+          {format()}
         </span>
       </div>
     </div>
@@ -294,7 +291,6 @@ function UsageChartTooltip({
 
 function UsageChartPlot({
   periods,
-  columns,
   stepX,
   providers,
   loadingProviders,
@@ -303,11 +299,10 @@ function UsageChartPlot({
   children,
 }: {
   readonly periods: readonly string[];
-  readonly columns: readonly DayColumn[];
   readonly stepX: number;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
-  readonly format: (value: number) => string;
+  readonly format: (period: string, provider?: UsageProviderKind) => string;
   readonly formatTooltipPeriod: (period: string) => string;
   readonly children: React.ReactNode;
 }) {
@@ -407,10 +402,9 @@ function UsageChartPlot({
         <UsageChartTooltip
           tooltipRef={tooltipRef}
           label={formatTooltipPeriod(hoveredPeriod)}
-          column={columns[hoverIndex]}
           providers={providers}
           loadingProviders={loadingProviders}
-          format={format}
+          format={(provider) => format(hoveredPeriod, provider)}
         />
       )}
     </div>
@@ -438,7 +432,7 @@ export function UsageProviderChart({
   const byPeriod = new Map(
     totals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
-  const { columns, scale, paths, stepX } = buildChart(
+  const { scale, paths, stepX } = buildChart(
     periods,
     byPeriod,
     metric,
@@ -451,6 +445,13 @@ export function UsageProviderChart({
     cn("transition-opacity", loading && "opacity-40 delay-150");
   const format = (value: number) =>
     metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
+  const formatEntry = (period: string, provider?: UsageProviderKind) => {
+    const entry = byPeriod.get(period);
+    const amounts = provider === undefined ? entry : entry?.byProvider.get(provider);
+    return metric === "tokens"
+      ? formatTokens(amounts?.totalTokens ?? 0, locale)
+      : (formatUsageCost(amounts, m, locale) ?? gt`Unpriced`);
+  };
   const formatPeriod = (period: string) =>
     resolution === "hour"
       ? formatHourShort(period, timeZone, hour12, locale)
@@ -479,11 +480,10 @@ export function UsageProviderChart({
 
         <UsageChartPlot
           periods={periods}
-          columns={columns}
           stepX={stepX}
           providers={providers}
           loadingProviders={loadingProviders}
-          format={format}
+          format={formatEntry}
           formatTooltipPeriod={formatTooltipPeriod}
         >
           {scale.ticks.map((tick) => {
@@ -572,20 +572,15 @@ export function UsageProviderChart({
             </tr>
           </thead>
           <tbody>
-            {periods.map((period, index) => {
-              const column = columns[index];
-              return (
-                <tr key={period}>
-                  <th scope="row">{formatTooltipPeriod(period)}</th>
-                  {providers.map((provider) => (
-                    <td key={provider}>
-                      {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
-                    </td>
-                  ))}
-                  {providers.length > 1 ? <td>{format(column?.total ?? 0)}</td> : null}
-                </tr>
-              );
-            })}
+            {periods.map((period) => (
+              <tr key={period}>
+                <th scope="row">{formatTooltipPeriod(period)}</th>
+                {providers.map((provider) => (
+                  <td key={provider}>{formatEntry(period, provider)}</td>
+                ))}
+                {providers.length > 1 ? <td>{formatEntry(period)}</td> : null}
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>

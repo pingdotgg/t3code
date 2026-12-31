@@ -422,15 +422,12 @@ function promptTokens(totals: UsageTokenTotals): number {
 }
 
 // A tier without the requested speed keeps the base tier's rate for that speed.
-function ratesAt(
-  rate: ModelRate,
-  speed: UsageSpeed,
-  totals: UsageTokenTotals,
-  modelCalls?: number,
-): TokenRates {
+function ratesAt(rate: ModelRate, speed: UsageSpeed, record: PricedRecord): TokenRates {
   // Tiers apply per request; a multi-call turn sums its calls, so compare the average.
-  const prompt = promptTokens(totals) / Math.max(1, modelCalls ?? 1);
-  const tier = rate.contextTiers.find((tier) => prompt > tier.thresholdTokens)?.rate;
+  const prompt = promptTokens(record.totals) / Math.max(1, record.modelCalls ?? 1);
+  const tier = record.contextSizeUnknown
+    ? undefined
+    : rate.contextTiers.find((tier) => prompt > tier.thresholdTokens)?.rate;
   if (speed === "standard") return tier ?? rate;
   return tier?.[speed] ?? rate[speed] ?? tier ?? rate;
 }
@@ -455,10 +452,11 @@ function stripVariantSuffix(key: string): string {
   return bracket === -1 ? key : key.slice(0, bracket);
 }
 
-// Synthetic messages are unbilled; bare family names are generation-ambiguous and remain unpriced.
+// Neither placeholders nor bare family names identify a model with a public rate.
 const UNPRICEABLE_MODELS = new Set([
   "<synthetic>",
   "synthetic",
+  "unknown",
   "opus",
   "sonnet",
   "haiku",
@@ -505,6 +503,7 @@ export type PricedRecord = Pick<
   | "cacheCreation1hTokens"
   | "speed"
   | "modelCalls"
+  | "contextSizeUnknown"
   | "reportedCostUsd"
 >;
 
@@ -553,7 +552,7 @@ export function priceUsageWithCacheSavings(
   record: PricedRecord,
   overrides?: RateTable,
 ): PricedUsageWithSavings {
-  const { model, totals, reportedCostUsd } = record;
+  const { model, reportedCostUsd } = record;
   const override = overrides?.get(model.trim());
   const reported =
     override === undefined &&
@@ -580,7 +579,7 @@ export function priceUsageWithCacheSavings(
       : unsplit(reported, "providerReported", null);
   }
 
-  const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);
+  const effectiveRates = ratesAt(rate, record.speed, record);
   const savings = recordCacheSavingsUsd(record, effectiveRates);
   const listCost = costByCategory(record, effectiveRates);
   const listCostUsd = sumCategories(listCost);
@@ -588,8 +587,7 @@ export function priceUsageWithCacheSavings(
   const premiumUsd =
     record.speed === "standard"
       ? 0
-      : listCostUsd -
-        sumCategories(costByCategory(record, ratesAt(rate, "standard", totals, record.modelCalls)));
+      : listCostUsd - sumCategories(costByCategory(record, ratesAt(rate, "standard", record)));
   const scale = reported === null ? 1 : reported / listCostUsd;
   return {
     costUsd: reported ?? listCostUsd,

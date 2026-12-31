@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
 import {
   createOverrideRateTable,
+  isUnlistedModel,
   lookupRate,
   parseRateTable,
   priceUsageWithCacheSavings,
@@ -59,6 +60,16 @@ describe("usage pricing", () => {
         cacheSavingsUsd: null,
       });
     }
+  });
+
+  it("skips public rate refreshes for an unknown model but accepts an explicit price", () => {
+    const table = parseRateTable({});
+    expect(isUnlistedModel(table, "Unknown")).toBe(false);
+    expect(lookupRate(table, "Unknown")).toBeNull();
+    const overrides = createOverrideRateTable({
+      Unknown: { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 1 },
+    });
+    expect(priceUsageWithCacheSavings(table, record("Unknown"), overrides).costUsd).toBe(4);
   });
 
   it("uses custom token rates ahead of public and provider-reported costs", () => {

@@ -509,20 +509,23 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string, sessionId = input.sessionId): boolean {
-    if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
+  add(
+    input: UsageRecord,
+    sourcePath?: string,
+    sessionId = input.sessionId,
+  ): "added" | "copy" | "skipped" {
+    if (!keepsUsageRecord(this.#options.modelFilter, input)) return "skipped";
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
-        if (held.bucket !== null) {
-          held.ranByT3 ||= this.#ranByT3(record.provider, sessionId);
-          held.record =
-            record.provider === "grok"
-              ? smallestGrokCopy(held.record, record)
-              : mergeUsageCopies(held.record, record);
-        }
-        return false;
+        if (held.bucket === null) return "skipped";
+        held.ranByT3 ||= this.#ranByT3(record.provider, sessionId);
+        held.record =
+          record.provider === "grok"
+            ? smallestGrokCopy(held.record, record)
+            : mergeUsageCopies(held.record, record);
+        return "copy";
       }
     }
 
@@ -534,18 +537,20 @@ export class UsageAggregator {
         ranByT3: this.#ranByT3(record.provider, sessionId),
       });
     }
-    if (bucket === null) return false;
+    if (bucket === null) return "skipped";
     // Keyed usage is counted in finish(), once all its copies are merged.
     if (record.dedupeKey === null)
       this.#accumulate(bucket, record, this.#ranByT3(record.provider, sessionId));
     if (sessionId.length > 0) bucket.sessions.add(sessionId);
-    return true;
+    return "added";
   }
 
   /** Another session has this same record. It adds no usage, but T3 Code may have run that one. */
-  addCopy(dedupeKey: string, sessionId: string): void {
+  addCopy(dedupeKey: string, sessionId: string): "copy" | "skipped" {
     const held = this.#seen.get(dedupeKey);
-    if (held !== undefined) held.ranByT3 ||= this.#ranByT3(held.record.provider, sessionId);
+    if (held === undefined || held.bucket === null) return "skipped";
+    held.ranByT3 ||= this.#ranByT3(held.record.provider, sessionId);
+    return "copy";
   }
 
   addPreAggregated(entry: PreAggregatedDayBucket, sourcePath?: string): boolean {
@@ -620,6 +625,8 @@ export class UsageAggregator {
   }
 
   #ranByT3(provider: UsageRecord["provider"], sessionId: string): boolean {
+    // The ACP reader requires a matching T3 run attempt even when the agent sent no session ID.
+    if (provider === "acpRegistry") return true;
     const { t3Sessions, t3ProviderSessions } = this.#options;
     return (
       t3Sessions?.has(sessionId) === true ||
@@ -747,7 +754,8 @@ export class UsageAggregator {
         a.day.localeCompare(b.day) ||
         (a.hourStart ?? "").localeCompare(b.hourStart ?? "") ||
         a.provider.localeCompare(b.provider) ||
-        a.model.localeCompare(b.model),
+        a.model.localeCompare(b.model) ||
+        (a.sourcePath ?? "").localeCompare(b.sourcePath ?? ""),
     );
 
     return {

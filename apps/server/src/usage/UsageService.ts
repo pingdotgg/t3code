@@ -1242,6 +1242,7 @@ export const make = Effect.gen(function* () {
           instance.driver,
           usageInstanceEnabled(instance),
           instance.usageAccess ?? null,
+          ...(instance.driver === "acpRegistry" ? [instance.displayName ?? null] : []),
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
@@ -1813,6 +1814,7 @@ export const make = Effect.gen(function* () {
   const collectDirs = Effect.fn("UsageService.collectDirs")(function* (
     { dirs, pending }: Effect.Success<ReturnType<typeof resolveTranscriptDirs>>,
     windowStartMs: number,
+    windowEndMs: number,
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
@@ -1832,6 +1834,34 @@ export const make = Effect.gen(function* () {
       oldestReusedScanAtMs = lastScanReaderFreshAtMs;
     }
 
+    const transcriptScans = dirs.map((dir) => {
+      const freshAt =
+        !transcriptsFromMemory &&
+        maxStaleMs !== undefined &&
+        maxStaleMs > 0 &&
+        !dirs.some(
+          (other) =>
+            other.provider !== dir.provider &&
+            other.transcriptDirs.some((otherRoot) =>
+              dir.transcriptDirs.some(
+                (root) => isWithinDirectory(otherRoot, root) || isWithinDirectory(root, otherRoot),
+              ),
+            ),
+        )
+          ? freshFullScanAtMs(dir, windowStartMs, startedAtMs, maxStaleMs)
+          : undefined;
+      if (freshAt !== undefined && freshAt < oldestReusedScanAtMs) {
+        oldestReusedScanAtMs = freshAt;
+      }
+      return scanTranscriptDir(dir, windowStartMs, transcriptsFromMemory || freshAt !== undefined);
+    });
+    // A newer ACP turn could belong to a native transcript absent from this snapshot.
+    // Include the scan instant itself in the exclusive upper bound.
+    const scanEndMs =
+      oldestReusedScanAtMs < startedAtMs
+        ? Math.min(windowEndMs, oldestReusedScanAtMs + 1)
+        : windowEndMs;
+
     const scans = Effect.forEach(
       scanReaders,
       ({ driver, reader }) =>
@@ -1841,6 +1871,7 @@ export const make = Effect.gen(function* () {
               instances,
               settings,
               windowStartMs,
+              windowEndMs: scanEndMs,
               retentionCutoffMs,
               awaitRefresh,
               fromMemory: scansFromMemory,
@@ -1873,38 +1904,9 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
 
-    const [transcripts, scanDirs] = yield* Effect.all(
-      [
-        Effect.forEach(dirs, (dir) => {
-          const freshAt =
-            !transcriptsFromMemory &&
-            maxStaleMs !== undefined &&
-            maxStaleMs > 0 &&
-            !dirs.some(
-              (other) =>
-                other.provider !== dir.provider &&
-                other.transcriptDirs.some((otherRoot) =>
-                  dir.transcriptDirs.some(
-                    (root) =>
-                      isWithinDirectory(otherRoot, root) || isWithinDirectory(root, otherRoot),
-                  ),
-                ),
-            )
-              ? freshFullScanAtMs(dir, windowStartMs, startedAtMs, maxStaleMs)
-              : undefined;
-          if (freshAt !== undefined && freshAt < oldestReusedScanAtMs) {
-            oldestReusedScanAtMs = freshAt;
-          }
-          return scanTranscriptDir(
-            dir,
-            windowStartMs,
-            transcriptsFromMemory || freshAt !== undefined,
-          );
-        }),
-        scans,
-      ],
-      { concurrency: "unbounded" },
-    );
+    const [transcripts, scanDirs] = yield* Effect.all([Effect.all(transcriptScans), scans], {
+      concurrency: "unbounded",
+    });
     const flattenedScanDirs = scanDirs.flat();
     if (
       !scansFromMemory &&
@@ -2115,6 +2117,7 @@ export const make = Effect.gen(function* () {
           collectDirs(
             resolved,
             windowStartMs,
+            windowEndMs,
             settings,
             retentionCutoffMs,
             awaitRefresh,
@@ -2463,6 +2466,15 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
+    // Native sources come first. Remove their counted sessions from the much smaller
+    // set of ACP candidates instead of retaining a second copy of the entire history.
+    const acpSessions = new Set<string>();
+    for (const { provider, files } of scannedDirs) {
+      if (provider !== "acpRegistry") continue;
+      for (const file of files ?? []) {
+        for (const record of file.records) acpSessions.add(record.sessionId);
+      }
+    }
     for (const [
       index,
       {
@@ -2488,8 +2500,16 @@ export const make = Effect.gen(function* () {
 
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
+        // Rollups discard excluded models. Check overlapping sessions before filtering
+        // so an excluded native request cannot return under the agent's model name.
+        const checkNativeSessions =
+          input.modelFilter !== undefined &&
+          provider !== "acpRegistry" &&
+          acpSessions.size > 0 &&
+          (!cached || getFileMeta(cached).sessionIds.some((id) => acpSessions.has(id)));
         const canUseRollup =
           isDaily &&
+          !checkNativeSessions &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
           !duplicateCachedFiles.has(cached) &&
@@ -2547,10 +2567,20 @@ export const make = Effect.gen(function* () {
         const eventOccurrences = new Map<string, number>();
         for (let i = 0; i < records.length; i++) {
           const rawRecord = records[i]!;
+          const sessionId = file.cached?.sessionId ?? rawRecord.sessionId;
+          if (
+            checkNativeSessions &&
+            acpSessions.has(sessionId) &&
+            inWindow(rawRecord.timestampMs)
+          ) {
+            acpSessions.delete(sessionId);
+          }
           // A shared request at the same position in the previous fork has
           // already been merged. A partial or different copy has its own object.
           if (rawRecord === previousClaude[i] && rawRecord.dedupeKey !== null) {
-            aggregator.addCopy(rawRecord.dedupeKey, file.cached?.sessionId ?? rawRecord.sessionId);
+            if (aggregator.addCopy(rawRecord.dedupeKey, sessionId) === "copy") {
+              acpSessions.delete(sessionId);
+            }
             continue;
           }
           const record = correctedRecord(rawRecord);
@@ -2571,15 +2601,22 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          const sessionId = file.cached?.sessionId ?? record.sessionId;
-          if (aggregator.add(usageRecord, dir, sessionId)) {
+          if (provider === "acpRegistry" && !acpSessions.has(sessionId)) continue;
+          const contribution = aggregator.add(usageRecord, dir, sessionId);
+          if (contribution === "added") {
             counted = true;
             if (sessionId.length > 0) sessionIds.add(sessionId);
+          } else if (contribution === "copy") {
+            // Forks can contain only copies. Suppress their ACP rows without adding sessions.
+            acpSessions.delete(sessionId);
           }
         }
         if (provider === "claude") previousClaude = records;
       }
 
+      if (acpSessions.size > 0 && provider !== "acpRegistry") {
+        for (const id of sessionIds) acpSessions.delete(id);
+      }
       const sourceMessage =
         message ?? (files === null ? "No transcript directory on this environment." : null);
       sources.push({
@@ -2654,6 +2691,14 @@ export const make = Effect.gen(function* () {
       );
 
     const aggregated = aggregator.finish();
+    const buckets =
+      acpSessions.size === 0
+        ? aggregated.buckets
+        : aggregated.buckets.map((bucket) => {
+            if (bucket.provider !== "acpRegistry" || !bucket.sourcePath) return bucket;
+            const instance = settings.providerInstances[ProviderInstanceId.make(bucket.sourcePath)];
+            return { ...bucket, agentName: instance?.displayName ?? bucket.sourcePath };
+          });
     // Reused scans keep their scan time: clients let the newest read win when two servers share a directory.
     const readAt =
       effectiveScannedAtMs < startedAtMs
@@ -2663,7 +2708,7 @@ export const make = Effect.gen(function* () {
     const pendingAccessRequests = yield* accessRequests(settings).pipe(
       Effect.provideContext(readerContext),
     );
-    const revision = computeUsageSummaryRevision(input, aggregated.buckets);
+    const revision = computeUsageSummaryRevision(input, buckets);
 
     const summary = {
       contractVersion: USAGE_CONTRACT_VERSION,
@@ -2671,7 +2716,7 @@ export const make = Effect.gen(function* () {
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
-      buckets: aggregated.buckets,
+      buckets,
       sources,
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),

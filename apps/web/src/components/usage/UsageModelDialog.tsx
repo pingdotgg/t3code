@@ -1,11 +1,13 @@
-import { T, useGT, useLocale, Var, plural, part } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import { formatUsageCost } from "@t3tools/shared/usageFormatCopy";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
+import { isUsageCostUnknown, type ModelTotals, usageModelKey } from "@t3tools/shared/usageMerge";
 
 import {
   mergeAnsweredUsage,
   type EnvironmentUsageStatus,
 } from "@t3tools/client-runtime/state/usage-selection";
+import { textDirection } from "~/textDirection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import {
@@ -27,6 +29,17 @@ import {
   tokenTypeSegments,
 } from "./usageBreakdown";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
+
+export function UsageModelLabel({ model }: { readonly model: ModelTotals }) {
+  const { agentName } = model;
+  if (!agentName) return <bdi>{model.model}</bdi>;
+  return (
+    <span>
+      <bdi dir={textDirection(agentName)}>{agentName}</bdi> ·{" "}
+      <bdi dir={textDirection(model.model)}>{model.model}</bdi>
+    </span>
+  );
+}
 
 export interface UsageChartWindow {
   readonly days: readonly string[];
@@ -53,18 +66,17 @@ export function UsageModelDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
-  const usage = mergeAnsweredUsage(
-    environments,
-    (bucket) => bucket.provider === model.provider && bucket.model === model.model,
-  );
+  const selected = usageModelKey(model);
+  const usage = mergeAnsweredUsage(environments, (bucket) => usageModelKey(bucket) === selected);
   const providers = [model.provider];
   const presentation = PROVIDER_PRESENTATION[model.provider];
-  const costUnknown = isModelCostUnknown(model);
+  const costUnknown = isUsageCostUnknown(model);
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
   const stats = [
-    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatUsd(model.costUsd, locale) },
+    { label: gt`Cost`, value: formatUsageCost(model, m, locale) ?? gt`Unpriced` },
     { label: gt`Tokens`, value: formatTokens(model.totalTokens, locale) },
     perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatUsd(perMillion, locale) },
     hitRate === null
@@ -87,7 +99,9 @@ export function UsageModelDialog({
               displayName={presentation.label}
               iconClassName="size-5"
             />
-            <DialogTitle>{model.model}</DialogTitle>
+            <DialogTitle>
+              <UsageModelLabel model={model} />
+            </DialogTitle>
           </div>
           <DialogDescription>
             {presentation.label}
