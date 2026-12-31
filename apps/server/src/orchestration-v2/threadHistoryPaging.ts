@@ -190,8 +190,6 @@ export type DetachedPrompt = {
   readonly item: OrchestrationV2TurnItem;
   /** Rows come before the prompt. */
   readonly hasEarlier: boolean;
-  /** The thread is a fork that also shows rows of its source. */
-  readonly inheritsRows?: boolean;
 };
 
 export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidThreadHistoryCursorError>()(
@@ -1619,12 +1617,6 @@ function withDetachedPrompt(
   // window's first run.
   const windowRunId = window.items.find((row) => row.item.runId !== null)?.item.runId;
   if (oldest === undefined || windowRunId !== prompt.item.runId) return undefined;
-  const items = [promptRow, ...window.items];
-  // Clients place a gap's pages by ordinal, which rows a fork inherits do not share. The window's
-  // cursor stays the only one, so earlier pages fill the turn first, then load the source.
-  if (prompt.inheritsRows) {
-    return { items, nextCursor: window.nextCursor, hasMoreHistory: window.hasMoreHistory };
-  }
   const cursorAt = (sourceItemId: string, ordinal: number) =>
     encodeThreadHistoryCursor({
       snapshotSequence,
@@ -1634,7 +1626,7 @@ function withDetachedPrompt(
       ordinal,
     });
   return {
-    items,
+    items: [promptRow, ...window.items],
     nextCursor: prompt.hasEarlier ? cursorAt(prompt.item.id, prompt.item.ordinal) : null,
     hasMoreHistory: prompt.hasEarlier,
     gapCursor: window.nextCursor ?? cursorAt(oldest.sourceItemId, oldest.item.ordinal),

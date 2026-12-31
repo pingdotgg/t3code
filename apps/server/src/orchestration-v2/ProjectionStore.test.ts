@@ -4540,8 +4540,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
     assert.isDefined(heavy.historyGapCursor);
     assert.isTrue(heavy.hasMoreHistory);
 
-    // A fork's rows restart at ordinal 1 beside its source's, so clients cannot place a gap there.
-    // One cursor loads the rest of the turn, then the rows it inherits.
+    // Clients place a gap's pages by ordinal, and a fork's ordinals overlap its source's.
     const forkId = ThreadId.make("thread:prompt-gap:fork");
     yield* store.apply(
       threadCreatedEvent(
@@ -4561,28 +4560,11 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
     );
     const forkRun = RunId.make("run:prompt-gap:fork");
     yield* turn(forkRun, 1, 300, 1, "x".repeat(8_000), forkId);
-    const fork = buildBoundedThreadProjection(
-      yield* store.getThreadSnapshotWindow(forkId, { ...options, detachPrompt: true }),
-    );
-    const [forkPrompt, ...forkTail] = fork.projection.visibleTurnItems.map(
-      (row) => row.sourceItemId,
-    );
-    assert.equal(forkPrompt, `turn-item:${forkRun}:0`);
-    assert.equal(forkTail.at(-1), `turn-item:${forkRun}:300`);
-    assert.isUndefined(fork.historyGapCursor);
-    const earlier: Array<string> = [];
-    let forkCursor = fork.historyCursor;
-    while (forkCursor !== null) {
-      const page = yield* store.getThreadHistoryPage(forkId, forkCursor);
-      earlier.unshift(...page.items.map((row) => row.sourceItemId));
-      forkCursor = page.hasMoreHistory ? page.nextCursor : null;
-    }
-    assert.deepEqual(
-      [...earlier, ...forkTail],
-      (yield* store.getThreadSnapshot(forkId)).projection.visibleTurnItems.map(
-        (row) => row.sourceItemId,
-      ),
-    );
+    const openFork = (detachPrompt: boolean) =>
+      store
+        .getThreadSnapshotWindow(forkId, { ...options, detachPrompt })
+        .pipe(Effect.map(buildBoundedThreadProjection));
+    assert.deepEqual(yield* openFork(true), yield* openFork(false));
   }).pipe(Effect.provide(layerTest)),
 );
 
