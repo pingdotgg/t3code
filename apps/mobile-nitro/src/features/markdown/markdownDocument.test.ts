@@ -773,6 +773,10 @@ it.each([
     "[![CI][a]](https://x.dev) [![][a]](https://x.dev) <kbd>x</kbd>\n\n[a]: a.png",
     "[CI](https://x.dev) [https://x.dev](https://x.dev) x\n\n[a]: a.png",
   ],
+  [
+    "[![CI][a]](https://x.dev) <kbd>x</kbd>\n\n- [a]:\n  a.png",
+    "[CI](https://x.dev) x\n\n- [a]:\n  a.png",
+  ],
   ["<kbd>x</kbd> <https://x.dev/?a=![&b=](1>", "x <https://x.dev/?a=![&b=](1>"],
   ["<kbd>x</kbd> [`![`](https://x.dev)", "x [!\\[](https://x.dev)"],
   ["<kbd>x</kbd> [foo](<https://x.dev/?q=](1>)", "x [foo](<https://x.dev/?q=](1>)"],

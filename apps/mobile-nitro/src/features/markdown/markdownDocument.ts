@@ -4,6 +4,7 @@ import {
   type MarkdownEdit,
   markdownHasHtml,
   type MarkdownNode,
+  markdownReferenceDefinitions,
   markdownWithHtml,
   parseMarkdownSource,
   splitLeadingBom,
@@ -1035,34 +1036,6 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   return parts;
 });
 
-/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
-export function markdownReferenceDefinitions(markdown: string): string[] {
-  if (!markdown.includes("]:")) return [];
-  const definitions: string[] = [];
-  let fence: string | null = null;
-  for (const line of markdown.split(/\r?\n/u)) {
-    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (
-        marker[0] === fence[0] &&
-        marker.length >= fence.length &&
-        line.slice(fenceMatch[0].length).trim() === ""
-      ) {
-        fence = null;
-      }
-      continue;
-    }
-    if (fence !== null) continue;
-    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
-      definitions.push(stripped.trim());
-    }
-  }
-  return definitions;
-}
-
 const TEMPLATE_DIRECTIVE = "::artifact-template{";
 
 function templateSegments(source: string): ReadonlyArray<string | CodexArtifactTemplate> {
@@ -1628,11 +1601,12 @@ function markdownForAndroid(markdown: string, definitions: string): string {
 function markdownWithAndroidHtml(markdown: string): string {
   if (!markdownHasHtml(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
+  const blocks = parseMarkdownSource(markdown).children;
   // A block is read with the document's definitions, or `[a<b>b</b>]` would lose its address.
   const definitions = markdownReferenceDefinitions(markdown)
     .map((line) => `\n\n${line}`)
     .join("");
-  const edits = parseMarkdownSource(markdown).children.flatMap((node): MarkdownEdit[] => {
+  const edits = blocks.flatMap((node): MarkdownEdit[] => {
     const start = source.lastIndexOf("\n", node.position!.start.offset! - 1) + 1;
     const end = node.position!.end.offset!;
     const block = source.slice(start, end);
