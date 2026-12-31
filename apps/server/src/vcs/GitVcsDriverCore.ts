@@ -7189,6 +7189,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           };
         }
       }
+      // Without a merge ref the branch remote is where plain `git push` goes; with one it may be the base's.
       const fallbackRemote =
         mergeRef === null && configuredRemoteName !== "."
           ? configuredRemoteName
