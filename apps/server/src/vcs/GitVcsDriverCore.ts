@@ -7190,16 +7190,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       }
       // Without a merge ref the branch remote is where plain `git push` goes; with one it may be the base's.
-      const fallbackRemote =
-        mergeRef === null && configuredRemoteName !== "."
-          ? configuredRemoteName
-          : goneUpstream?.remoteName;
-      const remoteName = yield* resolvePushRemoteName(cwd, branch, fallbackRemote);
+      const branchRemote =
+        mergeRef === null && configuredRemoteName !== "." ? configuredRemoteName : null;
+      const remoteName = yield* resolvePushRemoteName(
+        cwd,
+        branch,
+        branchRemote ?? goneUpstream?.remoteName,
+      );
       if (!remoteName) return null;
-      // A gone local upstream still gets the full local name, as below.
+      // A gone local upstream still gets the full local name, as below. So does the branch remote,
+      // or `fork/main` would land on the fork's `main`.
       const branchName =
         goneUpstream?.branchName ??
-        (configuredRemoteName === "." ? branch : resolvePublishBranchName(branch, remoteName));
+        (configuredRemoteName === "." || remoteName === branchRemote
+          ? branch
+          : resolvePublishBranchName(branch, remoteName));
       return {
         remoteName,
         branchName,
