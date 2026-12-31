@@ -209,8 +209,6 @@ const CHOOSE_SELECT_OPTION_SCRIPT = rawAsset("preview/chooseSelectOption.raw.js"
 const UNATTACHED_FILL_VIEWPORT = { width: 1280, height: 800 } as const;
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const DESKTOP_SETUP_TIMEOUT_MS = 15_000;
-/** Playwright reports a picker after the click returns, and pages may open one a moment later. */
-const FILE_CHOOSER_GRACE_MS = 1_000;
 // Status reads run in the renderer; a busy page must not hold a status past the broker's grace.
 const STATUS_READ_MS = 250;
 const VIEWER_NAVIGATION_OPTIONS = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
@@ -469,10 +467,10 @@ interface ServerTab {
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
-  /** How long a picker the agent's last click or key press opened may still arrive. */
-  agentPickerUntil: number;
-  /** Until then an arriving picker may belong to a turn that ended. */
-  stalePickerUntil: number;
+  /** Playwright reports a picker after the click returns, and pages may open one a moment later. */
+  pickerUntil: number;
+  /** Marks the pickers the agent may answer, until a person's input or the turn's end. */
+  agentPickers: object | null;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -488,6 +486,7 @@ interface ServerTab {
   fileChooser: {
     readonly id: string;
     readonly chooser: FileChooser;
+    readonly openedBy: unknown;
     readonly accept: string;
     readonly offeredTo: string | null;
   } | null;
@@ -796,7 +795,7 @@ const make = Effect.gen(function* () {
     const intercept =
       !tab.desktop ||
       tab.agentOperating ||
-      Date.now() < tab.agentPickerUntil ||
+      Date.now() < tab.pickerUntil ||
       tab.control.controller !== null;
     if (intercept === tab.fileChooserIntercepted) return;
     tab.fileChooserIntercepted = intercept;
@@ -1411,12 +1410,13 @@ const make = Effect.gen(function* () {
       actionTimeline: [],
       control,
       agentOperating: false,
-      agentPickerUntil: 0,
-      stalePickerUntil: 0,
+      pickerUntil: 0,
+      agentPickers: null,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
+        const openedBy = tab.control.controller ?? tab.agentPickers ?? {};
         pendingFileChooserOffer = pendingFileChooserOffer
-          .then(() => offerFileChooser(tab, chooser))
+          .then(() => offerFileChooser(tab, chooser, openedBy))
           .catch(Function.constVoid);
       },
       isolatedContext,
@@ -1501,7 +1501,8 @@ const make = Effect.gen(function* () {
       };
       // Sent by the desktop, not Chromium: a person's next picker is theirs to answer in the OS window.
       cdp.on("T3.localInput" as never, () => {
-        tab.agentPickerUntil = 0;
+        tab.pickerUntil = 0;
+        tab.agentPickers = null;
         updateFileChooserInterception(tab);
       });
       cdp.on("Page.frameResized", () => {
@@ -1872,22 +1873,21 @@ const make = Effect.gen(function* () {
       )
       .catch(() => false);
 
-  const offerFileChooser = async (tab: ServerTab, chooser: FileChooser) => {
+  const offerFileChooser = async (tab: ServerTab, chooser: FileChooser, openedBy: unknown) => {
     const previous = tab.fileChooser;
-    const openedBy = tab.control.controller;
     const accept =
       (await chooser
         .element()
         .getAttribute("accept")
         .catch(() => null)) ?? "";
     if (!(await isFileChooserCurrent(chooser))) return;
-    if (tab.control.controller === null && Date.now() < tab.stalePickerUntil) return;
     if (previous) closeFileChooser(tab);
     tab.fileChooser = {
       id: NodeCrypto.randomUUID(),
       chooser,
       accept: accept.slice(0, 1024),
-      offeredTo: openedBy,
+      openedBy,
+      offeredTo: null,
     };
     pushFileChooser(tab);
   };
@@ -1942,8 +1942,7 @@ const make = Effect.gen(function* () {
       });
     if (await ServerBrowserPage.setInputFiles(tab.page, input)) return undefined;
     const open = tab.fileChooser;
-    // A picker a viewer opened or was offered stays theirs after they leave.
-    if (!open || open.offeredTo !== null)
+    if (!open || open.openedBy !== tab.agentPickers)
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationExecutionError",
         message:
@@ -2585,9 +2584,10 @@ const make = Effect.gen(function* () {
         generation: tab.control.generation,
       },
       dialog: dialogStatus(tab),
-      fileChooser: tab.fileChooser
-        ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
-        : null,
+      fileChooser:
+        tab.fileChooser && tab.fileChooser.openedBy === tab.agentPickers
+          ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
+          : null,
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]
@@ -3431,16 +3431,15 @@ const make = Effect.gen(function* () {
           });
         const generation = tab.control.generation;
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
+        tab.agentPickers ??= {};
         updateFileChooserInterception(tab);
         try {
           return await executeTabOperation(tab, request, deadlineMs, signal);
         } finally {
           tab.agentOperating = false;
           if (request.operation === "click" || request.operation === "press") {
-            tab.agentPickerUntil = Date.now() + FILE_CHOOSER_GRACE_MS;
-            void sleepUntil(tab.agentPickerUntil + 1).then(() =>
-              updateFileChooserInterception(tab),
-            );
+            tab.pickerUntil = Date.now() + 1_000;
+            void sleepUntil(tab.pickerUntil + 1).then(() => updateFileChooserInterception(tab));
           }
           updateFileChooserInterception(tab);
           if (generation !== tab.control.generation) ServerBrowserPage.invalidateRefs(tab.page);
@@ -4578,13 +4577,10 @@ const make = Effect.gen(function* () {
   );
   // The desktop keeps the tabs an agent uses focused until its turn ends, not just per command.
   yield* Stream.fromSubscription(agentTurns).pipe(
-    Stream.runForEach((change) => {
-      for (const tab of tabs.values()) {
-        if (change.active || !tab.desktop || tab.threadId !== change.threadId) continue;
-        tab.stalePickerUntil = Date.now() + FILE_CHOOSER_GRACE_MS;
-        if (tab.control.controller === null) closeFileChooser(tab);
-      }
-      return desktopChannel.turn(change.threadId, change.active);
+    Stream.runForEach(({ threadId, active }) => {
+      for (const tab of tabs.values())
+        if (!active && tab.desktop && tab.threadId === threadId) tab.agentPickers = null;
+      return desktopChannel.turn(threadId, active);
     }),
     Effect.forkScoped,
   );

@@ -36,7 +36,7 @@ const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 /** As Electron and as CDP name them. Releases count: pages open file pickers on them. */
-const PRESS_OR_RELEASE = /^(?:mouse|key|rawKey|touch)(?:Down|Up|Pressed|Released|Start|End)$/;
+const PRESS = /^(?:mouse|key|rawKey|touch)(?:Down|Up|Pressed|Released|Start|End)$/;
 /**
  * Commands that can leave work running in the page. The server's own reads run in a world of
  * their own or fetch a plain value, and Playwright's calls look the same whoever they are for.
@@ -176,7 +176,7 @@ interface AttachedTab {
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
-  /** Soon after a person's input here, a picker may be theirs and is kept from the agent. */
+  /** Chromium lets input open a picker for 5 seconds, so until then one may be the person's. */
   personPickerUntil: number;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
@@ -687,12 +687,7 @@ export const make = Effect.gen(function* () {
       const beforeDispatch = () => {
         checkInput();
         if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
-        if (
-          pressSent ||
-          !method.startsWith("Input.") ||
-          !PRESS_OR_RELEASE.test(String(params["type"]))
-        )
-          return;
+        if (pressSent || !PRESS.test(String(params["type"]))) return;
         pressSent = true;
         tab.relayedPresses += 1;
       };
@@ -770,6 +765,7 @@ export const make = Effect.gen(function* () {
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
               tab.agentOwnsPage = false;
+              tab.personPickerUntil = 0;
             }
           }
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
@@ -961,8 +957,8 @@ export const make = Effect.gen(function* () {
       relayedPresses: 0,
       personPickerUntil: 0,
       onLocalInput: (_event, input) => {
-        if (!PRESS_OR_RELEASE.test(input.type) || tab.relayedPresses > 0) return;
-        tab.personPickerUntil = performance.now() + 1_000;
+        if (!PRESS.test(input.type) || tab.relayedPresses > 0) return;
+        tab.personPickerUntil = performance.now() + 5_000;
         if (tab.agentOwnsPage) tab.relay?.event("T3.localInput", {}, "");
         tab.agentOwnsPage = false;
       },
@@ -984,7 +980,7 @@ export const make = Effect.gen(function* () {
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.fileChooserOpened" && performance.now() < tab.personPickerUntil)
-          return;
+          return tab.relay?.event("T3.localInput", {}, "");
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
           tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
