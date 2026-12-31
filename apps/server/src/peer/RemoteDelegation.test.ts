@@ -631,14 +631,15 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
           )
         : Effect.die(`The box does not expect ${command.type}`),
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
-    sendToThread: (input) =>
-      Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
+    sendToThread: (input) => {
+      const queued = input.mode === "queue" || input.mode === "restart";
+      return Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
         Effect.as({
           dispatch: { sequence: 0, storedEvents: [] },
           message: {
             id: input.messageId,
             threadId: input.threadId,
-            runId: input.mode === "queue" ? boxQueuedRunId : boxLaterRunId,
+            runId: queued ? boxQueuedRunId : boxLaterRunId,
             nodeId: null,
             createdBy: "agent" as const,
             creationSource: "mcp" as const,
@@ -650,14 +651,22 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
             createdAt: DateTime.makeUnsafe(0),
             updatedAt: DateTime.makeUnsafe(0),
           },
-          run:
-            input.mode === "queue"
-              ? runOf("queued", boxQueuedRunId, 2, input.messageId)
-              : runOf("running", boxLaterRunId, 2, input.messageId),
+          run: queued
+            ? runOf(
+                input.mode === "queue" ? "queued" : "starting",
+                boxQueuedRunId,
+                2,
+                input.messageId,
+              )
+            : runOf("running", boxLaterRunId, 2, input.messageId),
           turnItem: null,
-          delivery: input.mode === "queue" ? ("queued" as const) : ("started" as const),
+          // As an agent that cannot restart its turn does: the message runs as the next one, which
+          // may have started by the time the send is read back.
+          delivery:
+            input.mode === "restart" ? "restarted" : queued ? "queued" : ("started" as const),
         }),
-      ),
+      );
+    },
   } satisfies Partial<Threads>;
   const layerBoxCore = (() => {
     const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
@@ -2190,15 +2199,22 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a follow-up sent after the parent's own run ended is still a task", () =>
+it.effect.each([
+  { first: "finished", status: "running" },
+  { first: "still runs", mode: "queue", status: "pending" },
+  { first: "is stopped for it", mode: "restart", status: "running" },
+] as const)("a parent whose own run ended hears a follow-up to a task that $first", (row) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { thread, offers, a } = yield* setupDelegation({ startRemote: true });
       const delegated = yield* delegateToBox(a);
-      yield* Ref.set(thread.reply, "All green.");
-      yield* Ref.set(thread.status, "completed");
-      yield* Deferred.succeed(thread.finished, undefined);
-      yield* taskResult(a, delegated.taskId);
+      const finishFirst = Effect.gen(function* () {
+        yield* Ref.set(thread.reply, "All green.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ result: "All green." });
+      });
+      if (row.first === "finished") yield* finishFirst;
 
       // The parent's turn ends, while a background agent of its own still holds its credential.
       const now = yield* DateTime.now;
@@ -2233,19 +2249,30 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
         ],
       });
 
-      const sent = yield* a.call("t3_thread_send", {
+      const send = a.call("t3_thread_send", {
         environmentId: box.environmentId,
         threadId: delegated.remoteChild.threadId,
         message: "Now run the slow suite too.",
+        ...("mode" in row ? { mode: row.mode } : {}),
       });
+      const sent = yield* send;
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
       const followUp = sent.structuredContent as { taskId?: NodeId };
       expect(followUp.taskId, JSON.stringify(followUp)).toBeDefined();
+      // A restart that joins a run which already has its task makes no second one.
+      if (row.first === "is stopped for it") {
+        expect((yield* send).structuredContent).toMatchObject({ taskId: followUp.taskId });
+      }
       const tasks = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
       expect(tasks.find((task) => task.id === followUp.taskId)).toMatchObject({
         runId: parentRunId,
-        status: "running",
+        status: row.status,
       });
+      if (row.first !== "finished") {
+        yield* finishFirst;
+        // The box's fake ends a queued run only as part of a later turn.
+        yield* Deferred.succeed(thread.queuedStarted, "promoted");
+      }
 
       // Its run there ends with its own reply, and the parent wakes for it.
       const wakes = (
@@ -2263,6 +2290,11 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
         Stream.runHead,
       );
       expect(Option.isSome(offered)).toBe(true);
+      const { runs } = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      expect(runs.flatMap((run) => run.delegatedCompletion?.delivery?.taskIds ?? [])).toEqual([
+        delegated.taskId,
+        followUp.taskId,
+      ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
