@@ -3867,11 +3867,7 @@ const layerWsRpc = (
               sql,
               listThreads: threadManagement.listOlderSettledThreads(input),
               readThreads: (threadIds) =>
-                threadManagement.readShellSnapshot({
-                  location: "active",
-                  threadIds,
-                  skipDamaged: true,
-                }),
+                threadManagement.readShellSnapshot({ location: "active", threadIds }),
               latestSequence: applicationEvents.latestApplicationSequence,
             }).pipe(
               Effect.map((page) => ({
