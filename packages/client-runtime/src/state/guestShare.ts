@@ -1,8 +1,4 @@
-import {
-  isManagedSettingPath,
-  managedCapabilityDenial,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 
 /**
@@ -26,41 +22,19 @@ export function canShareWithGuest(
   );
 }
 
-export interface GuestSharingControlState {
-  /** Whether at least one selected target currently has guest sharing enabled. */
-  readonly anyEnabled: boolean;
-  /** Whether enabling guest sharing is allowed (signed in and not blocked by a Connect policy). */
-  readonly canTurnOn: boolean;
-  /**
-   * Show the T3 Connect sign-in button instead of the switch only while signed out, nothing is
-   * currently enabled to turn off, and no organization policy already blocks the setting.
-   */
-  readonly showSignIn: boolean;
-}
-
-export function resolveGuestSharingControlState(input: {
+/**
+ * What the guest sharing setting offers for the selected environments. Turning it on needs
+ * T3 Connect; turning it off never does, so sign-in only replaces the switch when all are off.
+ */
+export function resolveGuestSharingControl(input: {
   readonly signedOut: boolean;
-  readonly currentEnabled: boolean;
-  readonly targetEnabledValues: ReadonlyArray<boolean>;
   readonly connectDenied: boolean;
-  readonly managedPolicies: ReadonlyArray<ManagedPolicySummary | undefined>;
-}): GuestSharingControlState {
-  const anyEnabled = input.currentEnabled || input.targetEnabledValues.some(Boolean);
-  const canTurnOn = !input.signedOut && !input.connectDenied;
-  const settingManagedLocked = input.managedPolicies.some((policy) =>
-    isManagedSettingPath(policy, "guestSharingEnabled"),
-  );
+  readonly enabledByEnvironment: ReadonlyArray<boolean>;
+}) {
+  const anyEnabled = input.enabledByEnvironment.includes(true);
   return {
     anyEnabled,
-    canTurnOn,
-    showSignIn: input.signedOut && !anyEnabled && !input.connectDenied && !settingManagedLocked,
+    canTurnOn: !input.signedOut && !input.connectDenied,
+    offerSignIn: input.signedOut && !anyEnabled,
   };
-}
-
-/**
- * Turning guest sharing off always remains allowed. When turning it on is blocked (signed out or
- * denied by policy), toggling a mixed or enabled switch disables instead of enabling.
- */
-export function nextGuestSharingEnabledValue(checked: boolean, canTurnOn: boolean): boolean {
-  return canTurnOn ? checked : false;
 }

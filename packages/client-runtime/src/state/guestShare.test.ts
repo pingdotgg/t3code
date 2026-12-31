@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  canShareWithGuest,
-  nextGuestSharingEnabledValue,
-  resolveGuestSharingControlState,
-} from "./guestShare.ts";
+import { canShareWithGuest, resolveGuestSharingControl } from "./guestShare.ts";
 
 describe("canShareWithGuest", () => {
   it("requires permission and the beta, and respects the environment's Connect policy", () => {
@@ -32,81 +28,21 @@ describe("canShareWithGuest", () => {
   });
 });
 
-describe("resolveGuestSharingControlState", () => {
-  it("offers sign-in only when signed out, all targets are off, and no org policy blocks it", () => {
+describe("resolveGuestSharingControl", () => {
+  it("keeps sharing possible to turn off, but not on, without T3 Connect", () => {
+    const signedOut = { signedOut: true, connectDenied: false };
     expect(
-      resolveGuestSharingControlState({
-        signedOut: true,
-        currentEnabled: false,
-        targetEnabledValues: [false],
-        connectDenied: false,
-        managedPolicies: [undefined],
-      }),
-    ).toEqual({ anyEnabled: false, canTurnOn: false, showSignIn: true });
-
-    // Single enabled environment while signed out keeps the switch so the user can turn it off.
+      resolveGuestSharingControl({ ...signedOut, enabledByEnvironment: [false, true] }),
+    ).toEqual({ anyEnabled: true, canTurnOn: false, offerSignIn: false });
     expect(
-      resolveGuestSharingControlState({
-        signedOut: true,
-        currentEnabled: true,
-        targetEnabledValues: [true],
-        connectDenied: false,
-        managedPolicies: [undefined],
-      }),
-    ).toEqual({ anyEnabled: true, canTurnOn: false, showSignIn: false });
-
-    // Mixed multi-environment scope (primary off, secondary on) keeps the switch while signed out.
+      resolveGuestSharingControl({ ...signedOut, enabledByEnvironment: [false, false] }),
+    ).toEqual({ anyEnabled: false, canTurnOn: false, offerSignIn: true });
     expect(
-      resolveGuestSharingControlState({
-        signedOut: true,
-        currentEnabled: false,
-        targetEnabledValues: [false, true],
-        connectDenied: false,
-        managedPolicies: [undefined, undefined],
-      }),
-    ).toEqual({ anyEnabled: true, canTurnOn: false, showSignIn: false });
-
-    // Org policies blocking Connect or locking guestSharingEnabled show the managed lock instead of Sign in.
-    expect(
-      resolveGuestSharingControlState({
-        signedOut: true,
-        currentEnabled: false,
-        targetEnabledValues: [false],
-        connectDenied: true,
-        managedPolicies: [
-          { organization: "Example", lockedSettings: [], limits: { connect: false } },
-        ],
-      }),
-    ).toEqual({ anyEnabled: false, canTurnOn: false, showSignIn: false });
-
-    expect(
-      resolveGuestSharingControlState({
-        signedOut: true,
-        currentEnabled: false,
-        targetEnabledValues: [false],
-        connectDenied: false,
-        managedPolicies: [{ organization: "Example", lockedSettings: ["guestSharingEnabled"] }],
-      }),
-    ).toEqual({ anyEnabled: false, canTurnOn: false, showSignIn: false });
-
-    // Signed in with no Connect denial allows turning guest sharing on and off.
-    expect(
-      resolveGuestSharingControlState({
+      resolveGuestSharingControl({
         signedOut: false,
-        currentEnabled: false,
-        targetEnabledValues: [false, true],
-        connectDenied: false,
-        managedPolicies: [undefined, undefined],
+        connectDenied: true,
+        enabledByEnvironment: [false, true],
       }),
-    ).toEqual({ anyEnabled: true, canTurnOn: true, showSignIn: false });
-  });
-});
-
-describe("nextGuestSharingEnabledValue", () => {
-  it("forces false when turning guest sharing on is disallowed", () => {
-    expect(nextGuestSharingEnabledValue(true, true)).toBe(true);
-    expect(nextGuestSharingEnabledValue(false, true)).toBe(false);
-    expect(nextGuestSharingEnabledValue(true, false)).toBe(false);
-    expect(nextGuestSharingEnabledValue(false, false)).toBe(false);
+    ).toEqual({ anyEnabled: true, canTurnOn: false, offerSignIn: false });
   });
 });

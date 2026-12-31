@@ -2,10 +2,7 @@ import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import {
-  nextGuestSharingEnabledValue,
-  resolveGuestSharingControlState,
-} from "@t3tools/client-runtime/state/guest-share";
+import { resolveGuestSharingControl } from "@t3tools/client-runtime/state/guest-share";
 import { useAuth } from "@clerk/react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { hiddenSettingInUse, hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
@@ -27,8 +24,8 @@ import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
-import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { firstManagedDenial } from "~/state/managedPolicy";
 import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 import { useNotificationMode } from "./useNotificationMode";
@@ -237,7 +234,7 @@ function FoldBackgroundUpdatesRow() {
   );
 }
 
-/** Signed out of T3 Connect, the row offers to sign in unless guest sharing is already enabled. */
+/** Signed out of T3 Connect, the row offers to sign in once there is nothing left to turn off. */
 function GuestLinksRowWithSignIn() {
   const { isSignedIn } = useAuth();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
@@ -251,32 +248,25 @@ function GuestLinksRow({
 }: {
   readonly signedOut?: boolean;
   readonly onSignIn?: () => void;
-} = {}) {
+}) {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
   const messages = useMessages();
-  const scope = useOptionalSettingsScope();
-  const primaryPolicy = usePrimaryManagedPolicy();
+  const { targets, connectedEnvironments } = useSettingsScope();
   // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
-  const managedPolicies = scope
-    ? scope.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
-    : [primaryPolicy];
-  const connectDenial = firstManagedDenial(managedPolicies, (policy) =>
-    managedCapabilityDenial(policy, "connect", messages),
+  const connectDenial = firstManagedDenial(
+    connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy),
+    (policy) => managedCapabilityDenial(policy, "connect", messages),
   );
-  const { anyEnabled, canTurnOn, showSignIn } = resolveGuestSharingControlState({
+  const { anyEnabled, canTurnOn, offerSignIn } = resolveGuestSharingControl({
     signedOut,
-    currentEnabled: settings.guestSharingEnabled,
-    targetEnabledValues: scope
-      ? scope.targets.map((target) => target.settings.guestSharingEnabled)
-      : [],
     connectDenied: connectDenial !== undefined,
-    managedPolicies,
+    enabledByEnvironment: targets.map((target) => target.settings.guestSharingEnabled),
   });
 
-  if (showSignIn) {
+  if (offerSignIn) {
     return (
       <SettingsRow
         {...searchableSetting("guest-links")}
@@ -304,9 +294,8 @@ function GuestLinksRow({
           settingKeys={["guestSharingEnabled"]}
           checked={settings.guestSharingEnabled}
           onCheckedChange={(checked) =>
-            updateSettings({
-              guestSharingEnabled: nextGuestSharingEnabledValue(Boolean(checked), canTurnOn),
-            })
+            // A mixed switch reports on when clicked.
+            updateSettings({ guestSharingEnabled: checked && canTurnOn })
           }
           aria-label={gt`Guest links`}
         />
