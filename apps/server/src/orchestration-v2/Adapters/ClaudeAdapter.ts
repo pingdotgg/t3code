@@ -5268,7 +5268,10 @@ function claudeFileChangeText(tool: string, output: ClaudeNativeToolOutput): str
       const patch = structuredPatch(name, name, before, after, undefined, undefined, {
         maxEditLength: 1_000,
       });
-      return patch?.hunks.length ? formatPatch(patch, FILE_HEADERS_ONLY) : "";
+      // Past maxEditLength there is no patch, so the raw result below still shows the edit.
+      if (patch !== undefined) {
+        return patch.hunks.length > 0 ? formatPatch(patch, FILE_HEADERS_ONLY) : "";
+      }
     }
   }
   const result =
