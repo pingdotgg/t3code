@@ -21,20 +21,21 @@ import type {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PlanStep,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   defaultInstanceIdForDriver,
@@ -464,6 +465,8 @@ interface ActiveOpenCodeTurn {
   readonly partIdsByMessage: Map<string, Set<string>>;
   readonly toolNamesByCallId: Map<string, string>;
   readonly openTools: Map<string, ToolPart>;
+  /** Calls whose permission request was still unanswered when Stop arrived. */
+  stoppedAwaitingApproval?: Set<string>;
   mcpServerNames?: ReadonlyArray<string>;
   providerTurn: OrchestrationV2ProviderTurn;
   // The last running text or reasoning node sent; deltas repeat it until the part completes.
@@ -2293,8 +2296,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             startedAt,
             completedAt,
             updatedAt: now,
+            ...(status.item === "interrupted" && turn.stoppedAwaitingApproval?.has(part.callID)
+              ? { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+              : {}),
           } satisfies Pick<
             OrchestrationV2TurnItem,
+            | "toolNonExecutionKind"
             | "id"
             | "threadId"
             | "runId"
@@ -5504,6 +5511,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                     );
                   }
                   turn.interrupted = true;
+                  const askers: Array<ActiveOpenCodeTurn> = [];
+                  for (const pending of pendingRequestsByNativeId.values()) {
+                    const tool = pending.permission?.tool;
+                    if (tool === undefined || pending.turn !== turn) continue;
+                    const asker = threads.get(pending.nativeSessionId)?.activeTurn ?? turn;
+                    (asker.stoppedAwaitingApproval ??= new Set()).add(tool.callID);
+                    askers.push(asker);
+                  }
                   for (const controller of commandControllers.get(sessionId) ?? [])
                     controller.abort();
                   const admissionWasPending = turn.admissionPending;
@@ -5540,6 +5555,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                           ? Effect.void
                           : Effect.suspend(() => {
                               turn.interrupted = false;
+                              for (const asker of askers) delete asker.stoppedAwaitingApproval;
                               return Effect.fail(cause);
                             }),
                       ),
