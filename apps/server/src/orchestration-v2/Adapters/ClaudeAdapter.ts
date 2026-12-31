@@ -4848,7 +4848,6 @@ export function claudeEffectiveQueryPolicyKey(
   });
 }
 
-// Leaves out tool switches: one that waits for scheduled work must not refuse a later change.
 function claudeMcpServersKey(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
 ): string {
@@ -6748,6 +6747,7 @@ interface ClaudeLiveQueryContext {
   readonly backgroundWorkPolicyKey: string;
   /** Leaves out only skill switches and denied MCP servers. */
   readonly toolSwitchPolicyKey: string;
+  readonly mcpToolsFingerprint: string | undefined;
   readonly mcpServersKey: string;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
@@ -17639,9 +17639,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
             !hasClaudeQueryEnded(existing) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              ((keptThroughToolSwitch ||
-                existing.query.lostStdioRoute?.() ||
-                existing.mcpServersKey !== claudeMcpServersKey(mcpSession)) &&
+              ((existing.query.lostStdioRoute?.() ||
+                existing.mcpServersKey !== claudeMcpServersKey(mcpSession) ||
+                // A tool switch that waits for scheduled work must not hold back a renewed token.
+                (existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint &&
+                  ProviderAdapter.runtimePolicyEnvironmentKey(existing.runtimePolicy) ===
+                    environmentKey)) &&
                 (yield* holdsScheduledWork(existing.nativeThreadId))))
           ) {
             return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
@@ -17902,6 +17905,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
             toolSwitchPolicyKey: toolSwitchPolicyKey(),
+            mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             mcpServersKey: claudeMcpServersKey(mcpSession),
             selection: compiledSelection,
             pendingSelection: undefined,

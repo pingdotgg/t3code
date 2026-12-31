@@ -11120,17 +11120,26 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* startScheduleWakeupTurn(h);
 
       changed = true;
-      // Claude cannot change thinking live, and a new process would lose the wakeup.
-      const refused = yield* h
-        .startTurn("Think less.", {
-          providerTurnOrdinal: 2,
-          modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(
-        refused.cause,
-        ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
-      );
+      // Neither applies to a running process, and a new one would lose the wakeup.
+      for (const restartOnly of [
+        { modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION },
+        {
+          runtimePolicy: {
+            workspace: {
+              folders: [{ name: "foo", path: "/workspace/vendor/foo", isGitRepository: true }],
+              extraRoots: [],
+            },
+          },
+        },
+      ]) {
+        const refused = yield* h
+          .startTurn("Refused", { providerTurnOrdinal: 2, ...restartOnly })
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          refused.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+      }
       assert.equal(h.claude.closeCount(), 0);
 
       yield* h.startTurn("A message while the wakeup is pending.", {
