@@ -81,12 +81,12 @@ export function useShownAssetUrl(
   const httpBaseUrl = useAtomValue(
     environmentId !== null ? lastHttpBaseUrlAtom(environmentId) : NO_HTTP_BASE_URL_ATOM,
   );
+  const state = shownAssetUrlStateFromResult(result, httpBaseUrl);
   const connectionPhase = useAtomValue(
-    environmentId !== null && result._tag === "Failure"
+    environmentId !== null && state._tag === "Failure"
       ? environmentPresentations.connectionPhaseAtom(environmentId)
       : NO_CONNECTION_PHASE_ATOM,
   );
-  const state = shownAssetUrlStateFromResult(result, httpBaseUrl, connectionPhase);
   return { state, refused: isAssetUrlRefused(state, connectionPhase, result.waiting) };
 }
 

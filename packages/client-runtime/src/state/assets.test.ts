@@ -618,15 +618,22 @@ it.effect("keeps a shown image's URL while its host is offline, until the host r
     label: "Remote",
     httpBaseUrl: "https://remote.example.test",
   });
+  const image = { _tag: "attachment", attachmentId: "image" } as const;
+  let isDeleted = false;
   return Story.make({ name: "shown-asset-url", hosts: [remote] })(
     Story.do("serve the image", (state) =>
       Effect.sync(() => {
         state.host(remote).setRpcHandler(WS_METHODS.assetsCreateUrl, ({ socket, request }) =>
           Effect.sync(() =>
-            socket.sendExitSuccess(request.id, {
-              relativeUrl: "/api/assets/token/image.png",
-              expiresAt: 4e12,
-            }),
+            isDeleted
+              ? socket.sendExitFail(request.id, {
+                  _tag: "AssetAttachmentNotFoundError",
+                  resource: image,
+                })
+              : socket.sendExitSuccess(request.id, {
+                  relativeUrl: "/api/assets/token/image.png",
+                  expiresAt: 4e12,
+                }),
           ),
         );
       }),
@@ -642,38 +649,66 @@ it.effect("keeps a shown image's URL while its host is offline, until the host r
         const { environmentId } = remote;
         const query = createAssetEnvironmentAtoms(runtime).createUrl({
           environmentId,
-          input: { resource: { _tag: "attachment", attachmentId: "image" } },
+          input: { resource: image },
         });
         const prepared = createEnvironmentSessionAtoms(runtime).preparedConnectionValueAtom;
         const baseUrl = makeLastHttpBaseUrlFamily(prepared)(environmentId);
         registry.mount(query);
         registry.mount(baseUrl);
-        const shown = (phase: "connected" | "offline") =>
-          shownAssetUrlStateFromResult(registry.get(query), registry.get(baseUrl), phase);
+        const shown = () =>
+          shownAssetUrlStateFromResult(registry.get(query), registry.get(baseUrl));
+        const settled = (tag: "Success" | "Failure") =>
+          Stream.runHead(
+            AtomRegistry.toStream(registry, query).pipe(
+              Stream.filter((result) => result._tag === tag && !result.waiting),
+            ),
+          );
+        const goOffline = Effect.gen(function* () {
+          yield* state.platform.setNetworkStatus("offline");
+          yield* Story.Host.dropSockets(remote).run(state);
+          yield* Story.Client.awaitPhase(remote, "offline").run(state);
+          yield* settled("Failure");
+          yield* Stream.runHead(
+            AtomRegistry.toStream(registry, prepared(environmentId)).pipe(
+              Stream.filter(Option.isNone),
+            ),
+          );
+        });
+        const reconnect = Effect.gen(function* () {
+          yield* state.platform.setNetworkStatus("online");
+          yield* Story.Client.awaitConnected(remote).run(state);
+        });
         const loaded = {
           _tag: "Success",
           url: "https://remote.example.test/api/assets/token/image.png",
           expiresAt: 4e12,
         };
-        yield* Stream.runHead(
-          AtomRegistry.toStream(registry, query).pipe(Stream.filter(AsyncResult.isSuccess)),
-        );
-        expect(shown("connected")).toEqual(loaded);
+        yield* settled("Success");
+        expect(shown()).toEqual(loaded);
+        yield* goOffline;
+        expect(shown()).toEqual(loaded);
 
-        yield* state.platform.setNetworkStatus("offline");
-        yield* Story.Host.dropSockets(remote).run(state);
-        yield* Story.Client.awaitPhase(remote, "offline").run(state);
+        isDeleted = true;
+        yield* reconnect;
         yield* Stream.runHead(
-          AtomRegistry.toStream(registry, query).pipe(Stream.filter(AsyncResult.isFailure)),
-        );
-        yield* Stream.runHead(
-          AtomRegistry.toStream(registry, prepared(environmentId)).pipe(
-            Stream.filter(Option.isNone),
+          AtomRegistry.toStream(registry, query).pipe(
+            Stream.filter(() => shown()._tag === "Failure"),
           ),
         );
-        expect(shown("offline")).toEqual(loaded);
-        // The same failure from a connected host is its answer about the file.
-        expect(shown("connected")).toEqual({ _tag: "Failure" });
+        // Neither asking again nor another drop brings back what the host refused.
+        registry.refresh(query);
+        expect(registry.get(query).waiting).toBe(true);
+        expect(shown()).toEqual({ _tag: "Failure" });
+        yield* settled("Failure");
+        yield* goOffline;
+        expect(shown()).toEqual({ _tag: "Failure" });
+
+        isDeleted = false;
+        yield* reconnect;
+        yield* settled("Success");
+        expect(shown()).toEqual(loaded);
+        yield* goOffline;
+        expect(shown()).toEqual(loaded);
       }),
     ),
   );

@@ -29,6 +29,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
+import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
@@ -132,6 +133,14 @@ export function isAssetUrlRefused(
   );
 }
 
+const isRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+
+/**
+ * Answers the host has since refused to give again. A query carries its last success through every
+ * later failure, so without this a refused image would come back on the next retry or drop.
+ */
+const withdrawnAssetUrls = new WeakSet<AssetCreateUrlResult>();
+
 /**
  * {@link assetUrlStateFromResult} for an image shown in place: a query that fails keeps its last
  * URL until the host refuses the asset. Pair with {@link makeLastHttpBaseUrlFamily}.
@@ -139,14 +148,12 @@ export function isAssetUrlRefused(
 export function shownAssetUrlStateFromResult(
   result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
   httpBaseUrl: string | null,
-  connectionPhase: EnvironmentConnectionPhase | undefined,
 ): AssetUrlState {
-  const state = assetUrlStateFromResult(result, httpBaseUrl);
   return result._tag === "Failure" &&
     Option.isSome(result.previousSuccess) &&
-    !isAssetUrlRefused(state, connectionPhase, result.waiting)
+    !withdrawnAssetUrls.has(result.previousSuccess.value.value)
     ? assetUrlStateFromResult(result.previousSuccess.value, httpBaseUrl)
-    : state;
+    : assetUrlStateFromResult(result, httpBaseUrl);
 }
 
 /** An environment's HTTP base URL, kept while a dropped connection clears the route. */
@@ -352,7 +359,24 @@ export function createAssetEnvironmentAtoms<R, E>(
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",
-    execute,
+    execute: (
+      input: AssetCreateUrlInput,
+      _emit: unknown,
+      previous: Option.Option<AssetCreateUrlResult>,
+    ) =>
+      Option.isNone(previous)
+        ? execute(input)
+        : execute(input).pipe(
+            // An equal answer keeps the previous object, so a new success has to clear the mark.
+            Effect.tap(() => Effect.sync(() => withdrawnAssetUrls.delete(previous.value))),
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (!isRpcUnavailable(error) && !isRpcClientError(error)) {
+                  withdrawnAssetUrls.add(previous.value);
+                }
+              }),
+            ),
+          ),
     // Each mint signs a new URL, so a remounted reader reuses its URL until renewal is due.
     staleTimeMs: ASSET_URL_REFRESH_INTERVAL_MS,
     idleTtlMs: ASSET_URL_IDLE_TTL_MS,

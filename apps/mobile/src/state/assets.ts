@@ -2,6 +2,7 @@ import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react
 import { MarkedText, messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
+  type AssetUrlState as RuntimeAssetUrlState,
   assetUrlStateFromResult,
   blockedAssetUrlState,
   createAssetEnvironmentAtoms,
@@ -63,7 +64,7 @@ export function useAssetUrlState(
   resource: AssetResource | null,
   revision?: string | null,
 ): AssetUrlState {
-  return useDerivedAssetUrlState(environmentId, resource, revision, true);
+  return useDerivedAssetUrlStates(environmentId, resource, revision, false).live;
 }
 
 /**
@@ -75,7 +76,7 @@ export function useImageAssetUrlState(
   resource: AssetResource | null,
   revision?: string | null,
 ): AssetUrlState {
-  const state = useDerivedAssetUrlState(environmentId, resource, revision, false);
+  const state = useDerivedAssetUrlStates(environmentId, resource, revision, true).shown;
   const key = JSON.stringify([environmentId, resource]);
   const [shown, setShown] = useState<ShownAssetUrl | null>(null);
   const next = retainShownAssetUrl(
@@ -88,12 +89,13 @@ export function useImageAssetUrlState(
   return state._tag === "Success" ? state : (next?.state ?? state);
 }
 
-function useDerivedAssetUrlState(
+/** `live` needs a connection; `shown` is for an image in place and outlives one that drops. */
+function useDerivedAssetUrlStates(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
   revision: string | null | undefined,
-  requiresConnection: boolean,
-): AssetUrlState {
+  keepsShown: boolean,
+): { readonly live: AssetUrlState; readonly shown: AssetUrlState } {
   const fileAccessSession = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
@@ -111,12 +113,12 @@ function useDerivedAssetUrlState(
   const blocked = blockedAssetUrlState(resource, fileAccess);
   const preparedConnection = usePreparedConnection(environmentId);
   const lastHttpBaseUrl = useAtomValue(
-    requiresConnection || environmentId === null
+    !keepsShown || environmentId === null
       ? NO_HTTP_BASE_URL_ATOM
       : lastHttpBaseUrlAtom(environmentId),
   );
   const httpBaseUrl =
-    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : lastHttpBaseUrl;
+    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
   const connectionPhase = fileEnvironment.connection?.phase ?? "available";
   const result = useAtomValue(
     blocked !== null || environmentId === null || resource === null
@@ -125,16 +127,19 @@ function useDerivedAssetUrlState(
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
         : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
   );
-  const shared =
-    blocked ??
-    (requiresConnection
-      ? assetUrlStateFromResult(result, httpBaseUrl)
-      : shownAssetUrlStateFromResult(result, httpBaseUrl, connectionPhase));
-  return deriveAssetUrlState({
-    connectionPhase,
-    requiresConnection,
-    shared: shared._tag === "Failure" && result.waiting ? { _tag: "Loading" } : shared,
-  });
+  const derive = (state: RuntimeAssetUrlState, requiresConnection: boolean) =>
+    deriveAssetUrlState({
+      connectionPhase,
+      requiresConnection,
+      shared: state._tag === "Failure" && result.waiting ? { _tag: "Loading" } : state,
+    });
+  return {
+    live: derive(blocked ?? assetUrlStateFromResult(result, httpBaseUrl), true),
+    shown: derive(
+      blocked ?? shownAssetUrlStateFromResult(result, httpBaseUrl ?? lastHttpBaseUrl),
+      false,
+    ),
+  };
 }
 
 /**
@@ -145,8 +150,16 @@ export function useAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): string | null {
-  const state = useDerivedAssetUrlState(environmentId, resource, undefined, false);
-  return state._tag === "Success" ? state.url : null;
+  return useAssetUrlWithLink(environmentId, resource).url;
+}
+
+/** {@link useAssetUrl} with the state of a link that opens the file, which needs a connection. */
+export function useAssetUrlWithLink(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+): { readonly url: string | null; readonly link: AssetUrlState } {
+  const { live, shown } = useDerivedAssetUrlStates(environmentId, resource, undefined, true);
+  return { url: shown._tag === "Success" ? shown.url : null, link: live };
 }
 
 /** Explicit playback and sharing must reauthorize files that may have been replaced on disk. */

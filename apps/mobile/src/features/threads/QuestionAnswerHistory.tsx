@@ -6,18 +6,14 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
-import { useAssetUrl, useAssetUrlState } from "../../state/assets";
+import { useAssetUrlWithLink } from "../../state/assets";
 
 function AnswerFile(props: {
   environmentId: EnvironmentId;
   attachment: UserInputAttachments[string][number];
 }) {
   const resource = { _tag: "attachment", attachmentId: props.attachment.id } as const;
-  const imageUrl = useAssetUrl(
-    props.environmentId,
-    props.attachment.type === "image" ? resource : null,
-  );
-  const link = useAssetUrlState(props.environmentId, resource);
+  const { url, link } = useAssetUrlWithLink(props.environmentId, resource);
   return (
     <Pressable
       accessibilityRole="link"
@@ -28,9 +24,9 @@ function AnswerFile(props: {
       }}
       className="gap-1"
     >
-      {imageUrl ? (
+      {props.attachment.type === "image" && url ? (
         <Image
-          source={assetImageSource(props.environmentId, resource, imageUrl)}
+          source={assetImageSource(props.environmentId, resource, url)}
           cachePolicy="memory-disk"
           style={{ width: 160, height: 96 }}
           contentFit="contain"

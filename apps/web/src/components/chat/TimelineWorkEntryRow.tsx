@@ -63,7 +63,9 @@ import { observeResize } from "../../lib/observeResize";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
+import { assetEnvironment } from "../../state/assets";
 import { environmentPresentations } from "../../state/presentation";
+import { usePreparedConnection } from "../../state/session";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
@@ -1005,9 +1007,11 @@ function QuestionAnswerHistory({
     attachmentId: attachment.id,
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
-  const isConnected =
-    useAtomValue(environmentPresentations.connectionPhaseAtom(activeThreadEnvironmentId)) ===
-    "connected";
+  // Only the images outlive the route: a link opens the file, so it needs one that is live.
+  const hasRoute = usePreparedConnection(activeThreadEnvironmentId)._tag === "Some";
+  const results = useAtomValue(
+    assetEnvironment.createUrls({ environmentId: activeThreadEnvironmentId, resources }),
+  );
   return (
     // Mounted while find is open so a collapsed card's matches exist; `beforematch` does not bubble.
     <div
@@ -1030,11 +1034,13 @@ function QuestionAnswerHistory({
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {
-                const url = urls[attachments.indexOf(attachment)];
+                const index = attachments.indexOf(attachment);
+                const url = urls[index];
+                const isLive = hasRoute && results[index]?._tag === "Success";
                 return (
                   <a
                     key={attachment.id}
-                    href={(isConnected && url) || undefined}
+                    href={(isLive && url) || undefined}
                     target="_blank"
                     rel="noreferrer"
                     className="text-sm underline"

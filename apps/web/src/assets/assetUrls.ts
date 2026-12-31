@@ -132,11 +132,6 @@ export function useAssetUrls(
       resources: allowedResources,
     }),
   );
-  const connectionPhase = useAtomValue(
-    results.some((result) => result._tag === "Failure")
-      ? environmentPresentations.connectionPhaseAtom(environmentId)
-      : NO_CONNECTION_PHASE_ATOM,
-  );
   const urls: Array<string | null> = [];
   let resultIndex = 0;
   for (const resource of resources) {
@@ -146,7 +141,7 @@ export function useAssetUrls(
     }
     const result = results[resultIndex];
     resultIndex += 1;
-    const state = result && shownAssetUrlStateFromResult(result, httpBaseUrl, connectionPhase);
+    const state = result && shownAssetUrlStateFromResult(result, httpBaseUrl);
     urls.push(state?._tag === "Success" ? state.url : null);
   }
   return urls;
