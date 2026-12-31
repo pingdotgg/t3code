@@ -4,9 +4,8 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
-import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
-import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -32,7 +31,8 @@ import { useNewChatContext } from "./newChatContext.ts";
 
 const PAGE_SIZE = 100;
 const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
+const NO_BRANCHES: ReadonlyArray<VcsRef> = [];
+const NO_PAGES = Atom.make(summarizeBranchRefPages<unknown>([]));
 
 /** apps/mobile's branchBadgeLabel, as a row subtitle. */
 function branchBadge(
@@ -71,29 +71,30 @@ function useBranchPages(project: EnvironmentProject | null, query: string, m: Me
       project === null || project.workspaceRoot === ""
         ? NO_PAGES
         : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId: project.environmentId,
-                  input: {
-                    cwd: project.workspaceRoot,
-                    limit: PAGE_SIZE,
-                    ...(query.length > 0 ? { query } : {}),
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
+            summarizeBranchRefPages(
+              cursors.map((cursor) =>
+                get(
+                  vcsEnvironment.listRefs({
+                    environmentId: project.environmentId,
+                    input: {
+                      cwd: project.workspaceRoot,
+                      limit: PAGE_SIZE,
+                      ...(query.length > 0 ? { query } : {}),
+                      ...(cursor === undefined ? {} : { cursor }),
+                    },
+                  }),
+                ),
               ),
             ),
           ),
     [cursors, project, query],
   );
-  const results = useAtomValue(pagesAtom);
-  const summary = summarizeBranchRefPages(results, { enabled: targetKey !== null });
-  const nextCursor = summary.nextCursor;
+  const pages = useAtomValue(pagesAtom);
+  const nextCursor = pages.loadingMore ? null : (pages.data?.nextCursor ?? null);
   return {
-    branches: summary.refs,
-    loading: summary.loadingInitial || summary.loadingMore,
-    error: summary.failed !== undefined ? formatQueryError(summary.failed.cause, m) : null,
+    branches: pages.data?.refs ?? NO_BRANCHES,
+    loading: pages.loadingInitial || pages.loadingMore,
+    error: pages.failed !== undefined ? formatQueryError(pages.failed.cause, m) : null,
     loadMore:
       targetKey === null || nextCursor === null
         ? null

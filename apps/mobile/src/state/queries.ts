@@ -13,7 +13,7 @@ import { environmentSession } from "./session";
 import { useEnvironmentConnection } from "./presentation";
 import {
   appendBranchPageCursor,
-  mergeBranchRefPages,
+  summarizeBranchRefPages,
   type VcsRefTarget,
 } from "@t3tools/client-runtime/state/vcs";
 import {
@@ -406,31 +406,12 @@ export function usePaginatedBranches(
   );
   const pagesAtom = useMemo(
     () =>
-      Atom.make((get) => pageAtoms.map((atom) => get(atom))).pipe(
+      Atom.make((get) => summarizeBranchRefPages(pageAtoms.map((atom) => get(atom)))).pipe(
         Atom.withLabel(`mobile:vcs-ref-pages:${targetKey ?? "empty"}`),
       ),
     [pageAtoms, targetKey],
   );
-  const results = useAtomValue(pagesAtom);
-  const values = results.flatMap((result) => {
-    const value = AsyncResult.getOrElse(result, () => null);
-    return value === null ? [] : [value];
-  });
-  const hasFailedPage = results.some((result) => result._tag === "Failure");
-  const first = values[0] ?? null;
-  const last = values.at(-1) ?? null;
-  const data: VcsListRefsResult | null =
-    first === null || last === null
-      ? null
-      : {
-          refs: mergeBranchRefPages(values),
-          isRepo: first.isRepo,
-          hasPrimaryRemote: first.hasPrimaryRemote,
-          // A failed page ends the list until a retry brings it back.
-          nextCursor: hasFailedPage ? null : last.nextCursor,
-          totalCount: Math.max(...values.map((value) => value.totalCount)),
-        };
-  const failed = results.find((result) => result._tag === "Failure");
+  const { results, data, failed } = useAtomValue(pagesAtom);
   const isPending = results.some((result) => result.waiting);
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
   const sourceKey = targetKey === null ? null : JSON.stringify([target.environmentId, target.cwd]);

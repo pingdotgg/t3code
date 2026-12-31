@@ -34,7 +34,7 @@ import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import {
   appendBranchPageCursor,
-  mergeBranchRefPages,
+  summarizeBranchRefPages,
   type VcsRefTarget,
 } from "@t3tools/client-runtime/state/vcs";
 import * as Cause from "effect/Cause";
@@ -276,14 +276,14 @@ export function readInitialBranchRefs(environmentId: EnvironmentId, cwd: string)
   );
 }
 
-const EMPTY_VCS_REF_PAGES_ATOM = Atom.make<
-  ReadonlyArray<Atom.Type<ReturnType<typeof vcsRefPageAtom>>>
->([]).pipe(Atom.withLabel("web:vcs-ref-pages:empty"));
+const EMPTY_VCS_REF_PAGES_ATOM = Atom.make(summarizeBranchRefPages<unknown>([])).pipe(
+  Atom.withLabel("web:vcs-ref-pages:empty"),
+);
 
 const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
   const [targetKey, cursors] = JSON.parse(pagesKey) as [string, Array<number | null>];
   const pageAtoms = cursors.map((cursor) => vcsRefPageAtom(targetKey, cursor ?? undefined));
-  return Atom.make((get) => pageAtoms.map((atom) => get(atom))).pipe(
+  return Atom.make((get) => summarizeBranchRefPages(pageAtoms.map((atom) => get(atom)))).pipe(
     Atom.withLabel(`web:vcs-ref-pages:${pagesKey}`),
   );
 });
@@ -305,28 +305,9 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
     environmentId !== null && cwd !== null ? JSON.stringify([environmentId, cwd, query]) : null;
   const cursors = pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;
   const pagesKey = targetKey === null ? null : JSON.stringify([targetKey, cursors]);
-  const results = useAtomValue(
+  const { results, data, failed } = useAtomValue(
     pagesKey === null ? EMPTY_VCS_REF_PAGES_ATOM : vcsRefPagesAtom(pagesKey),
   );
-  const values = results.flatMap((result) => {
-    const value = AsyncResult.getOrElse(result, () => null);
-    return value === null ? [] : [value];
-  });
-  const hasFailedPage = results.some((result) => result._tag === "Failure");
-  const first = values[0] ?? null;
-  const last = values.at(-1) ?? null;
-  const data: VcsListRefsResult | null =
-    first === null || last === null
-      ? null
-      : {
-          refs: mergeBranchRefPages(values),
-          isRepo: first.isRepo,
-          hasPrimaryRemote: first.hasPrimaryRemote,
-          // A failed page ends the list until a retry brings it back.
-          nextCursor: hasFailedPage ? null : last.nextCursor,
-          totalCount: Math.max(...values.map((value) => value.totalCount)),
-        };
-  const failed = results.find((result) => result._tag === "Failure");
   const isPending = results.some((result) => result.waiting);
   const isLoadingFirstPage = data === null && isPending && failed === undefined;
   // A new search keeps showing the last refs from the same checkout until its first page arrives.

@@ -18,9 +18,8 @@ it("keeps loaded refs and stops paging when the next page fails", () => {
   );
 
   expect(summarizeBranchRefPages([AsyncResult.success(firstPage), failed])).toMatchObject({
-    refs: firstPage.refs,
+    data: { refs: firstPage.refs, nextCursor: null },
     failed,
-    nextCursor: null,
     loadingInitial: false,
     loadingMore: false,
   });

@@ -12,7 +12,7 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -45,7 +45,8 @@ const NO_THREAD_SHELL = Atom.make(null);
 const NO_THREAD_FAMILY = Atom.make(AsyncResult.initial<never, never>());
 const PAGE_SIZE = 100;
 const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
+const NO_BRANCHES: ReadonlyArray<VcsRef> = [];
+const NO_PAGES = Atom.make(summarizeBranchRefPages<unknown>([]));
 
 export function useScheduledTaskThread(
   environmentId: EnvironmentId | null,
@@ -119,30 +120,31 @@ export function useScheduledTaskBranches(
       environmentId === null || cwd === null || cwd === ""
         ? NO_PAGES
         : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId,
-                  input: {
-                    cwd,
-                    limit: PAGE_SIZE,
-                    ...(query.length > 0 ? { query } : {}),
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
+            summarizeBranchRefPages(
+              cursors.map((cursor) =>
+                get(
+                  vcsEnvironment.listRefs({
+                    environmentId,
+                    input: {
+                      cwd,
+                      limit: PAGE_SIZE,
+                      ...(query.length > 0 ? { query } : {}),
+                      ...(cursor === undefined ? {} : { cursor }),
+                    },
+                  }),
+                ),
               ),
             ),
           ),
     [cursors, cwd, environmentId, query],
   );
-  const results = useAtomValue(pagesAtom);
-  const summary = summarizeBranchRefPages(results, { enabled: targetKey !== null });
-  const nextCursor = summary.nextCursor;
+  const pages = useAtomValue(pagesAtom);
+  const nextCursor = pages.loadingMore ? null : (pages.data?.nextCursor ?? null);
   return {
-    branches: summary.refs,
-    loaded: summary.pages.length > 0,
-    loading: summary.loadingInitial || summary.loadingMore,
-    error: summary.failed !== undefined ? formatQueryError(summary.failed.cause, m) : null,
+    branches: pages.data?.refs ?? NO_BRANCHES,
+    loaded: pages.data !== null,
+    loading: pages.loadingInitial || pages.loadingMore,
+    error: pages.failed !== undefined ? formatQueryError(pages.failed.cause, m) : null,
     loadMore:
       targetKey === null || nextCursor === null
         ? null

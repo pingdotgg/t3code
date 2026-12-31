@@ -22,7 +22,7 @@ export function changesBaseRefLabel(baseRef: string, status: VcsStatusResult | n
   return branch === status.refName ? baseRef : branch;
 }
 
-export function mergeBranchRefPages(pages: ReadonlyArray<VcsListRefsResult>) {
+function mergeBranchRefPages(pages: ReadonlyArray<VcsListRefsResult>) {
   const refs = new Map<string, VcsRef>();
   for (const page of pages) {
     for (const ref of page.refs) {
@@ -46,37 +46,44 @@ export function appendBranchPageCursor(
   return [...cursors, nextCursor];
 }
 
-export interface BranchRefPagesSummary<E> {
-  readonly pages: ReadonlyArray<VcsListRefsResult>;
-  readonly refs: ReadonlyArray<VcsRef>;
+export interface BranchRefPages<E> {
+  readonly results: ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, E>>;
+  readonly data: VcsListRefsResult | null;
   readonly failed: AsyncResult.Failure<VcsListRefsResult, E> | undefined;
-  readonly nextCursor: number | null;
   readonly loadingInitial: boolean;
   readonly loadingMore: boolean;
 }
 
+/** Call it inside the atom that reads the pages, so the refs merge once per result, not per render. */
 export function summarizeBranchRefPages<E>(
   results: ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, E>>,
-  options?: { readonly enabled?: boolean },
-): BranchRefPagesSummary<E> {
-  const enabled = options?.enabled ?? true;
-  const pages = results.flatMap((result) => {
+): BranchRefPages<E> {
+  const pages: VcsListRefsResult[] = [];
+  let failed: AsyncResult.Failure<VcsListRefsResult, E> | undefined;
+  for (const result of results) {
+    if (AsyncResult.isFailure(result)) failed ??= result;
     const page = AsyncResult.getOrElse(result, () => null);
-    return page === null ? [] : [page];
-  });
-  const failed = results.find(AsyncResult.isFailure);
-  const nextCursor =
-    enabled && failed === undefined && pages.length === results.length
-      ? (pages.at(-1)?.nextCursor ?? null)
-      : null;
+    if (page !== null) pages.push(page);
+  }
+  const first = pages[0];
+  const last = pages.at(-1);
+  const loading = failed === undefined && pages.length < results.length;
   return {
-    pages,
-    refs: mergeBranchRefPages(pages),
+    results,
+    data:
+      first === undefined || last === undefined
+        ? null
+        : {
+            refs: mergeBranchRefPages(pages),
+            isRepo: first.isRepo,
+            hasPrimaryRemote: first.hasPrimaryRemote,
+            // A failed page ends the list until a retry brings it back.
+            nextCursor: failed === undefined ? last.nextCursor : null,
+            totalCount: Math.max(...pages.map((page) => page.totalCount)),
+          },
     failed,
-    nextCursor,
-    loadingInitial: enabled && results.length > 0 && pages.length === 0 && failed === undefined,
-    loadingMore:
-      enabled && pages.length > 0 && pages.length < results.length && failed === undefined,
+    loadingInitial: loading && first === undefined,
+    loadingMore: loading && first !== undefined,
   };
 }
 

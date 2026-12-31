@@ -3,10 +3,8 @@ import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsResult } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -34,7 +32,7 @@ import {
 
 const PAGE_SIZE = 100;
 const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
+const NO_PAGES = Atom.make(summarizeBranchRefPages<unknown>([]));
 
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
@@ -74,29 +72,33 @@ export function GitBranchesScreen() {
       cwd === null
         ? NO_PAGES
         : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId: threadRef.environmentId,
-                  input: {
-                    cwd,
-                    refKind: "local",
-                    limit: PAGE_SIZE,
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
+            summarizeBranchRefPages(
+              cursors.map((cursor) =>
+                get(
+                  vcsEnvironment.listRefs({
+                    environmentId: threadRef.environmentId,
+                    input: {
+                      cwd,
+                      refKind: "local",
+                      limit: PAGE_SIZE,
+                      ...(cursor === undefined ? {} : { cursor }),
+                    },
+                  }),
+                ),
               ),
             ),
           ),
     [cursors, cwd, threadRef.environmentId],
   );
-  const results = useAtomValue(pagesAtom);
-  const summary = summarizeBranchRefPages(results, { enabled: cwd !== null });
-  const error = summary.failed !== undefined ? formatQueryError(summary.failed.cause, m) : null;
-  const branches = summary.refs.filter((ref) => !ref.isRemote);
-  const nextCursor = summary.nextCursor;
-  const loading = summary.loadingInitial;
-  const loadingMore = summary.loadingMore;
+  const pages = useAtomValue(pagesAtom);
+  const error = pages.failed !== undefined ? formatQueryError(pages.failed.cause, m) : null;
+  const branches = useMemo(
+    () => (pages.data?.refs ?? []).filter((ref) => !ref.isRemote),
+    [pages.data],
+  );
+  const nextCursor = pages.data?.nextCursor ?? null;
+  const loading = pages.loadingInitial;
+  const loadingMore = pages.loadingMore;
 
   const currentBranch = resolveCheckoutBranch(
     git.status,
@@ -207,7 +209,7 @@ export function GitBranchesScreen() {
             );
           })}
         </GroupedSection>
-        {nextCursor === null && !loadingMore ? null : (
+        {nextCursor === null ? null : (
           <Button
             key="more"
             label={m(msg("Load more"))}
@@ -215,7 +217,7 @@ export function GitBranchesScreen() {
             fullWidth
             disabled={loadingMore}
             onPress={() => {
-              if (targetKey === null || nextCursor === null) return;
+              if (targetKey === null) return;
               setPagination((current) => {
                 const currentCursors =
                   current.targetKey === targetKey ? current.cursors : FIRST_PAGE;
