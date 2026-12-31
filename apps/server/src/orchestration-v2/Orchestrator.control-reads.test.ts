@@ -22,6 +22,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2Command,
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
@@ -1969,6 +1970,14 @@ it.effect("an interrupted task dismisses only its own question, without reading 
   }).pipe(Effect.provide(layerTest)),
 );
 
+const rootStatuses = Effect.fn(function* (threadId: ThreadId, messageId: string) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const { runs, attempts, nodes } = yield* projections.getThreadProjection(threadId);
+  const run = runs.find(({ userMessageId }) => userMessageId === messageId);
+  const attempt = attempts.find(({ id }) => id === run?.activeAttemptId);
+  return [run, attempt, nodes.find(({ id }) => id === run?.rootNodeId)].map((row) => row?.status);
+});
+
 it.effect("drops a stale question wake", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2111,6 +2120,14 @@ it.effect("drops a stale question wake", () =>
       )?.status,
       "queued",
     );
+    // Answered without the reactor seeing it, so only the queue start can drop its wake.
+    const answered = {
+      ...followupQuestion,
+      payload: { ...followupQuestion.payload, id: RuntimeRequestId.make("request:answered") },
+    };
+    yield* projections.apply(answered);
+    yield* reactor.handle(answered);
+    yield* projections.apply({ ...answered, payload: { ...answered.payload, status: "resolved" } });
     yield* projections.apply({
       id: EventId.make("event:followup-question-parent-finished"),
       type: "run.updated",
@@ -2129,6 +2146,8 @@ it.effect("drops a stale question wake", () =>
       )?.status,
       "starting",
     );
+    const dropped = `message:delegated-task-question:${parentThreadId}:request:answered`;
+    assert.deepEqual(yield* rootStatuses(parentThreadId, dropped), Array(3).fill("cancelled"));
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
@@ -5254,6 +5273,76 @@ it.effect("keeps a used side chat without reading its history", () =>
     });
     assert.isNull((yield* projections.getThread(threadId)).deletedAt);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends read no execution nodes; a restart looks up only the root node", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { threadId } = yield* forkSourceThread();
+    const statements: Array<string> = [];
+    const recorded = Effect.provideService(Statement.CurrentTransformer, (statement) => {
+      statements.push(statement.compile()[0]);
+      return Effect.succeed(statement);
+    });
+    // Per send, whether each read of node payloads is a primary key lookup.
+    const nodeReads: Record<string, ReadonlyArray<boolean>> = {};
+    const keyLookup = /WHERE \+node.thread_id = \?\s+AND node.node_id IN .*json_each/;
+    type Send = Extract<OrchestrationV2Command, { type: "message.dispatch" }>;
+    const from = { threadId, createdBy: "user", creationSource: "server" } as const;
+    const queue = { attachments: [], dispatchMode: { type: "queue_after_active" } } as const;
+    const send = Effect.fnUntraced(function* (name: string, options: Partial<Send> = {}) {
+      const ids = { commandId: CommandId.make(`send-${name}`), messageId: MessageId.make(name) };
+      yield* orchestrator
+        .dispatch({ type: "message.dispatch", text: name, ...ids, ...from, ...queue, ...options })
+        .pipe(recorded);
+      assert.match(statements.join(), /INSERT INTO orchestration_v2_projection_messages/);
+      nodeReads[name] = statements
+        .splice(0)
+        .filter((query) => /payload_json\s+FROM \w+_nodes\b/.test(query))
+        .map((query) => keyLookup.test(query));
+    });
+
+    yield* send("idle");
+    const before = yield* projections.getThreadProjection(threadId);
+    const run = before.runs.find(({ userMessageId }) => userMessageId === "idle")!;
+    const occurredAt = yield* DateTime.now;
+    const base = { id: EventId.make("sends"), threadId, runId: run.id, occurredAt };
+    yield* (yield* ProviderSessionManager.ProviderSessionManagerV2).open({
+      threadId,
+      providerSessionId: before.providerThreads[0]!.providerSessionId!,
+      modelSelection,
+      runtimePolicy: { ...before.thread, cwd: process.cwd() },
+    });
+    const turn = {
+      ...before.providerTurns[0]!,
+      nodeId: run.rootNodeId!,
+      runAttemptId: run.activeAttemptId,
+      status: "running" as const,
+    };
+    yield* projections.apply({ ...base, type: "provider-turn.updated", payload: turn });
+    const setRun = (payload: OrchestrationV2Run) =>
+      projections.apply({ ...base, type: "run.updated", payload });
+    yield* setRun({ ...run, status: "running", startedAt: occurredAt });
+    yield* send("steer", { dispatchMode: { type: "steer_active", targetRunId: run.id } });
+    // This thread does not link the pull request, so the wake is already stale.
+    const key = { host: "github.com", repository: "owner/repository", number: 1, headSha: null };
+    const pullRequest = { ...key, watchStartedAt: "2026-01-01T00:00:00.000Z" };
+    const source = { kind: "monitor", pullRequest } as const;
+    const notification = { source, outcome: "updated", summary: "Old" } as const;
+    yield* send("stale", { createdBy: "agent", notification });
+    yield* send("queued");
+    yield* send("restart", { dispatchMode: { type: "restart_active", targetRunId: run.id } });
+    assert.deepEqual(nodeReads, { idle: [], steer: [], stale: [], queued: [], restart: [true] });
+    const after = yield* projections.getThreadProjection(threadId);
+    assert.equal(after.nodes.find(({ id }) => id === run.rootNodeId)?.status, "interrupted");
+
+    yield* setRun({ ...after.runs.find(({ id }) => id === run.id)!, status: "completed" });
+    const commandId = CommandId.make("resume-sends");
+    yield* orchestrator.dispatch({ type: "queue.resume", commandId, threadId });
+    assert.deepEqual(yield* rootStatuses(threadId, "stale"), Array(3).fill("cancelled"));
+    assert.deepEqual(yield* rootStatuses(threadId, "queued"), ["starting", "pending", "pending"]);
+  }).pipe(Effect.provide(layerLiveSessionTest)),
 );
 
 it.effect("a wake reads a delegated child's history only to join an open follow-up", () =>
