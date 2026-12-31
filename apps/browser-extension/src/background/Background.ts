@@ -107,12 +107,11 @@ const isPairBrowserPage = (href: string) => {
   }
 };
 
-const refuse = (message: string) => new PopupRequestError({ message });
-
 const layerPopup = PopupRpcs.toLayer(
   Effect.gen(function* () {
     const api = yield* WebExtension.WebExtension;
     const state = yield* WorkerState.WorkerState;
+    const tabUpdates = yield* WebExtension.TabUpdates;
     const automation = yield* Automation.Automation;
     const connections = yield* Connections.Connections;
     const dpop = yield* Dpop.Dpop;
@@ -135,10 +134,12 @@ const layerPopup = PopupRpcs.toLayer(
       }).pipe(
         Effect.provideService(Dpop.Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.mapError((error) => refuse(error.message)),
+        Effect.mapError((error) => new PopupRequestError({ message: error.message })),
       );
       if ((removedAt.get(paired.environmentId) ?? 0) > askedAt) {
-        return yield* refuse(`You removed "${paired.label}" while it was being paired.`);
+        return yield* new PopupRequestError({
+          message: `You removed "${paired.label}" while it was being paired.`,
+        });
       }
       const origin = new URL(paired.httpBaseUrl).origin;
       const find = (environments: ReadonlyArray<WorkerState.PairedEnvironment>) =>
@@ -182,9 +183,9 @@ const layerPopup = PopupRpcs.toLayer(
         ),
       }));
 
-    const noLink = refuse(
-      "The open tab is not a T3 Code page that can pair. Paste a pairing link.",
-    );
+    const noLink = new PopupRequestError({
+      message: "The open tab is not a T3 Code page that can pair. Paste a pairing link.",
+    });
 
     /** The pairing link a T3 Code page in `tab` offers for its own server. */
     const readLinkFromTab = Effect.fn("Background.readLinkFromTab")(function* (
@@ -250,7 +251,13 @@ const layerPopup = PopupRpcs.toLayer(
         return yield* showPairResult(offer.tabId, origin, undefined);
       }
       const tab = yield* call("tabs.get", () => api.tabs.get(offer.tabId)).pipe(
-        Effect.mapError(() => refuse("The T3 Code tab that offered to pair is closed.")),
+        Effect.tapError((cause) =>
+          Effect.logDebug("the tab that offered to pair is gone", { cause }),
+        ),
+        Effect.mapError(
+          () =>
+            new PopupRequestError({ message: "The T3 Code tab that offered to pair is closed." }),
+        ),
       );
       // The tab may show another site by now, which the user did not agree to.
       if (originOf(tab.url ?? "") !== origin) return yield* noLink;
@@ -465,7 +472,7 @@ const layerPopup = PopupRpcs.toLayer(
       ),
       Effect.forkScoped,
     );
-    yield* listen(api.tabs.onUpdated).pipe(
+    yield* listen(tabUpdates).pipe(
       Stream.runForEach(([tabId, change, tab]) =>
         change.status !== "complete" || tab.url === undefined
           ? Effect.void
@@ -579,7 +586,7 @@ const layerPopup = PopupRpcs.toLayer(
       HandOverActiveTab: ({ environmentId }) =>
         automation
           .handOver(environmentId)
-          .pipe(Effect.mapError((failure) => refuse(failure.message))),
+          .pipe(Effect.mapError((failure) => new PopupRequestError({ message: failure.message }))),
       TakeBackAgentTab: ({ tabId }) => automation.takeBack(tabId),
     };
   }),

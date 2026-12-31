@@ -44,6 +44,7 @@ export const PopupMessage = UiSchema.TaggedEnum({
   PressedTakeBackTab: { tabId: PreviewTabId },
   PressedHandOver: { environmentId: EnvironmentId },
   SucceededPair: {},
+  SavedBrowserName: { name: Schema.String },
   FailedRequest: { message: Schema.String },
 });
 type PopupMessage = typeof PopupMessage.Type;
@@ -194,12 +195,16 @@ export class RemoveEnvironment extends Command.Service<RemoveEnvironment>()(
 
 export class SetBrowserName extends Command.Service<SetBrowserName>()("t3/Popup/SetBrowserName", {
   args: { name: Schema.String },
-  success: Reply,
+  success: PopupMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
       Effect.service(PopupClient.PopupClient),
-      (worker) => (args) => quietly(worker.SetBrowserName(args)),
+      (worker) => (args) =>
+        Effect.match(worker.SetBrowserName(args), {
+          onSuccess: () => Msg.SavedBrowserName(args),
+          onFailure: failed,
+        }),
     ),
   );
 }
@@ -563,9 +568,12 @@ export const Popup = Html.component({
       SubmittedBrowserName: ($) =>
         $.model.browserName === null
           ? $
-          : $.evolve({ browserName: null }).run(
+          : $.evolve({ error: null }).run(
               SetBrowserName.make({ name: $.model.browserName.trim() }),
             ),
+      // What was typed since stays.
+      SavedBrowserName: ($, { name }) =>
+        $.model.browserName?.trim() === name ? $.evolve({ browserName: null }) : $,
       PressedDecision: ($, args) => $.run(DecideOrigin.make(args)),
       PressedFocusTab: ($, args) => $.run(FocusAgentTab.make(args)),
       PressedCloseTab: ($, args) => $.run(CloseAgentTab.make(args)),
