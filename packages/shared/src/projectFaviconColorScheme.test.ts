@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveProjectFaviconColorScheme } from "./projectFaviconColorScheme.ts";
+import {
+  resolveProjectFaviconColorScheme,
+  resolveSvgColorScheme,
+} from "./projectFaviconColorScheme.ts";
 
 const svgDataUrl = (svg: string) =>
   `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
@@ -28,6 +31,57 @@ describe("resolveProjectFaviconColorScheme", () => {
     );
     expect(decode(resolveProjectFaviconColorScheme(svgDataUrl(icon), "light"))).toBe(
       `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{fill:#000}   .b{stroke:#111} </style></svg>`,
+    );
+  });
+
+  it.each(["screen and", "only screen and", "all and", "only all and"])(
+    "resolves @media %s (prefers-color-scheme) identically to bare queries",
+    (prefix) => {
+      const icon = `<svg xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}@media ${prefix} (prefers-color-scheme: dark){:root{color:#F8FAFC}}</style>${PATH}</svg>`;
+
+      expect(resolveSvgColorScheme(icon, "dark")).toBe(
+        `<svg color="#F8FAFC" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}:root{color:#F8FAFC}</style>${PATH}</svg>`,
+      );
+      expect(resolveSvgColorScheme(icon, "light")).toBe(
+        `<svg color="#111827" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}</style>${PATH}</svg>`,
+      );
+    },
+  );
+
+  it.each(["screen and", "only screen and", "all and", "only all and"])(
+    "resolves <style media='%s (prefers-color-scheme)'>",
+    (prefix) => {
+      const icon = `<svg xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}</style><style media='${prefix} (prefers-color-scheme: dark)'>:root{color:#F8FAFC}</style>${PATH}</svg>`;
+
+      expect(resolveSvgColorScheme(icon, "dark")).toBe(
+        `<svg color="#F8FAFC" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}</style><style>:root{color:#F8FAFC}</style>${PATH}</svg>`,
+      );
+      expect(resolveSvgColorScheme(icon, "light")).toBe(
+        `<svg color="#111827" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}</style>${PATH}</svg>`,
+      );
+    },
+  );
+
+  it.each(["print and", "only print and", "not screen and", "not all and", "not"])(
+    "leaves non-screen and negated media queries (%s) untouched",
+    (prefix) => {
+      const mediaBlockIcon = `<svg xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}@media ${prefix} (prefers-color-scheme: dark){:root{color:#F8FAFC}}</style>${PATH}</svg>`;
+      const styleAttrIcon = `<svg xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}</style><style media="${prefix} (prefers-color-scheme: dark)">:root{color:#F8FAFC}</style>${PATH}</svg>`;
+
+      expect(resolveSvgColorScheme(mediaBlockIcon, "dark")).toBe(
+        `<svg color="#111827" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}@media ${prefix} (prefers-color-scheme: dark){:root{color:#F8FAFC}}</style>${PATH}</svg>`,
+      );
+      expect(resolveSvgColorScheme(styleAttrIcon, "dark")).toBe(
+        `<svg color="#111827" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}</style><style media="${prefix} (prefers-color-scheme: dark)">:root{color:#F8FAFC}</style>${PATH}</svg>`,
+      );
+    },
+  );
+
+  it("ignores malformed media prefixes without required whitespace", () => {
+    const icon = `<svg xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}@mediascreen and (prefers-color-scheme: dark){:root{color:#F8FAFC}}</style>${PATH}</svg>`;
+
+    expect(resolveSvgColorScheme(icon, "dark")).toBe(
+      `<svg color="#111827" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}@mediascreen and (prefers-color-scheme: dark){:root{color:#F8FAFC}}</style>${PATH}</svg>`,
     );
   });
 
