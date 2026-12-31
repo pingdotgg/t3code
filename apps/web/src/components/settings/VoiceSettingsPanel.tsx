@@ -1326,6 +1326,10 @@ function TranscriptionTest(props: {
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
+  const resetTranscript = () => {
+    draftRef.current = "";
+    setTranscript(null);
+  };
   const speech = useEnvironmentSpeechInput({
     environmentId: props.environmentId,
     projectId: props.projectId,
@@ -1362,6 +1366,7 @@ function TranscriptionTest(props: {
                   onPointerEnter={speech.prewarm}
                   onFocus={speech.prewarm}
                   onClick={() => {
+                    resetTranscript();
                     setShowTranscript(true);
                     void speech.start();
                   }}
@@ -1413,6 +1418,7 @@ function TranscriptionTest(props: {
               aria-label={gt`Close model test`}
               onClick={() => {
                 speech.cancel();
+                resetTranscript();
                 setShowTranscript(false);
               }}
             >

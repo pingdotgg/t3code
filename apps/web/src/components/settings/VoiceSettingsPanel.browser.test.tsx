@@ -290,6 +290,8 @@ it("tests the selected model after download and preserves its transcript across 
     return fetch(input, init);
   });
   const transcript = "Keep this transcript.";
+  const freshTranscript = "Fresh transcript.";
+  let testStarts = 0;
   using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
     () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
@@ -325,7 +327,16 @@ it("tests the selected model after download and preserves its transcript across 
           blocksSubmission: false,
           freezesEditor: false,
           start: async () => {
-            input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
+            testStarts += 1;
+            if (testStarts === 1) {
+              input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
+              return;
+            }
+            expect(input.readDraft()).toEqual({ text: "", selection: { start: 0, end: 0 } });
+            input.commitDraft(freshTranscript, {
+              start: freshTranscript.length,
+              end: freshTranscript.length,
+            });
           },
           submitAfterDictation: () => {},
           stop: async () => {},
@@ -395,6 +406,12 @@ it("tests the selected model after download and preserves its transcript across 
               screen.container.querySelector('[aria-label="Test transcript"]')?.textContent,
             ).toBe(transcript),
           );
+          await userEvent.click(screen.getByRole("button", { name: "Close model test" }));
+          expect(screen.getByRole("status", { name: "Test transcript" }).query()).toBeNull();
+          await userEvent.click(testModel);
+          await expect
+            .element(screen.getByRole("status", { name: "Test transcript" }))
+            .toHaveTextContent(freshTranscript);
         },
       );
     },
