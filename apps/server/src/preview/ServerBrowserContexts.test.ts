@@ -55,7 +55,8 @@ const options = () => ({
   profilesDir: "/test/profiles",
   executable: vi.fn(async () => "/test/chromium"),
   env: {},
-  chrome: { version: "157.0.8103.78", platform: "linux" as NodeJS.Platform },
+  chromeVersion: async () => "157.0.8103.78",
+  platform: "linux" as const,
   browserType: {
     launch: launches.launch,
     launchPersistentContext: launches.persistent,

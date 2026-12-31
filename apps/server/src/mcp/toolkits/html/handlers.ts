@@ -29,6 +29,8 @@ const toFailure = (error: HtmlError) => {
       return ToolFailures.orchestrationFailure("browser_install_pending", message);
     case "PreviewBrowserInstallError":
       return ToolFailures.orchestrationFailure("browser_install_failed", message);
+    case "PreviewBrowserPathError":
+      return ToolFailures.orchestrationFailure("browser_spawn", message);
     case "PreviewBrowserUnsupportedError":
       return ToolFailures.orchestrationFailure("browser_unsupported", message);
     case "PreviewBrowserRootError":

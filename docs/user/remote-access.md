@@ -60,7 +60,17 @@ On desktop use **Servers** or **Forwarded ports** in the command palette to forw
 
 ### Browser host setup
 
-The first streamed tab downloads about 120 MB of Chromium. On minimal Linux or Ubuntu 23.10+, run `sudo t3 browser setup` once to install libraries, fonts and the sandbox profile. Run T3 Code itself as a regular user.
+By default, the first streamed tab downloads about 120 MB of Chromium. On minimal Linux or Ubuntu 23.10+, run `sudo t3 browser setup` once to install libraries, fonts and the sandbox profile. Run T3 Code itself as a regular user.
+
+To use an installed browser for tabs and HTML renders, set `T3CODE_BROWSER_PATH` to the absolute path of Chrome Headless Shell or Chromium on the server. If `chromium` is on your `PATH`, run:
+
+```sh
+browser=$(command -v chromium) && T3CODE_BROWSER_PATH="$browser" t3 serve
+```
+
+For the background service, set the variable in [`service.env`](./background-service.md#configure-the-service-environment) and run `t3 service restart`.
+
+T3 won't download a fallback if the path is invalid. On Linux, run `t3 browser setup` as the server user with the same variable set to check the executable, fonts and sandbox. Your system manages browser updates, libraries and sandbox policy.
 
 ## Link another environment
 

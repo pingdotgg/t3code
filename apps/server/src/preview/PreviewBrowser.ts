@@ -22,6 +22,7 @@ import * as NodeCrypto from "node:crypto";
 
 import * as ServerConfig from "../config.ts";
 import { openZipArchive } from "../zipArchive.ts";
+import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 
 // Update the version, sizes and hashes from each chrome-headless-shell zip listed at
 // https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json
@@ -128,10 +129,13 @@ export class PreviewBrowserUnsupportedError extends Schema.TaggedError<PreviewBr
 export class PreviewBrowser extends Context.Service<
   PreviewBrowser,
   {
-    /** Starts installation on first call; returns progress after a bounded wait while installation continues. */
+    /** Uses the host browser when configured, otherwise starts installation on first use. */
     readonly executable: Effect.Effect<
       string,
-      PreviewBrowserInstallError | PreviewBrowserInstallingError | PreviewBrowserUnsupportedError
+      | PreviewBrowserInstallError
+      | PreviewBrowserInstallingError
+      | PreviewBrowserUnsupportedError
+      | PreviewBrowserHost.PreviewBrowserPathError
     >;
     readonly installed: Effect.Effect<Option.Option<string>>;
   }
@@ -162,6 +166,14 @@ type InstallState =
 export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
   options: PreviewBrowserOptions,
 ) {
+  const { configured } = PreviewBrowserHost.browserConfig(yield* HostProcess.Environment);
+  if (configured) {
+    const executable = PreviewBrowserHost.resolveExecutable(configured).pipe(
+      Effect.provideContext(yield* Effect.context<FileSystem.FileSystem | Path.Path>()),
+    );
+    return PreviewBrowser.of({ executable, installed: Effect.option(executable) });
+  }
+
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;

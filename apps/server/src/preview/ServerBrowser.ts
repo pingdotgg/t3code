@@ -224,13 +224,7 @@ export class ServerBrowserTabNotFoundError extends Schema.TaggedError<ServerBrow
 }
 
 const isTabNotFound = Schema.is(ServerBrowserTabNotFoundError);
-const isHostSetupError = Schema.is(
-  Schema.Union([
-    PreviewBrowserHost.PreviewBrowserSandboxError,
-    PreviewBrowserHost.PreviewBrowserLibrariesError,
-    PreviewBrowserHost.PreviewBrowserRootError,
-  ]),
-);
+const isHostSetupError = Schema.is(PreviewBrowserHost.PreviewBrowserHostError);
 
 class ServerBrowserDownloadsCleanupError extends Schema.TaggedError<ServerBrowserDownloadsCleanupError>()(
   "ServerBrowserDownloadsCleanupError",
@@ -655,11 +649,10 @@ const make = Effect.gen(function* () {
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
-  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const runPromise = Effect.runPromiseWith(
+    yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem>(),
+  );
   const runSyncExit = Effect.runSyncExitWith(yield* Effect.context<never>());
-  const launchServices = yield* Effect.context<
-    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
-  >();
   // sudo resets the environment, so the command has to name this server's home.
   const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
     "--base-dir",
@@ -695,11 +688,16 @@ const make = Effect.gen(function* () {
   let viewerResizeOrder = 0;
 
   const contextsProvider = yield* ServerBrowserContextsProvider;
+  const { configured } = PreviewBrowserHost.browserConfig(yield* HostProcess.Environment);
+  const chromeVersion = configured
+    ? PreviewBrowserHost.browserVersion(configured)
+    : Effect.succeed(PreviewBrowser.VERSION);
   const contexts = contextsProvider.create({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
     executable: () => runPromise(previewBrowser.executable),
-    chrome: { version: PreviewBrowser.VERSION, platform: host.platform },
+    chromeVersion: () => runPromise(chromeVersion),
+    platform: host.platform,
     // An agent scope keeps Chrome out of the server's memory protection and OOM score.
     launcher: async (executable) => {
       const launch = await runPromise(
@@ -713,7 +711,7 @@ const make = Effect.gen(function* () {
     },
     // Playwright's launch error drops Chrome's own output; its sandbox note survives.
     diagnose: (executable, cause) =>
-      Effect.runPromiseWith(launchServices)(
+      runPromise(
         PreviewBrowserHost.diagnoseLaunchFailure({
           executable,
           setupCommand,

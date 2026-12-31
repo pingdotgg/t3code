@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Argument from "effect/cli/Argument";
@@ -164,6 +165,7 @@ const SANDBOX_UNVERIFIED =
 const checkSandbox = Effect.fn("browserSetup.checkSandbox")(function* (
   executable: string,
   sudoUser: string | undefined,
+  profilePath: string | undefined,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const args = ["--headless", "--dump-dom", "about:blank"];
@@ -176,7 +178,7 @@ const checkSandbox = Effect.fn("browserSetup.checkSandbox")(function* (
   );
   const output = yield* child.all.pipe(Stream.decodeText(), Stream.mkString);
   if (output.includes(PreviewBrowserHost.NO_SANDBOX_SIGNATURE)) {
-    return new PreviewBrowserHost.PreviewBrowserSandboxError({}).message;
+    return new PreviewBrowserHost.PreviewBrowserSandboxError({ profilePath }).message;
   }
   const status = yield* child.exitStatus;
   return status._tag === "Exited" && status.code === 0
@@ -196,31 +198,57 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       const fs = yield* FileSystem.FileSystem;
       const isRoot = (yield* HostProcess.UserId) === 0;
       const env = yield* HostProcess.Environment;
-      const baseDirPath = yield* setupBaseDir(baseDir);
-      // sudo resets the environment, so a chosen home has to be on the command line.
-      const setupCommand = yield* resolveRootCliCommand(
-        PreviewBrowserHost.SETUP_SUBCOMMAND,
-        Option.isSome(baseDir) || env.T3CODE_HOME !== undefined ? ["--base-dir", baseDirPath] : [],
-      );
-      // Root, unless sudo came from another user, is likely the server's own account.
       const sudoUser = isRoot && env.SUDO_USER !== "root" ? env.SUDO_USER : undefined;
       const sandboxDisabled = PreviewBrowserHost.sandboxDisabled(env);
+      const { configured, profile } = PreviewBrowserHost.browserConfig(env);
+      // Never run a user's configured executable through sudo.
+      if (!profile && sudoUser) {
+        return yield* Console.log(
+          "Run `t3 browser setup` as the server user to check T3CODE_BROWSER_PATH.",
+        );
+      }
+      const baseDirPath = yield* setupBaseDir(baseDir);
+      const browser = configured
+        ? Option.some(yield* PreviewBrowserHost.resolveExecutable(configured))
+        : yield* installedBrowser(baseDirPath);
+      const probe = yield* Effect.result(
+        Option.isSome(browser) && (!configured || !isRoot || sandboxDisabled)
+          ? PreviewBrowserHost.missingLibraries(browser.value)
+          : Effect.succeed([]),
+      );
+      // Finish host setup before reporting a failed browser probe.
+      const checkProbe = Effect.asVoid(Effect.fromResult(probe));
+      const missing = Result.isSuccess(probe) ? probe.success : [];
+      const needsFonts = !(yield* fontAvailable);
+      if (!profile) {
+        if (missing.length > 0) {
+          return yield* new PreviewBrowserHost.PreviewBrowserLibrariesError({ libraries: missing });
+        }
+        if (needsFonts) {
+          yield* Console.log(
+            "Install fontconfig and system fonts on the host, then run this again.",
+          );
+          return yield* checkProbe;
+        }
+      }
       // The kernel can lack a profile that is on disk, as on a host restored from an image,
       // and only root can read the loaded list, so root reloads it on every run.
-      const needsProfile = yield* isRoot
-        ? PreviewBrowserHost.usernsRestricted
-        : PreviewBrowserHost.sandboxBlocked;
-      const browser = yield* installedBrowser(baseDirPath);
-      const missing = Option.isSome(browser)
-        ? yield* PreviewBrowserHost.missingLibraries(browser.value)
-        : [];
-      const needsFonts = !(yield* fontAvailable);
+      const needsProfile =
+        profile &&
+        (yield* isRoot ? PreviewBrowserHost.usernsRestricted : PreviewBrowserHost.sandboxBlocked);
       const hasApt = yield* fs.exists("/usr/bin/apt-get").pipe(Effect.orElseSucceed(() => false));
 
       if (!isRoot && (needsProfile || missing.length > 0 || needsFonts)) {
-        if (needsProfile) {
+        // sudo resets the environment, so a chosen home has to be on the command line.
+        const setupCommand = yield* resolveRootCliCommand(
+          PreviewBrowserHost.SETUP_SUBCOMMAND,
+          Option.isSome(baseDir) || env.T3CODE_HOME !== undefined
+            ? ["--base-dir", baseDirPath]
+            : [],
+        );
+        if (profile && needsProfile) {
           yield* Console.log(
-            `This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows it.`,
+            `This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at ${profile.path} that allows it.`,
           );
         }
         if (missing.length > 0) {
@@ -234,33 +262,25 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
         return yield* Console.log(`\nThis needs root. Run:\n\n  ${setupCommand}\n`);
       }
 
-      if (needsProfile) {
+      if (profile && needsProfile) {
         // An existing profile may carry an administrator's edits, so it is reloaded as is.
         const profileOnDisk = yield* fs
-          .exists(PreviewBrowserHost.APPARMOR_PROFILE_PATH)
+          .exists(profile.path)
           .pipe(Effect.orElseSucceed(() => false));
         if (!profileOnDisk) {
-          yield* fs
-            .writeFileString(
-              PreviewBrowserHost.APPARMOR_PROFILE_PATH,
-              PreviewBrowserHost.APPARMOR_PROFILE,
-            )
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new BrowserSetupStepError({
-                    step: `write ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`,
-                    detail: cause.message,
-                  }),
-              ),
-            );
+          yield* fs.writeFileString(profile.path, profile.content).pipe(
+            Effect.mapError(
+              (cause) =>
+                new BrowserSetupStepError({
+                  step: `write ${profile.path}`,
+                  detail: cause.message,
+                }),
+            ),
+          );
         }
-        yield* runStep("load the AppArmor profile", "apparmor_parser", [
-          "-r",
-          PreviewBrowserHost.APPARMOR_PROFILE_PATH,
-        ]);
+        yield* runStep("load the AppArmor profile", "apparmor_parser", ["-r", profile.path]);
         yield* Console.log(
-          `${profileOnDisk ? "Reloaded" : "Wrote and loaded"} the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}.`,
+          `${profileOnDisk ? "Reloaded" : "Wrote and loaded"} the AppArmor profile at ${profile.path}.`,
         );
       }
 
@@ -275,7 +295,7 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
             "T3's browser needs fontconfig and system fonts. Install them with your package manager, then run this again.",
           );
         }
-        return;
+        return yield* checkProbe;
       }
       if (missing.length > 0 || needsFonts) {
         yield* runStep("refresh the package lists", "apt-get", ["update"]);
@@ -305,15 +325,17 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
           ...FONT_PACKAGES,
         ]);
         if (!(yield* fontAvailable)) {
-          return yield* Console.log(
+          yield* Console.log(
             "Font packages are installed, but Fontconfig still finds no system font. Check its configuration and run setup again.",
           );
+          return yield* checkProbe;
         }
         yield* Console.log(
           "Installed the browser's fonts. Restart the T3 server if browser tabs were already open.",
         );
       }
 
+      yield* checkProbe;
       if (isRoot && !sudoUser && !sandboxDisabled) {
         return yield* Console.log(new PreviewBrowserHost.PreviewBrowserRootError().message);
       }
@@ -325,7 +347,7 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       if (sandboxDisabled) {
         return yield* Console.log("Chrome's sandbox is disabled in this environment.");
       }
-      const result = yield* checkSandbox(browser.value, sudoUser).pipe(
+      const result = yield* checkSandbox(browser.value, sudoUser, profile?.path).pipe(
         Effect.scoped,
         Effect.timeout("15 seconds"),
         Effect.orElseSucceed(() => SANDBOX_UNVERIFIED),

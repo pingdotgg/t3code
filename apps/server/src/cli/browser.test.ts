@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -22,6 +23,9 @@ import { browserCommand, openBrowserUrl } from "./browser.ts";
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 const BROWSER_ROOT = "/home/me/.t3/tools/chrome-headless-shell";
 const BROWSER = `${BROWSER_ROOT}/linux64/154/chrome-headless-shell`;
+const HOST_BROWSER = process.execPath.replaceAll("\\", "/");
+const MISSING_AUDIO_LIBRARY =
+  "error while loading shared libraries: libasound.so.2: cannot open shared object file\n";
 
 const notFound = (method: string, path: string) =>
   PlatformError.systemError({
@@ -31,24 +35,27 @@ const notFound = (method: string, path: string) =>
     pathOrDescriptor: path,
   });
 
-/**
- * A French-locale Ubuntu host with the browser installed and a system font: either the userns
- * restriction on, or the restriction off and the browser missing libasound.
- */
+/** A French-locale Ubuntu host with the browser installed. */
 const runSetup = (input: {
   readonly profile: string | undefined;
-  readonly missingAudioLibrary?: boolean;
+  readonly missingFonts?: boolean;
+  readonly versionError?: string;
   readonly nonroot?: boolean;
+  readonly env?: NodeJS.ProcessEnv;
   readonly launchError?: string;
 }) => {
-  const environment = { SUDO_USER: input.nonroot ? undefined : "me", LC_ALL: "fr_FR.UTF-8" };
+  const environment = {
+    SUDO_USER: input.nonroot ? undefined : "me",
+    LC_ALL: "fr_FR.UTF-8",
+    ...input.env,
+  };
   const files = new Map([
-    [USERNS_RESTRICTION, input.missingAudioLibrary ? "0\n" : "1\n"],
+    [USERNS_RESTRICTION, input.versionError ? "0\n" : "1\n"],
     [BROWSER, ""],
     ["/usr/bin/apt-get", ""],
   ]);
   if (input.profile !== undefined) {
-    files.set(PreviewBrowserHost.APPARMOR_PROFILE_PATH, input.profile);
+    files.set(PreviewBrowserHost.DEFAULT_PROFILE.path, input.profile);
   }
   const directories = new Map([
     [BROWSER_ROOT, ["linux64"]],
@@ -77,12 +84,9 @@ const runSetup = (input: {
       const { command: name, args, options } = command;
       commands.push([name, ...args].join(" "));
       let output = "";
-      if (name === "fc-match") output = "/usr/share/fonts/sans.ttf";
-      if (name === BROWSER) {
-        output = input.missingAudioLibrary
-          ? "error while loading shared libraries: libasound.so.2: cannot open shared object file\n"
-          : "Chrome 154\n";
-      }
+      if (name === "fc-match" && !input.missingFonts) output = "/usr/share/fonts/sans.ttf";
+      const isBrowser = name === BROWSER || name === input.env?.T3CODE_BROWSER_PATH;
+      if (isBrowser) output = input.versionError ?? "Chrome 154\n";
       if (name === "apt-cache") {
         const locale = options.env?.LC_ALL ?? environment.LC_ALL;
         const field = locale === "C" ? "Candidate:" : "Candidat :";
@@ -94,7 +98,9 @@ const runSetup = (input: {
       const launching = args.includes("about:blank");
       const stderr = launching ? (input.launchError ?? "") : "";
       if (launching) output = stderr ? "" : "<html><head></head><body></body></html>";
-      const code = ChildProcessSpawner.ExitCode(stderr ? 1 : 0);
+      const code = ChildProcessSpawner.ExitCode(
+        isBrowser && !launching && input.versionError ? 127 : stderr ? 1 : 0,
+      );
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(code),
@@ -119,7 +125,8 @@ const runSetup = (input: {
     ]);
     return {
       output: (yield* TestConsole.logLines).join("\n"),
-      profile: files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH),
+      commands,
+      profile: files.get(PreviewBrowserHost.DEFAULT_PROFILE.path),
       launches: commands.filter((command) => command.includes("about:blank")),
       loads: commands.filter((command) => command.startsWith("apparmor_parser")),
       aptCacheCalls: commands.filter((command) => command.startsWith("apt-cache ")),
@@ -133,7 +140,8 @@ const runSetup = (input: {
     Effect.provideService(HostProcess.UserId, input.nonroot ? 1000 : 0),
     Effect.provideService(HostProcess.Environment, environment),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provide(input.env?.T3CODE_BROWSER_PATH ? NodePath.layer : NodePath.layerPosix),
+    Effect.updateService(FileSystem.FileSystem, (fs) => ({ ...fileSystem, stat: fs.stat })),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -146,22 +154,75 @@ const runSetup = (input: {
   );
 };
 
-const LOAD = `apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`;
+const LOAD = `apparmor_parser -r ${PreviewBrowserHost.DEFAULT_PROFILE.path}`;
 const PROBE = `${BROWSER} --headless --dump-dom about:blank`;
+
+it.effect("checks a configured browser as root but never through sudo", () =>
+  Effect.gen(function* () {
+    const env = { T3CODE_BROWSER_PATH: HOST_BROWSER, T3CODE_SERVER_BROWSER_SANDBOX: "0" };
+    const sudo = yield* runSetup({ profile: undefined, env });
+    expect(sudo.commands).toEqual([]);
+    expect(sudo.profile).toBeUndefined();
+
+    const error = yield* Effect.flip(
+      runSetup({
+        profile: undefined,
+        env: { ...env, SUDO_USER: undefined },
+        versionError: MISSING_AUDIO_LIBRARY,
+      }),
+    );
+    expect(error).toMatchObject({
+      _tag: "PreviewBrowserLibrariesError",
+      libraries: ["libasound.so.2"],
+    });
+  }),
+);
+
+it.effect("leaves sandbox policy to the host for a configured browser", () =>
+  Effect.gen(function* () {
+    const result = yield* runSetup({
+      profile: undefined,
+      nonroot: true,
+      env: { T3CODE_BROWSER_PATH: HOST_BROWSER },
+      launchError: "No usable sandbox!",
+    });
+    expect(result.launches).toEqual([`${HOST_BROWSER} --headless --dump-dom about:blank`]);
+    expect(result.output).toContain("configured browser");
+    expect(result.output).not.toMatch(/sudo|apparmor_parser/);
+  }),
+);
+
+it.effect.each([
+  { label: "configured", nonroot: true, env: { T3CODE_BROWSER_PATH: HOST_BROWSER } },
+  { label: "managed", nonroot: false, env: {} },
+])("reports a failed $label browser probe even when fonts are missing", ({ nonroot, env }) =>
+  Effect.gen(function* () {
+    const error = yield* Effect.flip(
+      runSetup({
+        profile: undefined,
+        nonroot,
+        env,
+        missingFonts: true,
+        versionError: "Cannot start Chrome",
+      }),
+    );
+    expect(error).toMatchObject({ _tag: "PreviewBrowserUnusableError" });
+  }),
+);
 
 it.effect.each([true, false])(
   "reports a blocked sandbox despite an installed profile (nonroot: %s)",
   (nonroot) =>
     Effect.gen(function* () {
       const result = yield* runSetup({
-        profile: PreviewBrowserHost.APPARMOR_PROFILE,
+        profile: PreviewBrowserHost.DEFAULT_PROFILE.content,
         nonroot,
         launchError: "[FATAL] No usable sandbox!",
       });
       expect(result.output).not.toContain("ready");
       expect(result.output).not.toContain("browser setup");
       expect(result.output).toContain("container's host");
-      expect(result.output).toContain(PreviewBrowserHost.APPARMOR_PROFILE_PATH);
+      expect(result.output).toContain(PreviewBrowserHost.DEFAULT_PROFILE.path);
       expect(result.loads).toEqual(nonroot ? [] : [LOAD]);
       expect(result.launches).toEqual([nonroot ? PROBE : `runuser -u me -- ${PROBE}`]);
     }),
@@ -169,7 +230,10 @@ it.effect.each([true, false])(
 
 it.effect("reports ready when the same nonroot browser starts with its sandbox", () =>
   Effect.gen(function* () {
-    const result = yield* runSetup({ profile: PreviewBrowserHost.APPARMOR_PROFILE, nonroot: true });
+    const result = yield* runSetup({
+      profile: PreviewBrowserHost.DEFAULT_PROFILE.content,
+      nonroot: true,
+    });
     expect(result.output).toContain("This host is ready for T3's browser.");
     expect(result.launches).toEqual([PROBE]);
     expect(result.loads).toEqual([]);
@@ -179,7 +243,7 @@ it.effect("reports ready when the same nonroot browser starts with its sandbox",
 it.effect("does not mistake an unrelated Chrome failure for readiness or a sandbox denial", () =>
   Effect.gen(function* () {
     const result = yield* runSetup({
-      profile: PreviewBrowserHost.APPARMOR_PROFILE,
+      profile: PreviewBrowserHost.DEFAULT_PROFILE.content,
       nonroot: true,
       launchError: "Failed to create a temporary directory",
     });
@@ -192,7 +256,7 @@ it.effect.each([
   {
     label: "writes and loads a missing profile",
     profile: undefined,
-    written: PreviewBrowserHost.APPARMOR_PROFILE,
+    written: PreviewBrowserHost.DEFAULT_PROFILE.content,
     said: "Wrote and loaded",
   },
 ])("t3 browser setup as root $label", (input) =>
@@ -208,8 +272,8 @@ it.effect.each([
 it.effect("t3 browser setup asks apt once, only about libraries with a t64 alternative", () =>
   Effect.gen(function* () {
     const result = yield* runSetup({
-      profile: PreviewBrowserHost.APPARMOR_PROFILE,
-      missingAudioLibrary: true,
+      profile: PreviewBrowserHost.DEFAULT_PROFILE.content,
+      versionError: MISSING_AUDIO_LIBRARY,
     });
     expect(result.aptCacheCalls).toEqual([
       `apt-cache policy ${PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1)

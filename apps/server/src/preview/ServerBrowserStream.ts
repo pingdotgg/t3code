@@ -319,15 +319,14 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
 const hostSetup = (cause: unknown): PreviewStreamHostSetup | undefined =>
   isSandboxError(cause) && cause.setupCommand !== undefined
     ? { need: "sandbox", command: cause.setupCommand }
-    : isLibrariesError(cause)
+    : isLibrariesError(cause) && cause.setupCommand !== undefined
       ? { need: "libraries", command: cause.setupCommand }
       : undefined;
 const isSandboxError = Schema.is(PreviewBrowserHost.PreviewBrowserSandboxError);
 const isLibrariesError = Schema.is(PreviewBrowserHost.PreviewBrowserLibrariesError);
 const isBrowserUnavailable = Schema.is(
   Schema.Union([
-    PreviewBrowserHost.PreviewBrowserSandboxError,
-    PreviewBrowserHost.PreviewBrowserRootError,
+    PreviewBrowserHost.PreviewBrowserHostError,
     PreviewBrowser.PreviewBrowserInstallError,
     PreviewBrowser.PreviewBrowserInstallingError,
     PreviewBrowser.PreviewBrowserUnsupportedError,

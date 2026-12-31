@@ -78,6 +78,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
     readonly version?: string;
     readonly archive?: Buffer;
     readonly sha256?: string;
+    readonly browserPath?: string;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -100,6 +101,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
   }).pipe(
     Effect.provideService(HostProcess.Platform, hostPlatform),
     Effect.provideService(HostProcess.Architecture, "x64"),
+    Effect.provideService(HostProcess.Environment, { T3CODE_BROWSER_PATH: options.browserPath }),
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
@@ -118,6 +120,24 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser", (it) => {
+  it.effect("never downloads a browser when the host supplies one", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const browserPath = path.join(dir, executableName);
+      const { browser, requests } = yield* makeHarness({ browserPath });
+
+      expect(yield* browser.installed).toEqual(Option.none());
+      expect((yield* Effect.flip(browser.executable)).message).toContain("T3CODE_BROWSER_PATH");
+
+      yield* fs.writeFileString(browserPath, "", { mode: 0o755 });
+      expect(yield* browser.executable).toBe(browserPath);
+      expect(yield* browser.installed).toEqual(Option.some(browserPath));
+      expect(requests).toHaveLength(0);
+    }),
+  );
+
   it.effect("retains another version when installing 1.2.3", () =>
     Effect.gen(function* () {
       const current = "1.2.3";
