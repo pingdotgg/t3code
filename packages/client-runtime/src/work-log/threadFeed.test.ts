@@ -1999,57 +1999,6 @@ describe("buildThreadFeed", () => {
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
 
-  it("counts each workflow's agents on the row that launched it after a steer", () => {
-    const launch = (id: string, ordinal: number): OrchestrationV2TurnItem => ({
-      ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
-      type: "subagent",
-      subagentId: NodeId.make(id),
-      origin: "provider_native",
-      driver: ProviderDriverKind.make("claudeAgent"),
-      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-      childThreadId: null,
-      prompt: id,
-      result: null,
-    });
-    const feed = buildThreadFeed([
-      projected(userMessage(), 0),
-      projected(launch("agent", 2), 1),
-      projected(
-        {
-          ...userMessage(),
-          ...base("steer", "2026-06-20T00:00:03.000Z", 3),
-          inputIntent: "steer",
-        } as OrchestrationV2TurnItem,
-        2,
-      ),
-      projected(launch("workflow", 4), 3),
-    ]);
-    const cache = createThreadFeedCache();
-    const totals = (total: number) =>
-      deriveThreadFeedPresentation(
-        feed,
-        {
-          runId,
-          status: "completed" as const,
-          startedAt: "2026-06-20T00:00:01.000Z",
-          completedAt: "2026-06-20T00:00:09.000Z",
-        },
-        new Set(),
-        new Set(),
-        null,
-        false,
-        cache,
-        {
-          hasSubagents: true,
-          workflowAgents: new Map([["workflow", { live: 1, total }]]),
-          toolCallVisibility: "showAll",
-          revealedMessageId: null,
-        },
-      ).flatMap((row) => (row.type === "run-fold" ? [row.agents?.total] : []));
-    expect(totals(2)).toEqual([1, 2]);
-    expect(totals(3)).toEqual([1, 3]);
-  });
-
   it("counts follow-ups queued to one linked-environment thread as one active agent", () => {
     const followUp = (
       id: string,

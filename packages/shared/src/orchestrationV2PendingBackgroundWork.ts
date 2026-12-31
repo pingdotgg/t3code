@@ -398,7 +398,7 @@ export type WorkflowAgentCounts = ReadonlyMap<
 >;
 
 /** `live` applies while the workflow runs; between phases the workflow itself is the one agent. */
-export function countWorkflowAgents(workflow: Pick<OrchestrationV2SubagentWorkflow, "agents">) {
+function countWorkflowAgents(workflow: Pick<OrchestrationV2SubagentWorkflow, "agents">) {
   const unfinished = workflow.agents.filter(
     (agent) => agent.state === "queued" || (agent.state === "running" && agent.stopped !== true),
   );

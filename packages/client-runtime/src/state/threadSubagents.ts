@@ -8,8 +8,6 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
-import { copySorted } from "@t3tools/shared/Array";
-import { countWorkflowAgents } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
@@ -22,52 +20,12 @@ import {
 } from "./subagentRuntime.ts";
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
-import { mSource, msg, plural, part } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 type Projection = OrchestrationV2ThreadProjection;
 type Subagent = OrchestrationV2Subagent;
 type RunId = Projection["runs"][number]["id"];
-
-export interface ThreadTurnSubagents {
-  readonly runId: RunId | null;
-  readonly turnActive: boolean;
-  /** No later turn has run since these agents' turn. */
-  readonly latestTurn: boolean;
-  readonly subagents: ReadonlyArray<Subagent>;
-  readonly liveCount: number;
-  readonly settledCount: number;
-}
-
-export interface SubagentPillSegment {
-  readonly label: string;
-  readonly accessibilityLabel: string;
-  /** Agents running now. The label counts finished ones when this is 0. */
-  readonly liveCount: number;
-}
-
-function orderKey(subagent: Subagent): number {
-  return DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
-}
-
-function deduplicateSubagentsByThread(subagents: ReadonlyArray<Subagent>): ReadonlyArray<Subagent> {
-  const latestByChildThread = selectLatestSubagentsByChildThread(subagents);
-  const latestByRemoteKey = new Map<string, Subagent>();
-  const threadless: Subagent[] = [];
-  for (const subagent of subagents) {
-    if (subagent.childThreadId !== null) continue;
-    if (subagent.remoteChild !== undefined) {
-      const key = `${subagent.remoteChild.environmentId}:${subagent.remoteChild.threadId}`;
-      const existing = latestByRemoteKey.get(key);
-      if (existing === undefined || isPreferredRemoteSubagent(subagent, existing)) {
-        latestByRemoteKey.set(key, subagent);
-      }
-      continue;
-    }
-    threadless.push(subagent);
-  }
-  return [...latestByChildThread.values(), ...latestByRemoteKey.values(), ...threadless];
-}
 
 /** An excluded child was archived or deleted, unless its shell returned or it works again. */
 function isGoneChildSubagent(
@@ -81,140 +39,6 @@ function isGoneChildSubagent(
     !shellIds.has(subagent.childThreadId) &&
     !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
   );
-}
-
-export function deriveThreadTurnSubagents(
-  projection: Pick<Projection, "runs" | "subagents">,
-  family?: {
-    readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
-    readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
-  },
-): ThreadTurnSubagents | null {
-  const rolledBackRunIds = new Set(
-    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
-  );
-  const excludedChildIds = family?.excludedChildIds ?? null;
-  const shellIds = new Set(
-    excludedChildIds === null ? [] : family?.shells.map((shell) => shell.id),
-  );
-  const eligible = projection.subagents.filter(
-    (subagent) =>
-      (subagent.runId === null || !rolledBackRunIds.has(subagent.runId)) &&
-      (excludedChildIds === null || !isGoneChildSubagent(subagent, excludedChildIds, shellIds)),
-  );
-  if (eligible.length === 0) return null;
-  const activeRun = resolveActiveThreadRun(projection);
-  const runId = resolveFocusSubagentRunId(projection, eligible);
-  // Ordinal, not array position: a reordered queue can leave the projection's runs out of order.
-  // Queued and never-started runs have not replaced anything yet.
-  const latestStartedRun = projection.runs.reduce<Projection["runs"][number] | null>(
-    (latest, run) =>
-      run.startedAt !== null &&
-      !rolledBackRunIds.has(run.id) &&
-      (latest === null || run.ordinal > latest.ordinal)
-        ? run
-        : latest,
-    null,
-  );
-  const subagents = copySorted(
-    deduplicateSubagentsByThread(
-      eligible.filter(
-        (subagent) =>
-          subagent.runId === runId ||
-          isActiveSubagentStatus(subagent.status) ||
-          subagent.workflow !== undefined,
-      ),
-    ),
-    (left, right) => orderKey(left) - orderKey(right) || left.id.localeCompare(right.id),
-  );
-  if (subagents.length === 0) return null;
-
-  let liveCount = 0;
-  let settledCount = 0;
-  for (const subagent of subagents) {
-    const agents = subagent.workflow ? countWorkflowAgents(subagent.workflow) : null;
-    if (isActiveSubagentStatus(subagent.status)) {
-      const live = agents?.live ?? 1;
-      liveCount += live;
-      settledCount += (agents?.total ?? 1) - live;
-    } else if (subagent.runId === runId && isTerminalSubagentStatus(subagent.status)) {
-      // Finished workflows from older turns stay listed but are not this turn's agents.
-      settledCount += agents?.total ?? 1;
-    }
-  }
-  return {
-    runId,
-    turnActive: activeRun !== null && activeRun.id === runId,
-    latestTurn: runId === null || latestStartedRun === null || runId === latestStartedRun.id,
-    subagents,
-    liveCount,
-    settledCount,
-  };
-}
-
-export function resolveSubagentPillSegment(
-  turn: ThreadTurnSubagents | null,
-  resolve: M = mSource,
-): SubagentPillSegment | null {
-  if (turn === null) return null;
-  // Finished agents stay reachable until a later turn replaces them; workflows always stay reachable.
-  if (
-    !turn.turnActive &&
-    !turn.latestTurn &&
-    turn.liveCount === 0 &&
-    !turn.subagents.some((subagent) => subagent.workflow !== undefined)
-  ) {
-    return null;
-  }
-  const total = turn.liveCount + turn.settledCount;
-  if (total === 0) return null;
-  if (turn.liveCount > 0) {
-    return {
-      label: `${turn.liveCount}/${total}`,
-      accessibilityLabel: resolve(
-        msg`${plural(
-          { total },
-          {
-            one: part`${{ live: turn.liveCount }} of ${{ total }} agent working`,
-            other: part`${{ live: turn.liveCount }} of ${{ total }} agents working`,
-          },
-        )}`,
-      ),
-      liveCount: turn.liveCount,
-    };
-  }
-  return {
-    label: resolve(msg`${{ count: turn.settledCount }} done`),
-    accessibilityLabel: resolve(
-      msg`${plural(
-        { count: turn.settledCount },
-        {
-          one: part`${{ count: turn.settledCount }} agent done`,
-          other: part`${{ count: turn.settledCount }} agents done`,
-        },
-      )}`,
-    ),
-    liveCount: 0,
-  };
-}
-
-/** The pill counts every agent running in the thread; once none run it falls back to the turn's own. */
-export function resolveThreadSubagentsPillSegment(
-  liveCount: number,
-  turn: ThreadTurnSubagents | null,
-  resolve: M = mSource,
-): SubagentPillSegment | null {
-  if (liveCount === 0) return resolveSubagentPillSegment(turn, resolve);
-  const label = resolve(
-    msg`${plural(
-      { count: liveCount },
-      {
-        one: part`${{ count: liveCount }} active agent`,
-        other: part`${{ count: liveCount }} active agents`,
-      },
-    )}`,
-  );
-  return { label, accessibilityLabel: label, liveCount };
 }
 
 export interface SubagentThreadTarget {
