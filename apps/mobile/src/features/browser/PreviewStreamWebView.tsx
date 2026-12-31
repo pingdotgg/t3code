@@ -27,6 +27,7 @@ import { Platform, Pressable, TextInput, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { WebView } from "react-native-webview";
 import * as Clipboard from "expo-clipboard";
+import { File } from "expo-file-system";
 
 import { AppText } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -88,7 +89,7 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
     for (const asset of result.canceled ? [] : result.assets) {
       stagedUris.push(asset.uri);
       body.append("file", {
-        uri: asset.uri,
+        bytes: () => new File(asset.uri).bytes(),
         name: asset.name,
         type: asset.mimeType ?? "application/octet-stream",
       } as unknown as Blob);
