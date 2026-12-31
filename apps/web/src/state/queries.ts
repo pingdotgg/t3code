@@ -38,8 +38,10 @@ import {
   type VcsRefTarget,
 } from "@t3tools/client-runtime/state/vcs";
 import * as Cause from "effect/Cause";
-import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -256,10 +258,13 @@ function vcsRefPageAtom(targetKey: string, cursor: number | undefined) {
 export function readInitialBranchRefs(environmentId: EnvironmentId, cwd: string) {
   const page = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
   return Effect.runPromise(
-    AtomRegistry.getResult(appAtomRegistry, page).pipe(
-      Effect.map((result) => result.refs),
+    AtomRegistry.toStream(appAtomRegistry, page).pipe(
+      Stream.map((result) => AsyncResult.getOrElse(result, () => null)),
+      Stream.filter((result): result is VcsListRefsResult => result !== null),
+      Stream.runHead,
+      Effect.map(Option.match({ onNone: () => EMPTY_REFS, onSome: (result) => result.refs })),
       Effect.timeout("5 seconds"),
-      Effect.orElseSucceed(() => []),
+      Effect.orElseSucceed(() => EMPTY_REFS),
     ),
   );
 }

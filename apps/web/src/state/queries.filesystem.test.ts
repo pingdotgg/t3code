@@ -1,5 +1,10 @@
 import { AuthFilesystemReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -17,6 +22,7 @@ const state = vi.hoisted(() => ({
     matches: [{ path: "src/index.ts", lineNumber: 3, lineContent: "a match", matchRanges: [] }],
     truncated: false,
   },
+  listRefs: vi.fn(),
 }));
 
 vi.mock("gt-react", async (importOriginal) => {
@@ -51,10 +57,17 @@ vi.mock("./projects", () => ({
     return state.contentAtom;
   },
 }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+vi.mock("../rpc/atomRegistry", async () => {
+  const AtomRegistry = await import("effect/reactivity/AtomRegistry");
+  return { appAtomRegistry: AtomRegistry.make() };
+});
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./threads", () => ({ useEnvironmentThread: vi.fn() }));
-vi.mock("./vcs", () => ({ vcsEnvironment: {} }));
+vi.mock("./vcs", () => ({
+  vcsEnvironment: {
+    listRefs: (target: unknown) => state.listRefs(target),
+  },
+}));
 vi.mock("./query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({
     data:
@@ -78,7 +91,8 @@ vi.mock("./query", () => ({
   }),
 }));
 
-import { useComposerPathSearch, useProjectContentSearch } from "./queries";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readInitialBranchRefs, useComposerPathSearch, useProjectContentSearch } from "./queries";
 
 const target = {
   environmentId: EnvironmentId.make("test-environment"),
@@ -94,6 +108,7 @@ beforeEach(() => {
   state.searchRequests.mockClear();
   state.contentRequests.mockClear();
   state.contentError = null;
+  state.listRefs.mockReset();
 });
 
 const contentTarget = {
@@ -170,4 +185,67 @@ it("fails closed after a session check fails, even with a cached grant and match
     isPending: false,
   });
   expect(state.contentRequests).not.toHaveBeenCalled();
+});
+
+const listRefsPage = (refs: ReadonlyArray<VcsRef>): VcsListRefsResult => ({
+  refs,
+  isRepo: true,
+  hasPrimaryRemote: true,
+  nextCursor: null,
+  totalCount: refs.length,
+});
+
+it("waits for retry recovery when readInitialBranchRefs sees an uncached transient failure", async () => {
+  const recoveredRef: VcsRef = {
+    name: "main",
+    current: true,
+    isDefault: true,
+    worktreePath: null,
+  };
+  const pageAtom = Atom.make<AsyncResult.AsyncResult<VcsListRefsResult, Error>>(
+    AsyncResult.failure<VcsListRefsResult, Error>(
+      Cause.fail(new Error("transient listRefs failure")),
+    ),
+  );
+  state.listRefs.mockReturnValue(pageAtom);
+
+  let settled = false;
+  const pending = readInitialBranchRefs(target.environmentId, target.cwd).then((refs) => {
+    settled = true;
+    return refs;
+  });
+
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  appAtomRegistry.set(
+    pageAtom,
+    AsyncResult.failure<VcsListRefsResult, Error>(Cause.fail(new Error("second retry failure"))),
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  appAtomRegistry.set(pageAtom, AsyncResult.success(listRefsPage([recoveredRef])));
+  await expect(pending).resolves.toEqual([recoveredRef]);
+});
+
+it("returns cached refs from previousSuccess when readInitialBranchRefs sees a refresh failure", async () => {
+  const cachedRef: VcsRef = {
+    name: "trunk",
+    current: true,
+    isDefault: true,
+    worktreePath: null,
+  };
+  const pageAtom = Atom.make<AsyncResult.AsyncResult<VcsListRefsResult, Error>>(
+    AsyncResult.failureWithPrevious(Cause.fail(new Error("refresh failed")), {
+      previous: Option.some(AsyncResult.success(listRefsPage([cachedRef]))),
+    }),
+  );
+  state.listRefs.mockReturnValue(pageAtom);
+
+  await expect(readInitialBranchRefs(target.environmentId, target.cwd)).resolves.toEqual([
+    cachedRef,
+  ]);
 });
