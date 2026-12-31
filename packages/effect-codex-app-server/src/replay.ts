@@ -263,7 +263,12 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
     typeof record.params === "object" &&
     record.params !== null
   ) {
-    const { cwd: _cwd, ...params } = record.params as Record<string, unknown>;
+    // Older recordings read the config without its layers.
+    const {
+      cwd: _cwd,
+      includeLayers: _layers,
+      ...params
+    } = record.params as Record<string, unknown>;
     return { ...record, params };
   }
   if (
