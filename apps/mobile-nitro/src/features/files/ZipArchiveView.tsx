@@ -24,6 +24,7 @@ import {
   filePreviewKind,
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
@@ -645,7 +646,7 @@ function ZipEntryPreview(props: {
                 paddingRight: 16,
               }}
             >
-              <Markdown text={decoded.text} />
+              <Markdown text={maskMarkdownFrontmatter(decoded.text)} />
             </ScrollViewContent>
           </ScrollView>
         ) : (
