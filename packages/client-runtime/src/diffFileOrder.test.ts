@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { orderDiffFilesForReview } from "./diffFileOrder.ts";
+import { orderDiffFilesForReview, orderDiffPagesForReview } from "./diffFileOrder.ts";
 
 const order = (paths: ReadonlyArray<string>) => orderDiffFilesForReview(paths, (path) => path);
 
@@ -53,6 +53,22 @@ describe("orderDiffFilesForReview", () => {
       "server/ws.ts",
       "web/settings.ts",
       "web/settings.test.ts",
+    ]);
+  });
+});
+
+describe("orderDiffPagesForReview", () => {
+  it("adds a later page below the files already shown (#68214)", () => {
+    const orderPages = (pages: ReadonlyArray<ReadonlyArray<string>>) =>
+      orderDiffPagesForReview(pages, (path) => path);
+    const first = ["README.md", "docs/b.md", "docs/a.md"];
+    const shown = orderPages([first]);
+    expect(shown).toEqual(["docs/a.md", "docs/b.md", "README.md"]);
+    expect(orderPages([first, ["src/app.test.ts", "docs/c.md", "src/app.ts"]])).toEqual([
+      ...shown,
+      "docs/c.md",
+      "src/app.ts",
+      "src/app.test.ts",
     ]);
   });
 });

@@ -42,3 +42,15 @@ export function orderDiffFilesForReview<F>(
     pathOf,
   );
 }
+
+/**
+ * Review order for a diff that arrives in pages. Each page is ordered by itself, so the files of a
+ * later page land below the ones already on screen instead of moving them. A folder can therefore
+ * come up again on a later page.
+ */
+export function orderDiffPagesForReview<F>(
+  pages: ReadonlyArray<ReadonlyArray<F>>,
+  pathOf: (file: F) => string,
+): ReadonlyArray<F> {
+  return pages.flatMap((files) => orderDiffFilesForReview(files, pathOf));
+}
