@@ -214,16 +214,11 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // context. Completion also treats a fence still being typed as code.
 function codeRanges(
   markdown: string,
-  mode: "fences" | "inline" | "completion" | "display" | "tokens" = "fences",
+  mode: "fences" | "inline" | "completion" | "display" = "fences",
 ) {
   const ranges: Array<{ start: number; end: number }> = [];
   const inline = mode !== "fences";
-  if (
-    mode !== "display" &&
-    !markdown.includes(inline ? "`" : "```") &&
-    !markdown.includes("~~~") &&
-    !(mode === "tokens" && / {4}|\t/.test(markdown))
-  )
+  if (mode !== "display" && !markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~"))
     return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
@@ -241,7 +236,7 @@ function codeRanges(
       if (position?.start.offset === undefined || position.end.offset === undefined) return;
       const start = position.start.offset + sourceOffset;
       const end = position.end.offset + sourceOffset;
-      if (node.type !== "code" || mode === "display" || mode === "tokens") {
+      if (node.type !== "code" || mode === "display") {
         ranges.push({ start, end });
         return;
       }
@@ -276,11 +271,6 @@ function codeRanges(
 
 export function markdownLinkExclusionRanges(markdown: string) {
   return codeRanges(markdown, "display");
-}
-
-/** All Markdown code: fenced (closed or not), indented and inline. */
-export function markdownCodeRanges(markdown: string) {
-  return codeRanges(markdown, "tokens");
 }
 
 /** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */

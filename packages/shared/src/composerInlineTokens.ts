@@ -1,10 +1,7 @@
 import { nextCodeFence } from "./composerCodeFence.ts";
-import {
-  collectComposerContextReferences,
-  markdownCodeRanges,
-} from "./composerContextReferences.ts";
+import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { markdownCodeRanges, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
@@ -68,8 +65,6 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   "gu",
 );
 
-let lastParsed: { source: string; code: ReturnType<typeof markdownCodeRanges> } | undefined;
-
 /** `items` must be in text order. */
 function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
   text: string,
@@ -77,27 +72,9 @@ function excludeMarkdownCode<T extends { readonly start: number; readonly end: n
 ): T[] {
   const last = items.at(-1);
   if (!last) return [];
-  // Composers call this on every keystroke, so parse only when code could hold an item.
-  const fence = /```|~~~/.exec(text)?.index ?? text.length;
-  const firstTick = text.indexOf("`");
-  const lastTick = text.lastIndexOf("`");
-  let scanned = 0;
-  const mayBeInCode = items.some(({ start, end }) => {
-    const gap = text.slice(scanned, start);
-    scanned = end;
-    return (
-      fence < start ||
-      (firstTick !== -1 && firstTick < start && end <= lastTick) ||
-      / {4}|\t/.test(gap.slice(gap.lastIndexOf("\n") + 1))
-    );
-  });
-  if (!mayBeInCode) return [...items];
-  // Nothing after the next blank line changes what is code before it, so typing there reuses this.
-  const blankLine = /\n[ \t\r]*\n/g;
-  blankLine.lastIndex = last.end;
-  const source = text.slice(0, blankLine.exec(text)?.index);
-  if (lastParsed?.source !== source) lastParsed = { source, code: markdownCodeRanges(source) };
-  return excludeOverlappingRanges(items, lastParsed.code);
+  const lineEnd = text.indexOf("\n", last.end);
+  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
+  return excludeOverlappingRanges(items, markdownCodeRanges(source));
 }
 
 /** Skills named in Markdown source. In code, `$name` is a variable. */
