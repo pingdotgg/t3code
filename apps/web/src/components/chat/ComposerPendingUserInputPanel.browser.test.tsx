@@ -1,5 +1,4 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { compileResolvedKeybindingsConfig, isMacPlatform } from "@t3tools/shared/keybindings";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -7,9 +6,9 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { useCommandPaletteMount, useCommandPaletteStore } from "../../commandPaletteStore";
+import { openCommandPalette } from "../../commandPaletteBus";
+import { useCommandPaletteMount } from "../../commandPaletteStore";
 import type { PendingUserInput } from "../../session-logic";
-import { installCommandPaletteCommands } from "../../shortcuts/commandPaletteCommands";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -83,27 +82,15 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   },
 );
 
-it("ignores a bare digit while the command palette is opening", async () => {
+it("ignores a digit pressed before the opening command palette's popup mounts", async () => {
   const onToggleOption = vi.fn(() => true);
-  const keybindings = compileResolvedKeybindingsConfig([
-    { key: "mod+k", command: "commandPalette.toggle" },
-  ]);
   await using screen = await render(
     <CommandPaletteMount>{panel(onToggleOption)}</CommandPaletteMount>,
   );
   await expect.element(screen.getByText("Incremental")).toBeVisible();
 
-  using _commands = new DisposableStack();
-  _commands.defer(
-    installCommandPaletteCommands(screen.router!, { keybindings: () => keybindings }),
-  );
-  const modKey = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
-  document.body.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "k", ...modKey, bubbles: true, cancelable: true }),
-  );
-  expect(useCommandPaletteStore.getState().open).toBe(true);
-  const bareDigit = new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true });
-  document.body.dispatchEvent(bareDigit);
+  openCommandPalette();
+  await userEvent.keyboard("1");
 
   expect(onToggleOption).not.toHaveBeenCalled();
 });
