@@ -162,6 +162,65 @@ it("merges days changed elsewhere into an open form unless its days were edited"
   expect(days({ ...opened, weekdays: new Set([1, 3]) })).toEqual(new Set([1, 3]));
 });
 
+it("keeps a value put back to what the form opened with once it was changed elsewhere", () => {
+  const opened = taskToDraft(legacyTask);
+  const elsewhere: ScheduledTask = {
+    ...legacyTask,
+    title: "Morning report",
+    threadMode: "fresh_session",
+    workspaceStrategy: { type: "worktree", baseRef: "main" },
+  };
+  const edited = rebaseTaskDraft(
+    {
+      base: opened,
+      draft: { ...opened, title: "Team summary", threadMode: "continue", baseRef: "develop" },
+    },
+    elsewhere,
+  );
+  const restored = {
+    ...edited,
+    draft: {
+      ...edited.draft,
+      title: opened.title,
+      threadMode: opened.threadMode,
+      baseRef: opened.baseRef,
+    },
+  };
+  // Any task's run sends the list again.
+  expect(rebaseTaskDraft(restored, { ...elsewhere }).draft).toMatchObject({
+    title: opened.title,
+    threadMode: opened.threadMode,
+    baseRef: "release",
+  });
+  // A field put back before anyone else changed it is untouched and still follows.
+  const untouched = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, title: "Team summary" } },
+    { ...legacyTask },
+  );
+  expect(rebaseTaskDraft({ ...untouched, draft: opened }, elsewhere).draft.title).toBe(
+    "Morning report",
+  );
+});
+
+it("keeps an edited schedule put back after its type was changed elsewhere", () => {
+  const opened = taskToDraft(legacyTask);
+  const elsewhere: ScheduledTask = {
+    ...legacyTask,
+    schedule: { type: "fixed_time", timeOfDay: "09:00" },
+  };
+  const edited = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, intervalMinutes: "30" } },
+    elsewhere,
+  );
+  const restored = {
+    ...edited,
+    draft: { ...edited.draft, intervalMinutes: opened.intervalMinutes },
+  };
+  expect(scheduleFromDraft(rebaseTaskDraft(restored, { ...elsewhere }).draft)).toEqual(
+    legacyTask.schedule,
+  );
+});
+
 describe("one-time scheduled tasks", () => {
   afterEach(() => vi.unstubAllEnvs());
 
