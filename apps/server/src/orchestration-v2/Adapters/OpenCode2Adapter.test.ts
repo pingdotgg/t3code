@@ -2460,7 +2460,34 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("marks the prompt dropped when a turn ends because OpenCode is still stopping", () =>
+  it.effect.each([
+    {
+      when: "the interrupt fails",
+      stop: req(
+        "session.interrupt",
+        { sessionID: SESSION },
+        { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+      ),
+    },
+    {
+      when: "the last check fails",
+      stop: [
+        ...interruptSeq(),
+        ...req("session.active", undefined, {
+          status: 502,
+          body: { _tag: "UnknownError", message: "bad gateway" },
+        }),
+      ],
+    },
+    {
+      when: "the last check stalls",
+      stop: [...interruptSeq(), ...req("session.active", undefined, "<hang>")],
+    },
+    {
+      when: "the run outlasts the wait",
+      stop: [...interruptSeq(), ...activeSeq({ [SESSION]: { type: "running" } })],
+    },
+  ])("marks the prompt dropped when OpenCode is still stopping and $when", ({ stop }) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
         ...req(
@@ -2469,15 +2496,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
         ),
         ...activeSeq({ [SESSION]: { type: "running" } }),
-        ...req(
-          "session.interrupt",
-          { sessionID: SESSION },
-          { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
-        ),
+        ...stop,
       ]);
       yield* thread.startTurn("hi").pipe(Effect.ignore);
       yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1);
-      const { terminal } = yield* thread.turn("hi");
+      const next = yield* thread.turn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("5 seconds");
+      const { terminal } = yield* Fiber.join(next);
       assert.equal(terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
       assert.isTrue(terminal.promptDropped);
     }),
@@ -2485,7 +2510,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("sends the next prompt once OpenCode has stopped the run it still had", () =>
     Effect.gen(function* () {
-      const ended = yield* Deferred.make<void>();
+      const gate = makeProviderReplayGate(["ended"]);
       const { harness, thread } = yield* openResumed(
         [
           ...req(
@@ -2494,27 +2519,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
           ),
           ...activeSeq({ [SESSION]: { type: "running" } }),
-          out("session.interrupt", { sessionID: SESSION }),
-          execInt(),
+          ...interruptSeq(),
+          ev("session.execution.interrupted", { sessionID: SESSION }, "ended"),
           modelSel(SESSION, "ended"),
-          reply("session.interrupt", { interrupted: true }),
           ...req("session.switchModel"),
           ...promptSeq(),
           execStart(),
           execOk(),
         ],
-        {
-          beforeResponse: (path) =>
-            path.endsWith("/interrupt") ? Deferred.await(ended) : Effect.void,
-        },
+        { replayGate: gate },
       );
       yield* thread.startTurn("hi").pipe(Effect.ignore);
       const next = yield* thread.turn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      gate.release("ended");
       yield* harness.awaitEventOf(
         "provider_thread.updated",
         (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/ended",
       );
-      yield* Deferred.succeed(ended, undefined);
+      yield* TestClock.adjust("50 millis");
       assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
     }),
   );
