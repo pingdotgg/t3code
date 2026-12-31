@@ -1231,10 +1231,7 @@ export const make = Effect.gen(function* () {
     Effect.sync(() => {
       if (eventsSubscription !== subscriptionToken) return;
       agentTurns.clear();
-      for (const tab of tabs.values()) {
-        dropRelay(tab);
-        setViewerSize(tab, null);
-      }
+      for (const tab of tabs.values()) dropRelay(tab);
     });
 
   return DesktopBrowserHost.of({

@@ -4,7 +4,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
-import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -597,60 +596,40 @@ describe("DesktopBrowserHost", () => {
         yield* raw(key, { id: 3, method: "Target.setAutoAttach", params: {} });
         yield* settle;
 
-        const baseScheduler = yield* Scheduler.Scheduler;
-        const baseDispatcher = baseScheduler.makeDispatcher();
-        let pauseStale = false;
-        const heldTasks: Array<() => void> = [];
-        const pausedInAnnounce = Promise.withResolvers<void>();
-        const releaseHeldTasks = () => {
-          pauseStale = false;
-          for (const resume of heldTasks.splice(0)) resume();
-        };
-        const pausableScheduler: Scheduler.Scheduler = {
-          executionMode: baseScheduler.executionMode,
-          shouldYield: (fiber) => pauseStale || baseScheduler.shouldYield(fiber),
-          makeDispatcher: () => ({
-            scheduleTask: (task, priority) => {
-              if (pauseStale) heldTasks.push(() => baseDispatcher.scheduleTask(task, priority));
-              else baseDispatcher.scheduleTask(task, priority);
-            },
-            flush: () => baseDispatcher.flush(),
-          }),
-        };
-
+        const context = yield* Effect.context<never>();
+        // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- starts the newer stream inside the synchronous debugger callback mid-announceAll to race against stale teardown
+        const runFork = Effect.runForkWith(context);
+        // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- applies commands inside the synchronous debugger callback before interrupting the stale fiber
+        const runSync = Effect.runSyncWith(context);
+        let staleDuringAnnounce: Fiber.Fiber<void, never> | undefined;
+        let newer: Fiber.Fiber<void, never> | undefined;
         onFirstTabAutoAttach = () => {
           onFirstTabAutoAttach = undefined;
-          pauseStale = true;
-          pausedInAnnounce.resolve();
-        };
-        const staleDuringAnnounce = yield* host.events.pipe(
-          Stream.runDrain,
-          Effect.provideService(Scheduler.Scheduler, pausableScheduler),
-          Effect.forkScoped,
-        );
-        yield* Effect.ensuring(
-          Effect.gen(function* () {
-            yield* Effect.promise(() => pausedInAnnounce.promise);
-
-            const newer = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
-            yield* Effect.yieldNow;
-            expect(newer.pollUnsafe()).toBeUndefined();
-            yield* raw(secondKey, {
+          newer = runFork(host.events.pipe(Stream.runDrain));
+          runSync(
+            raw(secondKey, {
               id: 4,
               method: "Browser.setDownloadBehavior",
               params: { behavior: "allowAndName", downloadPath: "/srv/newer-downloads" },
-            });
-            yield* host.handleCommandLine(
+            }),
+          );
+          runSync(
+            host.handleCommandLine(
               encodeJson({ type: "viewerSize", ...secondKey, size: { width: 1000, height: 700 } }),
-            );
-            yield* settle;
-
-            staleDuringAnnounce.interruptUnsafe();
-            releaseHeldTasks();
-            yield* Fiber.await(staleDuringAnnounce);
+            ),
+          );
+          staleDuringAnnounce?.interruptUnsafe();
+        };
+        const stale = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
+        staleDuringAnnounce = stale;
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* Fiber.await(stale);
             yield* Effect.yieldNow;
             yield* settle;
 
+            if (!newer) throw new Error("Expected newer subscription to start");
+            expect(newer.pollUnsafe()).toBeUndefined();
             const liveItem = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
             secondTab.emit("Page.downloadWillBegin", { guid: "newer-guid" });
             expect(host.placeDownload(secondTab.tab.webContents, liveItem)).toBe(true);
@@ -664,7 +643,7 @@ describe("DesktopBrowserHost", () => {
             expect(host.placeDownload(secondTab.tab.webContents, liveItem)).toBe(false);
             expect(sizes.at(-1)).toBeNull();
           }),
-          Effect.sync(releaseHeldTasks),
+          Effect.suspend(() => (newer ? Fiber.interrupt(newer) : Effect.void)),
         );
       }),
   );
