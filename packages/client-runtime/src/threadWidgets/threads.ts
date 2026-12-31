@@ -203,14 +203,26 @@ export function createThreadWidgets<FamilyError>(client: {
     choices.set(key, choice);
     return choice;
   };
+  /** By widget: the thread being made, as its picker can be closed and opened again meanwhile. */
+  const making = new Map<string, { readonly choice: symbol; readonly done: Promise<void> }>();
   /** Starts a thread for the widget and links it. Throws a message for the user. */
-  const linkNew = async (threadRef: ScopedThreadRef, pin: WidgetPin, m: M) => {
+  const linkNew = (threadRef: ScopedThreadRef, pin: WidgetPin, m: M): Promise<void> => {
+    const key = widgetKey(threadRef, pin.id);
+    const current = making.get(key);
+    if (current !== undefined && choices.get(key) === current.choice) return current.done;
+    const choice = choose(key);
+    const done = makeThread(threadRef, pin, m, choice).finally(() => {
+      if (making.get(key)?.choice === choice) making.delete(key);
+    });
+    making.set(key, { choice, done });
+    return done;
+  };
+  const makeThread = async (threadRef: ScopedThreadRef, pin: WidgetPin, m: M, choice: symbol) => {
     const { environmentId } = threadRef;
     const owner = registry.get(client.threadShellAtom(threadRef));
     if (owner === null) throw new Error(m(WIDGET_COPY.ownerNotLoaded));
     requireOperate(environmentId, m);
     const key = widgetKey(threadRef, pin.id);
-    const choice = choose(key);
     const earlier = unlinked.get(key);
     const retry = earlier?.insteadOf === pin.linkedThreadId ? earlier : undefined;
     const threadId = retry?.threadId ?? ThreadId.make(client.newId());
