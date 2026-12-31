@@ -178,7 +178,7 @@ export interface CodexAppServerProviderSnapshot {
 }
 
 export interface CodexRuntimeAccess {
-  readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode>;
+  readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly allowedApprovalsReviewers?: CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"];
 }
 
@@ -212,7 +212,8 @@ export function codexRuntimeAccess(
   if (response === undefined) return previous;
   const sandboxes = response.requirements?.allowedSandboxModes;
   const reviewers = response.requirements?.allowedApprovalsReviewers;
-  if (!sandboxes && !reviewers) return undefined;
+  // A successful unrestricted read must be distinguishable from a pending first probe.
+  if (!sandboxes && !reviewers) return {};
   const supportedRuntimeModes = RuntimeMode.literals.filter(
     (mode) =>
       (!sandboxes || sandboxes.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode])) &&

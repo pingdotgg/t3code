@@ -257,6 +257,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               operation: "models",
               detail: "The ChatGPT connection changed while checking Codex. Retry.",
             });
+          // A catalog failure can leave cached models in use with this profile's new policy.
+          if (probe) access = { revision: effective.revision, value: probe.runtimeAccess };
           const models =
             draft.supportedRuntimeModes?.length === 0
               ? []
@@ -265,7 +267,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   draft.models,
                   probe?.reasoningEffort,
                 ).pipe(Effect.provideService(HttpClient.HttpClient, http));
-          if (probe) access = { revision: effective.revision, value: probe.runtimeAccess };
           return { ...draft, models };
         }),
       ),
@@ -298,33 +299,33 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         }),
       ),
       Effect.catch(() =>
-        runtime.auth.read.pipe(
-          Effect.orElseSucceed(() => Option.none()),
-          Effect.map((current) => ({
+        Effect.gen(function* () {
+          const current = yield* runtime.auth.read.pipe(Effect.orElseSucceed(() => Option.none()));
+          const authenticated =
+            Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct");
+          const supportedRuntimeModes = authenticated
+            ? runtimeAccess(yield* runtime.auth.profileKey(current.value))?.supportedRuntimeModes
+            : undefined;
+          return {
             ...base,
             installed: true,
             version: executable.value.version,
             models: [],
+            ...(supportedRuntimeModes ? { supportedRuntimeModes } : {}),
             auth: {
-              status:
-                Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
-                  ? ("authenticated" as const)
-                  : ("unauthenticated" as const),
+              status: authenticated ? ("authenticated" as const) : ("unauthenticated" as const),
               label: "ChatGPT",
-              ...(Option.isSome(current) &&
-              current.value.scopes.includes("chatgpt.tokens.use.direct")
+              ...(authenticated
                 ? { subscriptionSharing: true, profileId: current.value.clientId }
                 : {}),
               ...(Option.isSome(current) && current.value.email?.trim()
                 ? { email: current.value.email.trim() }
                 : {}),
             },
-            ...(Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
-              ? { usageLimits }
-              : {}),
+            ...(authenticated ? { usageLimits } : {}),
             message: "Could not check Codex right now. Retry, or reconnect in provider settings.",
-          })),
-        ),
+          };
+        }),
       ),
       Effect.scoped,
       Effect.flatMap(advise),

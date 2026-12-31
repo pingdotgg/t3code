@@ -37,6 +37,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexApprovalsReviewer,
+  codexRuntimeAccess,
   type CodexRuntimeAccess,
   CODEX_NO_RUNTIME_MODES,
   codexDefaultReasoningEffortOverride,
@@ -60,6 +61,7 @@ import {
   type ProviderTurnId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { RUNTIME_MODE_LABELS } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isOrchestrationV2WorkActive,
@@ -132,6 +134,7 @@ import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -2716,17 +2719,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
-        const allowedApprovalsReviewers = Effect.gen(function* () {
-          const access = adapterOptions.runtimeAccess?.(resolvedRuntime?.revision);
-          if (access?.supportedRuntimeModes.length === 0) {
-            return yield* new ProviderSetupError({
-              instanceId: adapterOptions.instanceId,
-              operation: "runtime",
-              detail: CODEX_NO_RUNTIME_MODES,
-            });
-          }
-          return access?.allowedApprovalsReviewers;
-        });
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
@@ -2930,15 +2922,48 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        // An administrator can allow servers by command, which Codex sees only if it starts them.
-        const unmanaged = yield* Effect.cached(
-          ensureInitialized.pipe(
-            Effect.andThen(client.request("configRequirements/read", undefined)),
-            Effect.map(({ requirements }) => requirements == null),
-            Effect.timeout("5 seconds"),
-            Effect.orElseSucceed(() => false),
+        const sessionRequirements = yield* ensureInitialized.pipe(
+          Effect.andThen(client.request("configRequirements/read", undefined)),
+          Effect.timeout("5 seconds"),
+          Effect.cachedWithTTL((exit) =>
+            Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
           ),
+          Effect.map(Effect.orElseSucceed(() => undefined)),
         );
+        const allowedApprovalsReviewers = Effect.fnUntraced(function* (mode: RuntimeMode) {
+          const readAccess = adapterOptions.runtimeAccess;
+          if (!readAccess) return undefined;
+          let access = readAccess(resolvedRuntime?.revision);
+          if (!access) {
+            // A restart can run before discovery. Use this session instead of waiting for startup.
+            const response = yield* sessionRequirements;
+            // A running app-server can retain the previous login after auth.json changes.
+            access =
+              readAccess(resolvedRuntime?.revision) ??
+              (usageLogin === adapterOptions.usageLogin?.()
+                ? codexRuntimeAccess(response)
+                : undefined);
+          }
+          if (!access) {
+            return yield* new ProviderSetupError({
+              instanceId: adapterOptions.instanceId,
+              operation: "runtime",
+              detail: "Could not check Codex's managed access settings. Retry the request.",
+            });
+          }
+          const modes = access.supportedRuntimeModes;
+          if (modes && !modes.includes(mode)) {
+            return yield* new ProviderSetupError({
+              instanceId: adapterOptions.instanceId,
+              operation: "runtime",
+              detail:
+                modes.length === 0
+                  ? CODEX_NO_RUNTIME_MODES
+                  : `Codex's managed settings don't allow ${RUNTIME_MODE_LABELS[mode]}. Choose an available access mode for this thread.`,
+            });
+          }
+          return access.allowedApprovalsReviewers;
+        });
         /** The session as Codex gets it. Only what builds a thread's config needs this one. */
         const readThreadMcpSession = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
@@ -2958,7 +2983,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ({ transport, eager }) => transport.type === "stdio" && !eager,
           );
           if (!session?.tools || !servers || !session.relayCommands || !hasCommands) return session;
-          if (!(yield* unmanaged)) return session;
+          // An administrator can allow servers by command, which Codex sees only if it starts them.
+          const response = yield* sessionRequirements;
+          if (!response || response.requirements != null) return session;
           const relayed = { ...session, tools: { ...session.tools, servers } };
           return yield* McpProviderSession.withCommandsOnFirstUse(relayed, {
             agent: "codex",
@@ -9717,7 +9744,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
-              allowedApprovalsReviewers: yield* allowedApprovalsReviewers,
+              allowedApprovalsReviewers: yield* allowedApprovalsReviewers(
+                turnInput.runtimePolicy.runtimeMode,
+              ),
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
@@ -10495,7 +10524,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ? {}
                   : yield* codexLoadPermissions(
                       threadInput.runtimePolicy,
-                      yield* allowedApprovalsReviewers,
+                      yield* allowedApprovalsReviewers(threadInput.runtimePolicy.runtimeMode),
                     )),
               });
               // Codex resumes an active goal's turns right after the response; own them before it.

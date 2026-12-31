@@ -710,6 +710,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
+    readonly usageLogin?: CodexAdapter.CodexAdapterOptions["usageLogin"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
     readonly resolveRuntime?: CodexAdapter.CodexAdapterOptions["resolveRuntime"];
     readonly runtimeAccess?: CodexAdapter.CodexAdapterOptions["runtimeAccess"];
@@ -747,6 +748,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
+    ...(options.usageLogin === undefined ? {} : { usageLogin: options.usageLogin }),
     ...(options.models === undefined ? {} : { models: options.models }),
     ...(options.resolveRuntime === undefined ? {} : { resolveRuntime: options.resolveRuntime }),
     ...(options.runtimeAccess === undefined ? {} : { runtimeAccess: options.runtimeAccess }),
@@ -1465,55 +1467,126 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("stops a restart and a turn when no managed access mode is compatible", () =>
+  it.effect.each([
+    { mode: "full-access", modes: [], message: "sandbox and reviewer" },
+    { mode: "approval-required", modes: ["full-access"], message: "Supervised" },
+    { mode: "auto-accept-edits", modes: ["full-access"], message: "Auto-accept edits" },
+  ] as const)(
+    "stops a restart and a turn when managed settings exclude $mode",
+    ({ mode, modes, message }) =>
+      Effect.gen(function* () {
+        const runtimePolicy = { runtimeMode: mode };
+        const { thread, controller } = yield* openCodexHarness({
+          runtimePolicy,
+          runtimeAccess: () => ({
+            supportedRuntimeModes: modes,
+            allowedApprovalsReviewers: ["auto_review"],
+          }),
+        });
+        const restart = yield* Effect.flip(
+          thread.resume({ runtimePolicy, restartContinuationRunId: RunId.make("run-no-access") }),
+        );
+        const turn = yield* Effect.flip(thread.turn("Continue."));
+        for (const error of [restart, turn]) {
+          assert.instanceOf(error.cause, ProviderSetupError);
+          assert.include(error.cause.message, message);
+        }
+        assert.isFalse(
+          controller
+            .requests()
+            .some(
+              (request) => request.method === "thread/resume" || request.method === "turn/start",
+            ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["ready", "pending"] as const)(
+    "uses the required reviewer on a Full access restart and turn with discovery %s",
+    (discovery) =>
+      Effect.gen(function* () {
+        const runtimePolicy = { runtimeMode: "full-access" as const };
+        const { thread, controller } = yield* openCodexHarness({
+          runtimePolicy,
+          resolveRuntime: Effect.succeed({
+            config: DEFAULT_CODEX_SETTINGS,
+            environment: {},
+            revision: "managed-profile",
+          }),
+          runtimeAccess: (revision) =>
+            discovery === "ready" && revision === "managed-profile"
+              ? {
+                  supportedRuntimeModes: ["full-access"],
+                  allowedApprovalsReviewers: ["auto_review"],
+                }
+              : undefined,
+          client: {
+            onRequest: (method, _params, _controller, fallback) =>
+              method === "configRequirements/read"
+                ? Effect.succeed({ requirements: { allowedApprovalsReviewers: ["auto_review"] } })
+                : fallback(),
+          },
+        });
+        yield* thread.resume({
+          runtimePolicy,
+          restartContinuationRunId: RunId.make("run-managed-restart"),
+        });
+        yield* thread.turn("Continue.");
+        const requests = controller.requests();
+        assert.lengthOf(
+          requests.filter((r) => r.method === "configRequirements/read"),
+          discovery === "pending" ? 1 : 0,
+        );
+        for (const method of ["thread/resume", "turn/start"]) {
+          assert.deepInclude(requests.find((r) => r.method === method)?.params, {
+            approvalsReviewer: "auto_review",
+          });
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("does not use a session's policy for a replacement login awaiting discovery", () =>
     Effect.gen(function* () {
+      let login = { account: "first" };
       const { thread, controller } = yield* openCodexHarness({
-        runtimeAccess: () => ({ supportedRuntimeModes: [] }),
+        runtimePolicy: { runtimeMode: "full-access" },
+        runtimeAccess: () => undefined,
+        usageLogin: () => login,
+        client: {
+          onRequest: (method, _params, _controller, fallback) =>
+            method === "configRequirements/read"
+              ? Effect.succeed({ requirements: null })
+              : fallback(),
+        },
       });
-      const restart = yield* Effect.flip(
-        thread.resume({
-          runtimePolicy: { runtimeMode: "full-access" },
-          restartContinuationRunId: RunId.make("run-no-access"),
-        }),
-      );
-      const turn = yield* Effect.flip(thread.turn("Continue."));
-      for (const error of [restart, turn]) {
-        assert.instanceOf(error.cause, ProviderSetupError);
-        assert.include(error.cause.message, "sandbox and reviewer");
-      }
-      assert.isFalse(
-        controller
-          .requests()
-          .some((request) => request.method === "thread/resume" || request.method === "turn/start"),
-      );
+      login = { account: "second" };
+      const error = yield* Effect.flip(thread.turn("Continue."));
+      assert.instanceOf(error.cause, ProviderSetupError);
+      assert.isFalse(controller.requests().some((r) => r.method === "turn/start"));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("uses the required reviewer on a Full access restart and turn", () =>
+  it.effect("retries a failed first policy read before sending a Full access turn", () =>
     Effect.gen(function* () {
+      let reads = 0;
       const { thread, controller } = yield* openCodexHarness({
         runtimePolicy: { runtimeMode: "full-access" },
-        resolveRuntime: Effect.succeed({
-          config: DEFAULT_CODEX_SETTINGS,
-          environment: {},
-          revision: "managed-profile",
-        }),
-        runtimeAccess: (revision) =>
-          revision === "managed-profile"
-            ? { supportedRuntimeModes: ["full-access"], allowedApprovalsReviewers: ["auto_review"] }
-            : undefined,
+        runtimeAccess: () => undefined,
+        client: {
+          onRequest: (method, _params, _controller, fallback) => {
+            if (method !== "configRequirements/read") return fallback();
+            if (++reads === 1) return Effect.fail(codexRpcError(method, -32603, "Unavailable"));
+            return Effect.succeed({ requirements: { allowedApprovalsReviewers: ["auto_review"] } });
+          },
+        },
       });
-      yield* thread.resume({
-        runtimePolicy: { runtimeMode: "full-access" },
-        restartContinuationRunId: RunId.make("run-managed-restart"),
+      const error = yield* Effect.flip(thread.turn("Continue."));
+      assert.instanceOf(error.cause, ProviderSetupError);
+      assert.isFalse(controller.requests().some((r) => r.method === "turn/start"));
+      yield* thread.turn("Retry.");
+      assert.deepInclude(controller.requests().find((r) => r.method === "turn/start")?.params, {
+        approvalsReviewer: "auto_review",
       });
-      yield* thread.turn("Continue.");
-      const requests = controller.requests();
-      for (const method of ["thread/resume", "turn/start"]) {
-        assert.deepInclude(requests.find((r) => r.method === method)?.params, {
-          approvalsReviewer: "auto_review",
-        });
-      }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

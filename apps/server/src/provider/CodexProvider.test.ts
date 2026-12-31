@@ -489,8 +489,8 @@ it("retains the last modes and reviewer only when the requirements read fails", 
     supportedRuntimeModes: ["full-access"],
     allowedApprovalsReviewers: ["auto_review"],
   });
-  assert.strictEqual(codexRuntimeAccess({ requirements: null }, managed), undefined);
-  assert.strictEqual(codexRuntimeAccess({ requirements: {} }, managed), undefined);
+  assert.deepEqual(codexRuntimeAccess({ requirements: null }, managed), {});
+  assert.deepEqual(codexRuntimeAccess({ requirements: {} }, managed), {});
   assert.strictEqual(codexRuntimeAccess(undefined), undefined);
 });
 
