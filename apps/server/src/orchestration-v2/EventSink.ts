@@ -685,6 +685,25 @@ const layerBase: Layer.Layer<
           };
         }
       }
+      // Adapters settle an answered approval as completed whatever the answer was. The orchestrator
+      // stored a declined one as cancelled, and clients read that to tell the tool never ran.
+      if (
+        event.type === "turn-item.updated" &&
+        event.payload.type === "approval_request" &&
+        event.payload.status === "completed"
+      ) {
+        const current = yield* projectionStore.getTurnItem({
+          threadId: event.payload.threadId,
+          itemId: event.payload.id,
+        });
+        if (
+          current?.type === "approval_request" &&
+          current.status === "cancelled" &&
+          current.requestId === event.payload.requestId
+        ) {
+          return { ...event, payload: { ...event.payload, status: "cancelled" } };
+        }
+      }
       return event;
     });
 
@@ -889,7 +908,10 @@ const layerBase: Layer.Layer<
         event.payload.answers === undefined) ||
       (event.type === "turn-item.updated" &&
         event.payload.type === "user_input_request" &&
-        event.payload.questionAnswer === undefined);
+        event.payload.questionAnswer === undefined) ||
+      (event.type === "turn-item.updated" &&
+        event.payload.type === "approval_request" &&
+        event.payload.status === "completed");
 
     // One batch for a whole write: per event its position, insert and projections, so that each
     // projection's `last_insert_rowid()` is its own event, then the high-water mark and the outbox.

@@ -502,6 +502,58 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
+it.effect("keeps a declined approval cancelled when its adapter settles it as completed", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("approval-settle");
+    let eventSeq = 0;
+    const approval = (name: string) => {
+      const item = makeTurnItem(threadId, TurnItemId.make(`item:${name}`), now, {
+        type: "approval_request",
+        status: "waiting",
+        title: "Read file",
+        completedAt: null,
+        requestId: RuntimeRequestId.make(`request:${name}`),
+        requestKind: "file-read",
+        prompt: "/repo/shot.png",
+      });
+      return (status: OrchestrationV2TurnItem["status"]): OrchestrationV2DomainEvent => ({
+        type: "turn-item.updated",
+        payload: { ...item, status, completedAt: status === "waiting" ? null : now },
+        id: EventId.make(`approval-settle:${++eventSeq}`),
+        threadId,
+        occurredAt: now,
+      });
+    };
+    const declined = approval("declined");
+    const approved = approval("approved");
+    const thread = makeThread(threadId, now, {
+      projectId: ProjectId.make("project"),
+      title: "Approval settle",
+      modelSelection: { instanceId: ProviderInstanceId.make("copilot"), model: "gpt-5" },
+      snoozedUntil: null,
+      snoozedAt: null,
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("approval-settle:thread", thread),
+        declined("waiting"),
+        approved("waiting"),
+      ],
+    });
+    // The orchestrator records the answer, then the adapter reports the request as answered.
+    yield* sink.write({ events: [declined("cancelled"), approved("completed")] });
+    yield* sink.write({ events: [declined("completed"), approved("completed")] });
+    const { turnItems } = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      turnItems.flatMap((item) => (item.type === "approval_request" ? [item.status] : [])),
+      ["cancelled", "completed"],
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
 const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
