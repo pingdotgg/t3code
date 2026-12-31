@@ -505,8 +505,9 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
     });
     let mut typed = presses(&connection);
     promptly("the text goes on", || {
-        typed += presses(&connection);
-        typed > 2
+        let more = presses(&connection);
+        typed += more;
+        more > 0
     });
 
     // A viewer that stops watching stops its text too.
