@@ -1858,21 +1858,18 @@ function ComposerPromptEditorTiptapInner(
             }
             // With Caps Lock on, Shift+Z arrives as a lowercase z. ProseMirror retries a redo with
             // nothing left to redo without Shift, which would undo.
-            if (
+            const isEmptyRedo =
               event.shiftKey &&
               (event.ctrlKey || event.metaKey) &&
               (event.key === "z" || event.key === "я") &&
-              redoDepth(view.state) === 0
-            ) {
-              return true;
-            }
-            if (!isRichTextFormattingShortcut(event)) return false;
+              redoDepth(view.state) === 0;
+            if (!isEmptyRedo && !isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
               event.stopPropagation();
               return true;
             }
-            return hasCommandForKeyDown(event);
+            return isEmptyRedo || hasCommandForKeyDown(event);
           },
         },
         handleKeyDown: (view, event) => {
