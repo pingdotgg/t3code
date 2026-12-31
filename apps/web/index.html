@@ -6,14 +6,14 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#071f1c" />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
-        const DARK_BACKGROUND = "#000000";
+        const DARK_BACKGROUND = "#071f1c";
         const CUSTOM_THEMES_STORAGE_KEY = "dume:themes:v1";
         const ENVIRONMENT_THEMES_STORAGE_KEY = "dume:environment-themes:v1";
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "dume:theme-follow-system";
@@ -22,13 +22,13 @@
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
-            foreground: "#262626",
-            accent: "#4f46e5",
+            foreground: "#0b3b36",
+            accent: "#0b3b36",
           },
           dark: {
-            background: "#000000",
-            foreground: "#f5f5f5",
-            accent: "#818cf8",
+            background: "#071f1c",
+            foreground: "#e4efea",
+            accent: "#ffd23f",
           },
         };
         // These are the runtime defaults used to complete a custom palette
@@ -387,14 +387,14 @@
 
       body {
         background: #ffffff;
-        color: #262626;
+        color: #0b3b36;
         font-family:
           -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
       }
 
       html.dark body {
-        background: #000000;
-        color: #f5f5f5;
+        background: #071f1c;
+        color: #e4efea;
       }
 
       #boot-shell {
@@ -491,7 +491,7 @@
       }
 
       #boot-error {
-        --boot-error-fg: #262626;
+        --boot-error-fg: #0b3b36;
         --boot-error-bg: #ffffff;
         --boot-error-line: color-mix(in srgb, currentColor 12%, transparent);
         display: flex;
@@ -505,8 +505,8 @@
       }
 
       html.dark #boot-error {
-        --boot-error-fg: #f5f5f5;
-        --boot-error-bg: #000000;
+        --boot-error-fg: #e4efea;
+        --boot-error-bg: #071f1c;
       }
 
       html[data-theme-selected="true"] #boot-error {

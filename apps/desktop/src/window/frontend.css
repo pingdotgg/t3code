@@ -7,11 +7,12 @@
     system-ui,
     sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --text: light-dark(#18181b, #f5f5f5);
-  --muted: light-dark(#62626b, #a3a3a3);
-  --border: light-dark(#d4d4d8, #393939);
-  --accent: light-dark(oklch(0.488 0.217 264), oklch(0.571 0.21 264));
-  --warning: light-dark(#92400e, #fbbf24);
+  --text: light-dark(#0b3b36, #e4efea);
+  --muted: light-dark(#435e58, #9db8b0);
+  --border: light-dark(#b9cec5, #28504a);
+  --accent: light-dark(#0b3b36, #ffd23f);
+  --accent-text: light-dark(#ffffff, #0b3b36);
+  --warning: light-dark(#8f4400, #ffa25c);
 }
 * {
   box-sizing: border-box;
@@ -23,7 +24,7 @@ p {
 }
 body {
   color: var(--text);
-  background: light-dark(#fdfdfd, #101010);
+  background: light-dark(#ffffff, #071f1c);
 }
 h1 {
   font-size: 18px;
@@ -34,7 +35,7 @@ button {
   height: 34px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: light-dark(white, #1c1c1c);
+  background: light-dark(white, #12332e);
   color: inherit;
   font: inherit;
   box-shadow: 0 1px 2px #0000000a;
@@ -50,11 +51,11 @@ button {
   white-space: nowrap;
 }
 button:hover {
-  background: light-dark(#f4f4f5, #292929);
+  background: light-dark(#e4efea, #1b3b36);
 }
 .primary {
   background: var(--accent);
-  color: white;
+  color: var(--accent-text);
   border-color: transparent;
   box-shadow:
     inset 0 1px #ffffff29,
