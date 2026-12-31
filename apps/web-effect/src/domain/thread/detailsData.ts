@@ -280,15 +280,14 @@ function relationshipShells(
 
 /**
  * `hidden`: the threads the environment's tag filter hides (see `hiddenThreadIds`), null while
- * off. `childShellsComplete`: a settled family read backs `shells`, so a finished subagent missing
- * from them may be gone.
+ * off. `excludedChildIds`: finished subagent children missing from `shells` that may be gone.
  */
 export function deriveThreadRelations(
   projection: OrchestrationV2ThreadProjection,
   shells: ReadonlyArray<OrchestrationV2ThreadShell> = [],
   remoteShells: ReadonlyMap<string, RemoteShell> = new Map(),
   hidden: ReadonlySet<string> | null = null,
-  childShellsComplete = false,
+  excludedChildIds: ReadonlySet<ThreadId> | null = null,
 ): ThreadRelations {
   const links = projection.thread.pullRequests ?? [];
   const current = resolveThreadCurrentPullRequestLink(links);
@@ -349,7 +348,7 @@ export function deriveThreadRelations(
     const child = threads.find((thread) => thread.id === row.threadId);
     const title = subagentTitles.get(row.threadId) ?? shellTitles.get(row.threadId) ?? null;
     const unconfirmed =
-      childShellsComplete &&
+      excludedChildIds?.has(row.threadId) === true &&
       row.edge.kind === "subagent" &&
       !isParent &&
       isFinishedAgentStatus(row.edge.status) &&

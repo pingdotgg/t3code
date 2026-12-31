@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
+  excludedSubagentChildIds,
   hasAnyThreadSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
@@ -560,5 +561,28 @@ describe("deriveThreadSubagentsOverview", () => {
     });
     expect(overview.totalCount).toBe(4);
     expect(overview.settledCount).toBe(3);
+  });
+});
+
+describe("excludedSubagentChildIds", () => {
+  it("keeps an archived child out while a replaced connection reads the family again", () => {
+    const archived = subagent({ id: "archived", status: "completed" });
+    const offline = subagent({ id: "offline", status: "completed" });
+    const base = { presentIds: new Set<ThreadId>(), removals: new Map<ThreadId, number>() };
+    const settled = excludedSubagentChildIds({
+      ...base,
+      subagents: [archived],
+      familySettled: true,
+      previous: null,
+    });
+    expect([...(settled ?? [])]).toEqual([archived.childThreadId]);
+    // The new session's family read is pending; a child that finished offline still shows.
+    const pending = excludedSubagentChildIds({
+      ...base,
+      subagents: [archived, offline],
+      familySettled: false,
+      previous: settled,
+    });
+    expect([...(pending ?? [])]).toEqual([archived.childThreadId]);
   });
 });

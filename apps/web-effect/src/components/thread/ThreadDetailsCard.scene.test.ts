@@ -348,7 +348,8 @@ it("a finished subagent whose thread was deleted leaves Lineage, as apps/web (#6
     }),
   ];
   const rows = (complete: boolean, titles: ReadonlyMap<string, string>, pending = false) => {
-    const relations = deriveThreadRelations(parent, shells, new Map(), null, complete);
+    const excluded = complete ? new Set([ThreadId.make("child-1")]) : null;
+    const relations = deriveThreadRelations(parent, shells, new Map(), null, excluded);
     return {
       lookedUp: untitledLineage(relations),
       titles: lineageWithTitles(relations, titles, pending).lineage.map((row) => row.title),
