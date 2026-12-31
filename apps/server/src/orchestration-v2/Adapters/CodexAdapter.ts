@@ -3283,7 +3283,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const orphanTurns = new Map<
           string,
           {
-            readonly nativeTurnId: string;
+            /** Unset until a compaction stopped while its request was in flight reports its turn. */
+            nativeTurnId?: string;
             readonly ended: Deferred.Deferred<void>;
             onStart?: Effect.Effect<void>;
           }
@@ -6710,6 +6711,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
             const orphan = orphanTurns.get(payload.threadId);
+            if (orphan !== undefined && orphan.nativeTurnId === undefined) {
+              orphan.nativeTurnId = payload.turn.id;
+              yield* interruptStalledRetry(payload.threadId, payload.turn.id).pipe(
+                Effect.forkIn(scope),
+              );
+              return;
+            }
             if (orphan?.nativeTurnId === payload.turn.id && orphan.onStart !== undefined) {
               const interrupt = orphan.onStart;
               delete orphan.onStart;
@@ -10528,17 +10536,43 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           compactThread: Effect.fn("CodexAdapter.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
+              const previous = orphanTurns.get(threadId);
+              if (previous !== undefined) {
+                yield* Deferred.await(previous.ended).pipe(
+                  Effect.timeoutOption(CODEX_APP_SERVER_REQUEST_DEADLINE),
+                );
+              }
               yield* Ref.update(pendingRootTurns, (current) =>
                 new Map(current).set(threadId, { turnInput }),
               );
-              // Clear on interruption; a late turn/started must not be adopted after an interrupted start.
-              yield* client.request("thread/compact/start", { threadId }).pipe(
-                Effect.onError(() =>
-                  Ref.update(pendingRootTurns, (current) => {
-                    const next = new Map(current);
-                    next.delete(threadId);
-                    return next;
-                  }),
+              const request = yield* client
+                .request("thread/compact/start", { threadId })
+                .pipe(Effect.forkIn(scope, { startImmediately: true }));
+              // Codex still runs a compaction stopped before its answer. Until that turn ends it is
+              // an orphan, so the next message neither adopts it nor starts beside it.
+              yield* Fiber.join(request).pipe(
+                Effect.onError((cause) =>
+                  Effect.gen(function* () {
+                    const pending = yield* Ref.get(pendingRootTurns);
+                    if (pending.get(threadId)?.turnInput !== turnInput) return;
+                    yield* Ref.update(pendingRootTurns, (current) => {
+                      const next = new Map(current);
+                      next.delete(threadId);
+                      return next;
+                    });
+                    if (!Cause.hasInterruptsOnly(cause)) return;
+                    const orphan = { ended: yield* Deferred.make<void>() };
+                    orphanTurns.set(threadId, orphan);
+                    yield* Fiber.join(request).pipe(
+                      Effect.timeout(CODEX_APP_SERVER_REQUEST_DEADLINE),
+                      Effect.catchCause(() =>
+                        orphanTurns.get(threadId) === orphan
+                          ? endOrphanTurn(threadId)
+                          : Effect.void,
+                      ),
+                      Effect.forkIn(scope),
+                    );
+                  }).pipe(turnTerminalizationPermit.withPermits(1)),
                 ),
               );
             },

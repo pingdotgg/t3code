@@ -3064,6 +3064,55 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps a compaction Codex starts after Stop from ending the next message", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const compactionEnded = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "late-compaction-after-stop",
+        client: {
+          onRequest: (method, params, ctrl, fallback) => {
+            // Codex handles one thread's requests in order.
+            if (method === "turn/start")
+              return Deferred.await(compactionEnded).pipe(Effect.andThen(fallback()));
+            if (method !== "thread/compact/start") return fallback();
+            const threadId = (params as { readonly threadId: string }).threadId;
+            const turnId = "late-compact-turn";
+            // Codex keeps going when nobody waits for its answer anymore.
+            return ctrl
+              .schedule(
+                Deferred.await(answer).pipe(
+                  Effect.andThen(ctrl.emitTurnStarted({ threadId, turnId })),
+                  Effect.andThen(ctrl.completeTurn({ threadId, turnId, status: "completed" })),
+                  Effect.andThen(Deferred.succeed(compactionEnded, undefined)),
+                ),
+              )
+              .pipe(
+                Effect.andThen(Deferred.succeed(asked, undefined)),
+                Effect.andThen(Deferred.await(compactionEnded)),
+                Effect.as({}),
+              );
+          },
+        },
+      });
+      const compaction = yield* thread.compact().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(asked);
+      yield* Fiber.interrupt(compaction);
+      const next = yield* thread
+        .turn("Next question.")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(answer, undefined);
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
+      assert.notInclude(
+        harness
+          .eventsOf("provider_turn.updated")
+          .map((event) => event.providerTurn.nativeTurnRef?.nativeId),
+        "late-compact-turn",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { itemType: "contextCompaction" as const, outcome: "failed" as const },
     { itemType: "webSearch" as const, outcome: "completed" as const },
