@@ -17,19 +17,20 @@ import * as Predicate from "effect/Predicate";
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserInputQuestion,
-  OrchestrationV2ProviderTurnTokenUsage,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
+  type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -347,6 +348,10 @@ interface ActivePiTurn {
     { readonly toolCallId: string; readonly toolName: string; partialJson: string }
   >;
   readonly commandOutputBytes: Map<string, number>;
+  /** Calls that Stop caught before Pi ran them, while one of their batch waited for approval. */
+  stoppedAwaitingApproval?: Set<string>;
+  /** Names of calls another tool made, such as from a codemode script, outside the model's batch. */
+  nestedToolCalls?: Map<string, string>;
   interrupted: boolean;
   nativeAborted: boolean;
   sawAgentActivity: boolean;
@@ -398,6 +403,8 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  /** The model-issued call a tool confirmation is for. */
+  readonly toolCallId: string | undefined;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -672,6 +679,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // In-flight tool calls by toolCallId so updates/completions after their turn settles still
       // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
       const openTools = new Map<string, ActivePiTurn>();
+      // Pi's confirm dialog names no call. Pi starts a call right before it asks about it, and a
+      // nested call (ctx.executeTool) also starts before its own dialog.
+      let lastStartedTool:
+        | { readonly toolCallId: string; readonly toolName: string; readonly nested: boolean }
+        | undefined;
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
@@ -1571,6 +1583,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         if (phase === "start" || phase === "stream") {
           turn.toolArgs.set(toolCallId, event["args"]);
         }
+        if (phase === "start") {
+          lastStartedTool = { toolCallId, toolName, nested: parentToolCallId !== undefined };
+          if (parentToolCallId !== undefined)
+            (turn.nestedToolCalls ??= new Map()).set(toolCallId, toolName);
+        }
         const args = event["args"] ?? turn.toolArgs.get(toolCallId);
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
@@ -1600,6 +1617,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ...base,
           status,
           completedAt: completed ? emittedAt : null,
+          ...(status === "interrupted" && turn.stoppedAwaitingApproval?.has(toolCallId)
+            ? { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+            : {}),
         } as const;
         if (toolName === "bash" || toolName === "powershell") {
           const exitCode =
@@ -2198,6 +2218,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           method,
           questionId: nativeRequestId,
           approvalKey,
+          toolCallId:
+            method === "confirm" &&
+            lastStartedTool !== undefined &&
+            !lastStartedTool.nested &&
+            approvalTitle === `Allow ${lastStartedTool.toolName}?` &&
+            openTools.has(lastStartedTool.toolCallId)
+              ? lastStartedTool.toolCallId
+              : undefined,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -4717,6 +4745,28 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return yield* protocolError(`Pi turn ${interruptInput.providerTurnId} is not active`);
             }
             turn.interrupted = true;
+            const awaitingApproval = new Set<string>();
+            for (const prompt of pendingPrompts.values()) {
+              if (prompt.method !== "confirm") continue;
+              if (prompt.toolCallId !== undefined) {
+                if (openTools.get(prompt.toolCallId) !== turn) continue;
+                // Pi asks about every call of a batch before it runs the first one.
+                for (const [id, owner] of openTools) {
+                  if (owner === turn && !turn.nestedToolCalls?.has(id)) awaitingApproval.add(id);
+                }
+                continue;
+              }
+              // Nested calls can start before an earlier one asks, so the dialog's text names the
+              // call. Of equal calls the later one is waiting: the earlier was answered first.
+              const nested = Array.from(turn.nestedToolCalls ?? []).findLast(
+                ([id, toolName]) =>
+                  openTools.get(id) === turn &&
+                  !awaitingApproval.has(id) &&
+                  piConfirmIsForTool(prompt.approvalKey, toolName, turn.toolArgs.get(id)),
+              );
+              if (nested !== undefined) awaitingApproval.add(nested[0]);
+            }
+            if (awaitingApproval.size > 0) turn.stoppedAwaitingApproval = awaitingApproval;
             if (
               interruptInput.requestRuntimeRestart === true ||
               turn.settleWhenIdle ||
@@ -4752,7 +4802,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             yield* clearNativeQueue(turn);
             yield* request({ type: "abort" }).pipe(
-              Effect.tapError(() => Effect.sync(() => (turn.interrupted = false))),
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  turn.interrupted = false;
+                  delete turn.stoppedAwaitingApproval;
+                }),
+              ),
             );
           },
           (effect, interruptInput) =>
@@ -5802,6 +5857,22 @@ const rpivDecoded = (value: unknown, isShape: (parsed: unknown) => boolean) => {
  * from the tool call's arguments; each option answers with its original line, which the extension
  * maps back to that option.
  */
+/** Whether a confirm dialog is the one the T3 extension opens for this call (`Allow <tool>?`). */
+function piConfirmIsForTool(approvalKey: string, toolName: string, args: unknown): boolean {
+  const title = `Allow ${toolName}?`;
+  let input: string;
+  try {
+    input = JSON.stringify(args, null, 2) ?? String(args);
+  } catch {
+    input = String(args);
+  }
+  const key = `${title.length}:${title}${input}`;
+  // The extension cuts a long input there and appends a hash.
+  return input.length <= 4_000
+    ? approvalKey === key
+    : approvalKey.startsWith(`${key.slice(0, key.length - input.length + 4_000)}\n... `);
+}
+
 function piAskUserSingleSelectQuestion(
   questionId: string,
   title: string,

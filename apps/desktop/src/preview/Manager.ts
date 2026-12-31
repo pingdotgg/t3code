@@ -81,6 +81,7 @@ import {
   RECORDING_INPUT_CHANNEL,
   RECORDING_CONTROLLER_CHANNEL,
   RECORDING_POINTER_CHANNEL,
+  REPORT_FOCUS_CHANNEL,
   START_PICK_CHANNEL,
   THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
@@ -1593,6 +1594,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
     };
     const humanInput = (_event: unknown, rawSignal?: unknown): void => {
+      // Without a focused frame Chromium sends the guest's keys to the host window. An agent's press
+      // must not repair that: it would take the keyboard from whoever is typing in the app.
+      if (
+        isPreviewInputSignal(rawSignal) &&
+        rawSignal.kind === "pointer" &&
+        rawSignal.button <= 2 &&
+        !wc.isDestroyed() &&
+        wc.focusedFrame === null &&
+        browserHost.pressedLocally(wc)
+      ) {
+        wc.send(REPORT_FOCUS_CHANNEL);
+      }
       runFork(handleHumanInput(rawSignal));
     };
     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.

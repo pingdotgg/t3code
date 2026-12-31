@@ -118,9 +118,9 @@ export class RemoteDelegation extends Context.Service<
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
      * Records a new task when a send, or an answer to a question (`answeredRequestId`), started
-     * or queued a run on the thread of one of this thread's finished tasks, as a follow-up to a
-     * child here does. Anything else is returned as it came. So is an answer to a question of a
-     * task that is still open, since that task waits for the answer's run too.
+     * or queued a run on the thread of one of this thread's tasks, as a follow-up to a child
+     * here does. Anything else is returned as it came. So is an answer to a question of a task
+     * that is still open, since that task waits for the answer's run too.
      */
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -521,8 +521,7 @@ const make = Effect.gen(function* () {
   const trackRun: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.trackRun")(
     function* (scope, environmentId, request, sent) {
       // A steer joins a run that is already some task's, or no one's.
-      if (scope.thread === undefined || (sent.delivery !== "started" && sent.delivery !== "queued"))
-        return sent;
+      if (scope.thread === undefined || sent.delivery === "steered") return sent;
       const parentThreadId = scope.thread.threadId;
       const { answeredRequestId } = request;
       const unrecorded = Effect.fnUntraced(function* (cause: unknown) {
@@ -551,6 +550,10 @@ const make = Effect.gen(function* () {
         task.remoteChild?.environmentId === environmentId &&
         task.remoteChild.threadId === sent.threadId;
       const there = parent?.subagents.filter(isThere) ?? [];
+      // A restart joins a task's run too, unless the agent there runs it as its next turn.
+      const joined = there.find((task) => task.remoteChild?.runId === sent.runId);
+      if (sent.delivery === "restarted" && joined !== undefined)
+        return { ...sent, taskId: joined.id };
       if (answeredRequestId !== undefined) {
         // That run is already a task, or already gave one its result.
         const taken = there.flatMap((task) => [task.remoteResultRunId, task.remoteChild?.runId]);
@@ -573,12 +576,13 @@ const make = Effect.gen(function* () {
           return sent;
         }
       }
-      const finished = there.find((task) => task.result !== null);
+      // An open task waits only for its own run there, so another run needs a task of its own.
+      const known = there[0];
       // Bound as a follow-up here is: a background caller's foreground run may have ended.
       const parentRun = parent === undefined ? null : followUpOwnerRun(parent.runs);
       if (
-        finished?.remoteChild === undefined ||
-        finished.model === null ||
+        known?.remoteChild === undefined ||
+        known.model === null ||
         parentRun === null ||
         parentRun.rootNodeId === null
       )
@@ -597,17 +601,17 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
           task: request.message,
-          ...(finished.title === null ? {} : { title: finished.title }),
-          driver: finished.driver,
-          modelSelection: { instanceId: finished.providerInstanceId, model: finished.model },
+          ...(known.title === null ? {} : { title: known.title }),
+          driver: known.driver,
+          modelSelection: { instanceId: known.providerInstanceId, model: known.model },
           remoteChild: {
             environmentId,
             threadId: sent.threadId,
-            label: finished.remoteChild.label,
+            label: known.remoteChild.label,
             runId: sent.runId,
           },
           completionWake: "always",
-          ...(sent.delivery === "queued" ? { queued: true } : {}),
+          ...(sent.status === "queued" ? { queued: true } : {}),
         })
         .pipe(Effect.catch(unrecorded));
       const taskEvent = recorded.storedEvents.find(
