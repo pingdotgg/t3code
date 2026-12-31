@@ -105,9 +105,21 @@ internal object AttachmentImporter {
         val copyLimit =
           if (treatImagesOnlyAsImage) 0L
           else max(options.maxImageBytes.toLong() * 8, options.maxVideoBytes.toLong())
-        copyUriToFile(context, uri, source, copyLimit)
-        val sourceBytes = source.length()
+        val sourceBytes = copyUriToFile(context, uri, source, copyLimit)
         if (sourceBytes <= 0L) return null
+        if (copyLimit > 0L && sourceBytes > copyLimit) {
+          val ext = extensionFor(displayName, mime, "bin")
+          return PickedAttachment(
+            path = "$ATTACHMENTS_REL_DIR/${UUID.randomUUID()}.$ext",
+            name = displayName,
+            mimeType = mime,
+            sizeBytes = sourceBytes.toDouble(),
+            kind = "file",
+            width = 0.0,
+            height = 0.0,
+            thumbnailPath = "",
+          )
+        }
         if (!treatImagesOnlyAsImage && options.maxImageBytes > 0 && sourceBytes > options.maxImageBytes.toLong() * 8) {
           return savePlainFile(source, outDir, displayName, mime)
         }
@@ -124,14 +136,17 @@ internal object AttachmentImporter {
       val dest = File(outDir, fileName)
       var attachment: PickedAttachment? = null
       try {
-        copyUriToFile(context, uri, dest, options.maxVideoBytes.toLong())
-        if (dest.length() <= 0L) return null
-        val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
+        val maxBytes = options.maxVideoBytes.toLong()
+        val copiedBytes = copyUriToFile(context, uri, dest, maxBytes)
+        if (copiedBytes <= 0L) return null
+        val (w, h, thumbRel) =
+          if (maxBytes > 0L && copiedBytes > maxBytes) Triple(0, 0, "")
+          else extractVideoMetadata(dest, outDir)
         attachment = PickedAttachment(
           path = "$ATTACHMENTS_REL_DIR/$fileName",
           name = displayName,
           mimeType = mime,
-          sizeBytes = dest.length().toDouble(),
+          sizeBytes = copiedBytes.toDouble(),
           kind = "video",
           width = w.toDouble(),
           height = h.toDouble(),
@@ -146,8 +161,8 @@ internal object AttachmentImporter {
     val ext = extensionFor(displayName, mime, "bin")
     val fileName = "${UUID.randomUUID()}.$ext"
     val dest = File(outDir, fileName)
-    copyUriToFile(context, uri, dest, options.maxVideoBytes.toLong())
-    if (dest.length() <= 0L) {
+    val copiedBytes = copyUriToFile(context, uri, dest, options.maxVideoBytes.toLong())
+    if (copiedBytes <= 0L) {
       dest.delete()
       return null
     }
@@ -155,7 +170,7 @@ internal object AttachmentImporter {
       path = "$ATTACHMENTS_REL_DIR/$fileName",
       name = displayName,
       mimeType = mime,
-      sizeBytes = dest.length().toDouble(),
+      sizeBytes = copiedBytes.toDouble(),
       kind = "file",
       width = 0.0,
       height = 0.0,
@@ -396,24 +411,39 @@ internal object AttachmentImporter {
   }
 
   /**
-   * Stops one byte past a positive [maxBytes], since a provider may not know its size: JS rejects
-   * the copy by its length, and the rest never takes up storage.
+   * Copies [uri] into [dest] up to a positive [maxBytes]. Local files already over [maxBytes] are
+   * measured without copying; streams stop one byte past [maxBytes] and discard the partial file so
+   * JS can reject by `sizeBytes` without keeping oversized data in cache.
    */
-  private fun copyUriToFile(context: Context, uri: Uri, dest: File, maxBytes: Long) {
-    if (uri.scheme == "file" || uri.scheme == null) {
-      val src = File(uri.path ?: throw IllegalArgumentException("Missing file path"))
-      src.copyTo(dest, overwrite = true)
-    } else {
-      try {
+  private fun copyUriToFile(context: Context, uri: Uri, dest: File, maxBytes: Long): Long {
+    val bounded = maxBytes in 1 until Long.MAX_VALUE
+    try {
+      if (uri.scheme == "file" || uri.scheme == null) {
+        val src = File(uri.path ?: throw IllegalArgumentException("Missing file path"))
+        src.inputStream().use { input ->
+          if (maxBytes > 0L) {
+            val knownSize = runCatching { input.channel.size() }.getOrDefault(0L)
+            if (knownSize > maxBytes) return knownSize
+          }
+          dest.outputStream().use { output ->
+            if (bounded) copyAtMost(input, output, maxBytes + 1) else input.copyTo(output)
+          }
+        }
+      } else {
         context.contentResolver.openInputStream(uri)?.use { input ->
           dest.outputStream().use { output ->
-            if (maxBytes > 0) copyAtMost(input, output, maxBytes + 1) else input.copyTo(output)
+            if (bounded) copyAtMost(input, output, maxBytes + 1) else input.copyTo(output)
           }
         } ?: throw IllegalStateException("Could not open URI")
-      } catch (error: Throwable) {
-        dest.delete()
-        throw error
       }
+      val copiedBytes = dest.length()
+      if (maxBytes > 0L && copiedBytes > maxBytes) {
+        dest.delete()
+      }
+      return copiedBytes
+    } catch (error: Throwable) {
+      dest.delete()
+      throw error
     }
   }
 

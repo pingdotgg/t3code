@@ -661,7 +661,9 @@ export async function pickTextFile(
   tooLarge: string,
 ): Promise<{ readonly name: string; readonly text: string } | null> {
   picker ??= new T3UIKit();
-  const { attachments, failedNames } = await picker.pickDocuments(pickerOptions(1));
+  const { attachments, failedNames } = await picker.pickDocuments(
+    pickerOptions(1, Math.max(0, maxBytes)),
+  );
   try {
     const [file] = attachments;
     if (file === undefined) {
@@ -766,7 +768,7 @@ async function copyM4aRecording(
 ): Promise<DraftAttachment> {
   picker ??= new T3UIKit();
   const [file] = (
-    await picker.importAttachmentFiles([`file://${encodeURI(path)}`], pickerOptions(1))
+    await picker.importAttachmentFiles([`file://${encodeURI(path)}`], pickerOptions(1, limit))
   ).attachments;
   if (!file) {
     throw new VoiceTranscriptionError({
@@ -861,7 +863,11 @@ async function importPastedImages(
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
     picker ??= new T3UIKit();
-    result = await picker.importAttachmentFiles(files, pickerOptions(remaining));
+    // The draft may move to a server that takes more, so its limit applies after the copy.
+    result = await picker.importAttachmentFiles(
+      files,
+      pickerOptions(remaining, PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+    );
   } catch {
     if (readTarget()) fail(mNow(msg("Try again.")));
     return;
@@ -1128,6 +1134,12 @@ async function importPickedAttachments(
     current.length -
     (target.moved ? 0 : input.readExistingCount());
   const fileLimit = readFileLimit(target.environmentId);
+  const maxFileBytes =
+    fileLimit === null
+      ? null
+      : options.maxVideoBytes > 0
+        ? Math.min(fileLimit, options.maxVideoBytes)
+        : fileLimit;
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
@@ -1142,10 +1154,10 @@ async function importPickedAttachments(
             ? picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
               ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
               : null
-            : fileLimit === null
+            : maxFileBytes === null
               ? mNow(msg("This server does not support file attachments."))
-              : picked.sizeBytes > fileLimit
-                ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+              : picked.sizeBytes > maxFileBytes
+                ? fileAttachmentTooLargeMessage(picked.name, maxFileBytes, mNow)
                 : null;
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });

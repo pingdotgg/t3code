@@ -29,10 +29,12 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   addSharedAttachmentFiles,
+  addVoiceRecording,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
   pickDraftAttachments,
+  pickTextFile,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -54,6 +56,8 @@ const {
   uploadCacheFile,
   importAttachmentFiles,
   pickDocuments,
+  takePhoto,
+  readCacheFileBytes,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -62,11 +66,13 @@ const {
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
   pickDocuments: vi.fn(),
+  takePhoto: vi.fn(),
+  readCacheFileBytes: vi.fn(),
 }));
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: vi.fn(function () {
-    return { importAttachmentFiles, pickDocuments };
+    return { importAttachmentFiles, pickDocuments, takePhoto };
   }),
 }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -80,6 +86,7 @@ vi.mock("../platform/native.ts", () => ({
     readCacheFile: async () => undefined,
     writeDocumentFile: async () => {},
     writeCacheFile: async () => {},
+    readCacheFileBytes,
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
@@ -443,6 +450,104 @@ it("attaches a document pasted on iOS under its original name, within the server
     { kind: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 },
   ]);
   expect(onFailure).toHaveBeenCalledTimes(1);
+  expect(importAttachmentFiles.mock.lastCall?.at(-1)).toMatchObject({
+    maxVideoBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  });
+});
+
+it("caps native copies for voice recordings and picked text files", async () => {
+  const { environmentId } = environment("bounded-imports", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 2048 } } },
+  });
+  importAttachmentFiles.mockResolvedValueOnce({
+    attachments: [
+      {
+        path: "composer-attachments/recording.m4a",
+        name: "recording.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: 4096,
+        kind: "file",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+
+  await expect(
+    addVoiceRecording({
+      key: "bounded-voice-draft",
+      environmentId,
+      path: "/tmp/voice.m4a",
+      driver: "codex",
+      durationMillis: 1500,
+      capabilities: undefined,
+      selectableModels: [],
+      decode: async () => new ArrayBuffer(0),
+      signal: new AbortController().signal,
+      maxBytes: 2048,
+      existingCount: 0,
+    }),
+  ).rejects.toThrow();
+  expect(importAttachmentFiles.mock.lastCall?.at(-1)).toMatchObject({
+    maxVideoBytes: 2048,
+  });
+
+  pickDocuments.mockResolvedValueOnce({
+    attachments: [
+      {
+        path: "composer-attachments/huge.json",
+        name: "huge.json",
+        mimeType: "application/json",
+        sizeBytes: 513,
+        kind: "file",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  readCacheFileBytes.mockClear();
+
+  await expect(pickTextFile(512, "Too large")).rejects.toThrow("Too large");
+  expect(pickDocuments.mock.lastCall?.at(-1)).toMatchObject({
+    maxVideoBytes: 512,
+  });
+  expect(readCacheFileBytes).not.toHaveBeenCalled();
+
+  // A camera video capped by the initial server must not be accepted if the draft moves to a server
+  // with a higher cap while the camera is open.
+  const larger = environment("camera-moved-large", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 100_000 } } },
+  }).environmentId;
+  const cameraCapture = Promise.withResolvers<unknown>();
+  takePhoto.mockReturnValueOnce(cameraCapture.promise);
+  const cameraPick = pickDraftAttachments({
+    key: "camera-from",
+    environmentId,
+    source: "camera",
+    readExistingCount: () => 0,
+  });
+  moveDraftAttachments("camera-from", "camera-to", larger);
+  cameraCapture.resolve({
+    attachments: [
+      {
+        path: "composer-attachments/clip.mp4",
+        name: "clip.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: 2049,
+        kind: "video",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await cameraPick;
+  expect(readDraftAttachments("camera-to")).toEqual([]);
 });
 
 const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);
